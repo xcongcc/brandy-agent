@@ -308,7 +308,14 @@ case "$*" in
   *) printf 'unexpected gh command: %s\n' "$*" >&2; exit 23 ;;
 esac
 EOF
-chmod +x "$tmp/target-bin/gh"
+# The target cases must fail before release.sh uses bun; this stub keeps them
+# independent of a host bun and fails them if bun is called too early.
+cat >"$tmp/target-bin/bun" <<'EOF'
+#!/bin/sh
+echo 'bun stub called' >&2
+exit 1
+EOF
+chmod +x "$tmp/target-bin/gh" "$tmp/target-bin/bun"
 git init -q --bare --initial-branch=fixture "$tmp/target.git"
 git --git-dir="$tmp/target.git" remote add origin git@github.com:example/brandy-agent.git
 
