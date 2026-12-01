@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a version tag
+        if: github.ref_type != 'tag' || !startsWith(github.ref_name, 'v')
+        run: |
+          echo '::error::Start Release from a version tag: gh workflow run release.yml --ref v<version>'
+          exit 1
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run check:web
+
+  build:
+    needs: quality
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: darwin
+            os: macos-latest
+            platform: darwin/arm64,darwin/amd64
+          - system: windows
+            os: ubuntu-latest
+            platform: windows/amd64,windows/arm64
+          - system: linux
+            os: ubuntu-latest
+            platform: linux/amd64,linux/arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Install Windows installer and inspection tools
+        if: matrix.system == 'windows'
+        run: sudo apt-get update && sudo apt-get install -y nsis p7zip-full
+      - name: Install Linux package inspection tools
+        if: matrix.system == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+      - name: Resolve version
+        shell: bash
+        run: echo "BRANDY_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Build signed packages and updates without uploading
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          BRANDY_AGENT_UPDATE_PUBLIC_KEY: ${{ vars.BRANDY_AGENT_UPDATE_PUBLIC_KEY }}
+          BRANDY_AGENT_UPDATE_GITHUB: ${{ github.repository }}
+        run: |
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Set the repository secret MYGO_UPDATER_PRIVATE_KEY}"
+          : "${BRANDY_AGENT_UPDATE_PUBLIC_KEY:?Set the repository variable BRANDY_AGENT_UPDATE_PUBLIC_KEY}"
+          ./scripts/release.sh build -platform '${{ matrix.platform }}'
+      - name: Verify packaged notices and select release assets
+        env:
+          BRANDY_AGENT_UPDATE_PUBLIC_KEY: ${{ vars.BRANDY_AGENT_UPDATE_PUBLIC_KEY }}
+        run: bun scripts/release-bundles.ts stage build build/release-stage '${{ matrix.system }}'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: brandy-release-${{ matrix.system }}
+          path: build/release-stage/
+          if-no-files-found: error
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: brandy-release-*
+          path: .cache/release-parts
+      - name: Assemble and upload the verified release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export BRANDY_AGENT_VERSION="${GITHUB_REF_NAME#v}"
+          ./scripts/release.sh upload .cache/release-parts

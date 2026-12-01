@@ -1,0 +1,602 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Entry, Hit, Info, Status } from "../mygo";
+import { setLocale, t } from "../lib/i18n";
+import type { ChatSession } from "../store/chat";
+import { RightPanel } from "./RightPanel";
+
+const api = vi.hoisted(() => ({
+  workspaceTrust: vi.fn(),
+  gitStatus: vi.fn(),
+  listFiles: vi.fn(),
+  searchFiles: vi.fn(),
+  revertFile: vi.fn(),
+  reveal: vi.fn(),
+  readFile: vi.fn(),
+  gitDiff: vi.fn(),
+}));
+vi.mock("../lib/api", () => ({ api }));
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("../lib/toast", () => ({ toast }));
+
+type Deferred<T> = {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+};
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function workspace(path: string) {
+  return { path, name: path.split("/").pop() ?? path, lastOpened: "" };
+}
+
+function status(...paths: string[]): Status {
+  return {
+    isRepo: true,
+    root: "/repo",
+    branch: "main",
+    ahead: 0,
+    behind: 0,
+    needsTrust: false,
+    files: paths.map((path) => ({
+      path,
+      status: "M",
+      staged: false,
+      additions: 1,
+      deletions: 0,
+      binary: false,
+    })),
+  };
+}
+
+function trust(over: Partial<Info> = {}): Info {
+  return {
+    path: "/repo",
+    requiresTrust: false,
+    resources: [],
+    decision: "trusted",
+    source: "none",
+    effective: true,
+    changed: false,
+    gitAllowed: true,
+    gitRoot: "/repo",
+    ...over,
+  };
+}
+
+// jsdom has no ResizeObserver; tests trigger the callbacks themselves.
+const resizeCallbacks: Array<() => void> = [];
+class StubResizeObserver {
+  constructor(callback: () => void) {
+    resizeCallbacks.push(callback);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+let container: HTMLDivElement;
+let root: Root;
+const onRequestTrust = vi.fn();
+
+function render(path: string | null, trustRevision = 0) {
+  act(() =>
+    root.render(
+      createElement(RightPanel, {
+        workspace: path ? workspace(path) : null,
+        session: null,
+        onClose: () => {},
+        trustRevision,
+        onRequestTrust,
+      }),
+    ),
+  );
+}
+
+async function flush() {
+  await act(async () => {});
+}
+
+function byLabel(label: string) {
+  return document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+}
+
+function buttonByText(text: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === text,
+  );
+}
+
+function click(element: HTMLElement | null | undefined) {
+  if (!element) throw new Error("element not found");
+  act(() => element.click());
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  resizeCallbacks.length = 0;
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  for (const fn of [...Object.values(api), ...Object.values(toast), onRequestTrust]) {
+    fn.mockReset();
+  }
+  api.workspaceTrust.mockResolvedValue(trust());
+  api.listFiles.mockResolvedValue([] as Hit[]);
+  api.searchFiles.mockResolvedValue([] as Hit[]);
+  api.reveal.mockResolvedValue(undefined);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+it("closes a pending revert confirmation when the project changes", async () => {
+  api.gitStatus.mockResolvedValueOnce(status("a.ts"));
+  render("/projects/a");
+  await flush();
+  click(byLabel("Revert a.ts"));
+  expect(buttonByText("Revert file")).toBeDefined();
+
+  api.gitStatus.mockReturnValueOnce(deferred<Status>().promise);
+  render("/projects/b");
+  await flush();
+
+  expect(buttonByText("Revert file")).toBeUndefined();
+  expect(api.revertFile).not.toHaveBeenCalled();
+});
+
+it("shows no rows from the previous project while the next one loads or fails", async () => {
+  api.gitStatus.mockResolvedValueOnce(status("a.ts"));
+  render("/projects/a");
+  await flush();
+  expect(container.textContent).toContain("a.ts");
+
+  const next = deferred<Status>();
+  api.gitStatus.mockReturnValueOnce(next.promise);
+  render("/projects/b");
+  await flush();
+  expect(container.textContent).not.toContain("a.ts");
+  expect(container.textContent).toContain("Reading changes…");
+
+  next.reject(new Error("not readable"));
+  await flush();
+  expect(container.textContent).toContain("Git error");
+  expect(container.textContent).not.toContain("a.ts");
+});
+
+it("ignores a late response from the previous project", async () => {
+  const first = deferred<Status>();
+  const second = deferred<Status>();
+  api.gitStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  render("/projects/a");
+  await flush();
+  render("/projects/b");
+  await flush();
+
+  first.resolve(status("a.ts"));
+  await flush();
+  expect(container.textContent).not.toContain("a.ts");
+
+  second.resolve(status("b.ts"));
+  await flush();
+  expect(container.textContent).toContain("b.ts");
+  expect(api.gitStatus).toHaveBeenLastCalledWith("/projects/b");
+});
+
+it("keeps the selected tab when the project changes", async () => {
+  api.gitStatus.mockResolvedValue(status());
+  render("/projects/a");
+  await flush();
+  click(buttonByText("Files"));
+  expect(buttonByText("Files")?.getAttribute("aria-pressed")).toBe("true");
+
+  render("/projects/b");
+  await flush();
+  expect(buttonByText("Files")?.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("shows a loading line, not an empty list, while the next project's files load", async () => {
+  api.gitStatus.mockResolvedValue(status());
+  api.listFiles.mockResolvedValueOnce([{ path: "a.ts", name: "a.ts" }]);
+  render("/projects/a");
+  await flush();
+  click(buttonByText("Files"));
+  expect(container.textContent).toContain("a.ts");
+
+  const next = deferred<Hit[]>();
+  api.listFiles.mockReturnValueOnce(next.promise);
+  render("/projects/b");
+  await flush();
+  expect(container.textContent).toContain("Reading files…");
+  expect(container.textContent).not.toContain("No files");
+  expect(container.textContent).not.toContain("0 files");
+  expect(container.textContent).not.toContain("a.ts");
+
+  next.resolve([{ path: "b.ts", name: "b.ts" }]);
+  await flush();
+  expect(container.textContent).toContain("b.ts");
+  expect(container.textContent).toContain("1 files");
+});
+
+const projectFiles = Array.from({ length: 400 }, (_, i) => {
+  const path = `src/file-${String(i).padStart(3, "0")}.ts`;
+  return { path, name: path.split("/").pop() ?? path };
+});
+
+function typeQuery(value: string) {
+  const input = byLabel("Filter files…") as HTMLInputElement | null;
+  if (!input) throw new Error("search input not found");
+  act(() => {
+    input.setRangeText(value, 0, input.value.length, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function openFilesTab() {
+  api.gitStatus.mockResolvedValue(status());
+  api.listFiles.mockImplementation(async (_path: string, limit: number) =>
+    projectFiles.slice(0, limit),
+  );
+  render("/projects/a");
+  await flush();
+  click(buttonByText("Files"));
+}
+
+describe("header", () => {
+  // jsdom has no layout; these check the structure that keeps the header
+  // inside narrow panels. The widths themselves are measured in a browser.
+  const entries = [
+    {
+      id: "todos",
+      type: "custom",
+      data: {
+        todos: [
+          { id: "1", subject: "One", status: "completed" },
+          { id: "2", subject: "Two", status: "pending" },
+        ],
+      },
+    },
+    {
+      id: "calls",
+      type: "message",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "s1", name: "subagent", arguments: { agent: "a" } }],
+      },
+    },
+  ] as unknown as Entry[];
+
+  async function renderHeader() {
+    api.gitStatus.mockResolvedValue(status("a.ts", "b.ts", "c.ts"));
+    act(() =>
+      root.render(
+        createElement(RightPanel, {
+          workspace: workspace("/projects/a"),
+          session: { entries, live: null } as unknown as ChatSession,
+          onClose: () => {},
+        }),
+      ),
+    );
+    await flush();
+    return [...container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")];
+  }
+
+  it("keeps Refresh and Close from shrinking", async () => {
+    const tabs = await renderHeader();
+    expect(byLabel("Refresh panel")?.classList.contains("shrink-0")).toBe(true);
+    expect(byLabel("Close panel")?.classList.contains("shrink-0")).toBe(true);
+    const wrapper = tabs[0]!.parentElement!;
+    expect(wrapper.classList.contains("min-w-0")).toBe(true);
+    expect(wrapper.classList.contains("flex-1")).toBe(true);
+    expect(wrapper.parentElement?.classList.contains("min-w-0")).toBe(true);
+  });
+
+  it.each([
+    ["en", ["Changes 3", "Files", "Plan 1/2", "Agents 1"]],
+    ["zh", ["更改 3", "文件", "计划 1/2", "代理 1"]],
+  ])("names each tab with its label and count in %s", async (lang, expected) => {
+    setLocale(lang);
+    try {
+      const tabs = await renderHeader();
+      const names = tabs.map((tab) => {
+        expect(tab.hasAttribute("aria-label")).toBe(false);
+        return [...tab.querySelectorAll(":scope > span")].map((part) => part.textContent).join(" ");
+      });
+      expect(names).toEqual(expected);
+    } finally {
+      setLocale("en");
+    }
+  });
+
+  function setWidth(element: Element, width: number) {
+    element.getBoundingClientRect = () => ({ width }) as DOMRect;
+  }
+
+  function resize(row: number, space: number) {
+    setWidth(container.querySelector('[data-slot="header-tabs-full"]')!, row);
+    setWidth(container.querySelector('[data-slot="header-tabs"]')!, space);
+    act(() => {
+      for (const callback of resizeCallbacks) callback();
+    });
+  }
+
+  it("collapses inactive labels only when the full row does not fit", async () => {
+    const tabs = await renderHeader();
+    const label = (tab: HTMLElement) => tab.querySelector(":scope > span")!;
+    expect(tabs[0]!.getAttribute("aria-pressed")).toBe("true");
+    // Labels truncate on one line instead of wrapping, including Chinese.
+    for (const tab of tabs) {
+      expect(label(tab).firstElementChild?.classList.contains("truncate")).toBe(true);
+    }
+
+    resize(300, 280);
+    expect(label(tabs[0]!).classList.contains("sr-only")).toBe(false);
+    for (const tab of tabs.slice(1)) expect(label(tab).classList.contains("sr-only")).toBe(true);
+
+    resize(280, 280);
+    for (const tab of tabs) expect(label(tab).classList.contains("sr-only")).toBe(false);
+  });
+});
+
+describe("file search", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("lists the first 300 files and says the list is longer", async () => {
+    await openFilesTab();
+    expect(api.listFiles).toHaveBeenCalledWith("/projects/a", 301);
+    expect(container.textContent).toContain("First 300 files");
+    expect(container.textContent).toContain("Showing the first 300 files. Search to find others.");
+    expect(container.textContent).toContain("src/file-299.ts");
+    expect(container.textContent).not.toContain("src/file-300.ts");
+  });
+
+  it("finds and opens a file beyond the listed ones", async () => {
+    await openFilesTab();
+    api.searchFiles.mockImplementation(async (_path: string, query: string) =>
+      projectFiles.filter((file) => file.path.includes(query)),
+    );
+    api.readFile.mockResolvedValue({
+      path: "src/file-300.ts",
+      text: "export {};",
+      size: 10,
+      truncated: false,
+      binary: false,
+    });
+    typeQuery("  file-300  ");
+    expect(container.textContent).toContain("Searching files…");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    expect(api.searchFiles).toHaveBeenCalledWith("/projects/a", "file-300", 50);
+    expect(container.textContent).toContain("1 match");
+    expect(container.textContent).not.toContain("1 matches");
+    click(buttonByText("src/file-300.ts"));
+    await flush();
+    expect(api.readFile).toHaveBeenCalledWith("/projects/a", "src/file-300.ts");
+  });
+
+  it("shows only results for the current query", async () => {
+    await openFilesTab();
+    const first = deferred<Hit[]>();
+    const second = deferred<Hit[]>();
+    api.searchFiles.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    typeQuery("one");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    typeQuery("two");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    first.resolve(projectFiles.slice(1, 2));
+    await flush();
+    expect(container.textContent).not.toContain("src/file-001.ts");
+    expect(container.textContent).toContain("Searching files…");
+
+    second.resolve(projectFiles.slice(2, 3));
+    await flush();
+    expect(container.textContent).toContain("src/file-002.ts");
+    expect(container.textContent).not.toContain("src/file-001.ts");
+  });
+
+  it("says when the search shows only the top matches", async () => {
+    await openFilesTab();
+    api.searchFiles.mockResolvedValue(projectFiles.slice(0, 50));
+    typeQuery("file");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(container.textContent).toContain("50 matches");
+    expect(container.textContent).toContain(
+      "Showing the top 50 matches. Refine the search to narrow them.",
+    );
+  });
+
+  it("reports a failed search and an empty one", async () => {
+    await openFilesTab();
+    api.searchFiles.mockRejectedValueOnce(new Error("git failed")).mockResolvedValueOnce([]);
+    typeQuery("x");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(container.textContent).toContain("Search failed");
+    expect(container.textContent).toContain("git failed");
+
+    typeQuery("y");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(container.textContent).toContain("No matching files");
+  });
+});
+
+describe("Reveal", () => {
+  async function openPreview() {
+    api.gitStatus.mockResolvedValue(status());
+    api.listFiles.mockResolvedValue([{ path: "src/x.ts", name: "x.ts" }]);
+    api.readFile.mockResolvedValue({
+      path: "src/x.ts",
+      text: "export {};",
+      size: 10,
+      truncated: false,
+      binary: false,
+    });
+    render("/projects/a");
+    await flush();
+    click(buttonByText(t("Files")));
+    click(buttonByText("src/x.ts"));
+    await flush();
+  }
+
+  it("shows a previewed file in the file manager", async () => {
+    await openPreview();
+    expect(buttonByText("Open")).toBeUndefined();
+    click(buttonByText("Reveal"));
+    await flush();
+    expect(api.reveal).toHaveBeenCalledWith("/projects/a/src/x.ts");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows a changed file from the repository root", async () => {
+    api.gitStatus.mockResolvedValue(status("pkg/a.ts"));
+    api.gitDiff.mockResolvedValue("");
+    render("/repo/pkg");
+    await flush();
+    click(
+      [...container.querySelectorAll("button")].find(
+        (button) => !button.hasAttribute("aria-label") && button.textContent?.includes("pkg/a.ts"),
+      ),
+    );
+    await flush();
+    click(buttonByText("Reveal"));
+    await flush();
+    expect(api.reveal).toHaveBeenCalledWith("/repo/pkg/a.ts");
+  });
+
+  it("labels the button in Chinese", async () => {
+    setLocale("zh");
+    try {
+      await openPreview();
+      expect(buttonByText("显示")).toBeDefined();
+      expect(buttonByText("Reveal")).toBeUndefined();
+    } finally {
+      setLocale("en");
+    }
+  });
+
+  it("reports a failed reveal", async () => {
+    await openPreview();
+    api.reveal.mockRejectedValueOnce(new Error("no file manager"));
+    click(buttonByText("Reveal"));
+    await flush();
+    expect(toast.error).toHaveBeenCalledWith("Could not reveal src/x.ts", {
+      description: "no file manager",
+    });
+  });
+});
+
+describe("project trust", () => {
+  it("runs no Git in an untrusted repository and offers Review trust", async () => {
+    api.workspaceTrust.mockResolvedValue(
+      trust({ gitAllowed: false, decision: "undecided", gitCommonDir: "/main/.git" }),
+    );
+    api.listFiles.mockResolvedValue([{ path: "a.ts", name: "a.ts" }]);
+    render("/repo");
+    await flush();
+
+    expect(api.gitStatus).not.toHaveBeenCalled();
+    expect(api.listFiles).toHaveBeenCalledWith("/repo", 301);
+    expect(container.textContent).toContain("Changes need project trust");
+    expect(container.textContent).toContain("in the repository at /repo only after you trust");
+    expect(container.textContent).toContain("Its Git settings are in /main/.git.");
+    click(buttonByText("Review trust"));
+    expect(onRequestTrust).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      click(buttonByText("Files"));
+      expect(container.textContent).toContain("a.ts");
+      const input = byLabel("Filter files…") as HTMLInputElement;
+      act(() => {
+        input.setRangeText("a", 0, input.value.length, "end");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(api.searchFiles).toHaveBeenCalledWith("/repo", "a", 50);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(api.gitStatus).not.toHaveBeenCalled();
+  });
+
+  it("shows no Review trust outside a repository", async () => {
+    api.workspaceTrust.mockResolvedValue(trust({ gitAllowed: false, gitRoot: undefined }));
+    render("/plain");
+    await flush();
+    expect(container.textContent).toContain("Not a git repository");
+    expect(buttonByText("Review trust")).toBeUndefined();
+    expect(api.gitStatus).not.toHaveBeenCalled();
+  });
+
+  it("reads Git changes once a trust decision is saved", async () => {
+    api.workspaceTrust.mockResolvedValueOnce(trust({ gitAllowed: false }));
+    api.gitStatus.mockResolvedValue(status("a.ts"));
+    render("/repo");
+    await flush();
+    expect(api.gitStatus).not.toHaveBeenCalled();
+
+    // The session-start dialog and Review trust both bump the revision.
+    render("/repo", 1);
+    await flush();
+    expect(api.workspaceTrust).toHaveBeenCalledTimes(2);
+    expect(api.gitStatus).toHaveBeenCalledWith("/repo");
+    expect(container.textContent).toContain("a.ts");
+  });
+
+  it("shows a trust read error, still lists files, and retries on Refresh", async () => {
+    api.workspaceTrust.mockRejectedValueOnce(new Error("settings unreadable"));
+    api.listFiles.mockResolvedValue([{ path: "a.ts", name: "a.ts" }]);
+    api.gitStatus.mockResolvedValue(status("b.ts"));
+    render("/repo");
+    await flush();
+    expect(container.textContent).toContain("Could not read project trust");
+    expect(container.textContent).toContain("settings unreadable");
+    expect(api.listFiles).toHaveBeenCalled();
+    expect(api.gitStatus).not.toHaveBeenCalled();
+
+    click(byLabel("Refresh panel"));
+    await flush();
+    expect(api.workspaceTrust).toHaveBeenCalledTimes(2);
+    expect(api.gitStatus).toHaveBeenCalledWith("/repo");
+    expect(container.textContent).toContain("b.ts");
+  });
+
+  it("shows the trust state when the backend reports it needs trust", async () => {
+    api.gitStatus.mockResolvedValue({ ...status(), root: "/repo", needsTrust: true });
+    render("/repo");
+    await flush();
+    expect(container.textContent).toContain("Changes need project trust");
+    expect(buttonByText("Review trust")).toBeDefined();
+  });
+
+  it("shows the trust state in Chinese", async () => {
+    setLocale("zh");
+    try {
+      api.workspaceTrust.mockResolvedValue(trust({ gitAllowed: false }));
+      render("/repo");
+      await flush();
+      expect(container.textContent).toContain("查看更改需要信任项目");
+      expect(buttonByText("检查信任")).toBeDefined();
+    } finally {
+      setLocale("en");
+    }
+  });
+});

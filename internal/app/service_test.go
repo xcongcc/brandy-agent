@@ -1,0 +1,86 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"brandy-agent/internal/auth"
+	"brandy-agent/internal/settings"
+)
+
+func TestRecentsDeduplicatesSymlinkedPaths(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "real")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	got := recents(settings.Settings{Recents: []settings.Recent{
+		{Path: target},
+		{Path: link},
+	}})
+	if len(got) != 1 {
+		t.Fatalf("recents returned %d entries for one workspace: %#v", len(got), got)
+	}
+	if got[0].Name != "real" {
+		t.Fatalf("recent name = %q, want real", got[0].Name)
+	}
+}
+
+func TestBootstrapReportsLoginSupport(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := NewPiResolver(store)
+	pi.started = true // Keep pi discovery out of this test.
+	s := New(store, dir, nil, pi)
+	if got, want := s.Bootstrap().LoginSupported, auth.Supported(); got != want {
+		t.Fatalf("Bootstrap().LoginSupported = %v, want auth.Supported() = %v", got, want)
+	}
+}
+
+func TestBootstrapReportsSettingsRecovery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	open := func() *Service {
+		store, _ := settings.Open(dir)
+		pi := NewPiResolver(store)
+		pi.started = true // Keep pi discovery out of this test.
+		return New(store, dir, nil, pi)
+	}
+	clean := open()
+	if boot, diag := clean.Bootstrap(), clean.Diagnostics(); boot.SettingsRecovery != nil || boot.SettingsLoadError != "" || diag.SettingsBackup != "" {
+		t.Fatalf("a missing file reports nothing: %+v %+v", boot.SettingsRecovery, diag)
+	}
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := open()
+	boot, diag := s.Bootstrap(), s.Diagnostics()
+	if boot.SettingsRecovery == nil || boot.SettingsRecovery.Backup == "" || diag.SettingsBackup != boot.SettingsRecovery.Backup {
+		t.Fatalf("recovery = %+v, diagnostics backup = %q", boot.SettingsRecovery, diag.SettingsBackup)
+	}
+	if boot.SettingsPath != path || boot.SettingsLoadError != "" {
+		t.Fatalf("path = %q, load error = %q", boot.SettingsPath, boot.SettingsLoadError)
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	if boot := open().Bootstrap(); boot.SettingsLoadError == "" || boot.SettingsRecovery != nil {
+		t.Fatalf("an unreadable file must be reported: %+v", boot)
+	}
+}

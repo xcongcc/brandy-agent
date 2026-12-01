@@ -1,0 +1,70 @@
+# Dependency update PRs. Security scanning is in .github/workflows/security.yml;
+# the policy is in docs-dev/development.md#dependencies.
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Shanghai
+    # Include the indirect requirements in go.mod (for example golang.org/x/net).
+    allow:
+      - dependency-type: all
+    ignore:
+      # Released together with the mygo-cli and mygo-runtime npm packages;
+      # upgrade all three in one change (see docs-dev/development.md).
+      - dependency-name: github.com/egoist/mygo
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
+      go-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Shanghai
+    ignore:
+      - dependency-name: mygo-cli
+      - dependency-name: mygo-runtime
+    cooldown:
+      default-days: 7
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+        patterns: ["*"]
+    # Major updates arrive as one PR per package.
+    open-pull-requests-limit: 4
+    commit-message:
+      prefix: build
+      prefix-development: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Shanghai
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: ci
+      include: scope

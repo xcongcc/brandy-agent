@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l $(git ls-files '*.go'))"
+      - name: Check go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: Go build, vet, and test
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...
+      - name: Release script tests
+        run: sh scripts/test-release-verify.sh
+
+  cross-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux/amd64
+          - linux/arm64
+          - windows/amd64
+          - windows/arm64
+          - darwin/arm64
+          - darwin/amd64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cross-compile ${{ matrix.target }}
+        run: |
+          export GOOS="${TARGET%/*}"
+          export GOARCH="${TARGET#*/}"
+          export CGO_ENABLED=0
+          go build ./...
+        env:
+          TARGET: ${{ matrix.target }}
+
+  # Minimal Windows coverage for the ConPTY sign-in terminal (#29); #52
+  # extends it to the rest of the app.
+  windows-auth:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go sign-in terminal tests on Windows (ConPTY)
+        run: go test -count=1 -v -timeout 10m ./internal/auth/...
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run check:web
+      - run: bun run test:bridge
+      - run: bun run test
+      - run: bun run build:web
+      - run: bun run docs:build
+
+  package-macos:
+    runs-on: macos-latest
+    needs: [go, frontend]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go login shell, PTY, and pi probe tests on macOS
+        run: go test -count=1 -v ./internal/auth ./internal/shellpath ./internal/piinfo ./internal/agent
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Build ad-hoc macOS apps (arm64 + amd64)
+        run: bun run build -platform "darwin/arm64,darwin/amd64"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: brandy-agent-macos
+          path: build/**
+          if-no-files-found: error

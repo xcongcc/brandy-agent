@@ -1,0 +1,262 @@
+# 功能实现
+
+[English](features.md) | 简体中文
+
+本页把每个用户功能对应到代码路径、数据来源和测试。修改功能前先读本页。
+
+## 会话启动与恢复
+
+`Agent.Start` 验证工作目录，启动 `pi --mode rpc`，等待 `get_state`。
+
+- 新会话用生成的 app id 作为 `--session-id`。
+- 恢复会话使用 `--session <path>`，同时分配新的 app id。
+- 项目信任后才加入 `--approve`。
+- bridge 通过 `-e <bridge>` 加载。
+- `fetchState` 填充模型、会话文件、会话名和运行状态。
+
+manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等待中的调用和 stderr 尾部。
+
+`onExit` 从 map 删除会话，并发送带退出原因和 stderr 尾部的 `status: exited` 事件。等待中的调用若已收到 pi 退出前写出的响应，就拿到该响应；没有响应的调用收到退出错误。退出顺序和写入期限见[架构](architecture.zh.md#rpc-帧)。
+
+测试：`internal/agent/manager_integration_test.go`（可选真实 pi）、`internal/agent/coalesce_test.go`、`internal/agent/process_test.go`、`internal/agent/process_io_test.go`。
+
+## 对话树与删除
+
+`Sidebar` 以可展开的树节点显示项目。每个节点以紧凑的单行列表显示该项目的活动会话和最近会话，有关联伙伴的行会显示伙伴头像。对话行有垃圾桶图标，用于删除单个对话。「选择对话」把行变为复选框，并显示批量删除操作。
+
+侧边栏搜索匹配项目名、项目路径和对话标题。项目名匹配时显示该项目全部对话；只有对话匹配时显示该项目和匹配的对话。`App.tsx` 并行读取每个最近项目最多 20 个会话，并在项目列表或打开会话的路径变化时刷新。
+
+`App.tsx` 为所有目标路径打开一个确认框。它用 `Agent.Close` 关闭每个活动会话，再调用 `Sessions.Delete` 删除文件。`Sessions.Delete` 把文件移到系统废纸篓；项目文件不受影响。
+
+测试：`frontend/src/store/chat.test.ts` 覆盖启动中关闭；删除复用现有会话服务。
+
+## 伙伴
+
+`CompanionSection` 以展开列表或紧凑的头像视图显示保存的角色提示词。选择伙伴会在项目中新建对话，不会发送消息。侧边栏和对话顶栏都能打开伙伴编辑器。提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
+
+测试：`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/bridge/bridge.test.ts`。
+
+## 流式输出
+
+pi 把 token 增量作为 `message_update` 事件发送。Go coalescer 按会话、类型和内容索引，在 16 ms 窗口内合并。
+
+前端 store 保存 `live` 助手对象。`text` 和 `thinking` 事件更新实时块。`message_end` 追加完整条目，并清空实时对象。
+
+边界：
+
+- 非增量事件先 flush 待处理文本。
+- 工具调用开始和结束会 flush 文本。
+- 内容索引和类型相同的增量合并。
+- `message_end` 的完整消息替换实时块。
+
+测试：`internal/agent/coalesce_test.go`、`frontend/src/lib/transcript.test.ts`、`frontend/src/store/chat.test.ts`。
+
+## 会话记录
+
+`frontend/src/lib/transcript.ts` 从以下来源生成显示项：
+
+- JSONL 或实时 store 中的会话条目。
+- 实时助手块。
+- 工具运行记录。
+
+工具调用和工具结果按 id 配对。孤立工具结果单独成行。压缩摘要和分支摘要显示为分隔行。扩展 `custom_message` 按顶层 `content` 渲染；旧的 `{role, content}` 对象也支持。`background-task-notification` 条目显示为紧凑提示，包含任务名、状态、错误和退出码，不再显示原始 XML。
+
+`SessionTranscript` 使用 TanStack Virtual。它渲染可见区域和 overscan，测量动态行，并在读者停留在底部时固定视口。
+
+思考行把助手消息的 `durationMs` 显示为近似时长；pi 没有单独的思考计时。伴随工具调用的中间文本折叠到该段思考行中，最后的回答单独显示。每条消息的页脚显示本地时间；助手的模型、token、费用和耗时信息在悬停时显示。提前停止的运行会显示停止原因。
+
+Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK 和 Mermaid 插件。代码字号来自 CSS 变量。
+
+测试：`frontend/src/lib/transcript.test.ts`。
+
+## 工具卡片
+
+工具数据来自两个来源：
+
+- `tool_execution_start`、`tool_execution_update` 和 `tool_execution_end` 事件生成 `runs` 记录。
+- 会话记录中的工具结果消息带有最终结果。
+
+`ToolCard` 显示工具名、目标、状态、耗时、输出、diff 或 patch、图片和参数。卡片默认折叠，不显示输出预览；展开后查看结果。长输出限制为固定高度，并提供「展开全部」/「收起」控制。`ask_user_question` 调用显示为问题卡片，并标出已选答案；多个问题一次显示一个，可用上一个和下一个按钮翻页。
+
+工具目标来自常见参数：`command`、`path`、`pattern`、`questions` 和 `description`。
+
+测试：`frontend/src/lib/questions.test.ts`、`frontend/src/lib/transcript.test.ts`。
+
+## 设置
+
+`SettingsDialog.tsx` 保存分区表、搜索和通用分区。「外观」和「通知」是独立分区；独立的「提供商」页已删除，登录入口放在 pi 配置 →「模型和提供商」。pi 配置分区通过 `PiConfigPanel` 的 `section` 参数渲染。首次访问后面板保持挂载，切换分区不会丢失编辑。
+
+搜索按当前语言匹配分区标签和设置关键词，并打开第一个匹配项。
+
+`Select` 包装 Base UI Select；`Combobox` 包装 Base UI Combobox，支持过滤和可选的弹窗侧栏。
+默认提供商和模型使用 `Combobox`。模型列表限定到一个提供商。提供商为「自动」时，
+模型弹窗显示提供商侧栏，读者选择一个提供商来过滤列表。展开 Combobox 时会选中当前标签，输入即过滤列表，不会追加到原值。会话模型选择器有自己的搜索框。
+
+「技能」把添加路径放在列表上方，输入时过滤技能，并链接 skills.sh。「扩展」把扩展路径和包的添加表单放在各自列表上方。「MCP 服务器」提供 pi 的 MCP 文档链接。
+
+不使用原生 select 和 checkbox。`Checkbox` 包装 Base UI Checkbox；在忙碌的 fieldset 中显式禁用。
+
+## 输入框
+
+`Composer.tsx` 处理文本、草稿、附件、文件搜索、命令和模型选择入口。
+
+- 草稿按会话保存在 `brandy-agent:draft:` 键下。等待确认期间不允许重复提交。pi 确认后才清除本次提交的草稿和附件，保留等待期间的修改。
+- `@` 搜索调用 `Files.Search`。Go 服务缓存文件列表，并按 basename 和路径评分排序。
+- `/` 列出 `get_commands` 返回的命令。
+- 图片最大 10 MB，文本文件最大 512 KB，作为附件。
+- 发送键来自 `settings.sendOnEnter`。
+- 会话的 `prompt` 默认使用 `streamingBehavior: "steer"`。pi 根据实际状态开始运行或排队。
+- 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。
+
+测试：`frontend/src/store/chat.test.ts`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`。
+
+## 项目信任
+
+`internal/trust/Inspect` 生成资源列表。
+
+- 检查工作区根目录的 `.pi` 资源。
+- 检查工作区和所有上级目录的 `.agents/skills`。
+- 排除用户自己的 `~/.agents/skills`。
+- 先读 brandy 保存的决定，再读 `~/.brandy-agent/agent/trust.json` 中最近的上级记录。不读取终端 pi 的信任文件。
+- 未决定的项目显示信任对话框。
+- 信任时保存资源指纹。资源有任何变化（新增、删除或编辑文件）时，项目回到未决定状态，对话框以「项目资源已变化」打开并列出当前资源。显式拒绝保持不变。
+- 没有指纹的旧信任决定或 pi `trust.json` 批准，在首次使用时以当前指纹沿用，不弹窗。
+
+`Agent.Start` 读取同一状态，信任的项目用 `--approve` 启动；页面不再发送信任标志。保存决定失败时不启动会话。brandy 从不写入 pi 的信任文件。
+
+测试：`internal/trust/trust_test.go`、`internal/trust/snapshot_test.go`、`internal/agent/surface_test.go`、`internal/settings/settings_test.go`。
+
+## 审批与计划模式
+
+`internal/bridge/bridge.ts` 在 pi 进程内运行。
+
+- `tool_call` 处理程序检查策略和工具输入。
+- Smart 检查破坏性 shell、敏感文件、shell 命令和编辑/写入中的工作区外路径，以及修改类工具。
+- 对 `read`、`grep`、`find`、`ls`，Smart 只用 `path` 参数检查敏感文件和 `~/.ssh`、`~/.aws`、`~/.gnupg`，以及 `PI_CODING_AGENT_DIR` 中的 `auth.json`、`models.json`、`mcp.json` 这三个确切路径；并检查最后一段指向敏感文件名的 `grep` `glob`：字面量段按路径判断，模式需匹配某个敏感样例名且不匹配 `a.ts`、`a.json`、`README.md`。`grep` 的搜索根是 agent 目录或其上级时询问，除非 glob 不可能匹配这三个 agent 文件。`grep` 的搜索根是 `~/.ssh`、`~/.aws` 或 `~/.gnupg` 的上级时询问，除非 glob 的目录部分排除了该目录。macOS 和 Windows 上路径比较不区分大小写。工作区外的读取不询问，因为 pi 从那里加载技能和文档。
+- 路径按 pi 工具的规则规范化：去掉开头的 `@`，把 `file://` URL 转成路径。
+- `internal/guard` 只在 `settings.json` 的 `packages` 列出已知 guard 时报告（npm 按不带版本的包名；Git URL 和本地路径按最后一段；排除 `extensions: []`）。测试：`internal/guard/guard_test.go`。
+- 会话 grant key 是 `工具 + 命令或路径`，再加上 `grep` 的 glob。
+- 拒绝调用时返回 `{ block: true, reason }`。
+- 计划模式限制活动工具，注入指令，并阻止修改类工具和常见修改 shell 命令。
+- 计划状态保存在 `brandy-agent-plan` 条目中，并在会话启动时恢复。
+
+测试：`internal/bridge/bridge.test.ts`。
+
+## 更改、文件与 Git
+
+`internal/gitx` 用固定超时读取 Git 状态，且只在受信项目中读取（ADR-021；接线和加固见[架构](architecture.zh.md#git)）。
+
+- 每条命令都设置 `GIT_LITERAL_PATHSPECS=1`，`a*`、`[id].tsx` 这类路径只指向同名文件。
+- `Status`、`Diff`、`Revert` 先解析一次仓库顶层目录，再在顶层运行 Git。状态行路径相对仓库根，`Diff` 和 `Revert` 接收同样的路径；项目是仓库子目录时也一样。`Status.root` 是该顶层目录，diff 对话框的「显示」用它拼接行路径；文件预览的「显示」则用项目路径拼接列表中的路径。两者都调用 `frontend/src/lib/reveal.ts` 中的 `revealFile`，失败时以 toast 提示；`Desktop.Reveal` 只在文件管理器中显示该项。
+- `Status` 解析 `status --porcelain=v1 -z` 和 `diff --numstat -z`。任一列为重命名或复制时，下一条记录是原路径。
+- 重命名使用新路径匹配统计。
+- `Diff` 返回 `HEAD` 差异；未跟踪文件返回完整新增。
+- 未跟踪文件的行数统计和 diff 只读取解析后位于仓库内、为常规文件且不超过 2 MiB 的文件；打开时不阻塞、不跟随末级符号链接，打开的文件必须就是检查过的那个，读取本身也有上限。否则行数为 0，`Diff` 返回错误提示而不是 diff。
+- `Revert` 先运行 `status -z -- <path>`，只有恰好返回一条记录、路径与请求逐字节相同且不是目录时才继续。未跟踪、新增、重命名、复制的记录在该路径上没有 `HEAD` 版本，一律拒绝；更改面板也不为它们显示还原按钮。之后使用 `git restore --source=HEAD --staged --worktree`。
+- 工作树列表、创建和移除封装 `git worktree`。`AddWorktree` 返回 `trustSaved`：新工作树已继承源项目的信任，或已创建但打开时需要确认信任。
+- 在不受信仓库中，`Status` 返回 `needsTrust: true` 和仓库根目录，不运行任何命令；其他方法返回 `ErrUntrusted`。
+
+`internal/files` 在受信仓库中列出 Git 文件，否则遍历工作区（遍历不读取 `.gitignore`），按工作区和来源缓存列表 20 秒，并按大小限制预览。预览解析符号链接，并检查工作区边界。
+
+`RightPanel` 只保存当前标签，并以项目路径为 key 渲染 `ProjectPanel`。因此切换项目时，上一个项目的状态、文件列表、搜索、已打开的 diff 或预览以及待确认的还原都会丢弃，不会作用到下一个项目。`ProjectPanel` 在挂载时、每次信任对话框关闭后（来自 `App` 的 `trustRevision`）以及刷新时读取 `Desktop.WorkspaceTrust`。状态、文件列表和搜索都等待这次读取。只有 `canRunGit`（`gitAllowed` 且有 `gitRoot`）时才读取 Git 状态；文件列表和搜索总会运行，Git 不允许时由后端遍历文件夹。没有 `gitRoot` 时，更改标签显示“不是 Git 仓库”且不带按钮；Git 不允许或 `Status` 报告 `needsTrust` 时显示信任状态和「检查信任」（`gitCommonDir` 存在时还显示共享 Git 目录）；信任状态读取失败时显示错误。
+
+「文件」标签向 `Files.List` 请求 301 项，显示前 300 项，超出时给出提示。非空查询去掉首尾空白后停顿 100 ms 发给 `Files.Search`，上限 50，因此覆盖整个缓存列表，排序与输入框 `@` 相同（`Search` 会把大于 50 的上限改成 12）。只有属于当前查询的结果才会显示；列表刷新的时机同样会重新搜索。两者都读取缓存列表，该列表最多 50,000 个文件。
+
+测试：`internal/gitx/integration_test.go`、`internal/gitx/read_unix_test.go`、`internal/gitx/gate_test.go`、`internal/gitx/hardening_test.go`、`internal/gitx/entry_test.go`、`internal/files/files_test.go`、`internal/files/trust_test.go`、`internal/workspace/gitrepo_test.go`、`internal/trust/git_test.go`、`frontend/src/components/RightPanel.test.ts`、`frontend/src/components/WorktreeDialog.test.ts`、`frontend/src/components/TrustDialog.test.ts`。
+
+## pi 配置
+
+`internal/piconf` 读取 brandy 档案中的 pi 个人配置。「设置 → pi 配置 → 默认值」列出实际的 agent 目录和配置文件路径。模型发现和应用内登录使用同一档案。
+
+- `Inspect` 读取 `settings.json` 的默认值和资源、`models.json` 的提供商（包括 JSONC 注释和尾随逗号）、发现的技能文件夹、pi 会加载的扩展文件夹、包来源，以及 `List` 按工作区信任状态返回的 MCP 服务器。没有项目时也读取用户级 MCP 服务器；项目级服务器带有信任状态。
+- 信任前只列出项目配置的路径，不读取内容。信任后列出发现的项目级资源，并显示 `internal/trust` 的活动状态；项目默认值单独显示，用户默认值仍可编辑。
+- 用户级配置的指纹控制确认提示。其中 MCP 部分只来自个人 `mcp.json`（`userMcp`）：增加、修改或切换项目覆盖不改变指纹，修改被项目覆盖的个人服务器会改变指纹。启动时的「空配置」判断使用同一份个人列表。
+- 项目 `.pi/settings.json` 打开前必须不存在或是普通文件；FIFO 或设备文件作为警告报告，不会阻塞。
+- `Models` 运行 `pi --list-models`，解析提供商和模型列，供默认模型选择器使用。
+- `SetDefaults`、`SaveProvider`、`RemoveProvider`、`AddPath`、`RemovePath`、`AddPackage` 和 `RemovePackage` 原子写入 pi 的 `settings.json` 或 `models.json`。每次修改持有该文件的锁（pi 也使用的 `settings.json.lock`，或 `models.json.lock`），两次保存不会丢失其中一次的修改；未知字段、旧版 `skills` 对象字段和模型字段会保留。brandy 不编辑的数字保持原文；键顺序和格式会被重写。顶层对象后还有多余数据的文件不会被重写。
+- 用户 `settings.json` 中的路径若正好指向一行已列出的资源（`SKILL.md` 指向其技能文件夹），会以 `userRef` 挂到该行上，移除按钮据此删除声明，资源仍会列出。精确声明会接管该行从已声明文件夹继承的 `userRef`。没有自己行的声明文件夹会得到一行文件夹行；若 pi 已列出其中的资源，该行与它们一样为已加载。`stillDiscovered` 表示移除该 `userRef` 后资源仍会加载，确认框也会这样说明。项目声明不设置 `userRef`。
+- `Inspect` 只返回 `apiKeySet` 和 `apiKeyEnv`；已保存的密钥不会发送到页面。保存的密钥写入 `models.json`，下次编辑时输入框为空。
+- 只写入包声明，不安装包。pi 在会话启动时安装。
+
+测试：`internal/piconf/piconf_test.go`。
+
+## MCP
+
+`internal/mcp` 读取 `~/.brandy-agent/agent/mcp.json` 和项目 `.pi/mcp.json`。
+
+- `List` 遵循工作区的有效信任状态（`trust.Trusted`，与 `piconf` 用同一个判断）。受信项目中，项目条目合并覆盖用户条目；项目条目只能覆盖 `enabled`、`exposure` 和 `toolExposure`。信任前，用户条目按 pi 实际运行的样子列出，每个项目条目单独成行并标记 `untrusted`，同名也不合并。绑定的 `MCP.List` 同时返回 `projectTrusted`。
+- 信任前，项目写入（带 `local` 的 `Add`、`SetEnabled`、`Remove`）以 `ErrProjectUntrusted` 拒绝。MCP 对话框禁用「项目本地」选项和未受信行的控件，并说明原因。
+- `.pi/mcp.json` 打开前必须不存在或是普通文件。项目写入会跟随符号链接（包括 `.pi` 目录），目标解析后不在工作区内即拒绝。个人 `mcp.json` 路径不做此检查，dotfile 符号链接照常可用。
+- `Add` 拒绝重名，并写入简单条目。
+- `SetEnabled` 只修改所选文件的 `enabled` 字段。
+- `Remove` 从所选文件删除条目。
+- 每次修改在持有 `mcp.json.lock` 期间读取、修改并写入文件（项目文件的锁在检查过的目标上），两次修改不会丢失其中一次。`writeConfig` 保留未知顶层字段，以 0600 权限原子写入。
+
+测试：`internal/mcp/mcp_test.go`。
+
+## 扩展与对话框
+
+pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事件转发，不进入事件归约。
+
+前端处理：
+
+- `notify`：toast。
+- `setStatus`：状态栏。
+- `setWidget`：设置打开时的 widget 区域。
+- `setTitle`：保存，但不显示。
+- `set_editor_text`：输入框文本。
+- `select`、`confirm`、`input`、`editor`：内联对话框。
+
+对话框响应通过 `Agent.RespondUI` 返回。带超时的对话框在超时后从界面移除。已关闭会话的事件直接丢弃。
+
+测试：`frontend/src/store/chat.test.ts`。
+
+## 会话搜索与命令面板
+
+`internal/sessions.Search` 扫描最近会话和活动分支。
+
+- 先匹配标题。
+- 每个会话最多读取 2 MB。会话超过该上限时，读到的部分无法确认活动叶，因此只匹配标题。
+- 摘要读取按路径、cwd、mtime 和 size 缓存。
+- `List` 在 `~/.brandy-agent/sessions/` 中按文件头的 cwd 筛选会话，不扫描终端 pi 的历史。
+
+`CommandPalette` 防抖 180 ms，合并命令动作和会话命中。
+
+测试：`internal/sessions/sessions_test.go`。
+
+## 设置与界面语言
+
+`internal/settings` 把带版本的应用设置保存在 `~/.brandy-agent/settings.json`。首次初始化条件见[档案与数据所有权](architecture.zh.md#档案与数据所有权)。
+
+- `merge` 填充缺失值，并迁移旧文件。
+- 版本 2 增加 `sendOnEnter`；版本 1 文件保持 Enter 发送。
+- `SetPreferences` 校验范围和语言值。
+- `App.tsx` 在绘制前应用 `--code-font-size` 和 `--ui-scale`。
+- 代码区域使用 `--code-font-size`；body 使用 `--ui-scale`。
+- 设置对话框有「通用」和「pi 配置」两个标签。pi 配置标签渲染 `PiConfigPanel`；启动检查用 `PiConfigDialog` 渲染同一个面板。
+
+前端字典在 `frontend/src/lib/i18n.ts`。`t()` 在渲染时调用。缺失键回退到英文源文本。
+
+测试：`internal/settings/settings_test.go`、`frontend/src/lib/i18n.test.ts`。
+
+## 更新与发布
+
+mygo updater 窗口使用 GitHub Releases。`scripts/release.sh` 准备版本、CHANGELOG、tag、Release workflow、资产检查和发布。
+
+Release notes 就是对应的 CHANGELOG 小节。脚本把它提取到临时文件，供 `gh release edit` 使用。
+
+见[构建、签名与发布](release.zh.md)。
+
+## 在哪里加测试
+
+以下改动需要加测试：
+
+- 会话解析、读取上限或缓存行为。
+- 工具结果配对或会话记录渲染。
+- 审批、信任或计划规则。
+- 文件或路径边界。
+- MCP 合并或写入。
+- 可能丢失用户输入或泄漏进程的 store 状态。
+- 设置迁移或校验。
+
+命令和测试层见[测试](testing.zh.md)。

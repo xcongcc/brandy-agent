@@ -1,0 +1,197 @@
+# Models and sign-in
+
+brandy runs pi with personal model configuration and sign-in state in `~/.brandy-agent/agent/`. Terminal pi configuration and sign-in state are not imported. Sign in separately in brandy when using an account or API key. Existing environment-variable configuration still works as before.
+
+## Review pi's configuration
+
+brandy reads pi's configuration at launch. When the configuration changed since
+you last confirmed it, the Pi configuration dialog opens. It lists:
+
+- The default provider, model, and thinking level from `settings.json`.
+- Custom providers and models from `models.json`.
+- Skills, extensions, and packages.
+- MCP servers from `mcp.json`.
+
+Click Use this configuration to record the review. Settings → Pi configuration → Defaults shows the actual agent directory and configuration file paths.
+
+brandy writes pi's files only when you save in the dialog. It never writes
+pi's `auth.json`, `trust.json`, or session files.
+
+## Sign in to a provider
+
+There are two entry points:
+
+1. Settings → Pi configuration → Models and providers → Sign in.
+2. The Connect a provider prompt in the chat area.
+
+On Windows, in-app sign-in needs Windows 10 version 1809 or later. On older versions, use [Sign in from a terminal](#sign-in-from-a-terminal) instead.
+
+
+Steps:
+
+1. Choose a provider from the list. The list comes from pi and is searchable.
+2. Select a sign-in method.
+3. Click Start sign-in.
+4. Finish the sign-in in the terminal inside the app.
+
+Sign-in methods:
+
+| Method | Behavior |
+|---|---|
+| Account sign-in | Opens the provider's browser sign-in flow |
+| API key | Asks for the key in the terminal |
+
+The actual command is:
+
+```sh
+pi auth login <provider>
+```
+
+brandy runs this command in the same profile it uses for chats. pi saves its sign-in state in `~/.brandy-agent/agent/auth.json`.
+
+Notes:
+
+- brandy does not log the terminal output.
+- The diagnostics report does not contain credentials.
+- Only one sign-in terminal can be open at a time.
+- Closing the sign-in window stops the sign-in process.
+- If you are not sure of the provider ID, read the [pi provider documentation](https://pi.dev/docs/latest/providers).
+
+After sign-in, brandy refreshes the model list.
+
+## Sign in from a terminal {#sign-in-from-a-terminal}
+
+Use this method when in-app sign-in is not available, for example on Windows versions before Windows 10 version 1809. brandy shows the terminal commands instead of offering in-app sign-in.
+
+Sign in from a terminal and point pi at brandy's profile. `PI_CODING_AGENT_DIR` selects the pi configuration directory; brandy uses `~/.brandy-agent/agent`. Without it, the sign-in goes to terminal pi's own profile, and brandy does not see it.
+
+Command Prompt:
+
+```bat
+set PI_CODING_AGENT_DIR=%USERPROFILE%\.brandy-agent\agent
+pi auth login <provider>
+```
+
+PowerShell:
+
+```powershell
+$env:PI_CODING_AGENT_DIR="$env:USERPROFILE\.brandy-agent\agent"
+pi auth login <provider>
+```
+
+Add `--api-key` to enter an API key instead of the account sign-in:
+
+```sh
+pi auth login <provider> --api-key
+```
+
+The variable applies only to that terminal window. After sign-in, return to brandy and click the refresh button in the model picker.
+
+A provider key in an environment variable still works without sign-in. Set the variable for your user account, then restart brandy.
+
+## Configure defaults and custom providers
+
+Open Settings → Pi configuration → Defaults.
+
+Defaults:
+
+- Default provider and model: the startup choice for pi and new sessions.
+- Thinking level: the startup level. Automatic uses pi's own choice.
+- Empty values remove the setting, so pi chooses automatically.
+- The provider and model fields are searchable. The model list shows only the
+  selected provider. When the provider is Automatic, the model popup shows a
+  provider list on the left; select a provider there to filter the models.
+
+Models and providers:
+
+- The dialog lists the providers in pi's `models.json`.
+- Add provider creates a provider with a base URL, API type, key, and models.
+- Each model has an ID, optional name, context window, maximum output, and a
+  reasoning flag.
+- The model picker switches one session. The default affects new sessions.
+
+Available model names come from `pi --list-models`. Built-in providers use pi
+sign-in; `models.json` adds compatible endpoints and model overrides.
+
+When you save a custom provider key, the key is written to pi's `models.json`.
+brandy never reads it back, and the field stays blank on the next edit. `$NAME`
+uses an environment variable when pi starts. Advanced fields such as `compat`,
+`headers`, `cost`, and `modelOverrides` stay editable in `models.json`.
+
+pi accepts `//` comments and trailing commas in `models.json`. brandy reads them.
+When you save from brandy, the file becomes plain JSON and the comments are
+removed. The dialog shows a warning when this will happen.
+
+## Model picker
+
+Open a session, then click the model name below the composer.
+
+The model picker shows:
+
+- The current model.
+- The available models.
+- The provider and context window for each model.
+- The thinking levels for the current model.
+- The automatic context compaction switch.
+
+The model list comes from pi configuration and sign-in state. Click the refresh button to read it again.
+
+After you select a model, the switch affects only the current session. New sessions use the pi default model.
+
+## Thinking level
+
+Some models support thinking levels.
+
+pi provides the available levels. They usually include `off`, `low`, `medium`, and `high`. Different models can have different ranges.
+
+After a change, the next messages use the new thinking level.
+
+## Automatic context compaction
+
+pi can compact the context automatically near the limit.
+
+- The switch is on by default.
+- When you turn it off, a run can fail at the context limit.
+- You can also select Compact context… from the menu to compact manually.
+
+After compaction, the transcript shows a summary. brandy keeps the history on screen. pi continues with the summary.
+
+## Context usage
+
+The bottom right of the composer shows the context usage percentage. Click it to see the used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and a Compact context button.
+
+The percentage comes from pi session statistics. It includes the system prompt, tool definitions, history, and the current answer.
+
+When usage is high, you can:
+
+- Compact the context manually.
+- Create a new session.
+- Switch to a model with a larger context window.
+
+## No models available
+
+If sign-in or model configuration is missing, the chat area shows "No models are available".
+
+Steps:
+
+1. Click Connect or open Settings.
+2. Complete provider sign-in.
+3. Return to the session and click the refresh button in the model picker.
+
+If models are still missing, check pi model configuration and sign-in state. See the [pi documentation](https://pi.dev/docs/latest/models).
+
+## Credential safety
+
+- pi saves its sign-in state in `~/.brandy-agent/agent/auth.json`.
+- brandy does not read that sign-in file.
+- A custom provider key that you save goes to `~/.brandy-agent/agent/models.json`. brandy does not
+  show it again and does not store it in its own settings.
+- brandy does not write credentials to logs, diagnostics, or session files.
+- Do not save API keys in project files.
+- Do not post screenshots or logs with secrets to a public issue.
+
+## Next
+
+- [MCP servers](/guide/mcp): connect external tools.
+- [Settings](/guide/settings): change settings other than models.
+- [Troubleshooting](/reference/troubleshooting): solve sign-in and model problems.

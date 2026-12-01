@@ -1,0 +1,1145 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Event, SessionInfo } from "../mygo";
+import { toast } from "../lib/toast";
+import { useChat } from "./chat";
+
+const mocks = vi.hoisted(() => ({
+  prompt: vi.fn(),
+  abortSession: vi.fn(),
+  closeSession: vi.fn(),
+  getModels: vi.fn(),
+  getThinkingLevels: vi.fn(),
+  getCommands: vi.fn(),
+  getStats: vi.fn(),
+  startSession: vi.fn(),
+  readSession: vi.fn(),
+  readSessionAt: vi.fn(),
+  setName: vi.fn(),
+  setModel: vi.fn(),
+  setThinking: vi.fn(),
+  setAutoCompaction: vi.fn(),
+  forkSession: vi.fn(),
+  cloneSession: vi.fn(),
+  navigateTree: vi.fn(),
+  getEntries: vi.fn(),
+  respondUI: vi.fn(),
+}));
+
+vi.mock("../lib/api", () => ({ api: mocks }));
+vi.mock("../lib/toast", () => ({
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), promise: vi.fn() },
+}));
+
+function info(id: string): SessionInfo {
+  return {
+    id,
+    piSessionId: id,
+    file: `/sessions/${id}.jsonl`,
+    cwd: "/work",
+    name: "Session",
+    model: null,
+    thinkingLevel: "medium",
+    streaming: false,
+    compacting: false,
+    autoCompaction: true,
+    messageCount: 0,
+    startedAt: new Date().toISOString(),
+  };
+}
+
+beforeEach(() => {
+  useChat.setState({ sessions: {}, activeKey: null, orphan: {} });
+  localStorage.clear();
+  vi.mocked(toast.error).mockClear();
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.closeSession.mockResolvedValue(undefined);
+  mocks.abortSession.mockResolvedValue(undefined);
+  mocks.getModels.mockResolvedValue([]);
+  mocks.getThinkingLevels.mockResolvedValue([]);
+  mocks.getCommands.mockResolvedValue({ commands: [] });
+  mocks.getStats.mockResolvedValue(null);
+  mocks.readSession.mockResolvedValue({ entries: [], name: "" });
+  mocks.readSessionAt.mockResolvedValue({ entries: [], name: "" });
+});
+
+function statusEvent(sessionId: string, statusText: string): Event {
+  return {
+    sessionId,
+    kind: "extension-ui",
+    raw: {
+      type: "extension_ui_request",
+      id: `status-${statusText}`,
+      method: "setStatus",
+      statusKey: "probe",
+      statusText,
+    },
+  };
+}
+
+// The early-event buffer depends on module state (starts in flight), so each
+// test must settle its starts. With none pending, unknown ids are not buffered.
+afterEach(() => {
+  useChat.setState({ orphan: {} });
+  useChat.getState().applyEvent(statusEvent("after-each-probe", "x"));
+  expect(useChat.getState().orphan).toEqual({});
+});
+
+describe("chat store", () => {
+  it("starts a companion chat without sending a user message and replays its early association", async () => {
+    const roleId = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    mocks.startSession.mockImplementationOnce(async () => {
+      useChat.getState().applyEvent({
+        sessionId: "companion-new",
+        kind: "extension-ui",
+        raw: {
+          type: "extension_ui_request",
+          id: "companion-status",
+          method: "setStatus",
+          statusKey: "brandy-agent:companion",
+          statusText: roleId,
+        },
+      });
+      return info("companion-new");
+    });
+
+    await useChat.getState().startNew({ cwd: "/work", companionId: roleId });
+
+    expect(mocks.startSession).toHaveBeenCalledExactlyOnceWith({
+      cwd: "/work",
+      companionId: roleId,
+    });
+    expect(mocks.prompt).not.toHaveBeenCalled();
+    const session = useChat.getState().activeSession();
+    expect(session?.companionId).toBe(roleId);
+    expect(session?.statuses).not.toHaveProperty("brandy-agent:companion");
+    expect(session?.entries).toEqual([]);
+  });
+
+  it("returns the initiating chat key even if a companion becomes active first", async () => {
+    let finishOrdinary!: (value: SessionInfo) => void;
+    mocks.startSession
+      .mockImplementationOnce(
+        () =>
+          new Promise<SessionInfo>((resolve) => {
+            finishOrdinary = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(info("race-companion"));
+
+    const ordinary = useChat.getState().startNew({ cwd: "/work" });
+    const companion = await useChat.getState().startNew({
+      cwd: "/work",
+      companionId: "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081",
+    });
+    expect(companion).toBe("race-companion");
+    finishOrdinary(info("race-ordinary"));
+    expect(await ordinary).toBe("race-ordinary");
+    expect(useChat.getState().activeKey).toBe(companion);
+  });
+
+  it("restores the companion from the bridge and clears it when pi switches to an ordinary session", async () => {
+    const roleId = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    mocks.startSession.mockResolvedValueOnce(info("companion-resume"));
+    const path = "/sessions/companion-resume.jsonl";
+    await useChat.getState().openSummary({ path, title: "Saved chat", cwd: "/work" });
+    expect(mocks.startSession).toHaveBeenCalledExactlyOnceWith({
+      path,
+      cwd: "/work",
+    });
+    expect(useChat.getState().activeSession()?.companionId).toBeUndefined();
+
+    const report = (statusText?: string) =>
+      useChat.getState().applyEvent({
+        sessionId: "companion-resume",
+        kind: "extension-ui",
+        raw: {
+          type: "extension_ui_request",
+          id: "companion-status",
+          method: "setStatus",
+          statusKey: "brandy-agent:companion",
+          statusText,
+        },
+      });
+    report(roleId);
+    expect(useChat.getState().activeSession()?.companionId).toBe(roleId);
+    report();
+    expect(useChat.getState().activeSession()?.companionId).toBeUndefined();
+
+    await useChat.getState().close("companion-resume");
+    report(roleId);
+    expect(useChat.getState().orphan).toEqual({});
+  });
+
+  it("commits the replacement chat path and its newly reported companion together", async () => {
+    const oldRole = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    const newRole = "f7e131ce-688c-46eb-b92e-71a4c66dc496";
+    mocks.startSession.mockResolvedValueOnce(info("replace-chat"));
+    await useChat.getState().startNew({ cwd: "/work", companionId: oldRole });
+    let complete!: (value: SessionInfo) => void;
+    mocks.cloneSession.mockImplementationOnce(
+      () =>
+        new Promise<SessionInfo>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const cloning = useChat.getState().clone("replace-chat");
+    useChat.getState().applyEvent({
+      sessionId: "replace-chat",
+      kind: "extension-ui",
+      raw: {
+        type: "extension_ui_request",
+        id: "clone-companion",
+        method: "setStatus",
+        statusKey: "brandy-agent:companion",
+        statusText: newRole,
+      },
+    });
+    expect(useChat.getState().activeSession()).toMatchObject({
+      path: "/sessions/replace-chat.jsonl",
+      companionId: oldRole,
+      replacement: { companionId: newRole },
+    });
+    complete({ ...info("replace-chat"), file: "/sessions/clone.jsonl" });
+    await cloning;
+    expect(useChat.getState().activeSession()).toMatchObject({
+      path: "/sessions/clone.jsonl",
+      companionId: newRole,
+      replacement: undefined,
+    });
+
+    mocks.forkSession.mockResolvedValueOnce({
+      ...info("replace-chat"),
+      file: "/sessions/unmarked.jsonl",
+    });
+    mocks.readSession.mockRejectedValueOnce(new Error("read failed"));
+    await expect(useChat.getState().fork("replace-chat", "entry-a")).rejects.toThrow("read failed");
+    expect(useChat.getState().activeSession()).toMatchObject({
+      path: "/sessions/unmarked.jsonl",
+      companionId: undefined,
+      replacement: undefined,
+    });
+  });
+
+  it("does not restore the old companion when pi switches but state lookup fails", async () => {
+    const key = "replace-state-failed";
+    const oldRole = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    mocks.startSession.mockResolvedValueOnce(info(key));
+    await useChat.getState().startNew({ cwd: "/work", companionId: oldRole });
+    mocks.cloneSession.mockImplementationOnce(async () => {
+      useChat.getState().applyEvent({
+        sessionId: key,
+        kind: "extension-ui",
+        raw: {
+          type: "extension_ui_request",
+          id: "clone-unmarked",
+          method: "setStatus",
+          statusKey: "brandy-agent:companion",
+        },
+      });
+      throw new Error("state lookup failed");
+    });
+    await expect(useChat.getState().clone(key)).rejects.toThrow("state lookup failed");
+    expect(useChat.getState().activeSession()).toMatchObject({
+      status: "error",
+      companionId: undefined,
+      appId: undefined,
+      replacement: undefined,
+    });
+    expect(mocks.closeSession).toHaveBeenCalledWith(key);
+  });
+
+  it("ignores late companion reports after a replacement times out", async () => {
+    const key = "replace-timeout";
+    const roleId = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    mocks.startSession.mockResolvedValueOnce(info(key));
+    await useChat.getState().startNew({ cwd: "/work", companionId: roleId });
+    mocks.cloneSession.mockRejectedValueOnce(new Error("timed out"));
+    await expect(useChat.getState().clone(key)).rejects.toThrow("timed out");
+    useChat.getState().applyEvent({
+      sessionId: key,
+      kind: "extension-ui",
+      raw: {
+        type: "extension_ui_request",
+        id: "late-status",
+        method: "setStatus",
+        statusKey: "brandy-agent:companion",
+        statusText: roleId,
+      },
+    });
+    expect(useChat.getState().activeSession()).toMatchObject({
+      status: "error",
+      companionId: undefined,
+      appId: undefined,
+    });
+    expect(useChat.getState().orphan).toEqual({});
+    expect(mocks.closeSession).toHaveBeenCalledWith(key);
+  });
+
+  it("keeps the original chat and companion on an explicitly cancelled replacement", async () => {
+    const key = "replace-cancelled";
+    const roleId = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    mocks.startSession.mockResolvedValueOnce(info(key));
+    await useChat.getState().startNew({ cwd: "/work", companionId: roleId });
+    mocks.cloneSession.mockResolvedValueOnce({ ...info(key), cancelled: true });
+    await expect(useChat.getState().clone(key)).resolves.toBe(false);
+    expect(useChat.getState().activeSession()).toMatchObject({
+      status: "ready",
+      companionId: roleId,
+      appId: key,
+      replacement: undefined,
+    });
+    expect(mocks.closeSession).not.toHaveBeenCalled();
+  });
+
+  it("removes a provisional companion when startup fails", async () => {
+    mocks.startSession.mockRejectedValueOnce(new Error("startup failed"));
+    await useChat.getState().startNew({
+      cwd: "/work",
+      companionId: "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081",
+    });
+    expect(useChat.getState().activeSession()).toMatchObject({
+      status: "error",
+      companionId: undefined,
+    });
+  });
+
+  it("sends once during pending preflight and preserves newer input", async () => {
+    const id = "send-preflight";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    let accept!: () => void;
+    mocks.prompt.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve({ disposition: "started" });
+        }),
+    );
+    useChat.getState().setDraft(id, "first prompt");
+    useChat.getState().addAttachment(id, {
+      id: "first",
+      name: "first.txt",
+      kind: "text",
+      mimeType: "text/plain",
+      size: 10,
+      text: "first file",
+    });
+    const first = useChat.getState().send(id, "first prompt");
+    await useChat.getState().send(id, "first prompt");
+    expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith({
+      sessionId: id,
+      message: 'first prompt\n\n<file name="first.txt">\nfirst file\n</file>',
+      images: undefined,
+      behavior: "steer",
+    });
+    expect(useChat.getState().activeSession()?.draft).toBe("first prompt");
+    useChat.getState().setDraft(id, "next prompt");
+    useChat.getState().addAttachment(id, {
+      id: "next",
+      name: "next.txt",
+      kind: "text",
+      mimeType: "text/plain",
+      size: 9,
+      text: "next file",
+    });
+    accept();
+    await first;
+    expect(useChat.getState().activeSession()?.draft).toBe("next prompt");
+    expect(
+      useChat
+        .getState()
+        .activeSession()
+        ?.attachments.map((a) => a.id),
+    ).toEqual(["next"]);
+  });
+
+  it.each(["composer", "extension"])(
+    "does not consume a later %s draft with the same text",
+    async (source) => {
+      const id = `same-draft-text-${source}`;
+      mocks.startSession.mockResolvedValueOnce(info(id));
+      await useChat.getState().startNew({ cwd: "/work", draft: "same text" });
+      let accept!: () => void;
+      mocks.prompt.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            accept = () => resolve({ disposition: "started" });
+          }),
+      );
+      const pending = useChat.getState().send(id, "same text");
+      for (const text of ["different text", "same text"]) {
+        if (source === "composer") useChat.getState().setDraft(id, text);
+        else
+          useChat.getState().applyEvent({
+            sessionId: id,
+            kind: "extension-ui",
+            raw: { type: "extension_ui_request", id: text, method: "set_editor_text", text },
+          });
+      }
+      accept();
+      await pending;
+      expect(useChat.getState().activeSession()?.draft).toBe("same text");
+      expect(localStorage.getItem(`brandy-agent:draft:${info(id).file}`)).toBe("same text");
+    },
+  );
+
+  it("serializes and consumes an empty text attachment sent alone", async () => {
+    const id = "empty-text-attachment";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().addAttachment(id, {
+      id: "file",
+      name: "empty.txt",
+      kind: "text",
+      mimeType: "text/plain",
+      size: 0,
+      text: "",
+    });
+    mocks.prompt.mockResolvedValueOnce({ disposition: "started" });
+    await useChat.getState().send(id, "");
+    expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: '\n\n<file name="empty.txt">\n\n</file>',
+      }),
+    );
+    expect(useChat.getState().activeSession()?.attachments).toEqual([]);
+  });
+
+  describe("first send with attachments", () => {
+    const image = {
+      id: "img",
+      kind: "image" as const,
+      name: "shot.png",
+      mimeType: "image/png",
+      data: "aGVsbG8=",
+      size: 5,
+    };
+    const notes = {
+      id: "notes",
+      kind: "text" as const,
+      name: "notes.md",
+      mimeType: "text/markdown",
+      text: "# Notes",
+      size: 7,
+    };
+
+    it("carries blank-chat attachments into the new session and the prompt", async () => {
+      const id = "first-attach";
+      mocks.startSession.mockResolvedValueOnce(info(id));
+      mocks.prompt.mockResolvedValueOnce({ disposition: "started" });
+      const key = await useChat.getState().startNew({
+        cwd: "/work",
+        draft: "review these",
+        attachments: [image, notes],
+      });
+      expect(key).toBe(id);
+      expect(useChat.getState().sessions[id]?.attachments).toEqual([image, notes]);
+      await useChat.getState().send(id, "review these");
+      expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          sessionId: id,
+          message: 'review these\n\n<file name="notes.md">\n# Notes\n</file>',
+          images: [{ type: "image", data: image.data, mimeType: "image/png" }],
+        }),
+      );
+      expect(useChat.getState().sessions[id]?.attachments).toEqual([]);
+    });
+
+    it("sends attachments without text", async () => {
+      const id = "first-attach-only";
+      mocks.startSession.mockResolvedValueOnce(info(id));
+      mocks.prompt.mockResolvedValueOnce({ disposition: "started" });
+      const key = await useChat
+        .getState()
+        .startNew({ cwd: "/work", draft: "", attachments: [image] });
+      await useChat.getState().send(key!, "");
+      expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "",
+          images: [expect.objectContaining({ data: image.data })],
+        }),
+      );
+    });
+
+    it("leaves no placeholder when the session does not start", async () => {
+      mocks.startSession.mockRejectedValueOnce(new Error("pi unavailable"));
+      const key = await useChat
+        .getState()
+        .startNew({ cwd: "/work", draft: "", attachments: [image] });
+      expect(key).toBeUndefined();
+      expect(useChat.getState().sessions).toEqual({});
+      expect(useChat.getState().activeKey).toBeNull();
+      expect(mocks.prompt).not.toHaveBeenCalled();
+    });
+
+    it("keeps the attachments on the session when the prompt fails", async () => {
+      const id = "first-attach-fail";
+      mocks.startSession.mockResolvedValueOnce(info(id));
+      mocks.prompt.mockRejectedValueOnce(new Error("pi exited"));
+      const key = await useChat
+        .getState()
+        .startNew({ cwd: "/work", draft: "look", attachments: [notes] });
+      await useChat.getState().send(key!, "look");
+      expect(useChat.getState().sessions[id]).toMatchObject({
+        attachments: [notes],
+        draft: "look",
+        error: "pi exited",
+      });
+    });
+  });
+
+  it("keeps another chat untouched when a send completes after switching", async () => {
+    const first = "send-background";
+    const other = "send-foreground";
+    mocks.startSession.mockResolvedValueOnce(info(first)).mockResolvedValueOnce(info(other));
+    await useChat.getState().startNew({ cwd: "/work", draft: "initial draft" });
+    let accept!: () => void;
+    mocks.prompt.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve({ disposition: "started" });
+        }),
+    );
+    const pending = useChat.getState().send(first, "initial draft");
+    await useChat.getState().startNew({ cwd: "/work", draft: "other draft" });
+    useChat
+      .getState()
+      .applyEvent({ sessionId: first, kind: "event", raw: { type: "agent_start" } });
+    useChat
+      .getState()
+      .applyEvent({ sessionId: first, kind: "event", raw: { type: "agent_settled" } });
+    accept();
+    await pending;
+    expect(useChat.getState().sessions[first]).toMatchObject({
+      draft: "",
+      submitting: false,
+      streaming: false,
+    });
+    expect(useChat.getState().activeSession()).toMatchObject({
+      key: other,
+      draft: "other draft",
+      streaming: false,
+    });
+  });
+
+  it("returns to the empty composer when initial session creation fails", async () => {
+    mocks.startSession.mockRejectedValueOnce(new Error("pi unavailable"));
+    const key = await useChat.getState().startNew({ cwd: "/work", draft: "first draft" });
+    expect(key).toBeUndefined();
+    expect(useChat.getState().sessions).toEqual({});
+    expect(useChat.getState().activeKey).toBeNull();
+    expect(mocks.prompt).not.toHaveBeenCalled();
+  });
+
+  it("passes explicit followUp before events and clears only accepted draft", async () => {
+    const id = "send-follow-up";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().setDraft(id, "follow up");
+    mocks.prompt.mockResolvedValueOnce({ disposition: "queued" });
+    await useChat.getState().send(id, "follow up", "followUp");
+    expect(mocks.prompt).toHaveBeenCalledWith(expect.objectContaining({ behavior: "followUp" }));
+    expect(useChat.getState().activeSession()?.draft).toBe("");
+  });
+
+  it("stays running after an assistant error until pi settles", async () => {
+    const id = "send-settled";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({ sessionId: id, kind: "event", raw: { type: "agent_start" } });
+    useChat.getState().applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: {
+        type: "message_end",
+        message: { role: "assistant", stopReason: "error", content: [] },
+      },
+    });
+    expect(useChat.getState().activeSession()?.streaming).toBe(true);
+    useChat.getState().applyEvent({ sessionId: id, kind: "event", raw: { type: "agent_settled" } });
+    expect(useChat.getState().activeSession()?.streaming).toBe(false);
+  });
+
+  it("restores the draft and attachments when a prompt fails", async () => {
+    mocks.startSession.mockResolvedValue(info("send-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const key = "send-1";
+    useChat.getState().setDraft(key, "explain the cache");
+    useChat.getState().addAttachment(key, {
+      id: "a1",
+      kind: "text",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      text: "notes",
+      size: 5,
+    });
+    mocks.prompt.mockRejectedValueOnce(new Error("pi exited"));
+
+    await useChat.getState().send(key, "explain the cache");
+
+    const session = useChat.getState().sessions[key];
+    expect(session?.draft).toBe("explain the cache");
+    expect(session?.attachments).toHaveLength(1);
+    expect(session?.error).toBe("pi exited");
+  });
+
+  it("keeps a timestamp on completed messages", async () => {
+    mocks.startSession.mockResolvedValue(info("time-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+
+    useChat.getState().applyEvent({
+      sessionId: "time-1",
+      kind: "event",
+      raw: {
+        type: "message_end",
+        message: { role: "user", content: "hello", timestamp: 1730000000000 },
+      },
+    });
+
+    const item = useChat.getState().items("time-1")[0];
+    expect(item?.kind).toBe("user");
+    if (item?.kind === "user") {
+      expect(item.timestamp).toBe(new Date(1730000000000).toISOString());
+    }
+  });
+
+  it("keeps the context breakdown from the session transcript", async () => {
+    mocks.startSession.mockResolvedValue(info("ctx-1"));
+    mocks.readSession.mockResolvedValue({
+      entries: [],
+      name: "Session",
+      context: { system: 100, tools: 200, skills: 50, project: 25 },
+    });
+
+    await useChat.getState().openSummary({
+      path: "/sessions/ctx-1.jsonl",
+      title: "Session",
+      cwd: "/work",
+    });
+
+    expect(useChat.getState().sessions["ctx-1"]?.context).toEqual({
+      system: 100,
+      tools: 200,
+      skills: 50,
+      project: 25,
+    });
+  });
+
+  it("marks a session opened from a truncated transcript", async () => {
+    mocks.startSession.mockResolvedValue(info("trunc-1"));
+    mocks.readSession.mockResolvedValue({ entries: [], name: "Session", truncated: true });
+
+    await useChat.getState().openSummary({
+      path: "/sessions/trunc-1.jsonl",
+      title: "Session",
+      cwd: "/work",
+    });
+
+    expect(useChat.getState().sessions["trunc-1"]?.truncated).toBe(true);
+  });
+
+  it("clears a stale truncated note when a refresh reads the whole transcript", async () => {
+    mocks.startSession.mockResolvedValue(info("trunc-2"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.setState((state) => ({
+      sessions: {
+        ...state.sessions,
+        "trunc-2": {
+          ...state.sessions["trunc-2"]!,
+          path: "/sessions/trunc-2.jsonl",
+          truncated: true,
+        },
+      },
+    }));
+    mocks.readSessionAt.mockResolvedValue({ entries: [], name: "", truncated: false });
+
+    await useChat.getState().refreshTranscript("trunc-2", "x");
+
+    expect(useChat.getState().sessions["trunc-2"]?.truncated).toBe(false);
+  });
+
+  it("keeps the shown history when the navigated leaf is beyond the read limit", async () => {
+    mocks.startSession.mockResolvedValue(info("trunc-3"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const entries = [
+      {
+        id: "a",
+        type: "message",
+        role: "user",
+        message: { role: "user", content: "hello", timestamp: 1 },
+      },
+    ];
+    useChat.setState((state) => ({
+      sessions: {
+        ...state.sessions,
+        "trunc-3": { ...state.sessions["trunc-3"]!, path: "/sessions/trunc-3.jsonl", entries },
+      },
+    }));
+    mocks.navigateTree.mockResolvedValue(undefined);
+    mocks.getEntries.mockResolvedValue({ leafId: "far" });
+    mocks.readSessionAt.mockRejectedValue(new Error("session leaf is not in the history read"));
+
+    await expect(useChat.getState().navigateTree("trunc-3", "far", false)).rejects.toThrow(
+      "Moved in pi, but that point is beyond the history brandy can read. The shown history is unchanged.",
+    );
+
+    expect(mocks.readSessionAt).toHaveBeenCalledWith("/sessions/trunc-3.jsonl", "far");
+    const session = useChat.getState().sessions["trunc-3"];
+    expect(session?.entries).toBe(entries);
+    expect(session?.truncated).toBe(true);
+  });
+
+  it("passes other transcript read errors through unchanged", async () => {
+    mocks.startSession.mockResolvedValue(info("trunc-4"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.readSessionAt.mockRejectedValue(new Error("open failed"));
+
+    await expect(useChat.getState().refreshTranscript("trunc-4", "x")).rejects.toThrow(
+      "open failed",
+    );
+    expect(useChat.getState().sessions["trunc-4"]?.truncated).toBeUndefined();
+  });
+
+  it("refreshes the context breakdown on demand", async () => {
+    mocks.startSession.mockResolvedValue(info("ctx-2"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.readSessionAt.mockResolvedValue({
+      entries: [],
+      name: "",
+      context: { system: 1, tools: 2, skills: 3, project: 4 },
+    });
+
+    await useChat.getState().refreshContext("ctx-2");
+
+    expect(useChat.getState().sessions["ctx-2"]?.context).toEqual({
+      system: 1,
+      tools: 2,
+      skills: 3,
+      project: 4,
+    });
+  });
+
+  it("loads context stats when a session starts", async () => {
+    mocks.startSession.mockResolvedValue(info("stats-1"));
+    mocks.getStats.mockResolvedValue({
+      contextUsage: { tokens: 12000, contextWindow: 200000, percent: 6 },
+    });
+
+    await useChat.getState().startNew({ cwd: "/work" });
+
+    await vi.waitFor(() => {
+      expect(useChat.getState().sessions["stats-1"]?.stats?.contextUsage?.tokens).toBe(12000);
+    });
+    expect(mocks.getStats).toHaveBeenCalledWith("stats-1");
+  });
+
+  it("closes a process that finishes starting after its tab was closed", async () => {
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValue(start.promise);
+
+    const opening = useChat.getState().startNew({ cwd: "/work" });
+    const tempKey = Object.keys(useChat.getState().sessions)[0]!;
+    await useChat.getState().close(tempKey);
+    start.resolve(info("late-1"));
+    await opening;
+
+    expect(mocks.closeSession).toHaveBeenCalledWith("late-1");
+    expect(useChat.getState().sessions["late-1"]).toBeUndefined();
+  });
+
+  it("drops late events from a closed session", async () => {
+    mocks.startSession.mockResolvedValue(info("closed-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    await useChat.getState().close("closed-1");
+    useChat.getState().applyEvent({
+      sessionId: "closed-1",
+      kind: "status",
+      status: "exited",
+    });
+    expect(useChat.getState().orphan["closed-1"]).toBeUndefined();
+  });
+
+  it("appends a background task notification from a live entry event", async () => {
+    mocks.startSession.mockResolvedValue(info("notice-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+
+    useChat.getState().applyEvent({
+      sessionId: "notice-1",
+      kind: "event",
+      raw: {
+        type: "entry_appended",
+        entry: {
+          id: "n1",
+          type: "custom_message",
+          customType: "background-task-notification",
+          display: true,
+          content:
+            "<background-task-notification><task-name>Build</task-name><status>failed</status></background-task-notification>",
+          details: { name: "Build", status: "failed" },
+        },
+      },
+    });
+
+    expect(useChat.getState().items("notice-1")[0]).toMatchObject({
+      kind: "notification",
+      name: "Build",
+      status: "failed",
+    });
+  });
+
+  it("dismisses a dialog without answering it", async () => {
+    mocks.startSession.mockResolvedValue(info("dialog-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "dialog-1",
+      kind: "extension-ui",
+      raw: {
+        type: "extension_ui_request",
+        id: "d1",
+        method: "select",
+        title: "Pick",
+        options: ["A", "B"],
+      },
+    });
+    expect(useChat.getState().sessions["dialog-1"]?.dialogs).toHaveLength(1);
+    useChat.getState().dismissDialog("dialog-1", "d1");
+    expect(useChat.getState().sessions["dialog-1"]?.dialogs).toHaveLength(0);
+  });
+  it("keeps a reopened history chat when the earlier start finishes later", async () => {
+    const path = "/sessions/reopened.jsonl";
+    const older = Promise.withResolvers<SessionInfo>();
+    const newer = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const open = () => useChat.getState().openSummary({ path, title: "Saved", cwd: "/work" });
+
+    const first = open();
+    await useChat.getState().close(`path:${path}`);
+    const second = open();
+    newer.resolve({ ...info("newer"), file: path });
+    await second;
+    older.resolve({ ...info("older"), file: path });
+    await first;
+
+    expect(Object.keys(useChat.getState().sessions)).toEqual(["newer"]);
+    expect(useChat.getState().activeKey).toBe("newer");
+    expect(mocks.closeSession).toHaveBeenCalledExactlyOnceWith("older");
+  });
+
+  it("keeps a reopened history chat when the earlier start finishes first or fails", async () => {
+    const path = "/sessions/reopened.jsonl";
+    const older = Promise.withResolvers<SessionInfo>();
+    const newer = Promise.withResolvers<SessionInfo>();
+    const failed = Promise.withResolvers<SessionInfo>();
+    mocks.startSession
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(failed.promise)
+      .mockReturnValueOnce(newer.promise);
+    const open = () => useChat.getState().openSummary({ path, title: "Saved", cwd: "/work" });
+
+    const first = open();
+    await useChat.getState().close(`path:${path}`);
+    const second = open();
+    await useChat.getState().close(`path:${path}`);
+    const third = open();
+    older.resolve({ ...info("older"), file: path });
+    await first;
+    failed.reject(new Error("pi exited"));
+    await second;
+
+    expect(useChat.getState().sessions[`path:${path}`]).toMatchObject({ status: "loading" });
+    expect(mocks.closeSession).toHaveBeenCalledExactlyOnceWith("older");
+    newer.resolve({ ...info("newer"), file: path });
+    await third;
+    expect(useChat.getState().sessions.newer).toMatchObject({ status: "ready", path });
+  });
+
+  it("forks a live user message from pi's persisted entry", async () => {
+    mocks.startSession.mockResolvedValue(info("live-fork"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "live-fork",
+      kind: "event",
+      raw: {
+        type: "message_end",
+        message: { role: "user", content: "hello", timestamp: 1700000000123 },
+      },
+    });
+    const liveId = useChat.getState().items("live-fork")[0]!.id;
+    expect(liveId).toMatch(/^live-1700000000123-/);
+    mocks.getEntries.mockResolvedValueOnce({
+      entries: [
+        { id: "earlier", type: "message", message: { role: "user", timestamp: 1 } },
+        { id: "a1b2c3d4", type: "message", message: { role: "user", timestamp: 1700000000123 } },
+      ],
+    });
+    mocks.forkSession.mockResolvedValueOnce({ ...info("live-fork"), file: "/sessions/fork.jsonl" });
+
+    await expect(useChat.getState().fork("live-fork", liveId)).resolves.toBe(true);
+
+    expect(mocks.getEntries).toHaveBeenCalledWith("live-fork");
+    expect(mocks.forkSession).toHaveBeenCalledExactlyOnceWith("live-fork", "a1b2c3d4");
+  });
+
+  it("does not send a live id when pi has no matching entry", async () => {
+    mocks.startSession.mockResolvedValue(info("live-missing"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "live-missing",
+      kind: "event",
+      raw: { type: "message_end", message: { role: "user", content: "hi", timestamp: 42 } },
+    });
+    const liveId = useChat.getState().items("live-missing")[0]!.id;
+    mocks.getEntries.mockResolvedValueOnce({ entries: [] });
+
+    await expect(useChat.getState().fork("live-missing", liveId)).resolves.toBe(false);
+
+    expect(mocks.forkSession).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(useChat.getState().sessions["live-missing"]).toMatchObject({
+      status: "ready",
+      appId: "live-missing",
+    });
+  });
+
+  it("keeps the session usable when pi rejects a fork", async () => {
+    mocks.startSession.mockResolvedValue(info("fork-rejected"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.forkSession.mockResolvedValueOnce({
+      ...info("fork-rejected"),
+      rejected: "Invalid entry ID for forking",
+    });
+
+    await expect(useChat.getState().fork("fork-rejected", "entry-1")).rejects.toThrow(
+      "Invalid entry ID for forking",
+    );
+
+    expect(useChat.getState().sessions["fork-rejected"]).toMatchObject({
+      status: "ready",
+      appId: "fork-rejected",
+      path: "/sessions/fork-rejected.jsonl",
+      replacement: undefined,
+    });
+    expect(mocks.readSession).not.toHaveBeenCalled();
+    expect(mocks.closeSession).not.toHaveBeenCalled();
+  });
+
+  it("records the selected saved chat, not background or blank chats", async () => {
+    mocks.startSession
+      .mockResolvedValueOnce({ ...info("a"), file: "/sessions/a.jsonl" })
+      .mockResolvedValueOnce({ ...info("b"), file: "/sessions/b.jsonl" });
+    const open = (path: string) =>
+      useChat.getState().openSummary({ path, title: "Saved", cwd: "/work" });
+    await open("/sessions/a.jsonl");
+    await open("/sessions/b.jsonl");
+    expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/b.jsonl");
+
+    useChat.getState().setActive("a");
+    expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/a.jsonl");
+
+    // A history chat that finishes opening in the background does not
+    // replace the selection.
+    const background = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValueOnce(background.promise);
+    const opening = open("/sessions/c.jsonl");
+    useChat.getState().setActive("a");
+    background.resolve({ ...info("c"), file: "/sessions/c.jsonl" });
+    await opening;
+    expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/a.jsonl");
+
+    // A blank new chat has no file yet.
+    mocks.startSession.mockResolvedValueOnce({ ...info("blank"), file: "/sessions/blank.jsonl" });
+    await useChat.getState().startNew({ cwd: "/work" });
+    expect(useChat.getState().activeKey).toBe("blank");
+    expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/a.jsonl");
+    useChat.getState().applyEvent({
+      sessionId: "blank",
+      kind: "event",
+      raw: { type: "message_end", message: { role: "assistant", content: [], timestamp: 5 } },
+    });
+    expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/blank.jsonl");
+
+    useChat.getState().setActive("a");
+    mocks.forkSession.mockResolvedValueOnce({ ...info("a"), file: "/sessions/a-fork.jsonl" });
+    await useChat.getState().fork("a", "entry-1");
+    expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/a-fork.jsonl");
+  });
+
+  it("does not rewrite the last chat when startup restores it", async () => {
+    localStorage.setItem("brandy-agent:last-session", "/sessions/restored.jsonl");
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      mocks.startSession.mockResolvedValueOnce({
+        ...info("restored"),
+        file: "/sessions/restored.jsonl",
+      });
+      await useChat.getState().openSummary({
+        path: "/sessions/restored.jsonl",
+        title: "Saved",
+        cwd: "/work",
+      });
+      useChat.getState().applyEvent({
+        sessionId: "restored",
+        kind: "event",
+        raw: { type: "agent_start" },
+      });
+      expect(setItem).not.toHaveBeenCalledWith("brandy-agent:last-session", expect.anything());
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("keeps the current chat when another chat closes", async () => {
+    for (const id of ["a", "b", "c"]) {
+      mocks.startSession.mockResolvedValueOnce(info(id));
+      await useChat.getState().startNew({ cwd: "/work" });
+    }
+    useChat.getState().setActive("b");
+    await useChat.getState().close("c");
+    expect(useChat.getState().activeKey).toBe("b");
+
+    await useChat.getState().close("b");
+    expect(useChat.getState().activeKey).toBe("a");
+  });
+
+  it("keeps a chat selected while an earlier close was pending", async () => {
+    for (const id of ["a", "b", "c"]) {
+      mocks.startSession.mockResolvedValueOnce(info(id));
+      await useChat.getState().startNew({ cwd: "/work" });
+    }
+    useChat.getState().setActive("a");
+    const closing = Promise.withResolvers<void>();
+    mocks.closeSession.mockReturnValueOnce(closing.promise);
+    const pending = useChat.getState().close("a");
+    useChat.getState().setActive("c");
+    closing.resolve();
+    await pending;
+    expect(useChat.getState().activeKey).toBe("c");
+    expect(useChat.getState().sessions.a).toBeUndefined();
+  });
+
+  it("clears pending requests when pi exits", async () => {
+    mocks.startSession.mockResolvedValue(info("exit-dialog"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "exit-dialog",
+      kind: "extension-ui",
+      raw: { type: "extension_ui_request", id: "d1", method: "confirm", title: "Run?" },
+    });
+    expect(useChat.getState().sessions["exit-dialog"]?.dialogs).toHaveLength(1);
+    useChat.getState().applyEvent({ sessionId: "exit-dialog", kind: "status", status: "exited" });
+    expect(useChat.getState().sessions["exit-dialog"]).toMatchObject({
+      status: "exited",
+      dialogs: [],
+    });
+  });
+
+  it("clears pending requests when a replacement leaves pi in an unknown state", async () => {
+    mocks.startSession.mockResolvedValue(info("lost-dialog"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "lost-dialog",
+      kind: "extension-ui",
+      raw: { type: "extension_ui_request", id: "d1", method: "confirm", title: "Run?" },
+    });
+    mocks.cloneSession.mockRejectedValueOnce(new Error("timed out"));
+    await expect(useChat.getState().clone("lost-dialog")).rejects.toThrow("timed out");
+    expect(useChat.getState().sessions["lost-dialog"]).toMatchObject({
+      status: "error",
+      appId: undefined,
+      dialogs: [],
+    });
+  });
+});
+
+describe("early events for unknown sessions", () => {
+  it("drops events for an unknown id when no start is in flight", () => {
+    const before = useChat.getState();
+    useChat.getState().applyEvent(statusEvent("from-before-reload", "a"));
+    expect(useChat.getState()).toBe(before);
+    expect(useChat.getState().orphan).toEqual({});
+  });
+
+  it("caps the buffer per id while a start is in flight and purges it once the start settles", async () => {
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValue(start.promise);
+    const opening = useChat.getState().startNew({ cwd: "/work" });
+
+    for (let i = 0; i < 300; i++) {
+      useChat.getState().applyEvent(statusEvent("foreign", String(i)));
+    }
+    expect(useChat.getState().orphan["foreign"]).toHaveLength(256);
+
+    start.resolve(info("own-1"));
+    await opening;
+    expect(useChat.getState().orphan).toEqual({});
+    expect(useChat.getState().sessions["own-1"]?.statuses).toEqual({});
+  });
+
+  it("keeps buffering until a resumed session is adopted after its transcript read", async () => {
+    const read = Promise.withResolvers<{ entries: []; name: string }>();
+    mocks.readSession.mockReturnValue(read.promise);
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValue(start.promise);
+    const opening = useChat
+      .getState()
+      .openSummary({ path: "/sessions/resumed-1.jsonl", title: "Resumed", cwd: "/work" });
+
+    // openSummary awaited the start first, so it has resumed (and is now
+    // waiting on the transcript read) by the time this await returns.
+    start.resolve(info("resumed-1"));
+    await start.promise;
+    expect(useChat.getState().sessions["resumed-1"]).toBeUndefined();
+    useChat.getState().applyEvent(statusEvent("resumed-1", "early"));
+    expect(useChat.getState().orphan["resumed-1"]).toHaveLength(1);
+
+    read.resolve({ entries: [], name: "" });
+    await opening;
+    await Promise.resolve();
+    expect(useChat.getState().sessions["resumed-1"]?.statuses).toEqual({ probe: "early" });
+    expect(useChat.getState().orphan).toEqual({});
+  });
+
+  it("stops buffering after a start fails", async () => {
+    mocks.startSession.mockRejectedValue(new Error("pi failed"));
+    await useChat.getState().startNew({ cwd: "/work" });
+
+    useChat.getState().applyEvent(statusEvent("unknown-after-error", "a"));
+    expect(useChat.getState().orphan).toEqual({});
+  });
+
+  it("stops buffering after a late start whose tab was closed", async () => {
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValue(start.promise);
+    const opening = useChat.getState().startNew({ cwd: "/work" });
+    await useChat.getState().close(Object.keys(useChat.getState().sessions)[0]!);
+    useChat.getState().applyEvent(statusEvent("late-2", "a"));
+
+    start.resolve(info("late-2"));
+    await opening;
+    expect(mocks.closeSession).toHaveBeenCalledWith("late-2");
+    expect(useChat.getState().orphan).toEqual({});
+
+    useChat.getState().applyEvent(statusEvent("unknown-after-late", "a"));
+    expect(useChat.getState().orphan).toEqual({});
+  });
+
+  it("keeps buffering until every concurrent start settles", async () => {
+    const first = Promise.withResolvers<SessionInfo>();
+    const second = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const openingFirst = useChat.getState().startNew({ cwd: "/work" });
+    const openingSecond = useChat.getState().startNew({ cwd: "/work" });
+
+    first.resolve(info("first-1"));
+    await openingFirst;
+    useChat.getState().applyEvent(statusEvent("second-1", "early"));
+    useChat.getState().applyEvent(statusEvent("stranger", "a"));
+    expect(Object.keys(useChat.getState().orphan).sort()).toEqual(["second-1", "stranger"]);
+
+    second.resolve(info("second-1"));
+    await openingSecond;
+    await Promise.resolve();
+    expect(useChat.getState().sessions["second-1"]?.statuses).toEqual({ probe: "early" });
+    expect(useChat.getState().orphan).toEqual({});
+  });
+});

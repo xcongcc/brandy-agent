@@ -1,0 +1,265 @@
+# Feature implementation
+
+[English](features.md) | [简体中文](features.zh.md)
+
+This page maps each user feature to its code path, data source, and tests. Read it before you change a feature.
+
+## Session start and resume
+
+`Agent.Start` validates the working directory, starts `pi --mode rpc`, and waits for `get_state`.
+
+- A new session uses a generated app id as `--session-id`.
+- A resume uses `--session <path>` and still gets a new app id.
+- `--approve` is added only after project trust.
+- The bridge loads with `-e <bridge>`.
+- `fetchState` fills the model, session file, session name, and run state.
+
+The manager maps the app id to the process. The process owns stdin, stdout, stderr, pending calls, and the stderr tail.
+
+`onExit` removes the session from the map and emits a `status: exited` event with the exit reason and stderr tail. A pending call keeps a response pi wrote before exiting; one without a response gets an exit error. [Architecture](architecture.md#rpc-frames) describes the exit order and write deadlines.
+
+Tests: `internal/agent/manager_integration_test.go` (opt-in real pi), `internal/agent/coalesce_test.go`, `internal/agent/process_test.go`, `internal/agent/process_io_test.go`.
+
+## Chat tree and deletion
+
+`Sidebar` shows projects as expandable tree nodes. Each node lists its live and recent sessions in compact single-line rows, with companion avatars where applicable. A chat row has a trash icon for single deletion. Select chats turns rows into checkboxes and shows a bulk delete action.
+
+The sidebar search matches project names, project paths, and chat titles. A project match shows all its chats; a chat-only match shows the project with the matching chats. `App.tsx` loads up to 20 sessions per recent project in parallel and refreshes them when the project list or open session paths change.
+
+`App.tsx` opens one confirmation for all target paths. It closes each live session with `Agent.Close`, then calls `Sessions.Delete` for the file. `Sessions.Delete` moves the file to the system Trash; project files are untouched.
+
+Tests: `frontend/src/store/chat.test.ts` covers close during start; delete uses the existing session service.
+
+## Companions
+
+`CompanionSection` shows saved role prompts as an expanded list or a compact avatar view. Selecting a companion starts a new chat in the project without sending a message. The sidebar and chat header both open the companion editor. See [Companions](architecture.md#companions) for prompt injection and session metadata.
+
+Tests: `internal/agent/companions_test.go`, `internal/settings/companions_test.go`, `internal/bridge/bridge.test.ts`.
+
+## Streaming
+
+pi emits token deltas as `message_update` events. The Go coalescer merges them in a 16 ms window by session, type, and content index.
+
+The frontend store keeps a `live` assistant object. `text` and `thinking` events update live blocks. `message_end` appends a full entry and clears the live object.
+
+Edge cases:
+
+- A non-delta event flushes pending text first.
+- A tool call start and end flush text.
+- Deltas with the same content index and type merge.
+- The full message in `message_end` replaces the live blocks.
+
+Tests: `internal/agent/coalesce_test.go`, `frontend/src/lib/transcript.test.ts`, `frontend/src/store/chat.test.ts`.
+
+## Transcript
+
+`frontend/src/lib/transcript.ts` builds display items from:
+
+- Session entries from JSONL or the live store.
+- Live assistant blocks.
+- Tool runs.
+
+It pairs tool calls with tool results by id. An orphan tool result becomes its own row. Compaction and branch summaries become separators. Extension `custom_message` entries render from top-level `content`; a legacy `{role, content}` object also works. A `background-task-notification` entry becomes a compact notice with the task name, status, error, and exit code instead of raw XML.
+
+`SessionTranscript` uses TanStack Virtual. It renders the visible area and overscan, measures dynamic rows, and keeps the viewport pinned while the reader stays at the bottom.
+
+Thinking rows show the assistant message `durationMs` as an approximate
+duration; pi records no separate thinking timer. Intermediate text that
+accompanies a tool call folds into that segment's thinking row, so the final
+answer reads alone. Each message footer shows its local wall-clock time;
+assistant model, token, cost, and duration metadata appear on hover. A run that
+stops early shows its stop reason.
+
+Markdown is lazy. `Markdown.tsx` configures Streamdown with code, math, CJK, and Mermaid plugins. The code font size comes from a CSS variable.
+
+Tests: `frontend/src/lib/transcript.test.ts`.
+
+## Tool cards
+
+Tool data comes from two sources:
+
+- `tool_execution_start`, `tool_execution_update`, and `tool_execution_end` events create a `runs` record.
+- Tool result messages in the transcript carry the final result.
+
+`ToolCard` shows the tool name, target, status, duration, output, diff or patch, images, and arguments. Cards start collapsed and show no output preview; expand one to see the result. Long output is clamped to a fixed height with a Show all / Show less control. A tool call with `ask_user_question` becomes a question card with the selected answers; multiple questions show one at a time with previous and next controls.
+
+The tool target comes from common argument shapes: `command`, `path`, `pattern`, `questions`, and `description`.
+
+Tests: `frontend/src/lib/questions.test.ts`, `frontend/src/lib/transcript.test.ts`.
+
+## Settings
+
+`SettingsDialog.tsx` holds the section table, search, and the general sections. Appearance and Notifications are separate sections; the standalone Providers page is gone, and signing in lives in Pi configuration → Models and providers. Pi configuration sections render through `PiConfigPanel` with a `section` prop. The panel stays mounted after the first visit so edits survive a section switch.
+
+Search matches section labels and setting keywords in the current language and opens the first match.
+
+`Select` wraps Base UI Select; `Combobox` wraps Base UI Combobox with filtering and an optional popup side rail. The provider and model defaults use `Combobox`. The model list is scoped to one provider. When the provider is Automatic, the model popup shows a provider rail and the reader selects one provider to filter the list. Opening a combobox selects its current label, so typing filters the list instead of appending to the value. The session model picker has its own search field.
+
+The Skills section puts Add skill path above the list, filters skills as you type, and links to skills.sh. The Extensions section puts the extension path and package forms above their lists. The MCP section links to pi's MCP documentation.
+
+Native selects and checkboxes are not used. `Checkbox` wraps Base UI Checkbox and is disabled explicitly inside busy fieldsets.
+
+## Composer
+
+`Composer.tsx` handles text, drafts, attachments, file search, commands, and the model picker entry point.
+
+- Drafts save per session under the `brandy-agent:draft:` key. While a submission is pending, the composer blocks duplicate sends. It keeps the submitted draft and attachments until pi accepts the prompt, and preserves edits made while waiting.
+- `@` search calls `Files.Search`. The Go service caches the file list and ranks paths by basename and path score.
+- `/` lists commands from `get_commands`.
+- Images up to 10 MB and text files up to 512 KB become attachments.
+- The send key comes from `settings.sendOnEnter`.
+- Chat prompts default to `streamingBehavior: "steer"`. pi starts or queues the prompt based on its current state.
+- Clicking the context percentage opens a panel with the exact used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and a Compact context action. `sessions.Read` reconstructs the current system prompt from system-message patches and the latest compaction snapshot; category values use pi's character-based estimate and are labeled as estimates.
+
+Tests: `frontend/src/store/chat.test.ts`, `internal/files/files_test.go`, `internal/sessions/sessions_test.go`.
+
+## Trust
+
+`internal/trust/Inspect` builds the resource list.
+
+- It checks `.pi` resources in the workspace root.
+- It checks `.agents/skills` in the workspace and every ancestor.
+- It excludes the user's own `~/.agents/skills`.
+- It reads the saved brandy decision, then the nearest ancestor record in `~/.brandy-agent/agent/trust.json`. It does not use the terminal pi trust file.
+- An undecided project shows the trust dialog.
+- Trusting stores a fingerprint of the resources. If they change in any way (added, removed, or edited files), the project is undecided again and the dialog opens with "Project resources changed" and the current list. Explicit denial is kept.
+- An older trusted decision without a fingerprint, or a pi `trust.json` approval, is adopted with the current fingerprint on first use without a dialog.
+
+`Agent.Start` resolves the same state and starts a trusted project with `--approve`; the page does not send a trust flag. If saving the decision fails, no session starts. brandy never writes the pi trust file.
+
+Tests: `internal/trust/trust_test.go`, `internal/trust/snapshot_test.go`, `internal/agent/surface_test.go`, `internal/settings/settings_test.go`.
+
+## Approvals and plan mode
+
+`internal/bridge/bridge.ts` runs inside pi.
+
+- The `tool_call` handler checks the policy and the tool input.
+- Smart checks destructive shell, sensitive files, outside-workspace paths in shell commands and edits/writes, and change tools.
+- For `read`, `grep`, `find`, and `ls`, Smart checks only the `path` argument against sensitive files and `~/.ssh`, `~/.aws`, and `~/.gnupg`, plus the exact paths `auth.json`, `models.json`, and `mcp.json` in `PI_CODING_AGENT_DIR`, and checks a `grep` `glob` whose last segment aims at a sensitive file name: a literal segment is tested like a path, and a pattern counts when it matches a sensitive sample name and none of `a.ts`, `a.json`, `README.md`. A `grep` whose search root is the agent dir or a parent asks unless its glob cannot match the three agent files. A `grep` rooted at a parent of `~/.ssh`, `~/.aws`, or `~/.gnupg` asks unless its glob's directory part rules that directory out. Path comparisons fold case on macOS and Windows. Reads outside the workspace stay silent because pi loads skills and docs from there.
+- Paths are normalized like pi's tools: a leading `@` is dropped and `file://` URLs become paths.
+- `internal/guard` reports a known guard only when `settings.json` `packages` lists it (npm name without version; Git URL or local path by last segment; `extensions: []` excluded). Tests: `internal/guard/guard_test.go`.
+- A session grant key is `tool + command or path`, plus the `grep` glob.
+- A denied call returns `{ block: true, reason }`.
+- Plan mode limits the active tool set, injects instructions, and blocks change tools and common mutating shell commands.
+- Plan state is stored in a `brandy-agent-plan` entry and restored on session start.
+
+Tests: `internal/bridge/bridge.test.ts`.
+
+## Changes, files, and Git
+
+`internal/gitx` reads Git state with fixed timeouts, and only for a trusted project (ADR-021; the wiring and hardening are in [architecture](architecture.md#git)).
+
+- Every command sets `GIT_LITERAL_PATHSPECS=1`, so a path such as `a*` or `[id].tsx` names only that file.
+- `Status`, `Diff`, and `Revert` resolve the repository top level once and run Git there. Row paths are root-relative, and `Diff` and `Revert` take the same paths, also when the project is a subdirectory of the repository. `Status.root` is that top level; the diff dialog's Reveal joins it with the row path, while the file preview's Reveal joins the project path with the listed path. Both call `revealFile` in `frontend/src/lib/reveal.ts`, which shows a failure as a toast; `Desktop.Reveal` only shows the item in the file manager.
+- `Status` parses `status --porcelain=v1 -z` and `diff --numstat -z`. A rename or copy in either column carries the old path in the next record.
+- A rename uses the new path for its stat.
+- `Diff` returns the `HEAD` diff or a full addition for an untracked file.
+- Untracked line counts and the untracked diff read a file only when it resolves inside the repository, is a regular file, and is at most 2 MiB. The open does not block or follow a final symlink, the opened file must be the one that was checked, and the read itself is bounded. Otherwise the count is 0 and `Diff` returns an error message instead of a diff.
+- `Revert` runs `status -z -- <path>` first and continues only when it returns exactly one record whose path equals the request and is not a directory. Untracked, added, renamed, and copied records are refused because they have no `HEAD` version at that path; the Changes panel hides Revert for them. It then uses `git restore --source=HEAD --staged --worktree`.
+- Worktree list, add, and remove wrap `git worktree`. `AddWorktree` returns `trustSaved`: the new worktree received the source project's trust, or it was created but asks for trust when opened.
+- In an untrusted repository `Status` returns `needsTrust: true` with the repository root and runs nothing; the other methods return `ErrUntrusted`.
+
+`internal/files` lists Git files in a trusted repository and otherwise walks the workspace (the walk does not read `.gitignore`), caches the list for 20 seconds per workspace and source, and previews files with a size limit. Preview resolves symlinks and checks the workspace boundary.
+
+`RightPanel` keeps only the selected tab and renders `ProjectPanel` keyed by the project path. A project switch therefore drops the previous status, file list, search, open diff or preview, and pending revert confirmation instead of letting them act on the next project. `ProjectPanel` reads `Desktop.WorkspaceTrust` when it mounts, after every trust dialog (`trustRevision` from `App`), and on Refresh. The status, file list, and search wait for that read. Git status runs only when `canRunGit` (`gitAllowed` and a `gitRoot`); the file list and search always run, and the backend walks the folder when Git is not allowed. Changes shows "Not a git repository" without a button when there is no `gitRoot`, the trust state with Review trust (and the shared Git directory when `gitCommonDir` is set) when Git is not allowed or `Status` reports `needsTrust`, and the read error when trust could not be read.
+
+The Files tab asks `Files.List` for 301 entries, shows the first 300, and notes when there are more. A non-empty query is trimmed and sent to `Files.Search` with limit 50 after a 100 ms pause, so it covers the whole cached list with the composer's `@` ranking (`Search` maps a limit above 50 to 12). Results show only when they belong to the current query, and the search reruns on the same triggers as the list. Both read the cached list, which stops at 50,000 files.
+
+Tests: `internal/gitx/integration_test.go`, `internal/gitx/read_unix_test.go`, `internal/gitx/gate_test.go`, `internal/gitx/hardening_test.go`, `internal/gitx/entry_test.go`, `internal/files/files_test.go`, `internal/files/trust_test.go`, `internal/workspace/gitrepo_test.go`, `internal/trust/git_test.go`, `frontend/src/components/RightPanel.test.ts`, `frontend/src/components/WorktreeDialog.test.ts`, `frontend/src/components/TrustDialog.test.ts`.
+
+## Pi configuration
+
+`internal/piconf` reads pi's personal configuration in the brandy profile. Settings → Pi configuration → Defaults shows the actual agent directory and configuration file paths. Model discovery and in-app sign-in use the same profile.
+
+- `Inspect` reads `settings.json` defaults and resources, `models.json` providers (including JSONC comments and trailing commas), discovered skill folders, extension folders that pi would load, package sources, and MCP servers as `List` returns them for the workspace's trust. User MCP servers are read without a workspace; project servers carry the trust state.
+- Before trust, project-configured paths are listed without reading them. After trust, discovered project resources are listed with the active state; project defaults are reported separately so the user defaults stay editable.
+- A fingerprint of the user-level configuration drives the confirmation banner. Its MCP part comes from the personal `mcp.json` alone (`userMcp`), so adding, changing, or switching a project override does not change it, and editing a personal server that a project overrides does. The startup "empty configuration" check uses the same personal list.
+- Project `.pi/settings.json` must be missing or a regular file before it is opened; a FIFO or device is reported as a warning instead of blocking.
+- `Models` runs `pi --list-models` and parses the provider and model columns for the default-model picker.
+- `SetDefaults`, `SaveProvider`, `RemoveProvider`, `AddPath`, `RemovePath`, `AddPackage`, and `RemovePackage` write pi's `settings.json` or `models.json` atomically. Each edit holds the file's lock (`settings.json.lock`, which pi also takes, or `models.json.lock`), so two saves cannot lose one change; unknown fields, legacy `skills` object fields, and per-model fields are preserved. Numbers that brandy does not edit keep their original text; key order and formatting are rewritten. A file with trailing data after the top-level object is not rewritten.
+- A user `settings.json` path that names exactly a listed resource (a `SKILL.md` names its skill folder) attaches to that row as `userRef`, so the remove button can delete the declaration and the resource stays listed. An exact declaration takes over a `userRef` that the row inherited from a declared folder. A declared folder with no row of its own gets a folder row; when pi already lists the folder's resources, that row is active like them. `stillDiscovered` marks a `userRef` whose removal keeps the resources loaded, and the confirmation says so. Project declarations never set `userRef`.
+- `Inspect` returns only `apiKeySet` and `apiKeyEnv`; a stored key never reaches the page. A saved key goes to `models.json`, and the input stays blank on the next edit.
+- Package declarations are written, not installed. pi installs them at session start.
+
+Tests: `internal/piconf/piconf_test.go`.
+
+## MCP
+
+`internal/mcp` reads `~/.brandy-agent/agent/mcp.json` and the project’s `.pi/mcp.json`.
+
+- `List` follows the workspace's effective trust (`trust.Trusted`, the same lookup as `piconf`). In a trusted project it merges project entries over user entries; a project entry can override only `enabled`, `exposure`, and `toolExposure`. Before trust, user entries are listed as pi runs them and each project entry is a separate row marked `untrusted`, even when it has the same name. The bound `MCP.List` also returns `projectTrusted`.
+- Project writes (`Add`, `SetEnabled`, `Remove` with `local`) are rejected with `ErrProjectUntrusted` before trust. The MCP dialog disables the project-local option and the controls of untrusted rows and explains why.
+- `.pi/mcp.json` must be missing or a regular file before it is opened. A project write follows symlinks, including in `.pi`, and refuses a target outside the resolved workspace. Personal `mcp.json` paths are not checked, so a dotfile symlink keeps working.
+- `Add` rejects an existing name and writes a simple entry.
+- `SetEnabled` changes only the `enabled` field of the selected file.
+- `Remove` deletes the entry from the selected file.
+- Each edit reads, changes, and writes the file while holding `mcp.json.lock` (for a project file, on the checked target), so two edits cannot lose one change. `writeConfig` keeps unknown top-level keys and writes atomically with mode 0600.
+
+Tests: `internal/mcp/mcp_test.go`.
+
+## Extensions and dialogs
+
+pi sends `extension_ui_request` records. Go forwards them as `extension-ui` events without passing them through the event reducer.
+
+The frontend handles:
+
+- `notify`: toast.
+- `setStatus`: status rail.
+- `setWidget`: widget area when the setting is on.
+- `setTitle`: stored, not displayed.
+- `set_editor_text`: composer text.
+- `select`, `confirm`, `input`, `editor`: inline dialog dock.
+
+Dialog responses go back with `Agent.RespondUI`. A dialog with a timeout is dismissed in the UI when the timeout expires. Events for a closed session are dropped.
+
+Tests: `frontend/src/store/chat.test.ts`.
+
+## Session search and command palette
+
+`internal/sessions.Search` scans recent sessions and the active branch.
+
+- It matches the title first.
+- It reads at most 2 MB per session for a query. When a session is larger, the read cannot confirm the active leaf, so the session matches by title only.
+- Summary reads cache by path, cwd, mtime, and size.
+- `List` filters sessions in `~/.brandy-agent/sessions/` by the header cwd. It does not scan terminal pi history.
+
+`CommandPalette` debounces queries by 180 ms and merges command actions with session hits.
+
+Tests: `internal/sessions/sessions_test.go`.
+
+## Settings and interface language
+
+`internal/settings` stores versioned application settings in `~/.brandy-agent/settings.json`. See [Profile and data ownership](architecture.md#profile-and-data-ownership) for the initialization rule.
+
+- `merge` fills missing values and migrates old files.
+- Version 2 adds `sendOnEnter`; a version 1 file keeps Enter as the send key.
+- `SetPreferences` validates ranges and language values.
+- `App.tsx` applies `--code-font-size` and `--ui-scale` before paint.
+- Code surfaces use `--code-font-size`; the body uses `--ui-scale`.
+- The Settings dialog has General and Pi configuration tabs. The Pi tab renders `PiConfigPanel`; the launch review renders the same panel in `PiConfigDialog`.
+
+The frontend dictionary is in `frontend/src/lib/i18n.ts`. `t()` is called during render. Missing keys fall back to the English source.
+
+Tests: `internal/settings/settings_test.go`, `frontend/src/lib/i18n.test.ts`.
+
+## Updates and release
+
+The mygo updater window uses GitHub Releases. `scripts/release.sh` prepares the version, CHANGELOG, tag, release workflow, asset verification, and publication.
+
+Release notes are the matching CHANGELOG section. The script extracts it to a temporary file for `gh release edit`.
+
+See [Build, sign, and release](release.md).
+
+## Where to add tests
+
+Add a test when a change touches:
+
+- Session parsing, limits, or cache behavior.
+- Tool result pairing or transcript rendering.
+- Approval, trust, or plan rules.
+- File or path boundaries.
+- MCP merge or write behavior.
+- Store state that can lose user input or leak a process.
+- Settings migration or validation.
+
+See [Testing](testing.md) for commands and layers.

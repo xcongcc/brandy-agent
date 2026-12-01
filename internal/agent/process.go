@@ -1,0 +1,492 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	commandTimeout = 15 * time.Second
+	closeGrace     = 3 * time.Second
+	stderrLines    = 200
+	// readerDrain bounds how long exit handling waits for stdout and stderr to
+	// reach EOF. A descendant that inherited the pipes can keep them open.
+	readerDrain = 2 * time.Second
+)
+
+// errInputStalled reports a command write that did not finish within its
+// deadline. Part of the frame may already be in the pipe, so the session
+// cannot continue.
+var errInputStalled = errors.New("pi stopped reading input; the session was closed")
+
+type processOptions struct {
+	executable string
+	cwd        string
+	args       []string
+	env        []string
+	onRecord   func(raw []byte)
+	onUI       func(raw []byte)
+	onExit     func(error, string)
+}
+
+type process struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	// writeSlot holds one token while a frame is being written. It is a
+	// channel so waiting for it can observe a context.
+	writeSlot chan struct{}
+	// broken is set when a torn write forced a kill; later writes fail at once.
+	broken atomic.Bool
+
+	stdout, stderr         *os.File
+	stdoutDone, stderrDone chan struct{}
+
+	// deliverMu orders record delivery against close(done): no record or UI
+	// request is delivered after done is closed.
+	deliverMu sync.Mutex
+
+	pendingMu sync.Mutex
+	pending   map[string]chan Response
+	nextID    atomic.Uint64
+
+	done    chan struct{}
+	waitErr error
+	once    sync.Once
+
+	stopMu     sync.Mutex
+	stopReason error
+
+	stderrMu     sync.Mutex
+	stderrTail   []string
+	stderrFrozen bool
+
+	opts processOptions
+}
+
+func startProcess(opts processOptions) (*process, error) {
+	if opts.executable == "" {
+		return nil, errors.New("empty pi executable")
+	}
+	cmd := exec.Command(opts.executable, opts.args...)
+	cmd.Dir = opts.cwd
+	cmd.Env = append([]string{}, opts.env...)
+	// stdout and stderr are plain OS pipes rather than StdoutPipe/StderrPipe:
+	// Wait closes those before the readers finish, dropping the last frames.
+	// With *os.File outputs exec starts no copy goroutines, and the read ends
+	// stay open until wait has drained them.
+	var opened []*os.File
+	closeAll := func() {
+		for _, f := range opened {
+			_ = f.Close()
+		}
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	opened = append(opened, stdoutR, stdoutW)
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	opened = append(opened, stderrR, stderrW)
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	p := &process{
+		cmd:        cmd,
+		stdin:      stdin,
+		writeSlot:  make(chan struct{}, 1),
+		stdout:     stdoutR,
+		stderr:     stderrR,
+		stdoutDone: make(chan struct{}),
+		stderrDone: make(chan struct{}),
+		pending:    map[string]chan Response{},
+		done:       make(chan struct{}),
+		opts:       opts,
+	}
+	// A failed Start closes the stdin pipe itself.
+	if err := cmd.Start(); err != nil {
+		closeAll()
+		return nil, fmt.Errorf("start pi: %w", err)
+	}
+	// The child holds its own copies; the parent's write ends must close so
+	// the readers see EOF when the child (and its descendants) exit.
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+	go p.readStdout()
+	go p.readStderr()
+	go p.wait()
+	return p, nil
+}
+
+func (p *process) readStdout() {
+	defer close(p.stdoutDone)
+	readRecords(p.stdout, maxRecordBytes, func(line []byte) {
+		p.dispatch(line)
+	}, func() {
+		p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))
+	})
+}
+
+// deliver passes one record to a callback unless the process has already
+// been reported as exited.
+func (p *process) deliver(fn func([]byte), raw []byte) {
+	if fn == nil {
+		return
+	}
+	p.deliverMu.Lock()
+	defer p.deliverMu.Unlock()
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	fn(raw)
+}
+
+// readRecords emits newline-terminated lines up to max payload bytes. A line
+// over the limit is skipped without being buffered in full, so a huge record
+// cannot grow memory before it is rejected. A final line without a newline is
+// emitted at EOF, but not when the read failed because the reader was closed:
+// that line was cut off by exit handling, not ended by pi.
+func readRecords(r io.Reader, max int, emit func([]byte), tooLong func()) {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	var line []byte
+	skip := false
+	flush := func() {
+		if skip {
+			if tooLong != nil {
+				tooLong()
+			}
+		} else if trimmed := trimLine(line); len(trimmed) > 0 && emit != nil {
+			emit(trimmed)
+		}
+		line = nil
+		skip = false
+	}
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if len(chunk) > 0 {
+			ends := chunk[len(chunk)-1] == '\n'
+			payload := len(chunk)
+			if ends {
+				payload--
+			}
+			if !skip {
+				if len(line)+payload > max {
+					skip = true
+					line = nil
+				} else {
+					line = append(line, chunk...)
+				}
+			}
+			if ends {
+				flush()
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if (len(line) > 0 || skip) && !errors.Is(err, os.ErrClosed) {
+				flush()
+			}
+			return
+		}
+	}
+}
+
+func trimLine(b []byte) []byte {
+	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+func (p *process) dispatch(raw []byte) {
+	var head struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"malformed pi record"}`))
+		return
+	}
+	switch head.Type {
+	case "response":
+		var resp Response
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"malformed pi response"}`))
+			return
+		}
+		p.pendingMu.Lock()
+		ch := p.pending[resp.ID]
+		if ch != nil {
+			delete(p.pending, resp.ID)
+		}
+		p.pendingMu.Unlock()
+		if ch != nil {
+			ch <- resp
+		}
+		return
+	case "extension_ui_request":
+		if p.opts.onUI != nil {
+			p.deliver(p.opts.onUI, raw)
+			return
+		}
+	}
+	p.deliver(p.opts.onRecord, raw)
+}
+
+func (p *process) readStderr() {
+	defer close(p.stderrDone)
+	scanner := bufio.NewScanner(p.stderr)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		p.stderrMu.Lock()
+		if p.stderrFrozen {
+			p.stderrMu.Unlock()
+			return
+		}
+		if len(p.stderrTail) == stderrLines {
+			p.stderrTail = p.stderrTail[1:]
+		}
+		p.stderrTail = append(p.stderrTail, line)
+		p.stderrMu.Unlock()
+	}
+}
+
+// wait reaps pi, lets the readers deliver what pi wrote before exiting, and
+// then reports the exit. Callers waiting on a response observe done; a
+// response that arrived first stays in its channel.
+func (p *process) wait() {
+	err := p.cmd.Wait()
+	timer := time.NewTimer(readerDrain)
+	defer timer.Stop()
+drain:
+	for _, ch := range []chan struct{}{p.stdoutDone, p.stderrDone} {
+		select {
+		case <-ch:
+		case <-timer.C:
+			break drain
+		}
+	}
+	p.stderrMu.Lock()
+	p.stderrFrozen = true
+	p.stderrMu.Unlock()
+	if reason := p.stopCause(); reason != nil {
+		err = reason
+	}
+	p.once.Do(func() {
+		p.deliverMu.Lock()
+		p.waitErr = err
+		close(p.done)
+		p.deliverMu.Unlock()
+		// Unblocks readers still held open by a descendant. Records they
+		// return after this point are dropped by deliver and the frozen tail.
+		_ = p.stdout.Close()
+		_ = p.stderr.Close()
+		if p.opts.onExit != nil {
+			p.opts.onExit(err, p.StderrTail())
+		}
+	})
+}
+
+// kill records why the host ended pi, marks the input broken, and kills it.
+// The reason replaces the signal error in the exit report.
+func (p *process) kill(reason error) {
+	p.stopMu.Lock()
+	if p.stopReason == nil {
+		p.stopReason = reason
+	}
+	p.stopMu.Unlock()
+	p.broken.Store(true)
+	if p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
+}
+
+func (p *process) stopCause() error {
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	return p.stopReason
+}
+
+// call sends one command and waits for its matching response. The deadline
+// covers waiting to write, the write itself, and the response.
+func (p *process) call(ctx context.Context, command map[string]any) (Response, error) {
+	if _, ok := command["type"]; !ok {
+		return Response{}, errors.New("command has no type")
+	}
+	timeout := commandTimeout
+	if v, ok := command["_timeout"].(time.Duration); ok {
+		timeout = v
+	}
+	delete(command, "_timeout")
+	cctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("pi %v timed out after %s", command["type"], timeout))
+	defer cancel()
+	id := fmt.Sprintf("brandy-agent-%d", p.nextID.Add(1))
+	command["id"] = id
+	ch := make(chan Response, 1)
+	p.pendingMu.Lock()
+	p.pending[id] = ch
+	p.pendingMu.Unlock()
+	cleanup := func() {
+		p.pendingMu.Lock()
+		delete(p.pending, id)
+		p.pendingMu.Unlock()
+	}
+	if err := p.write(cctx, command); err != nil {
+		cleanup()
+		return Response{}, err
+	}
+	return p.await(cctx, ch, cleanup)
+}
+
+// await waits for the response to a written command. When pi has exited, a
+// response that already arrived still wins over the exit error.
+func (p *process) await(ctx context.Context, ch <-chan Response, cleanup func()) (Response, error) {
+	select {
+	case resp := <-ch:
+		return responseResult(resp)
+	case <-ctx.Done():
+		cleanup()
+		return Response{}, context.Cause(ctx)
+	case <-p.done:
+		select {
+		case resp := <-ch:
+			return responseResult(resp)
+		default:
+		}
+		cleanup()
+		return Response{}, p.exitError()
+	}
+}
+
+func responseResult(resp Response) (Response, error) {
+	if !resp.Success {
+		return resp, &ErrCommand{Command: resp.Command, Message: resp.Error}
+	}
+	return resp, nil
+}
+
+// write sends one frame. Waiting for the write slot and the write itself
+// both honor ctx. A request whose context has ended is never sent late. A
+// write still blocked when ctx ends leaves a partial frame in the pipe, so
+// pi is killed rather than fed a corrupt stream.
+func (p *process) write(ctx context.Context, command map[string]any) error {
+	data, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if p.broken.Load() {
+		return errInputStalled
+	}
+	select {
+	case p.writeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-p.done:
+		return p.exitError()
+	}
+	if p.broken.Load() {
+		<-p.writeSlot
+		return errInputStalled
+	}
+	if ctx.Err() != nil {
+		<-p.writeSlot
+		return context.Cause(ctx)
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := p.stdin.Write(data)
+		// The slot is released only when Write returns, so a later frame
+		// can never interleave with a torn one.
+		<-p.writeSlot
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		return writeResult(err)
+	case <-ctx.Done():
+		select {
+		case err := <-result:
+			return writeResult(err)
+		default:
+		}
+		p.kill(errInputStalled)
+		return errInputStalled
+	case <-p.done:
+		return p.exitError()
+	}
+}
+
+func writeResult(err error) error {
+	if err != nil {
+		return fmt.Errorf("write pi command: %w", err)
+	}
+	return nil
+}
+
+func (p *process) exitError() error {
+	if reason := p.stopCause(); reason != nil {
+		if tail := p.StderrTail(); tail != "" {
+			return fmt.Errorf("%w\n%s", reason, tail)
+		}
+		return reason
+	}
+	if p.waitErr == nil {
+		if tail := p.StderrTail(); tail != "" {
+			return fmt.Errorf("pi exited: %s", tail)
+		}
+		return errors.New("pi exited")
+	}
+	msg := fmt.Sprintf("pi exited: %v", p.waitErr)
+	if tail := p.StderrTail(); tail != "" {
+		msg += "\n" + tail
+	}
+	return errors.New(msg)
+}
+
+// StderrTail returns the last diagnostics, for crash reports. It is not a log.
+func (p *process) StderrTail() string {
+	p.stderrMu.Lock()
+	defer p.stderrMu.Unlock()
+	return strings.Join(p.stderrTail, "\n")
+}
+
+// close asks pi to shut down through stdin EOF, then kills it after a grace
+// period. Closing stdin is pi's orderly shutdown signal.
+func (p *process) close() {
+	_ = p.stdin.Close()
+	select {
+	case <-p.done:
+		return
+	case <-time.After(closeGrace):
+	}
+	if p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
+	select {
+	case <-p.done:
+	case <-time.After(2 * time.Second):
+	}
+}

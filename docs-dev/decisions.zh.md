@@ -1,0 +1,330 @@
+# 决策
+
+[English](decisions.md) | 简体中文
+
+状态：**2026-11-22 已接受**，依据第一轮 grilling 问答（全部选 A）。
+Q6 扩展冲突约束适用于 ADR-008、ADR-009 和 ADR-010。
+
+格式为轻量 ADR：背景、决策、后果、替代方案。
+
+---
+
+## ADR-001 — 通过 RPC 与 pi 通信，不用 SDK
+
+**背景。** 我们需要真正的扩展/包/技能兼容性和进程隔离。SDK 只有 TypeScript，且需要重新实现 pi 的资源加载器、认证和扩展 UI bridge。RPC 有文档，在 pi 1.x 内稳定。
+
+**决策。** 每个打开的会话启动 `pi --mode rpc`。通过 stdin/stdout 通信严格 JSONL。按 ID 关联命令。stderr 只作诊断。
+
+**后果。** pi 按原有规则从 brandy 档案加载扩展，不使用终端 pi 档案。pi 崩溃不会杀死应用。RPC 的 UI 子集是硬限制；我们把它暴露出来。我们依赖已安装的兼容 pi。
+
+**替代方案。** 在随附的 Node 进程中用 SDK（pi-agent-desktop、ThinkRail）；因版本耦合、进程重量和扩展 UI 重复而否决。重新实现 pi（直接否决）。
+
+---
+
+## ADR-002 — 用 mygo webview 外壳，不用原生 UI
+
+**背景。** 产品需要 Markdown、语法高亮、diff、虚拟化转录、可访问对话框和快速 UI 迭代。mygo 可用约 10 MB 的二进制在系统 webview 中承载 Web 前端，也可用 Go 绘制原生 UI。
+
+**决策。** 使用 mygo 的 webview 窗口，配 Vite/React 前端。使用隐藏的内嵌标题栏和原生菜单。对话框、菜单、通知、shell 集成和窗口装饰使用 mygo 的原生 API。
+
+**后果。** 外壳小，不打包浏览器，可用 Web 生态。总占用包含 WKWebView 辅助进程。必须净化所有渲染的 Markdown，绝不在受信页面加载第三方 HTML。
+
+**替代方案。** mygo 原生 UI（定制 UI 工作太多；没有 Web 生态）；Electron（太重）；Tauri（不是要求的框架）。
+
+---
+
+## ADR-003 — 每个打开的会话一个 pi 进程，保持存活
+
+**背景。** 用户期待并行聊天和后台工作。pi 会话恢复便宜，冷启动昂贵（带许多扩展时 1.5 秒）。
+
+**决策。** 每个打开的会话启动一个 pi 进程。应用运行期间保持存活。切换聊天从不停止运行。"Sleep" 操作停止一个；关闭应用停止全部。默认最多同时存在 6 个活动会话，并给出明确警告。
+
+**后果。** 内存随打开的会话增长（pi 是重的那部分）。后台完成和审批可用。必须谨慎处理进程退出和恢复。
+
+**替代方案。** 单个活动进程（失去后台工作）；每个工作区一个进程（pi 的一个 RPC 进程没有多会话运行时）。
+
+---
+
+## ADR-004 — 启动前由应用管理项目信任
+
+**背景。** RPC 模式下 pi 的信任上下文是 `hasUI: false`；项目本地扩展/设置不加载，也不出现提示。已复现。
+
+**决策。** 应用读取 `~/.brandy-agent/agent/trust.json`，并检测需要信任的资源。未决定且存在资源时，显示原生/Web 信任对话框，列出将加载的内容。持久化应用的决定。仅在受信时传 `--approve`；否则不传。永不写 pi 的 `trust.json`。项目的需信任资源变化时重新提示。
+
+由会话管理器而非渲染进程决定 `--approve`：`Agent.Start` 读取规范工作目录的已保存决定。信任决定会保存需信任资源的指纹（名称、文件路径、大小、最多 8 MiB 的内容，之后为大小和修改时间，以及符号链接目标；链接到的目录也会遍历，每个真实目录一次，最多 20,000 个条目）。任何差异，包括删除或编辑文件，都会让项目回到未决定状态，对话框列出当前内容。指纹出现之前保存的信任决定，以及 brandy 首次见到的 pi `trust.json` 批准，会以当前指纹沿用，不弹窗；之后的变化重新提示。显式拒绝在资源变化后仍保持拒绝。brandy 自己编辑项目的 `.pi/mcp.json` 时，仅当编辑前指纹仍一致才刷新指纹。
+
+**后果。** 终端 pi 的信任记录不适用于 brandy。brandy 的信任决定不会写回 pi 的存储。信任变化后应用必须重启会话。pi 批准一旦被沿用就成为 brandy 的决定，之后修改 pi 的记录不再影响它。对已信任资源的任何编辑（包括用户自己的编辑）都会重新询问。超过 8 MiB 读取上限的内容只比较大小和修改时间，超过 20,000 个条目遍历上限的部分不做比较。
+
+同一个决定也控制 Git，见 ADR-021。
+
+---
+
+## ADR-005 — pi 拥有数据；应用拥有 UI 状态
+
+**当前范围。** 个人数据不再与终端 pi 共享。写入边界以 ADR-020 为准。见[档案与数据所有权](architecture.zh.md#档案与数据所有权)。
+
+**原背景。** pi 会话 JSONL、认证、模型、设置和包原先与 CLI 共享。背着 pi 写入有损坏和不兼容风险。
+
+**原决策。** 永不写 pi 会话 JSONL、`auth.json`、`models.json` 或 `settings.json`。变更使用 pi 命令（prompt、fork、rename、compact、install、auth）。会话 JSONL 只读作显示缓存。应用状态存在于 `PathUserData`（最近工作区、信任决定、UI 偏好、权限）。
+
+**后果。** 应用与 pi 的会话格式保持兼容。部分操作需要重启会话。关闭进程后通过回收站删除会话。
+
+**替代方案。** 直接编辑 JSONL（脆弱，破坏分支/压缩不变量）；直接写认证（安全和格式风险）。
+
+---
+
+## ADR-006 — 从 JSONL 快速出转录，pi 为准
+
+**背景。** 243 条消息的会话调用 `get_messages` 返回 566 KB，耗时约 1.5 秒，含 pi 启动。首次绘制等它会显得慢。
+
+**决策。** 打开时，用 Go 读取会话文件的活动分支，立即发送显示转录。并行启动 pi。实时事件更新显示。`get_messages`/`get_state` 校正模型、用量和任何差异。显示缓存永不用于模型上下文。
+
+**后果。** 典型会话的转录绘制低于 150 毫秒。必须实现感知分支/压缩的显示解析，并容忍 pi 启动时的部分数据。差异由 pi 的权威消息纠正。
+
+**替代方案。** 等待 `get_messages`（简单，慢）；仅按需解析（首次滚动慢）。
+
+---
+
+## ADR-007 — 仅增量流式传输，16 毫秒合并
+
+**背景。** 按 token 发送累积的助手快照，字节和 CPU 都是 O(n²)（PI-Desktop ADR 0242）。token 速率可能超过显示帧率。
+
+**决策。** 在 Go 中按消息和内容块合并 `message_update` 的文本/思考增量，最多每 16 毫秒刷新一次，并在工具事件、消息结束、中止和错误前立即刷新。只发送增量加权威 `message_end`。UI 追加到实时消息，结束时替换。
+
+**后果。** 线上成本线性，渲染平滑，顺序保留。前端必须处理重置/替换事件（提供方重试/编辑）。
+
+**替代方案。** 在渲染器合并（太晚；序列化已发生）；发送完整快照（否决）。
+
+---
+
+## ADR-008 — 随附 bridge 扩展，带命名空间并由 CLI 加载
+
+**背景。** RPC 缺少树导航、计划模式开关和做审批决定的地方。把我们的逻辑作为项目扩展加载需要信任，还会污染用户的包列表。
+
+**决策。** 交付一个小型 `brandy-agent-bridge` pi 扩展，嵌入应用二进制，版本变化时写入应用数据，每个 pi 进程用 `-e` 加载。它注册带命名空间的命令（`brandy-agent-navigate`、`brandy-agent-plan`），监听 `tool_call` 做审批，通过 `setStatus` 发布用量/状态。永不写 pi 数据。项目信任仍归应用。
+
+**后果。** 填补 RPC 缺口，无需全局安装。bridge 必须在支持的版本范围内跟踪 pi 的扩展 API，功能缺失时优雅降级。
+
+**冲突规则（Q6）。** 命令带 `brandy-agent-*` 命名空间；bridge 永不注册 `todo`、`ask_user_question`、`plan` 或 `subagents` 工具/命令。不得删除或重写用户包。检测到现有 plan 命令时，应用将其暴露出来，而不是声称拥有它。
+
+**替代方案。** 安装全局包（可见/持久，难以随应用版本化）；fork pi（无法维护）。
+
+---
+
+## ADR-009 — 计划模式作为一等应用模式
+
+**背景。** Claude Code/Codex 用户期待计划优先的工作流。pi 设计上省略计划模式；扩展存在，但不是人人都装。
+
+**决策。** 编辑框开关进入计划模式。bridge 扩展把活动工具集切换为只读内置工具（以及已知的只读扩展工具），通过 `before_agent_start` 注入计划指令，阻止变更工具。模型在聊天中写计划。"Approve plan" 退出计划模式并发送执行指令。模式持久化在自定义会话条目中，并反映到 UI。
+
+**后果。** 安全探索和显式批准。Bash 仍强大；计划模式下变更类 bash 命令被拒绝/询问。计划模式不是安全边界；批准和操作系统才是边界。
+
+**冲突规则（Q6）。** 我们的命令是 `brandy-agent-plan`，不是 `plan`。如果 `get_commands` 显示已安装的计划模式命令，UI 提供它，而不是假装我们的开关控制它。我们永不禁用其他扩展。
+
+**替代方案。** 无计划模式（能力差距）；单独的规划 agent/模型（重，违背 pi 的单会话模型）。
+
+---
+
+## ADR-010 — 智能审批，可选且感知扩展
+
+**背景。** pi 没有内置权限。用户可能已运行防护扩展（这台机器有 `cc-safety-net`）。问两次体验差；从不问不安全。
+
+**决策。** 提供三种策略：Smart（默认）、Ask all、Allow all。Smart 自动允许工作区内的编辑/写入，以及路径或 `grep` glob 不指向敏感文件或凭据目录的只读工具；对破坏性/工作区外/特权 bash、工作区外的编辑/写入、敏感路径和未知风险工具进行询问。工作区外的读取不询问，因为 pi 从那里加载技能和文档。请求保持待定直到回答（不自动拒绝）。授权可以一次或整个会话。检测已知防护扩展，并提供为该配置禁用我们的防护。策略由 pi 内的 `brandy-agent-bridge` 执行，不由渲染器执行。
+
+**后果。** 有用安全，无需持续提示。启发式不是沙箱；必须明确记录。用户可以选择退出。不得对现有防护配置重复提示。
+
+**冲突规则（Q6）。** 档案 `settings.json` 的 `packages` 列出已知防护包时才检测到它，按 pi 的包身份匹配（npm 按不带版本的包名；Git URL 和本地路径按最后一段；排除写了 `extensions: []` 的条目）。已安装但未列出的包和名称相近的包不算。会话中列出的防护是否生效无法观察，所以检测基于配置。存在时，该工作区的应用防护默认关闭，UI 说明哪个防护处于活动状态。启用我们的防护是显式的。我们的 bridge 不阻止其他防护已阻止的调用，也不为同一工具调用重复提示。
+
+**替代方案。** pi 原生自主（无提示）；全部询问（吵）；仅操作系统沙箱（v1 超出范围）。
+
+---
+
+## ADR-011 — 前端技术栈
+
+**背景。** 我们需要精致、可访问、高性能的 UI，代码库规模适合小团队。
+
+**决策。** React 19 + TypeScript + Vite。Tailwind CSS v4 配设计 token。**Base UI** 原语，用生成的 shadcn 风格组件样式化；AI Elements 的消息/trace/附件/标记组件适配到 Base UI。Zustand 管理会话/UI 状态。`@tanstack/react-virtual` 用于转录，支持动态行测量和固定末端滚动模型。**Streamdown** 渲染 Markdown，配官方 code（Shiki）、KaTeX 数学、CJK 和 Mermaid 插件。`diff` 解析 patch。Lucide 图标。
+
+**后果。** 迭代快，原语可访问，生态好。Markdown 渲染器是懒加载块（1.75 MB，gzip 580 KB），主块 634 KB（gzip 198 KB）。生产构建省略 source map。转录按行 memo 并虚拟化；流式 Markdown 延迟，token 更新不会强制整页重渲染。
+
+**替代方案。** Radix 加第二套原语层（否决：两套设计系统）；手写 Markdown（否决：表格/数学/图表/代码维护）；Svelte/Solid（运行时更小，生态更小）；原生 UI（否决）；Electron 渲染器惯例（不适用）。
+
+---
+
+## ADR-012 — 本地优先持久化，用 JSON 不用 SQLite
+
+**当前范围。** 应用设置已移到 `~/.brandy-agent/settings.json`。JSON 持久化方式不变。无法解析的文件先复制为 `settings.json.corrupt-<时间>` 再写入默认值，无法读取的文件阻止写入（ADR-023、P-077）。见[档案与数据所有权](architecture.zh.md#档案与数据所有权)。
+
+**背景。** 应用状态很小：最近工作区、信任决定、UI 偏好、权限策略、窗口布局。会话历史属于 pi。
+
+**原决策。** 应用状态存为 `PathUserData` 下的带版本 JSON 文件，原子写入加文件锁。按文件 mtime/大小缓存会话索引元数据。v1 不依赖数据库。
+
+**后果。** 易检查和备份；不需要迁移框架。这个规模重写整个文件没问题。损坏文件回退到默认值并报告，永不静默覆盖。
+
+**替代方案。** SQLite（为少许收益增加依赖）；pi 的设置（混合应用和 agent 配置）。
+
+---
+
+## ADR-013 — 性能预算是验收标准
+
+**背景。** "性能优秀"作为形容词不可测试。
+
+**决策。** 预算：
+
+| 指标 | 预算 |
+|---|---|
+| 窗口可见（热启动） | < 700 ms |
+| 1k 条消息会话的首次转录绘制 | < 150 ms |
+| 流式 UI 帧成本 | 典型 < 8 ms，不重渲染整个转录 |
+| 空闲应用占用（不含 pi） | < 120 MB 物理内存 |
+| 空闲 CPU | ~0% |
+| 应用包（不含 pi） | < 30 MB |
+| 会话切换（有缓存） | < 100 ms |
+
+在交付机器上测量。回归记录在 `testing.zh.md`。
+
+**后果。** 驱动架构（快速 JSONL、增量合并、虚拟化）。先测量再声称。
+
+**替代方案。** "尽力而为"（否决；不可验证）。
+
+---
+
+## ADR-014 — macOS 优先，跨平台代码
+
+**背景。** 交付机器是 macOS arm64。mygo 支持 macOS、Windows、Linux。三平台完整 QA 不在第一版范围内。
+
+**决策。** 发布并验证 macOS arm64。所有平台特定代码放在小辅助函数后（路径、登录 shell、打开/显示、回收站）。在可行时保持 Windows/Linux 构建可编译，记录为未测试。前端除修饰键外不做 macOS 专属假设。
+
+**后果。** 可信的第一版，不假装做过跨平台 QA。Windows/Linux 后续做加固。
+
+---
+
+## ADR-015 — 默认英文，提供中文 UI
+
+**背景。** 产品开源，目标不止一个用户；需求方写中文。Claude Code/Codex 以英文优先。
+
+**决策。** 默认发布英文，并在设置中提供中文语言（`zh`）。主外壳/对话框字符串放在 `lib/i18n.ts`，以英文源文本为键，用 `t()` 查找和 `{name}` 占位符。根组件订阅语言变化，避免非 React memoization 冻结文案。原生外壳/更新器语言通过 `mygo.App.SetLocale` 跟随同一设置。应用显示名为 `brandy`。构建标识独立于显示文案；包名、应用标识和版本来源见[构建与发布](release.zh.md)。
+
+**后果。** 中文用户得到翻译后的外壳、设置、引导、MCP/worktree 管理器和扩展对话框。工具输出、服务器名、模型名和代码保持工具产生的原样。macOS 原生菜单标签保持英文。字典是增量的；新的英文文案安全回退。
+
+**替代方案。** 中文优先（更窄）；仅英文硬编码字符串（后续 i18n 昂贵）；完整消息目录构建步骤（多一个语言过于复杂）。
+
+---
+
+## ADR-016 — 用 AI Elements 和 shadcn 统一一套视觉系统，不用两套
+
+**背景。** 第一版 UI 是一组定制 React 组件。看起来协调，但重新实现了消息气泡、附件、折叠、菜单、对话框和 toast，且不支持 Markdown 表格/数学/Mermaid。在手写层旁加入 shadcn 注册表组件会形成两套设计系统并重复原语。
+
+**决策。** 在 Base UI 之上采用 shadcn 生成的组件面，并用 AI Elements 组合消息、气泡、trace、附件和标记。保持一套 token 词汇：应用前景（`fg`）、次要文本（`subtle`）、三级文本（`faint`）；shadcn 的 `muted` 是表面，永不用于文本。用 Streamdown 渲染正文，配官方 code（Shiki）、数学、CJK 和 Mermaid 插件。只在承载产品特定行为的地方保留定制表面（工具卡片、diff 视图、审批坞、变更面板）。
+
+**后果。** 可访问性和焦点行为一致；定制组件更少。生成的注册表文件是应用代码，按应用代码审查。Markdown 块及其官方插件依赖是懒加载；Shiki 语法块按需加载。不使用 `components.json`，因为组件是复制而非构建时生成。
+
+**替代方案。** 保留定制层（代码更多，可访问性更弱）；Radix（Base UI 旁第二套原语运行时）；替换所有组件包括工具卡片（会抹掉产品特定的密度和行为）。
+
+---
+
+## ADR-017 — 转录用 TanStack Virtual；直接依赖锁定最新精确版本
+
+**背景。** 转录使用动态高度行：Markdown 表格、代码块、工具输出、图片和流式文本在挂载后改变高度。`react-virtuoso` 能处理，但项目统一用 TanStack 做虚拟化，且需要移除该依赖。仓库直接依赖锁定精确版本，且没有 git 历史。
+
+**决策。** 用 `@tanstack/react-virtual` 配 `useVirtualizer`：`measureElement` 处理动态行高，`getItemKey` 绑定转录 ID，`overscan: 8`，`paddingStart`/`paddingEnd` 替代旧的页眉/页脚间距。TanStack 测量行并维护可见窗口。会话视口管理跟随状态。`ResizeObserver` 通过同一条路径处理追加行、Markdown/Shiki/图片延迟增高和视口尺寸变化。滚到距底部超过 100 px 时，停止跟随并显示「滚动到最新」按钮。在会话记录内按下鼠标主键或保留选区时，暂停自动跟随，不改变原跟随状态。
+
+直接依赖在 `package.json` 中锁定精确版本；lockfile 提交。更新直接依赖会更新 lockfile，并要求 typecheck、测试、生产构建和相关浏览器表面检查。KaTeX 因其 CSS 作为直接依赖。`package.json` 的 override 把所有传递 KaTeX（`@streamdown/math`、`rehype-katex`、`micromark-extension-math`、`mermaid`）固定到同一版本，使标记与 CSS 始终匹配；override 的值是 `$katex`，跟随直接依赖版本。数学是浏览器冒烟测试的一部分。
+
+**后果。** 转录只渲染可见窗口加 overscan（300 行测试台：挂载 16 行，底部距离 0），长会话不再挂载每一行。应用保留现有流式行为，不再用 Virtuoso。包不再包含 `react-virtuoso`。
+
+**替代方案。** 保留 Virtuoso（否决：要求移除且有两套虚拟化栈）；手写窗口化（否决：动态测量和滚动锚定难以可靠）；固定高度行（破坏 Markdown、图片和工具输出）。
+
+---
+
+## ADR-018 — 代码和 Mermaid 使用官方 Streamdown 插件
+
+**背景。** Markdown 表面需要语法高亮和 Mermaid 图表。PiS 曾为 Mermaid 包装 Pele，并考虑定制 Shiki 高亮器以减少语言块。Streamdown 已发布受支持的 `@streamdown/code` 和 `@streamdown/mermaid` 插件，带懒加载语法、控件、错误处理和经过测试的集成面。维护自定义渲染器重复这些工作，并在样式和流式行为上漂移。
+
+**决策。** 在 Streamdown 的 `plugins` map 中直接使用 `@streamdown/code` 和 `@streamdown/mermaid`。不要将 Pele 或 Shiki 导入应用代码，也不要维护自定义代码高亮器。只为插件容器保留应用级 token 样式。像以前一样使用 `createMathPlugin({ singleDollarTextMath: true })` 和 `@streamdown/cjk`。
+
+**后果。** Markdown 依赖是懒加载；代码语法是懒加载块，仅在出现语言时获取，Mermaid 仅在出现图表时加载渲染器。包包含官方插件资源，而不是手工裁剪的语法集；这是受支持的优化边界。不要通过 fork 插件或删除语法块来"优化"，那会破坏任意代码围栏。移除 Pele 也移除了它的主题桥接和自定义错误回退。
+
+**替代方案。** 保留 Pele 加 `@streamdown/code`（两套图表/高亮栈）；自定义 Shiki 高亮器（语法集更小但不受支持，代码更多）；无高亮（可读性更差）。
+
+---
+
+## ADR-019 — 转录中加载远程 Markdown 图片
+
+**背景。** 助手输出和导入的会话可能包含 Markdown 图片。Streamdown 加固原始 HTML、`javascript:` 链接、`data:` 图片和 `file:` 图片，但会直接加载 `http(s)` 和协议相对图片源。阻止它们会破坏用户期待看到的截图、图表和提供方托管的图片；代理它们会给桌面应用增加网络服务。
+
+**决策。** 保留远程图片加载。不加图片代理或逐图提示。链接仍需点击，因为应用拦截锚点导航，但图片不是链接。`data:` 和 `file:` 图片仍被渲染器阻止；工具和附件图片是独立的、受信的 `data:` 元素。
+
+**后果。** 模型回复或来自另一台机器的转录可以让 webview 请求远程 URL，这会暴露用户 IP，并可探测机器可达的服务（例如 `http://127.0.0.1:...`）。这是接受的可用性权衡，不是沙箱保证。需要严格网络边界的用户必须使用操作系统、容器或 VM。更改渲染器前，在此记录新的图片行为。
+
+**替代方案。** 阻止远程图片（破坏常见截图和提供方 URL）；代理所有图片（新服务和攻击面）；把图片渲染为链接（每张图多一次点击）。
+
+---
+
+## ADR-020 — 从 GUI 写入 pi 配置
+
+**背景。** PiS 通过运行 pi 继承模型、提供商、技能、扩展、包和 MCP 服务器，但用户只能看到会话中已经显示的部分。修改默认值、添加兼容提供商或检查已发现的资源，只能编辑 pi 的 JSON 文件或运行 pi 的终端 `config` 界面。旧边界规定 PiS 永不写入 pi 的模型配置。用户要求在应用内完成同样的配置流程。
+
+**决策。** 允许 brandy 读取 pi 在 `~/.brandy-agent/agent/` 中的个人配置，并仅在「pi 配置」对话框中明确保存后写入 `settings.json` 和 `models.json`。`mcp.json` 沿用现有流程。写入是原子的，保留 brandy 未编辑的字段，并且只在用户操作时执行。可编辑默认值、自定义提供商和模型、技能和扩展路径、包来源。包来源只是声明；pi 在会话启动时安装。已保存的提供商密钥写入 `models.json`，不会返回页面；`Inspect` 只报告是否存在密钥。brandy 仍不写 `trust.json`、`auth.json` 或会话内容。
+
+用户级配置的指纹控制确认提示。保存更改会记录新指纹，因此外部修改配置前不会重复提示。
+
+**后果。** 写入边界比以前更宽，必须保持明确：每个新写入都需要用户操作、保留未知字段的合并和测试。项目信任前，brandy 只列出项目级声明，不读取、编辑或遍历。pi 只在项目信任后加载这些声明。自定义提供商密钥在用户输入时经过一次渲染进程。密钥不保存在 brandy 设置中，不由 `Inspect` 返回，也不记录日志。
+
+**替代方案。** 保持只读并链接到文件（否决：没有 GUI 配置）；嵌入 pi 的终端 `config` 界面（否决：为一个界面在 webview 中增加终端模拟器）；让用户在应用中编辑 JSON（否决：校验和范围写入更难做对）。
+
+---
+
+## ADR-021 — 只在明确信任的仓库中运行 Git
+
+**背景。** 仓库配置可以指定 git 自行运行的程序：任何索引刷新都会运行 `core.fsmonitor`；`status` 会触发 `post-index-change` 等钩子，`restore` 和 `worktree add` 会触发 `post-checkout`；diff 会运行 textconv 驱动（`--no-ext-diff` 不关闭 textconv）。brandy 原先在打开文件夹后、信任对话框之前就运行 `git status`、`diff` 和 `ls-files`，因此打开下载的压缩包或他人的仓库就会执行其中的命令。
+
+**决策。** 用户信任项目之前，brandy 不在其中启动 git。
+
+- **Git 信任独立于 `Effective`。** 只有明确的决定才让 `trust.Info.GitAllowed` 为真：用户在 brandy 中信任了该文件夹，或 pi 的 `trust.json` 批准了它或其上级目录，且已批准的资源没有变化。仅因没有 pi 资源而视为受信的文件夹保留 `Effective`（pi 在那里没有可加载的内容），但不能运行 Git。信任这样的文件夹会记录其（为空的）资源指纹，之后新增资源时两者都需要重新确认。
+- **不运行 git 查找仓库。** `workspace.FindGitRepo` 按 git 的方式向上查找，并使用 git 的有效性检查（HEAD、可访问的 `objects/` 和 `refs/`）；格式错误的 `.git` 文件或指向无效目录的 `.git` 文件会终止查找，与 git 一致。它给出仓库位置；对链接工作树或子模块，还给出存放配置的共享 Git 目录。如果漏判仓库，brandy 显示“不是 Git 仓库”，也不运行 git。`run` 会移除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE` 和 `GIT_OBJECT_DIRECTORY`，让 git 找到同一个仓库。
+- **信任以工作区为键。** 信任项目即信任包含它的仓库；对话框会写明该仓库。pi `trust.json` 对上级目录（例如 `~`）的批准会允许其下所有仓库运行 Git。不受信仓库的子文件夹需要单独决定。
+- **在 brandy 中创建的工作树继承信任。** `git worktree add` 之后，brandy 为新路径记录源项目已批准的快照，不覆盖该路径已有的决定。pi 资源与已批准内容不同的检出会以“已变化”状态打开并重新询问。在别处创建的工作树或手动打开的文件夹与其他项目一样需要确认。
+- **唯一的加固入口。** `internal/gitx/run.go` 是唯一启动 git 的非测试代码（有测试解析整个模块来保证）。每条命令都带 `-c core.fsmonitor=false -c core.hooksPath=<空设备>`，`diff` 带 `--no-textconv --no-ext-diff`，环境保留字面路径规格、关闭终端提示，并且除 `worktree add` 外设置 `GIT_NO_LAZY_FETCH=1`。`Files` 只在受信仓库中用 git 列出文件，否则遍历文件夹。
+
+**后果。** 每个已有项目（包括没有 pi 资源的项目）的更改、差异、还原和工作树都需要确认一次信任。信任之前，文件搜索和 @ 提及通过目录遍历工作，不读取 `.gitignore`。受信仓库在 `status`、`diff`、`restore` 和 `worktree add`/`remove` 时仍会运行 clean、smudge 和 process 过滤器（包括 Git LFS）：关闭它们需要知道每个驱动名，也会破坏 LFS。git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，只会运行 `/bin/false`。在部分克隆中，按需获取缺失对象的操作都被阻止，只有 `worktree add` 例外，因为它必须检出本地没有的 blob；此时信任之后仓库的 `core.sshCommand`、凭据助手和远程助手仍可能运行。git 2.44 之前忽略 `GIT_NO_LAZY_FETCH`，仍会照常获取。
+
+pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.0 和 1.7.0 的包（`dist/bundle/cli.js`）中，`resource-loader` 通过文件系统查找 `.git`；工作文件夹中唯一的 git 调用是 `FooterDataProvider` 里的 `git --no-optional-locks symbolic-ref`，只有交互式 TUI 会创建它；`package-manager` 只在 `git:` 包的安装目录中运行 git。智能体通过工具运行的命令由审批和信任覆盖，不属于本决定。
+
+**替代方案。** 继续运行 git，只加加固参数（否决：用户决定前仍会运行过滤器和今后新增的可执行设置）；用空配置运行 git（否决：破坏 LFS、`safe.directory` 和用户设置）；以仓库根目录为信任键（否决：信任存储和 `--approve` 以工作区为键，两个键会不一致）。
+
+## ADR-022 — Windows 登录通过 charmbracelet/x/conpty 使用 ConPTY
+
+**背景。** 应用内登录在终端中运行 `pi auth login`，因为 pi 需要终端。`creack/pty` v1.1.24 没有 Windows 实现（P-073），所以 Windows 版隐藏了应用内登录。Windows 10 1809 及以上提供 ConPTY。
+
+**决策。** macOS 和 Linux 继续使用 `creack/pty`。Windows 在 `internal/auth` 的内部终端接口之后使用 `github.com/charmbracelet/x/conpty`（纯 Go，只依赖 `x/sys`，MIT 许可）。`auth.Supported()` 检查 `CreatePseudoConsole`；更早的 Windows 继续隐藏入口并链接到终端登录指南。进程生命周期按 P-074 处理。
+
+**后果。** 新增一个只在 Windows 上编译的依赖。ConPTY 路径由运行 `internal/auth` 测试的 `windows-latest` CI 任务覆盖；发版前仍需在真实机器上验收登录。Windows 的输出经过 conhost，它会用转义序列重绘屏幕。
+
+**替代方案。** `charmbracelet/x/xpty`（额外引入 `x/term` 和 `termios`，并替换已测试的 Unix 路径，没有收益）；`aymanbagabas/go-pty`（引入 `u-root` 和 `x/crypto`）；`UserExistsError/conpty` 和未发布的 `creack/pty/v2`（久未维护）；基于管道的登录（pi 需要终端）；由 brandy 收集密钥并写入 `auth.json`（违反 brandy 不写该文件的规则）；在新控制台窗口中运行 `pi auth login`（应用内看不到输出；若 ConPTY 未通过真机验收，作为后备方案）。
+
+---
+
+## ADR-023 — 统一的原子写入层；链接只由调用方跟随
+
+**背景。** brandy 有四份「写临时文件再改名」的实现（应用设置、pi 配置、`mcp.json`、bridge 扩展），以及第五份用硬链接发布的实现（旧设置复制）。它们已经各自演变：改名后都不对目录落盘，bridge 不对文件落盘，权限各不相同，只有 pi 的 `settings.json` 加锁。同时保存两次 `models.json` 或 `mcp.json` 可能丢失其中一次修改。
+
+**决策。** `internal/atomicfile` 是唯一替换文件的地方。`WriteFile` 在目标所在目录写隐藏的临时文件（`.<名称>.tmp-*`），准确设置权限并落盘，改名替换目标，再对目录落盘（Windows 无法为落盘打开目录，跳过）。`CreateFile` 用硬链接发布，从不替换。`WithLock` 是 pi 的 `<path>.lock` 锁目录协议（等待 2 秒，超过 30 秒的锁视为过期）。对 pi 的 `settings.json`、`models.json` 和 `mcp.json` 的读改写持有该锁。`atomicfile` 从不跟随符号链接，由调用方选择：pi 的个人文件解析链接并替换其目标（dotfile 用法），项目 `.pi/mcp.json` 在加锁和写入前解析目标并限定在工作区内，brandy 自己的文件替换路径本身。
+
+应用设置（`~/.brandy-agent/settings.json`）只通过 `settings.Store.Update` 保存，它在每次写入前持有 `settings.json.lock` 重新读取文件，因此其他 brandy 进程或手动保存的修改都会保留。无法解析的文件，先用持锁时读到的字节复制出新的 `settings.json.corrupt-<UTC 时间>` 文件；损坏的 `settings.json` 保留到替换文件写入为止。启动时随后写入默认值；保存时先把修改应用到内存中最后一份正常的设置，修改被拒绝时不创建备份，也不动该文件。替换失败或中途退出时，损坏的文件仍在原路径，下次启动不会再从旧文件初始化设置。备份一旦存在即报告恢复。无法读取的文件从不被替换；存储报告错误并拒绝写入，直到之后的保存能读取它。两种情况前端都显示常驻提示，诊断中列出备份。
+
+**后果。** 每次写入在崩溃或断电后要么是旧文件，要么是新文件。替换产生新的 inode：旧文件的所有者、ACL、扩展属性和硬链接不会保留，只保留 brandy 设置的权限。在 Windows 上，若目标的另一个句柄打开时未允许删除共享（其他读取者、杀毒软件），改名会失败；错误会显示出来，不重试。崩溃可能留下 `.<名称>.tmp-*` 文件或 `<名称>.lock` 目录；锁在 30 秒后被接管。
+
+**替代方案。** 总是跟随链接（项目中的链接可能把写入引到工作区外）；从不跟随链接（破坏把 pi 配置放在 dotfile 仓库中的用户）；为 Windows 共享冲突加重试（尚无需要的证据）；用单实例锁代替重新读取应用设置（覆盖不了打包应用旁运行的 `bun run dev`，并改变第二次启动的行为）。
+
+---
+
+## ADR-024 — Dependabot 与 CI 漏洞扫描
+
+**背景。** 仓库是 GitHub Free 上的私有仓库。代码扫描、CodeQL、SARIF 上传和 `dependency-review-action` 需要 Advanced Security 或 Code Security，因此不可用。Dependabot 告警和安全更新不覆盖 bun。此前没有依赖更新提议和已知漏洞扫描，`go.sum` 也不整洁。
+
+**决策。** Dependabot（`.github/dependabot.yml`）每周对 Go 模块和 bun、每月对 GitHub Actions 提交分组更新，冷却期七天。mygo 在两个生态中都被忽略，因为 Go 模块和 npm 包同步发布。`scripts/audit.sh` 运行 govulncheck（为主机安装，对 GOOS linux、darwin、windows 分别运行）和覆盖全部依赖的 `bun audit`。符号级 Go 发现和任何 bun 公告都会让扫描失败。暂时无法修复的公告在 `scripts/audit-allow.txt` 中登记并附跟踪 issue；已确认的公告每次运行都打印，过期条目会失败。`security.yml` 在修改依赖的 PR 上、在 `main` 上、每周和手动运行扫描，失败即阻塞。扫描需要网络和在线数据库，所以不放进 `scripts/check.sh`。`go mod tidy -diff` 在 `scripts/check.sh` 和 CI 中运行，`go.mod` 忽略 `node_modules`。
+
+**后果。** 新公告会让 `main`、每周运行和依赖 PR 变红，直到修复或登记确认。Go 工具链、bun、mygo 和 govulncheck 版本需要手动更新。扫描失败的提交仍可能被发布，`scripts/release.sh` 不检查扫描结果。
+
+**替代方案。** Renovate（需要在组织中安装 GitHub App，这个规模下没有收益）；GitHub 原生代码扫描和依赖审查（当前计划不可用）；把 govulncheck 作为 `go.mod` 的 `tool`（会改动 `golang.org/x/sys`、`x/net` 等随应用发布的依赖）；在提交 hook 中扫描（新公告会阻塞所有无关的本地提交，且扫描需要网络）；只扫描生产 npm 依赖（开发工具同样在开发者机器和 CI 上运行）。

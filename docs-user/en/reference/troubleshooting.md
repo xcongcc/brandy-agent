@@ -1,0 +1,235 @@
+# Troubleshooting
+
+Check pi first. Most problems come from a missing pi, an incompatible version, or a missing sign-in.
+
+## pi not found
+
+In a terminal, run:
+
+```sh
+which pi
+pi --version
+```
+
+On Windows, use `where pi` instead of `which pi`.
+
+Then check pi executable in brandy Settings.
+
+A GUI app can have a different `PATH` from a terminal. The safest fix is to enter the absolute path of pi, then click Use path.
+
+Common paths:
+
+```text
+~/.bun/bin/pi
+/opt/homebrew/bin/pi
+/usr/local/bin/pi
+```
+
+## Unsupported pi version
+
+brandy supports `pi >= 1.6 < 2`.
+
+To upgrade, use the pi install method. For example, run the original install command again, or use a package manager.
+
+After the upgrade, click Check in Settings.
+
+## macOS cannot open the app
+
+The current build uses an ad-hoc signature.
+
+Steps:
+
+1. Open System Settings.
+2. Open Privacy & Security.
+3. Find brandy, then click Open Anyway.
+
+You can also run:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/brandy.app"
+```
+
+Do this only for a file from this repository's Releases.
+
+## Windows says unknown publisher
+
+The current installer is not code-signed.
+
+1. Click More info.
+2. Click Run anyway.
+3. Finish the installation.
+
+Confirm the download source and checksum. When a security policy blocks unsigned programs, use a signed build or build brandy yourself.
+
+## Sign-in fails
+
+Check:
+
+- The provider ID.
+- Network access to the provider.
+- Another sign-in terminal is already open.
+- The terminal shows a specific error.
+
+Only one sign-in terminal can be open at a time. Close the old window and try again.
+
+On Windows, in-app sign-in needs Windows 10 version 1809 or later. On older versions, [sign in from a terminal](/guide/models#sign-in-from-a-terminal) with brandy's profile.
+
+pi runs the in-app sign-in in the same brandy profile as chats. Terminal pi sign-in does not carry over. brandy does not keep a separate copy of the credentials or change the sign-in result.
+
+If the sign-in terminal does not respond:
+
+1. Close the sign-in window.
+2. Open Settings → Pi configuration → Models and providers, then click Sign in again.
+3. Start the sign-in again.
+
+## No models available
+
+When the chat area shows "No models are available":
+
+1. Click Connect and complete provider sign-in.
+2. Open the model picker.
+3. Click the refresh button.
+
+If models are still missing, use Settings → Pi configuration → Defaults to confirm the agent directory, then check model configuration and sign-in state in the brandy profile. See the [pi model documentation](https://pi.dev/docs/latest/models).
+
+## Project extensions or skills do not load
+
+The project is usually not trusted.
+
+1. Check the `.pi` resources in the project root.
+2. Check `.agents/skills` in the project root and ancestor directories.
+3. Check the trust dialog when you open the project.
+4. If you selected Don't trust, close the session.
+5. Open the project again and select Trust project.
+6. Create a new session.
+
+An open session keeps the trust state from its start. After a trust change, restart the session.
+
+If the project root or an ancestor contains `.agents/skills`, brandy also lists it as a trust resource.
+
+## No approval prompt
+
+Check:
+
+- The approval policy in Settings is not Allow all.
+- Another guard extension is present.
+- The operation is in the Smart check range.
+
+Smart uses heuristics. Some commands and extension tools do not trigger an approval.
+
+Select Ask all when every call must ask.
+Clear Use brandy approvals to turn off built-in approvals.
+
+## Too many approval prompts
+
+Check:
+
+- Ask all is selected.
+- brandy approvals are forced on while another guard is also present.
+- Commands often use paths outside the workspace.
+
+You can:
+
+- Switch to Smart.
+- Select Allow for this session in the approval dialog.
+- Turn off the duplicate guard.
+
+## Plan mode does not block a change
+
+Plan mode uses rules. It is not a sandbox.
+
+Possible cases:
+
+- A command runs through an interpreter, for example `python3 -c`.
+- An extension tool is not registered as a change tool.
+- The model uses a command outside the rules.
+
+Use a read-only file system or a container when you need strict read-only behavior.
+
+## A session does not open
+
+Check:
+
+- The project directory exists.
+- The session file is in `~/.brandy-agent/sessions/`. Sessions in other profiles are not listed.
+- The pi executable passes its check in Settings, and the brandy model picker shows an available model.
+
+If the session file is damaged, try another session from the sidebar, or restore the file from a backup.
+
+## A tool call fails
+
+A tool card shows the error.
+
+Common causes:
+
+- The command does not exist.
+- Permission is missing.
+- The working directory does not exist.
+- The network fails.
+
+Expand the tool card to see the full output. After you fix the cause, send the message again.
+
+## Update fails
+
+Check:
+
+1. The current version is older than the latest Release.
+2. The Release is public.
+3. The network can reach GitHub.
+4. The update files for the current platform exist.
+5. macOS did not block the app again with Gatekeeper.
+
+Updates use an Ed25519 key. Do not change update files by hand.
+
+## Settings are damaged
+
+If brandy says the settings file **was damaged**, it has already kept the file as `settings.json.corrupt-<time>` next to `~/.brandy-agent/settings.json` and continued. To get the old settings back, quit brandy, repair the backup, and rename it to `settings.json`.
+
+If brandy says the settings file **could not be read**, it has not changed the file. Fix the file's permissions or ownership (for example, a file created with `sudo`). The next change you save reloads it; you do not need to restart.
+
+To start over, follow [Reset settings](/guide/settings#reset-settings). Move only the app settings file, not the whole `~/.brandy-agent/` directory, so sign-in and sessions remain available.
+
+## Old bridge files
+
+brandy bridge files are in:
+
+```text
+~/.brandy-agent/extensions/brandy-agent-bridge-<version>.ts
+```
+
+A normal upgrade removes old files.
+
+If you see several bridge files:
+
+1. Quit brandy.
+2. Start it again.
+3. Check that the old files are gone.
+
+Do not load an unknown extension by hand.
+
+## Collect diagnostics
+
+The diagnostics report in Settings contains:
+
+- App version.
+- Platform and architecture.
+- brandy profile directory and application settings path.
+- pi executable path and version.
+- Settings load error.
+- Damaged settings backup path.
+
+Check the report for private paths before you send it.
+
+When you open an issue, include:
+
+- The diagnostics report.
+- Reproduction steps.
+- The error message.
+- Operating system and pi version.
+
+Do not include credentials, API keys, or a full private session.
+
+## Next
+
+- [Data, security, and privacy](/reference/data)
+- [Settings](/guide/settings)

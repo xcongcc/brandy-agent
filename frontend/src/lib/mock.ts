@@ -1,0 +1,292 @@
+import type {
+  AvailableModel,
+  Companion,
+  Info as TrustInfo,
+  Snapshot as PiConfigSnapshot,
+} from "../mygo";
+import type { Bootstrap, Diagnostics, PiStatus, Preferences, Settings } from "./types";
+
+const now = Date.now();
+const pi: PiStatus = {
+  found: true,
+  path: "/Users/you/.bun/bin/pi",
+  version: "1.6.0",
+  compatible: true,
+  source: "PATH",
+  checking: false,
+};
+
+let settings: Settings = {
+  version: 4,
+  companions: [],
+  theme: "system",
+  palette: "amber",
+  lastWorkspace: "/Users/you/Projects/atlas",
+  recents: [],
+  trust: {},
+  trustSnapshots: {},
+  permissions: { policy: "smart", disabled: false, force: false },
+  showWidgets: false,
+  notifications: true,
+  codeFontSize: 13,
+  uiFontSize: 14,
+  sendOnEnter: true,
+  language: "en",
+};
+
+/** Applies a Preferences patch so the browser preview reflects its own UI. */
+export function setMockPreferences(p: Preferences): void {
+  if (p.language) settings.language = p.language === "zh" ? "zh" : "en";
+  if (typeof p.showWidgets === "boolean") settings.showWidgets = p.showWidgets;
+  if (typeof p.notifications === "boolean") settings.notifications = p.notifications;
+  if (p.palette) settings.palette = p.palette;
+  if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
+  if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;
+  if (typeof p.sendOnEnter === "boolean") settings.sendOnEnter = p.sendOnEnter;
+  if (p.policy === "smart" || p.policy === "ask" || p.policy === "allow") {
+    settings.permissions.policy = p.policy;
+  }
+  if (typeof p.guardDisabled === "boolean") settings.permissions.disabled = p.guardDisabled;
+  if (typeof p.guardForce === "boolean") settings.permissions.force = p.guardForce;
+}
+
+export function mockSaveCompanion(
+  id: string,
+  name: string,
+  prompt: string,
+  avatar: string,
+): Companion {
+  const companion = { id: id || crypto.randomUUID(), name: name.trim(), prompt, avatar };
+  settings.companions = id
+    ? settings.companions.map((item) => (item.id === id ? companion : item))
+    : [...settings.companions, companion];
+  return companion;
+}
+
+export function mockDeleteCompanion(id: string): void {
+  settings.companions = settings.companions.filter((item) => item.id !== id);
+}
+
+/** A pi configuration for the browser-only UI dev server. */
+export function mockPiConfig(): PiConfigSnapshot {
+  return {
+    agentDir: "/Users/you/.brandy-agent/agent",
+    defaults: { provider: "magpie", model: "group/deepseek-flash", thinking: "high" },
+    providers: [
+      {
+        id: "magpie",
+        name: "Magpie",
+        api: "openai-completions",
+        baseUrl: "http://127.0.0.1:3425/v1",
+        apiKeySet: true,
+        apiKeyEnv: false,
+        models: [
+          {
+            id: "group/deepseek-flash",
+            name: "DeepSeek Flash · routing group",
+            contextWindow: 1000000,
+            maxTokens: 393216,
+            reasoning: true,
+          },
+        ],
+      },
+    ],
+    skills: [
+      {
+        name: "ste",
+        description: "Write reports in Simplified Technical English.",
+        path: "/Users/you/.brandy-agent/agent/skills/ste",
+        source: "user",
+        active: true,
+      },
+      {
+        name: "repo-docs",
+        description: "Write and audit README and CONTRIBUTING files.",
+        path: "/Users/you/.brandy-agent/agent/skills/repo-docs",
+        source: "user",
+        active: true,
+        // Also declared in settings.json: the declaration stays removable.
+        userRef: "~/.brandy-agent/agent/skills/repo-docs",
+        stillDiscovered: true,
+      },
+      {
+        name: "project-notes",
+        description: "Project-specific release notes.",
+        path: "/Users/you/Projects/atlas/.pi/skills/project-notes",
+        source: "project",
+        active: false,
+      },
+    ],
+    extensions: [
+      {
+        name: "magpie",
+        path: "/Users/you/.brandy-agent/agent/extensions/magpie.ts",
+        source: "user",
+        active: true,
+      },
+      {
+        name: "local-tools",
+        path: "/Users/you/Projects/atlas/.pi/extensions/local-tools.ts",
+        source: "project",
+        active: false,
+      },
+    ],
+    packages: [
+      { source: "npm:pi-subagents", project: false, active: true },
+      { source: "npm:cc-safety-net", project: false, active: true },
+    ],
+    mcp: [
+      {
+        name: "docs",
+        source: "user",
+        kind: "http",
+        url: "https://example.com/mcp",
+        enabled: true,
+      },
+    ],
+    userMcp: [
+      {
+        name: "docs",
+        source: "user",
+        kind: "http",
+        url: "https://example.com/mcp",
+        enabled: true,
+      },
+    ],
+    trusted: false,
+    fingerprint: "mock-pi-config",
+  };
+}
+
+export function mockPiModels(): AvailableModel[] {
+  return [
+    { provider: "magpie", id: "group/deepseek-flash", context: "1.0M" },
+    { provider: "deepseek", id: "deepseek-flash", context: "1M" },
+    { provider: "openrouter", id: "anthropic/claude-sonnet-4.5", context: "1M" },
+  ];
+}
+
+// `?platform=windows` previews the Windows build. Add `&login=unsupported` to
+// preview Windows before 10 1809, where in-app sign-in is unavailable.
+const query = new URLSearchParams(globalThis.location?.search ?? "");
+const platform = query.get("platform") === "windows" ? "windows" : "darwin";
+const loginSupported = !(platform === "windows" && query.get("login") === "unsupported");
+
+// `?lang=zh` previews the Chinese UI.
+if (query.get("lang") === "zh") settings.language = "zh";
+
+// `?settings=damaged` previews a settings file brandy kept as a backup at
+// startup; `?settings=unreadable` previews one it cannot read.
+const settingsState = query.get("settings");
+const settingsPath = "/Users/you/.brandy-agent/settings.json";
+const settingsBackup = `${settingsPath}.corrupt-20261201T090000.000000000Z`;
+const settingsLoadError =
+  "settings file could not be read; brandy will not overwrite it: open /Users/you/.brandy-agent/settings.json: permission denied";
+
+/** Diagnostics for the preview, matching the `?settings=` state. */
+export function mockDiagnostics(): Diagnostics {
+  return {
+    appVersion: "0.1.0-dev",
+    platform,
+    arch: "arm64",
+    dataDir: "/Users/you/.brandy-agent",
+    settings: settingsPath,
+    pi,
+    settingsError: settingsState === "unreadable" ? settingsLoadError : undefined,
+    settingsBackup: settingsState === "damaged" ? settingsBackup : undefined,
+    notes: [
+      "Logs contain operational metadata only; prompts and credentials are never written.",
+      "pi owns sessions, auth, models, and its own settings.",
+    ],
+  };
+}
+
+// Git trust for the preview: atlas is trusted, relay is a linked worktree that
+// still needs trust, and notes is not a repository.
+const mockRepos: Record<string, { root: string; commonDir?: string }> = {
+  "/Users/you/Projects/atlas": { root: "/Users/you/Projects/atlas" },
+  "/Users/you/Projects/relay": {
+    root: "/Users/you/Projects/relay",
+    commonDir: "/Users/you/Projects/relay-main/.git",
+  },
+};
+const mockTrust: Record<string, string> = { "/Users/you/Projects/atlas": "trusted" };
+
+export function mockWorkspaceTrust(path: string): TrustInfo {
+  const repo = mockRepos[path];
+  return {
+    path,
+    requiresTrust: false,
+    resources: [],
+    decision: "trusted",
+    source: "none",
+    effective: true,
+    changed: false,
+    gitAllowed: mockTrust[path] === "trusted",
+    gitRoot: repo?.root,
+    gitCommonDir: repo?.commonDir,
+  };
+}
+
+export function mockSetTrust(path: string, decision: string): TrustInfo {
+  if (decision === "trusted" || decision === "untrusted") mockTrust[path] = decision;
+  else delete mockTrust[path];
+  return mockWorkspaceTrust(path);
+}
+
+/** A believable first-run state for the browser-only UI dev server. */
+export function mockBootstrap(): Bootstrap {
+  const recents = [
+    {
+      path: "/Users/you/Projects/atlas",
+      name: "atlas",
+      lastOpened: new Date(now - 1000 * 60 * 18).toISOString(),
+    },
+    {
+      path: "/Users/you/Projects/relay",
+      name: "relay",
+      lastOpened: new Date(now - 1000 * 60 * 60 * 26).toISOString(),
+    },
+    {
+      path: "/Users/you/Projects/notes",
+      name: "notes",
+      lastOpened: new Date(now - 1000 * 60 * 60 * 50).toISOString(),
+    },
+  ];
+  return {
+    appName: "brandy",
+    appVersion: "0.1.0-dev",
+    platform,
+    arch: "arm64",
+    dataDir: "/Users/you/.brandy-agent",
+    settings: { ...settings, permissions: { ...settings.permissions }, recents: [] },
+    recents,
+    pi,
+    guard: {
+      policy: settings.permissions.disabled ? "off" : settings.permissions.policy,
+      detected: [],
+      active: !settings.permissions.disabled && settings.permissions.policy !== "allow",
+      force: settings.permissions.force,
+      disabled: settings.permissions.disabled,
+    },
+    loginSupported,
+    settingsPath,
+    settingsRecovery:
+      settingsState === "damaged"
+        ? { backup: settingsBackup, reason: "parse settings: unexpected end of JSON input" }
+        : undefined,
+    settingsLoadError: settingsState === "unreadable" ? settingsLoadError : undefined,
+  };
+}
+
+export const mockPiStatus: PiStatus = pi;
+export const mockMenuCommand = (): void => {};
+export {
+  mockDiff,
+  mockGitStatus,
+  mockModels,
+  mockStart,
+  mockSummary,
+  mockTranscript,
+  mockTree,
+} from "./mock-chat";

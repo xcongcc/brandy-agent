@@ -1,0 +1,34 @@
+# Build and release
+
+English | [简体中文](release.zh.md)
+
+`VERSION` is the local version and initial release line. `brandy-agent` is the package slug and executable name; the application window uses `brandy`. The app identifier is `org.brandy-agent.desktop`. This is not an in-place update for a different installation and does not migrate its data.
+
+## Build without publishing
+
+```sh
+bun install --frozen-lockfile
+bun run check
+BRANDY_AGENT_VERSION=$(cat VERSION) ./scripts/release.sh build
+```
+
+This writes build outputs under `build/`. Local builds cannot upload. Use `bun run build` for the default host build; it uses the same packaging checks. Check the name, identifier, version, executable, and notices in the package. Test startup with a fresh home and a compatible pi. One source build does not verify every installer or architecture.
+
+The packaging script writes `THIRD_PARTY_NOTICES.md` before signing. It combines the dependencies Vite includes in the app, CSS and asset notices, and Go packages selected across the supported desktop targets. A missing license or an unreviewed license expression or Go module blocks packaging. When dependencies change, review their actual terms and required notices; do not add exceptions just to make the build pass.
+
+## Prepare signed updates
+
+Updates are off when there is no project public key and update source. For a signed release, use a key pair dedicated to this project. `scripts/update-keygen.sh` takes an absolute path to a new directory outside the repository. Store its private key in the release secret store; never commit it or include it in logs. The workflow uses `BRANDY_AGENT_UPDATE_PUBLIC_KEY` as a repository variable and `MYGO_UPDATER_PRIVATE_KEY` as a secret. A local build can read the secret from `MYGO_UPDATER_PRIVATE_KEY_FILE`.
+
+Use `BRANDY_AGENT_UPDATE_GITHUB` for this project's GitHub release repository or `BRANDY_AGENT_UPDATE_URL` for an explicitly managed feed. The GitHub workflow always uses its own repository. Do not reuse a feed or key from another product. Verify a signed update with a disposable key and a test feed before configuring production. macOS signing and notarization are separate from update signing. Updates download full archives; delta updates are disabled.
+
+## Publish with authorization
+
+1. Verify the maintainer's SSH identity. Set `BRANDY_AGENT_RELEASE_ACTOR` to the expected GitHub CLI login and `BRANDY_AGENT_RELEASE_REPO` to `OWNER/brandy-agent`. The script checks the actual login and requires the Git `origin` fetch and push URLs to match the intended repository before proceeding.
+2. Add the matching version to both changelogs. Inspect the actual artifact names and license notices before continuing.
+3. Run `./scripts/release.sh publish <version>` only when authorized to push and publish. It runs the full checks, pushes `main` and the tag, waits for the matching workflow, validates the draft's assets for that tag, and publishes.
+4. Run `./scripts/release.sh verify <version>` to check an existing draft without changing it. This verifies asset digests and checks that each update manifest points to its target's archive.
+
+The workflow builds each platform without uploading to Releases. It compares the notices inside the packaged payload with the source and generated notices, and verifies update archives with the project public key. The upload job checks the version, commit, and asset digests, then generates one `SHA256SUMS`, including the update manifests. It requires the remote tag to point to the verified commit and writes only to a verified draft. An existing asset with identical bytes is kept; different bytes require a new version or an authorized draft correction. These checks do not prove that an installer or update ran successfully on a target machine.
+
+[scripts/release-notes-header.md](../scripts/release-notes-header.md) is the download table. Its links must match the artifacts that mygo produces. Do not publish without checking the installed package, the app's configured update source and key, and the included licenses on each supported target.

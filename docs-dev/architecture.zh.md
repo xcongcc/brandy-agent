@@ -1,0 +1,343 @@
+# 架构与数据流
+
+[English](architecture.md) | 简体中文
+
+brandy 是 pi 的桌面外壳。它在独立的 `~/.brandy-agent/` 档案中运行 pi，不实现模型调用，也不另建凭据或会话存储。
+
+```mermaid
+flowchart LR
+  UI[React UI] -->|typed IPC| SVC[Go services]
+  SVC --> MGR[Agent manager]
+  MGR --> P1[pi --mode rpc]
+  MGR --> P2[pi --mode rpc]
+  P1 -->|JSONL events| MGR
+  P2 -->|JSONL events| MGR
+  MGR -->|coalesced events| UI
+  SVC --> FS[文件 / Git / MCP / 设置]
+  SVC --> AUTH[pty / ConPTY 登录]
+  UI -->|首屏| JSONL[pi session JSONL]
+```
+
+## 组件
+
+| 目录 | 职责 |
+|---|---|
+| `main.go` | 窗口、原生菜单、IPC 绑定、退出保护 |
+| `internal/agent` | pi 进程、RPC 命令、事件、增量合并 |
+| `internal/app` | 项目、设置、会话服务、菜单事件 |
+| `internal/auth` | `pi auth login` 的终端：macOS 和 Linux 用 pty，Windows 用 ConPTY；Windows 10 1809 之前不可用（`auth.Supported`） |
+| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批和伙伴提示词 |
+| `internal/sessions` | 会话 JSONL 读取、摘要、搜索 |
+| `internal/files` | 文件列表、搜索、只读预览；只在受信仓库中使用 git |
+| `internal/gitx` | Git 状态、diff、还原、工作树；唯一启动 git 的位置 |
+| `internal/atomicfile` | 原子替换文件，以及与 pi 共用的 `<path>.lock` 锁 |
+| `internal/mcp` | `mcp.json` 读取，写入经 `atomicfile` |
+| `internal/profile` | 独立档案路径、旧设置复制和进程环境 |
+| `internal/piconf` | pi 设置、提供商、技能、扩展和包的读取，写入经 `atomicfile` |
+| `internal/trust` | 项目信任资源、资源指纹和 pi 信任记录读取 |
+| `internal/workspace` | 应用、会话和信任共用的规范工作区路径；不运行 git 的仓库查找 |
+| `internal/settings` | 应用设置和 schema 迁移 |
+| `internal/piinfo` | pi 路径发现和版本检查 |
+| `internal/shellpath` | 登录 shell 的 `PATH` |
+| `frontend/src` | React UI、状态、IPC 包装 |
+
+## 窗口和 IPC
+
+mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo.BindAs` 绑定：
+
+| 名称 | 服务 |
+|---|---|
+| `Desktop` | 启动状态、项目、设置、诊断、通知 |
+| `Agent` | 会话、模型、事件、扩展 UI |
+| `Sessions` | 会话文件列表、读取、删除、导出 |
+| `Files` | 文件搜索和预览 |
+| `Git` | 状态、diff、还原、工作树 |
+| `MCP` | MCP 配置 |
+| `Auth` | 登录终端（pty / ConPTY） |
+
+`frontend/src/mygo.ts` 由 `bun run generate` 生成。它导出每个绑定方法的 TypeScript 签名。不得手改这个文件。
+
+每个导出的 Go 方法都会出现在 IPC 表面。新增导出方法前确认它需要给页面调用。渲染进程被攻破时，页面可以调用所有导出方法。
+
+进程配置和生命周期不绑定。`agent.SetBridgePath`、`agent.SetGuardPolicy`、`agent.Shutdown`、`agent.RunningCount`、`agent.CloseByFile`、`agent.ExportHtml` 和 `auth.Shutdown` 是包级函数，内部调用未导出的方法，由 `main.go` 和应用服务调用。`internal/agent/surface_test.go` 和 `internal/auth/surface_test.go` 把绑定的 `Agent`、`Auth` 方法集与显式白名单比较，新增导出方法在审查前会让测试失败。`Agent.Start` 不接受信任标志或扩展路径：它总是加载内置 bridge，并根据保存的信任决定决定是否传 `--approve`。
+
+威胁模型：渲染进程被攻破即等同于本地代码执行。合法 IPC 已能运行代码：`Agent.Start` 加一条提示词就能让 pi 运行 bash，`Desktop.SetPiPath` 会运行所选的可执行文件。因此收窄 IPC 表面不是为了隔离渲染进程，只有两个目标：移除没有产品用途的进程配置和生命周期能力；由后端而不是页面做信任决定。出于同样原因，逐个校验每个绑定方法的参数（例如拒绝任意工作区路径）不是目标。
+
+## 进程模型
+
+每个打开的会话对应一个 `pi --mode rpc` 子进程。
+
+启动参数：
+
+- 新会话：`--session-id <id>`，可选 `--name`、`--approve`、`-e <bridge>`。
+- 恢复会话：`--session <path>`。
+- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`、`BRANDY_AGENT_WORKSPACE`，以及下文所述的档案路径。
+
+`Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
+
+`app.PiResolver` 决定运行哪个 pi 可执行文件。新会话、恢复会话、应用内登录和模型列表都向它取，不各自查找 pi，也不回退到 `PATH`。它保存最近一次检查得到的兼容可执行文件，或 pi 未就绪的原因；启动失败时报告这个原因。首次检查完成前，启动会等待它，受调用方 context 和探测超时约束。每次检查（启动时发现、重新检查或设置新路径）都在同一把锁内递增代号并读取设置快照；只有代号仍是最新的结果才会生效，较慢的旧设置探测不会覆盖新设置。路径变化只影响新启动；已经运行的会话保留原进程。
+
+pi 不锁定会话文件，启动时也会写入。恢复某个会话文件前，Go 先关闭已登记到该文件的所有进程（包括仍在启动的进程），并等待其退出。较早的那次启动随之失败。
+
+多个会话互不阻塞。每个进程有自己的上下文和工具状态。
+
+```mermaid
+sequenceDiagram
+  participant UI as React UI
+  participant M as Agent manager
+  participant P as pi --mode rpc
+  participant F as Session JSONL
+
+  UI->>M: Start(cwd, path)
+  M->>P: spawn
+  M->>P: get_state
+  P-->>M: state
+  M-->>UI: ready
+  UI->>F: read session JSONL
+  F-->>UI: transcript
+  P-->>M: events
+  M-->>UI: coalesced events
+  UI->>M: prompt
+  M->>P: prompt
+  P-->>M: response + events
+  UI->>M: close
+  M->>P: close stdin
+```
+
+## RPC 帧
+
+pi 通过 stdout 输出 JSONL，每行一个 JSON 对象。类型：
+
+- `response`：命令响应，按 `id` 匹配。
+- `extension_ui_request`：扩展 UI 请求。
+- 事件：`agent_start`、`message_update`、`tool_execution_start`、`agent_settled`。其他事件见 pi 文档。
+
+会话的 `prompt` 始终携带排队策略。pi 根据自身状态决定启动还是排队；状态可能在前端收到 `agent_start` 前已改变。前端对每个会话只保留一个待确认提交，确认后才清除本次输入。确认不改变运行状态；`agent_settled` 结束运行。
+
+Go 侧行为：
+
+- `dispatch` 按 `id` 把响应交给等待的调用。
+- UI 请求单独发给前端，不进入事件归约。
+- 其他记录交给 manager 和 coalescer。
+- 单行上限为 64 MB。超长行被丢弃，并产生一条错误事件。读取器边读边丢，不先缓存整行。
+- stderr 保留最后 200 行，用于崩溃信息。它不是日志系统。
+
+命令调用有超时。期限覆盖等待写入槽、写入本身和等待响应三段。写入前期限已过的请求不会发出。同一时刻只写一帧；后来的帧排在当前帧之后，自身期限到时即停止等待。期限到时写入仍被阻塞，说明管道里可能已有半帧：Go 杀掉 pi，之后的写入立即失败，退出事件说明 pi 停止读取输入、会话已关闭。
+
+pi 退出时，Go 先回收进程，再最多等待 2 秒，让 stdout 和 stderr 读到 EOF；后代进程可能仍持有这两个管道。交付顺序为：pi 退出前写出的响应和记录，然后是 stderr 诊断，最后是退出。响应已经到达的调用拿到该响应；没有响应的调用收到退出错误，其中包含 stderr 末尾。被 2 秒上限截断的半行会被丢弃，退出之后不再交付任何记录或诊断。
+
+## 增量合并
+
+pi 的文本输出按 token 发送。直接转发会造成大量 React 更新。
+
+`coalescer` 每 16 ms 合并一次：
+
+- `text_delta` 和 `thinking_delta` 按会话、类型和内容索引合并。
+- 非增量事件先 flush 待处理文本，再按顺序转发。
+- 会话结束、工具调用开始和结束时强制 flush。
+
+前端收到的 `text` 和 `thinking` 事件只包含增量。完整消息以 `message_end` 到达。
+
+## 前端状态
+
+`frontend/src/store/chat.ts` 保存每个会话的状态：
+
+- 会话条目、实时助手块、工具运行记录。
+- 模型、思考级别、自动压缩。
+- 草稿、附件、对话框、状态和 widget。
+- 事件队列和孤儿事件。
+
+事件处理：
+
+1. 按 `sessionId` 找到会话。
+2. 找不到且有启动正在进行时放入 `orphan`（每个会话 id 最多 256 条），等待会话 id 就绪后重放。没有启动在进行时直接丢弃。
+3. 关闭的会话 id 记入 `closedSessions`。迟到事件直接丢弃。
+4. 文本增量更新实时块。
+5. 消息结束追加到条目。
+6. 工具事件更新工具卡片。
+
+会话启动可能在 id 就绪前收到事件。`orphan` 队列解决这个时间差。页面只有在 `startSession` 返回时才知道新会话的 id，因此无法区分本页启动的早期事件和窗口重新加载前仍在运行的 pi 会话的事件。未知 id 的事件只在有启动进行时缓存，每个 id 最多 256 条；所有启动结束后清空队列，已接管的会话先取走自己的事件。会话在启动完成前被关闭时，迟到的启动结果会立刻 `closeSession`，pi 进程不会残留。每个历史会话占位都带有启动令牌，关闭并重新打开后，只有最新一次启动能接管占位。
+
+`frontend/src/lib/transcript.ts` 把条目、实时块和工具运行记录转换成显示项。工具结果按 id 配对。扩展 `custom_message` 按顶层 `content` 渲染。
+
+会话列表使用 TanStack Virtual。只渲染可见区域和 overscan。
+
+## 首屏
+
+brandy 不等待 pi 重建上下文。打开会话时：
+
+1. 直接读取 pi 的 session JSONL。
+2. 构建活动分支。
+3. 显示消息、工具结果、压缩摘要和分支摘要。
+4. 同时启动 pi 进程。
+
+读取上限：
+
+- 单次显示读取：128 MB。
+- 文件搜索：每个会话 2 MB。
+- 摘要扫描：每个文件 4 MB。
+- 摘要缓存：按路径、cwd、mtime 和 size 命中。
+- 搜索读取不修改会话文件。
+
+pi 仍然是模型上下文的权威来源。brandy 读取这些文件只用于显示。
+
+## 档案与数据所有权
+
+brandy 使用以下档案路径：
+
+- `~/.brandy-agent/settings.json`：brandy 应用设置。文件不存在时使用默认设置。应用不查找或导入其他安装的设置。每次保存都持有 `settings.json.lock` 重新读取文件，多个 brandy 进程会保留彼此的修改。无法解析的文件保留为 `settings.json.corrupt-<时间>`（Bootstrap `settingsRecovery`、Diagnostics `settingsBackup`）；无法读取的文件从不被覆盖（Bootstrap `settingsLoadError`）。
+- `~/.brandy-agent/agent/`：brandy 启动的 pi 使用的个人档案，包括 `settings.json`、`auth.json`、`models.json`、`mcp.json`、`AGENTS.md`、`SYSTEM.md`、`APPEND_SYSTEM.md`、`extensions/`、`skills/`、`prompts/` 和 `trust.json` 等。
+- `~/.brandy-agent/sessions/`：pi 写入新会话 JSONL 的目录，也是历史列表和搜索的数据来源。
+
+brandy 只为自身进程和子进程设置 `PI_CODING_AGENT_DIR` 和 `PI_CODING_AGENT_SESSION_DIR`。诊断、配置读写、模型发现、登录和 RPC 使用同一档案。「设置 → 诊断」显示 brandy 档案和应用设置路径；「设置 → pi 配置 → 默认值」显示 agent 目录和配置文件路径。
+
+终端 pi 的个人配置、登录凭据和旧会话留在原处，不会导入。brandy 不显示终端 pi 的旧会话。请在 brandy 中重新登录或配置模型。
+
+pi 仍在工作目录及其上级目录中搜索 `AGENTS.md`；工作目录在用户主目录下时，搜索范围包括 `~/AGENTS.md`。此搜索不取决于项目信任。项目受信任时，项目的 `.pi/SYSTEM.md` 和 `.pi/APPEND_SYSTEM.md` 仍可按 pi 的原有优先级覆盖对应的个人文件。pi 也仍会发现跨工具的 `~/.agents/skills`。此机制不改变 `HOME` 或环境密钥，不是文件系统沙箱。
+
+pi 拥有：
+
+- 会话文件。
+- 登录状态。
+- 模型配置。
+- 扩展、技能和提示模板。
+- pi 的信任记录。
+
+brandy 拥有：
+
+- `~/.brandy-agent/settings.json`。
+- `~/.brandy-agent/extensions/` 中的内置 bridge。
+- 系统配置目录的 `brandy-agent` 子目录内的 `window-state.json`。Windows 的 WebView2 使用单独的 `~/.brandy-agent/WebView2` 目录。
+- WebView 本地存储中的草稿和最近会话记录，不在 `~/.brandy-agent/` 备份范围内。
+
+brandy 只在应用中的明确用户操作下写入 pi 的 `mcp.json`、`settings.json` 和 `models.json`。写入是原子的，并保留 brandy 未编辑的字段。删除会话时，brandy 把文件移到系统废纸篓。
+
+brandy 写入的每个文件都经过 `internal/atomicfile`（[ADR-023](decisions.zh.md)）：在同一目录写临时文件并落盘，设置权限，改名替换旧文件，再对目录落盘（Windows 除外）。对 pi 的 `settings.json`、`models.json` 和 `mcp.json` 的读改写持有 `<文件>.lock`，即 pi 为其设置使用的锁目录。`atomicfile` 自身从不跟随符号链接，由调用方决定：
+
+- pi 的个人 `settings.json`、`models.json` 和 `mcp.json`：解析链接并替换其目标，dotfile 链接照常可用。
+- 项目的 `.pi/mcp.json`：解析目标，目标必须在工作区内；锁和写入都使用这个检查过的目标。
+- `~/.brandy-agent/settings.json` 和 bridge 扩展：替换路径本身。
+
+替换产生的是新文件：旧文件的所有者、ACL、扩展属性和硬链接不会保留，只保留 brandy 设置的权限。
+
+brandy 不写 pi 的 `trust.json`、`auth.json` 或会话内容。自定义提供商密钥写入 `models.json`；`PiConfig.Inspect` 只报告是否已保存密钥。
+
+### 伙伴
+
+brandy 把伙伴 ID、名称、角色提示词和可选的 PNG 头像保存在自己的 `settings.json` 中，桌面服务原子写入修改。新建伙伴对话时，agent manager 根据该文件对应的设置校验伙伴 ID，再把伙伴 ID、目标 pi 会话 ID 和应用设置文件路径交给 bridge。启动参数和环境变量都不包含提示词原文。
+
+bridge 使用只含伙伴 ID 的 `brandy-agent:companion` 自定义条目关联对话。pi 保存对话时一并保存该条目。恢复或切换会话时，bridge 读取目标条目，不复用进程启动时的伙伴关联。前端通过扩展状态事件收到正在使用的伙伴 ID，再查找对应的伙伴。会话索引也在读取上限内从 JSONL 元数据提取该 ID，用于显示已关闭会话的头像。头像只保存在 brandy 设置中，不会发送给模型，也不会写入会话文件。
+
+`before_agent_start` 读取并固定本次运行的角色提示词。`context_with_system` 把它追加到发给模型的系统消息，不修改 pi 持久化的系统提示词。其他扩展仍可通过 pi 显式替换整条系统提示词。删除伙伴后，对话仍在原项目历史中，bridge 不再追加提示词。普通对话不读取伙伴设置。信任和审批规则不变。
+
+## 信任
+
+`internal/trust/Inspect` 计算项目信任状态。
+
+检查的资源：
+
+- 项目根目录的 `.pi/settings.json`、`mcp.json`、`extensions`、`skills`、`prompts`、`themes`。
+- `.pi/SYSTEM.md` 和 `.pi/APPEND_SYSTEM.md`。
+- 项目根目录的 `SYSTEM.md` 和 `APPEND_SYSTEM.md`。
+- 项目根目录和所有上级目录的 `.agents/skills`。
+- 用户自己的 `~/.agents/skills` 被排除。
+
+决定来源优先级：
+
+1. brandy 保存的决定。
+2. `~/.brandy-agent/agent/trust.json` 中最近的上级记录。不查找终端 pi 的信任文件。
+3. 未决定，显示对话框。
+
+`trust.Resolve` 是对话框（`Desktop.WorkspaceTrust`）和 `Agent.Start` 共用的唯一来源。两者都用工作区的规范路径（`internal/workspace`：绝对路径并解析符号链接）作为键，所以通过符号链接打开的工作目录与其目标共享决定。保存的决定为信任时，`Agent.Start` 加入 `--approve`；渲染进程无法请求它。pi 把它视为本次运行的临时批准。brandy 不写 pi 的信任文件。
+
+信任项目时，brandy 把其需信任资源的指纹保存在 `settings.trustSnapshots`（`internal/trust/fingerprint.go`）。指纹覆盖每个资源名；对目录资源，覆盖其中每个条目相对资源的路径、文件大小和内容，以及符号链接目标。通过符号链接到达的目录按其所在位置遍历，所以编辑链接技能目录中的文件也算变化；每个真实目录只遍历一次，这也会终止链接循环。每个指纹有两个上限：最多读取 8 MiB 内容，之后的文件改用大小和修改时间；最多遍历 20,000 个条目，之后记录固定标记，超出部分的变化不会被检测到。任何差异（新增、删除、重命名或编辑资源文件）都会把决定变为未决定并标记 `changed: true`，对话框重新询问。
+
+没有指纹的信任决定（设置版本 5 之前保存）和首次见到的 pi `trust.json` 批准会被沿用：`Resolve` 记录当前指纹（对 pi 批准还会记录 brandy 的信任决定），不弹窗。单独调用 `Inspect` 从不写入。brandy 自己编辑项目的 `.pi/mcp.json` 时，`trust.AfterAppWrite` 会刷新指纹，但仅当编辑前资源仍与指纹一致。
+
+`--approve` 是完整信任。资源列表必须覆盖 pi 实际会加载的资源，否则会出现没有对话框的加载。新增 pi 信任资源时，同步更新 `internal/trust` 和测试。
+
+`GitAllowed` 是同一状态在 Git 上的一面。只有当前有效的明确决定才让它为真：指纹一致的 brandy 信任决定，或 pi `trust.json` 对该文件夹或其上级目录的批准。没有需信任资源的文件夹对 pi 报告 `effective: true`，但在用户信任之前 `gitAllowed` 保持为假；之后 `Decide` 会记录“无资源”的指纹，所以之后新增资源时两者都需要重新确认。见 [Git](#git)。
+
+## Git
+
+brandy 只在用户信任的项目中运行 git（ADR-021），并且只通过 `internal/gitx/run.go`。`internal/gitx/entry_test.go` 解析每个非测试 Go 文件，其他位置出现以下情况时测试失败：`exec.Command`、`exec.CommandContext` 或 `exec.LookPath` 的程序是指向 `git`、`git.exe` 或以二者结尾的路径的字符串字面量，或同一包中声明的字符串常量；`exec.Cmd` 字面量的 `Path` 是这样的值；点导入 `os/exec`；这三个函数以直接调用以外的方式被使用。它是源码层面的防护，不是证明：运行时拼出的程序名或取自其他包常量的程序名能通过它。
+
+`main.go` 把同一个判断传给两个服务：`trust.GitAllowed(workspace, agentDir, store)`，它是只读的 `Inspect`，从不沿用快照。`gitx.New(gitx.Gate{Allowed, Inherit})` 在每个方法中先用 `workspace.FindGitRepo` 找到仓库，再检查这个判断，通过后才运行任何命令：不在仓库中时 `Status` 返回 `isRepo: false`；项目未受信时返回 `needsTrust: true` 和仓库根目录；其他方法返回“not a git repository”或 `gitx.ErrUntrusted`。`Inherit`（`trust.InheritWorktree`）在 `worktree add` 成功后运行，为新路径记录源项目已批准的快照；保存失败时返回 `trustSaved: false`，不作为错误。`files.New(allowed)` 只在判断成立且找到仓库时用 `gitx.ListFiles` 列出文件，否则遍历文件夹；缓存以工作区以及列表的来源为键。
+
+`workspace.FindGitRepo` 只读取文件系统。从文件夹开始逐级向上：通过 git 有效性检查的 `.git` 目录就是仓库（HEAD 是指向 `refs/` 的符号链接、`ref: refs/…` 或完整的十六进制对象 ID；共享 Git 目录下的 `objects/` 和 `refs/` 可访问），未通过的会被跳过；`.git` 文件不超过 1 MiB，内容必须是 `gitdir: <路径>`（只去掉末尾的 `\r` 和 `\n`）并指向有效的 Git 目录，否则查找结束且没有仓库；本身就是有效 Git 目录的层级是裸仓库。`commondir` 指出链接工作树的共享 Git 目录，同样只去掉末尾的 `\r` 和 `\n`；HEAD 中 `ref:` 之后只跳过空格、制表符、`\r` 和 `\n`，与 git 一致。`trust.Info` 给出 `gitRoot`；共享目录不在根目录下时还给出 `gitCommonDir`。
+
+`run` 以 `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>` 启动，在开头的 `diff` 之后插入 `--no-textconv --no-ext-diff`，移除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE` 和 `GIT_OBJECT_DIRECTORY`，设置 `GIT_LITERAL_PATHSPECS=1` 和 `GIT_TERMINAL_PROMPT=0`，除 `worktree add` 外的命令都设置 `GIT_NO_LAZY_FETCH=1`，命令超过 8 秒即终止。`-c` 通过 `GIT_CONFIG_PARAMETERS` 传给 git 自己的子进程。各子命令仍可能运行的内容（在 git 2.53 上核对）：
+
+| 子命令（调用方） | 不加参数时会运行的仓库配置 | 由此阻止 | 信任后仍会运行 |
+| --- | --- | --- | --- |
+| `rev-parse`、`rev-list`（Status） | 实际上没有 | 仍然加参数 | — |
+| `status`（Status、Revert 检查） | `core.fsmonitor`、`post-index-change` 钩子、clean 过滤器、子模块递归 | `core.fsmonitor=false`、`core.hooksPath` | clean 和 process 过滤器 |
+| `diff HEAD --numstat`（Status） | `core.fsmonitor` | `core.fsmonitor=false`、`--no-textconv`、`--no-ext-diff` | clean 过滤器 |
+| `diff HEAD -- <path>`（Diff） | textconv、`diff.external`、`diff.<driver>.command`、`GIT_EXTERNAL_DIFF`、`core.fsmonitor` | `--no-textconv`、`--no-ext-diff`、`core.fsmonitor=false` | clean 过滤器 |
+| `ls-files --others`（Files） | `core.fsmonitor` | `core.fsmonitor=false` | — |
+| `restore --source=HEAD --staged --worktree`（Revert） | `core.fsmonitor`、`post-checkout`、`post-index-change`、smudge 过滤器 | `core.fsmonitor=false`、`core.hooksPath` | smudge 和 process 过滤器 |
+| `worktree list`（Worktrees） | 没有 | 仍然加参数 | — |
+| `worktree add [-b]`（AddWorktree） | `post-checkout`、`reference-transaction`、`post-index-change`、smudge 过滤器 | `core.hooksPath` | smudge 过滤器 |
+| 部分克隆中按需获取缺失对象（`diff`、`restore`、`status`、`worktree add`） | `core.sshCommand`、`remote.<name>.*`、凭据和远程助手 | `GIT_NO_LAZY_FETCH=1`（git 2.44 及之后），`worktree add` 除外 | 部分克隆中的 `worktree add` |
+| `worktree remove`（RemoveWorktree） | 在该工作树中运行 `status`（`core.fsmonitor`、clean 过滤器） | `core.fsmonitor=false` | clean 过滤器 |
+
+git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行 `/bin/false`；2.36 及之后按布尔值读取。
+
+## 审批和计划模式
+
+`internal/bridge/bridge.ts` 是以 `-e` 加载的 pi 扩展。
+
+审批：
+
+- `tool_call` 事件里检查工具名和参数。
+- Smart 检查破坏性 shell、敏感文件、工作区外路径和修改类工具。
+- 每次批准生成一个 grant key。会话内的 grant 存在内存中。
+- 没有 UI 时拒绝调用，无人值守时不会执行。
+
+计划模式：
+
+- 开启时把活动工具限制为只读集合。
+- `tool_call` 再检查修改类工具和 shell 命令。
+- 通过 `before_agent_start` 注入计划指令。
+- 状态保存在 `brandy-agent-plan` 自定义条目中。
+
+计划模式是规则保护。解释器命令和未知扩展工具可能绕过检查。ADR-009 和 ADR-010 记录了这个边界。
+
+## 安全边界
+
+- 项目信任控制项目资源是否加载，以及 brandy 是否在项目中运行 Git。
+- 审批控制单次工具调用。
+- 计划模式控制当前会话是否允许修改。
+- 系统权限、容器和虚拟机才是隔离边界。
+
+其他事实：
+
+- 凭据只由 pi 保存。
+- 诊断不包含 prompt 或会话内容。
+- 文件预览和未跟踪 diff 会解析符号链接，并检查工作区边界。
+- Markdown 远程图片会直接加载，ADR-019 记录了这个取舍。
+- 渲染进程可以调用所有导出的 IPC 方法。新增方法时检查最小权限。
+
+## 性能约束
+
+ADR-013 把性能作为验收条件。
+
+主要手段：
+
+- 16 ms 增量合并。
+- 虚拟化会话列表。
+- 按需加载 Markdown、代码语法、Mermaid 和 KaTeX。
+- 首屏只读 JSONL，不启动完整上下文。
+- 会话摘要缓存。
+- 搜索读取有上限。
+- 工具输出按需渲染。
+
+修改这些路径时，先看[测试](testing.zh.md)中的验证记录和预算。
+
+## 相关文档
+
+- [本地开发](./development.zh.md)
+- [功能实现](./features.zh.md)
+- [测试](./testing.zh.md)
+- [决策记录](./decisions.zh.md)
+- [常见陷阱](./pitfalls.zh.md)

@@ -1,0 +1,286 @@
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDown, Check, CircleAlert, Copy, GitFork, Loader2 } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { Button } from "@/components/ui/button";
+import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
+import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { ChatSession } from "../store/chat";
+import { messageTime } from "../lib/format";
+import { t } from "../lib/i18n";
+import type { ChatItem } from "../lib/transcript";
+import { bindTranscriptViewport } from "../lib/transcript-viewport";
+import { AssistantMessage } from "./AssistantMessage";
+import { StandaloneTool } from "./ToolCard";
+
+export function SessionTranscript({
+  session,
+  items,
+  onFork,
+}: {
+  session: ChatSession;
+  items: ChatItem[];
+  onFork?: (entryId: string) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const viewportBinding = useRef<ReturnType<typeof bindTranscriptViewport> | null>(null);
+  const [following, setFollowing] = useState(true);
+  const hasItems = items.length > 0;
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: items.length,
+    enabled: hasItems,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 120,
+    getItemKey: (index) => items[index]?.id ?? index,
+    overscan: 8,
+    paddingStart: 24,
+    paddingEnd: 40,
+    scrollToFn(offset, options, instance) {
+      const write = () => elementScroll(offset, options, instance);
+      const binding = viewportBinding.current;
+      if (binding) binding.adjustScroll(write);
+      else write();
+    },
+  });
+
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current;
+    const content = contentRef.current;
+    setFollowing(true);
+    if (!viewport || !content) return;
+    const binding = bindTranscriptViewport(viewport, content, setFollowing);
+    viewportBinding.current = binding;
+    return () => {
+      viewportBinding.current = null;
+      binding.disconnect();
+    };
+  }, [hasItems]);
+
+  const truncatedNote = (
+    <span className="flex items-center gap-1.5 text-label text-subtle">
+      <CircleAlert size={13} className="shrink-0" />
+      {t("History is too long to read in full. Showing the beginning.")}
+    </span>
+  );
+
+  if (!hasItems) {
+    return (
+      <div className="flex min-h-full items-center justify-center px-8">
+        <div className="flex flex-col items-center gap-2 text-label text-faint">
+          {session.status === "loading" ? (
+            <>
+              <Loader2 size={16} className="animate-spin text-subtle" />
+              {t("Starting pi…")}
+            </>
+          ) : session.status === "error" ? (
+            <span className="max-w-[420px] text-center text-danger">{session.error}</span>
+          ) : session.truncated ? (
+            truncatedNote
+          ) : (
+            <>
+              <span className="text-body text-subtle">{t("New chat")}</span>
+              <span>{t("Ask pi to inspect, change, or explain this project.")}</span>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex h-full flex-col">
+      {session.truncated ? (
+        <div className="mx-auto w-full max-w-chat shrink-0 px-7 pt-3">{truncatedNote}</div>
+      ) : null}
+      <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <div
+          ref={contentRef}
+          className="relative w-full"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {virtualizer.getVirtualItems().map((virtualRow) => {
+            const item = items[virtualRow.index];
+            if (!item) return null;
+            return (
+              <div
+                key={virtualRow.key}
+                data-index={virtualRow.index}
+                ref={virtualizer.measureElement}
+                className="absolute left-0 top-0 w-full"
+                style={{ transform: `translateY(${virtualRow.start}px)` }}
+              >
+                <div className="mx-auto w-full max-w-chat px-7">
+                  <TranscriptRow item={item} onFork={onFork} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {!following ? (
+        <Tooltip>
+          <TooltipTrigger
+            onClick={() => viewportBinding.current?.scrollToLatest()}
+            className="absolute bottom-3 left-1/2 flex size-7 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-surface text-subtle shadow-sm hover:text-fg"
+            aria-label={t("Scroll to latest")}
+          >
+            <ArrowDown size={13} />
+          </TooltipTrigger>
+          <TooltipContent>{t("Scroll to latest")}</TooltipContent>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
+
+function TranscriptRow({ item, onFork }: { item: ChatItem; onFork?: (entryId: string) => void }) {
+  switch (item.kind) {
+    case "user":
+      return <UserMessage item={item} onFork={onFork} />;
+    case "assistant":
+      return (
+        <div className="pb-1 pt-4">
+          <AssistantMessage item={item} />
+        </div>
+      );
+    case "tool":
+      return (
+        <div className="pb-1">
+          <StandaloneTool tool={item.tool} />
+        </div>
+      );
+    case "compaction":
+      return (
+        <Marker variant="separator" className="my-5">
+          <MarkerContent className="flex flex-col items-center gap-0.5">
+            <span className="text-micro font-medium uppercase tracking-label">
+              {t("Context compacted")}
+            </span>
+            {item.tokensBefore ? (
+              <span className="text-micro">
+                {t("{count}k tokens summarized", {
+                  count: Math.round(item.tokensBefore / 1000),
+                })}
+              </span>
+            ) : null}
+          </MarkerContent>
+        </Marker>
+      );
+    case "branch":
+      return (
+        <Marker variant="border" className="my-4">
+          <MarkerContent>
+            <span className="mr-2 text-micro font-medium uppercase tracking-label text-faint">
+              {t("Branch summary")}
+            </span>
+            <span className="text-label leading-5">{item.summary || t("Earlier branch")}</span>
+          </MarkerContent>
+        </Marker>
+      );
+    case "note":
+      return (
+        <Marker className="my-3">
+          <MarkerContent className="text-label leading-5">{item.text}</MarkerContent>
+        </Marker>
+      );
+    case "notification": {
+      const failed = item.status === "failed" || item.status === "killed";
+      return (
+        <Marker className="my-3 items-start">
+          <MarkerIcon className={`mt-0.5 ${failed ? "text-danger" : "text-success"}`}>
+            {failed ? <CircleAlert size={13} /> : <Check size={13} />}
+          </MarkerIcon>
+          <MarkerContent className="flex flex-col gap-0.5">
+            <span className="text-label leading-5">
+              {t("Background task")}
+              {item.name ? ` “${item.name}”` : ""}
+              {item.status ? ` · ${statusLabel(item.status)}` : ""}
+            </span>
+            {item.error || item.exitCode != null ? (
+              <span className={`text-micro ${failed ? "text-danger" : "text-faint"}`}>
+                {item.error ??
+                  t("exit {code}", {
+                    code: item.exitCode ?? 0,
+                  })}
+              </span>
+            ) : null}
+          </MarkerContent>
+        </Marker>
+      );
+    }
+  }
+}
+
+function statusLabel(status: string): string {
+  switch (status) {
+    case "completed":
+      return t("Completed");
+    case "failed":
+      return t("Failed");
+    case "killed":
+      return t("Killed");
+    case "running":
+      return t("Running");
+    default:
+      return status;
+  }
+}
+
+function UserMessage({
+  item,
+  onFork,
+}: {
+  item: Extract<ChatItem, { kind: "user" }>;
+  onFork?: (entryId: string) => void;
+}) {
+  const time = messageTime(item.timestamp);
+  return (
+    <Message align="end" className="pb-2 pt-5">
+      <MessageContent className="items-end gap-1">
+        <Bubble variant="muted" align="end" className="max-w-[88%]">
+          <BubbleContent className="whitespace-pre-wrap text-body leading-6">
+            {item.text}
+            {item.images.length ? (
+              <span className="mt-2 grid grid-cols-2 gap-2">
+                {item.images.map((img, i) => (
+                  <img
+                    key={i}
+                    src={`data:${img.mimeType};base64,${img.data}`}
+                    alt={t("Attached")}
+                    className="max-h-[280px] rounded-md border border-border object-contain"
+                  />
+                ))}
+              </span>
+            ) : null}
+          </BubbleContent>
+        </Bubble>
+        <MessageFooter className="gap-1">
+          <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => void navigator.clipboard.writeText(item.text)}
+            >
+              <Copy size={11} />
+              {t("Copy")}
+            </Button>
+            {onFork ? (
+              <Button variant="ghost" size="xs" onClick={() => onFork(item.id)}>
+                <GitFork size={11} />
+                {t("Fork from here")}
+              </Button>
+            ) : null}
+          </span>
+          {time ? (
+            <time dateTime={item.timestamp} className="text-micro tabular-nums text-faint">
+              {time}
+            </time>
+          ) : null}
+        </MessageFooter>
+      </MessageContent>
+    </Message>
+  );
+}

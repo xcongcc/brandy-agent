@@ -1,0 +1,3 @@
+# Advisories acknowledged by scripts/audit.sh. One per line:
+# <GO-… or GHSA-… id> <tracking issue URL> <reason>
+# Remove the entry when the fix lands; the scan fails on stale entries.

@@ -1,0 +1,42 @@
+import { defineConfig } from "vite-plus";
+
+export default defineConfig({
+  fmt: {
+    ignorePatterns: [
+      ".agents/**",
+      "build/**",
+      ".mygo/**",
+      "frontend/dist/**",
+      "frontend/src/mygo.ts",
+      "docs-user/**",
+      "docs-dev/**",
+      "docs-user-build/**",
+      "frontend/public/**",
+      "resources/**",
+      "README.md",
+      "CHANGELOG.md",
+    ],
+  },
+  lint: {
+    ignorePatterns: [
+      ".agents/**",
+      "build/**",
+      ".mygo/**",
+      "frontend/dist/**",
+      "frontend/src/mygo.ts",
+      "docs-user/**",
+      "docs-dev/**",
+      "docs-user-build/**",
+    ],
+    options: {
+      typeAware: true,
+      typeCheck: true,
+    },
+    overrides: [
+      {
+        files: ["frontend/src/components/ExtensionStatusRail.tsx"],
+        rules: { "no-control-regex": "off" },
+      },
+    ],
+  },
+});

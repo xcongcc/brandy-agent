@@ -1,0 +1,38 @@
+# Data, security, and privacy
+
+brandy uses a fresh profile at `~/.brandy-agent/`. It does not import personal settings, provider credentials, or sessions from another app installation or terminal pi.
+
+| Path relative to the profile | Contents |
+| --- | --- |
+| `settings.json` | App preferences, recent projects, companions, and project trust decisions |
+| `agent/` | Personal configuration and resources for pi launched by brandy |
+| `sessions/` | Session history in pi's JSONL format |
+| `extensions/` | The app's bundled bridge, separate from pi's personal `agent/extensions/` |
+
+**Settings → Diagnostics** shows the profile path and app settings file. **Settings → Pi configuration → Defaults** shows which configuration files pi uses. Window state lives in the platform configuration directory under `brandy-agent`. Drafts and last-opened session records are WebView data, not part of the JSONL history. On Windows, brandy uses `~/.brandy-agent/WebView2` for this data.
+
+## What brandy and pi write
+
+pi writes the session history and its own `agent/auth.json`. brandy reads the history to display conversations; it does not rewrite its contents. Deleting a session in the app moves the file to the system Trash.
+
+brandy changes pi's `settings.json`, `models.json`, or `mcp.json` only when you explicitly save in the app. Edits preserve unknown fields. If one of these personal configuration files is a symbolic link, the app writes the target and keeps the link. brandy does not write pi's `auth.json` or `trust.json`. If you save a custom provider with an API key, the key is stored in `models.json`. The app can tell the UI if a key is configured without returning its value.
+
+Sign-in terminal output and credentials are not part of diagnostics. A reported pi error can contain recent stderr; brandy does not redact messages written by pi. Review diagnostics and error messages before sharing them.
+
+## Settings file
+
+If the app settings file is malformed, brandy saves its bytes next to it as `settings.json.corrupt-<time>`. At startup it uses defaults; during an open session it keeps the current settings in memory. If the file cannot be read, brandy does not overwrite it. See [Settings](/guide/settings) for reset and restore steps.
+
+Back up `~/.brandy-agent/` if you need its settings and conversation history. The `agent/` directory may contain credentials; keep the backup private and do not commit it to a project. Closing brandy before restoring a backup avoids overwriting live state. Back up window state separately if you need it.
+
+## Git and untrusted repositories
+
+Project trust controls whether pi loads project-specific resources and whether brandy runs Git in the repository. brandy reads pi's trust decisions but stores its own approvals separately. A trusted ancestor in pi can grant trust to projects below it. The bundled file preview and search can show ignored files before trust because they do not run Git.
+
+brandy disables Git hooks, `core.fsmonitor`, and external diff and text-conversion programs for the Git commands it starts. Filters such as Git LFS can still run. With Git 2.44 or later, status, diff, and revert do not fetch missing blobs from a partial clone. Worktree creation can still fetch what it needs; older Git can fetch on other operations as well. Git run by pi or by a session tool is not subject to these rules.
+
+pi can still find ancestor `AGENTS.md` files and shared personal skills such as `~/.agents/skills`. This is pi's resource discovery, not import from another profile. Trust prompts, approvals, and plan mode are product controls, not a sandbox. Extensions and tools run with the current user's permissions. Use an isolated environment when you need stronger limits.
+
+## Remote images and links
+
+HTTP and HTTPS images in session Markdown load directly. An image can disclose your IP address or make a request to a service on your device. brandy blocks `data:` and `file:` images. Links open only after you click them. Use network isolation if those requests must not occur.

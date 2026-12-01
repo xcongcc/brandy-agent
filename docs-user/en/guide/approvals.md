@@ -1,0 +1,159 @@
+# Trust, approvals, and plan mode
+
+Three features control different scopes:
+
+| Feature | Scope |
+|---|---|
+| Project trust | Whether project-level pi resources load and whether brandy runs Git in the project |
+| Approval | Whether one tool call runs |
+| Plan mode | Whether the current session can change files |
+
+None of them replaces system isolation.
+
+## Project trust
+
+pi can load project-level resources. These resources can contain executable code:
+
+- `.pi/settings.json`
+- `.pi/mcp.json`
+- `.pi/extensions`
+- `.pi/skills`
+- `.pi/prompts`
+- `.pi/themes`
+- `.pi/SYSTEM.md`
+- `.pi/APPEND_SYSTEM.md`
+- `.agents/skills` in the project root or an ancestor directory
+
+brandy shows a trust dialog the first time you open a project with these resources.
+
+
+The dialog lists the detected resources. Check the paths and content, then select:
+
+- Trust project: pi loads these resources.
+- Don't trust: pi skips them.
+
+brandy reads pi's trust record but does not write to it. brandy stores its own decision in its settings.
+
+If you trusted a project and its resources change later, for example a new extension appears or a skill file is edited, brandy asks again with "Project resources changed" and lists what is there now. pi does not load the project resources until you trust the project again. Edits brandy makes for you, such as adding a project MCP server, do not ask again. A project you chose not to trust stays untrusted.
+
+An open session keeps the trust state from its start. After you change trust, close the session and open it again.
+
+The same decision lets brandy run Git for Changes, Diff, Revert, and Worktrees. When the project is in a Git repository, the dialog names that repository and, for a linked worktree or submodule, the folder that holds its Git settings. Review trust in Changes or Worktrees opens the dialog even for a folder without pi resources; it then says that trusting only lets brandy run Git there. See [Data, security, and privacy](/reference/data#git-and-untrusted-repositories).
+
+Trust only a project you have checked. Extensions and skills can change model behavior. Extensions can also run code.
+
+## Approval
+
+An approval decides whether one tool call runs.
+
+brandy has three policies:
+
+| Policy | Behavior |
+|---|---|
+| Smart | Ask before destructive commands, sensitive files, and shell commands, edits, or writes outside the workspace |
+| Ask all | Ask for every tool call that needs approval |
+| Allow all | Do not show built-in approvals |
+
+### What Smart checks
+
+Smart checks:
+
+- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs.
+- Shell command paths outside the workspace, including absolute paths, `../` paths, and `$HOME` paths.
+- Edits or writes to files outside the workspace.
+- Sensitive files, for example `.env`, SSH private keys, npm and PyPI credentials, and `auth.json`, in shell commands, edits, and writes.
+- Reads, searches, and listings (`read`, `grep`, `find`, `ls`) of sensitive files or of `~/.ssh`, `~/.aws`, and `~/.gnupg`, and `grep` globs that aim at sensitive files, for example `.env*` or `id_*`.
+- A `grep` of your home directory or a parent of it, because the search reaches `~/.ssh`, `~/.aws`, and `~/.gnupg`. It does not ask when the glob's directory part rules those directories out, for example `src/**/*.ts`. Listing your home directory with `ls` does not ask.
+- pi's credential files in `~/.brandy-agent/agent`: `auth.json`, `models.json`, and `mcp.json`. A `grep` of `~/.brandy-agent/agent` or a parent directory asks unless its glob cannot match these files, for example `*.md`. Skills, prompts, and packages in that directory do not ask, and listing it with `ls` does not ask.
+- Extension tools whose names look like tools that change files.
+
+Reads outside the workspace do not ask unless the target is sensitive. pi reads skills and documentation from outside the workspace.
+
+Smart uses heuristics. It does not cover every command. A script interpreter can bypass the command checks, for example:
+
+```sh
+python3 -c "open('file.txt', 'w').write('x')"
+```
+
+Use a container, a VM, a restricted user, or pi's own isolation when you need a hard boundary.
+
+### Approval dialog
+
+
+The dialog shows:
+
+- The tool name.
+- The command or file path.
+- The reason for the approval.
+- Three options.
+
+Options:
+
+| Option | Result |
+|---|---|
+| Allow once | Allow this call |
+| Allow for this session | Do not ask again for the same operation in this session |
+| Deny | Block the call and return the result to the model |
+
+brandy does not auto-deny. The request waits until you choose.
+
+### Other guard extensions
+
+brandy detects `cc-safety-net` and `@juicesharp/rpiv-permissions` when they are listed in `packages` in `~/.brandy-agent/agent/settings.json`. An npm source matches by package name with any version. A Git URL or local path matches by its last path segment. An entry with `extensions: []` does not count. Installed files that are not listed, and other packages with similar names, are not detected.
+
+brandy cannot see whether a listed guard is active in a running session.
+
+When another guard is detected, brandy turns off built-in approvals by default. When both guards are on, you see two prompts.
+
+You can force brandy approvals on in Settings. When both guards are on, each tool call can ask twice.
+
+## Plan mode
+
+Plan mode switches the session to read-only exploration.
+
+
+To turn it on:
+
+1. Click Plan below the composer.
+2. The button shows Planning when plan mode is on.
+
+Plan mode:
+
+- Limits pi to read-only tools.
+- Blocks file edits and writes.
+- Blocks common mutating shell commands, for example `git push`, `git stash`, `git rm`, `mv`, and `cp`.
+- Makes the model write a plan first.
+
+After you turn plan mode off, pi restores the original tool set.
+
+brandy stores plan mode in the session. It restores plan mode when you open the session again.
+
+### Limits of plan mode
+
+Plan mode is a workflow guard, not a security boundary.
+
+The command checks use rules. Interpreter commands and unknown extension tools can bypass them. For example, `python3 -c` can write a file.
+
+Use a read-only file system, a container, or a restricted account when you need strict read-only behavior.
+
+### Other plan commands
+
+If the project already has another plan command, brandy shows that command.
+
+When you click Plan, brandy inserts the command into the composer and does not control built-in plan mode.
+
+## Markdown images
+
+Markdown images in a session load directly, including `http(s)` URLs.
+
+Model output or an imported session can reference a remote image. Loading the image makes a network request. It can reveal your IP address and can reach services on this computer.
+
+Links still open only after a click. The renderer blocks `data:` and `file:` images.
+
+This behavior is intentional. See ADR-019 in the repository. Use a sandbox when you need a strict network boundary.
+
+## Next
+
+- [Models and sign-in](/guide/models): sign in to a provider.
+- [Settings](/guide/settings): change the approval policy and notifications.
+- [Troubleshooting](/reference/troubleshooting): solve trust and approval problems.

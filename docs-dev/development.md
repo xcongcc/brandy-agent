@@ -1,0 +1,272 @@
+# Local development
+
+[English](development.md) | [简体中文](development.zh.md)
+
+## Environment
+
+- Go 1.27.4 or newer.
+- Bun 1.4.5.
+- A working pi for real session tests.
+- macOS is the main development and runtime validation platform.
+
+From the source checkout, install the locked dependencies:
+
+```sh
+bun install --frozen-lockfile
+```
+
+`bun install` installs the Vite+ pre-commit hook. The hook runs `./scripts/check.sh` on commit.
+
+Vite+ is a project dependency. Do not install `vp` globally.
+
+## Start the app
+
+```sh
+bun run dev
+```
+
+`mygo dev` starts the app window and Vite hot reload.
+
+To debug only the Web UI:
+
+```sh
+bun run dev:web
+```
+
+Open `http://localhost:5173`. Browser mode uses mock data and a mock chat stream. It does not connect to pi.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `bun run dev` | App window and hot reload |
+| `bun run dev:web` | Vite only |
+| `bun run format` | `go fmt` and Vite+ formatting |
+| `bun run check` | Full check gate |
+| `bun run check:web` | Vite+ formatting, lint, and type checks |
+| `bun run audit` | Known-vulnerability scan of Go and npm dependencies (needs network) |
+| `bun run test` | Frontend Vitest |
+| `bun run test:bridge` | bridge Bun tests |
+| `bun run build` | Build the local app |
+| `bun run build:web` | Build the frontend only |
+| `bun run generate` | Generate `frontend/src/mygo.ts` |
+| `bun run docs:dev` | Start the user documentation site |
+| `bun run docs:build` | Build the user documentation site |
+| `bun run docs:preview` | Preview the user documentation site |
+
+The full gate `scripts/check.sh` needs Go, bun, and `jq` (the release script tests use it). It runs:
+
+1. Go format check on Git-tracked Go files.
+2. Go module tidiness (`go mod tidy -diff`).
+3. Go build, vet, and test. `go.mod` ignores `node_modules`, where npm packages can ship Go code.
+4. Release script tests (`scripts/test-release-verify.sh`).
+5. Vite+ format, lint, and type checks.
+6. bridge Bun tests.
+7. Frontend Vitest.
+8. Production frontend build.
+9. User documentation build in English and Chinese.
+
+Before a commit:
+
+```sh
+bun run format
+bun run check
+```
+
+Do not bypass a failed format, lint, type, or test check.
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(frontend): add the palette picker`.
+
+## Dependencies
+
+### Update PRs
+
+Dependabot (`.github/dependabot.yml`) opens update PRs:
+
+| Ecosystem | Cadence | Grouping |
+|---|---|---|
+| Go modules (`gomod`) | Weekly, Monday | One PR for all version updates, one for security updates. Indirect requirements are included. |
+| npm (`bun`) | Weekly, Monday | One PR for minor and patch updates; each major update is its own PR. |
+| GitHub Actions | Monthly | One PR. |
+
+Releases younger than seven days are skipped (`cooldown`). Commit titles are `build(deps): …`, `build(deps-dev): …`, and `ci(deps): …`.
+
+A Dependabot PR is reviewed like any other PR: read the diff and the upstream release notes it links, and wait for `CI` and `Security` to pass. A bun group that touches UI libraries (Streamdown, KaTeX, Mermaid, Base UI, Tailwind, xterm, React) needs the UI checks in [`AGENTS.md`](../AGENTS.md). A gomod group needs `bun run check`, plus a desktop launch when `golang.org/x/sys` or `purego` moves. Do not push commits onto a Dependabot branch; comment `@dependabot rebase` or `@dependabot recreate`. If one update in a group breaks, comment `@dependabot ignore <dependency> <version>` or fix it in a normal PR. Add a CHANGELOG line only when the update changes user-visible behavior.
+
+### Manual updates
+
+Dependabot does not cover these:
+
+- **Go toolchain**: the `go` directive in `go.mod`. CI and the release build read it. Raise it when the security scan reports a standard library advisory.
+- **Bun**: `bun-version` in `.github/workflows/*.yml`, the version in this page, and `@types/bun`.
+- **mygo**: the Go module `github.com/egoist/mygo` and the npm packages `mygo-cli` and `mygo-runtime` are released together, and Dependabot ignores all three. Upgrade them in one change, run `bun run generate`, and check the desktop window.
+- **govulncheck**: the scanner version in `scripts/audit.sh`. The vulnerability database is fetched on every run.
+
+`overrides.katex` in `package.json` is `$katex`, so it follows the direct `katex` dependency and the lockfile keeps one KaTeX version.
+
+### Security scan
+
+`bun run audit` (`scripts/audit.sh`) needs network access, Go, bun, and `jq`; it does not need `node_modules`. It runs govulncheck for GOOS `linux`, `darwin`, and `windows`, and `bun audit` on all dependencies. It fails on:
+
+- a govulncheck finding at symbol level (the code calls the vulnerable function) on any of the three GOOS. Module- and package-level findings are not reported; Dependabot proposes those updates;
+- any `bun audit` advisory;
+- an entry in `scripts/audit-allow.txt` that has no tracking issue URL, or whose advisory is no longer reported.
+
+The scan is not part of `scripts/check.sh` or the pre-commit hook, because it depends on the network and on a live database. `.github/workflows/security.yml` runs it on PRs that change `go.mod`, `go.sum`, `package.json`, `bun.lock`, or the scan itself, on every push to `main`, weekly on Monday at 01:23 UTC, and on demand. A red `Security` check blocks the merge. A new advisory shows up on `main` and in the weekly run; fix it (usually a Dependabot security PR or `bun audit fix`) or acknowledge it. GitHub sends scheduled-run failure notifications to the user who last changed the cron line. A network error fails the run; re-run it.
+
+Acknowledge an advisory only when it cannot be fixed yet. Add one line to `scripts/audit-allow.txt`:
+
+```text
+<GO-… or GHSA-… id> https://github.com/<owner>/brandy-agent/issues/<n> <reason>
+```
+
+The tracking issue records when to revisit it. Every run prints acknowledged advisories (as warnings in Actions). Remove the line when the fix lands.
+
+## Development environment variables
+
+These variables are for development and debugging:
+
+| Variable | Purpose |
+|---|---|
+| `BRANDY_AGENT_PI` | Explicit pi executable. Also works in normal startup |
+| `BRANDY_AGENT_OPEN` | Open a project at startup in development mode |
+| `BRANDY_AGENT_OPEN_SESSION` | Open a session file at startup in development mode |
+| `BRANDY_AGENT_DEV_PROMPT` | Send a prompt after the deep-linked session opens |
+| `BRANDY_AGENT_GUARD_OVERRIDE` | Force the approval policy: `off`, `smart`, `ask`, or `allow` |
+| `BRANDY_AGENT_INTEGRATION` | Set to `1` to run the real pi integration test |
+
+Except for `BRANDY_AGENT_PI` and the test variable, these variables work only in development mode. Do not put them in the user guide.
+
+## Change a Go service
+
+Exported Go methods are bound to the page.
+
+To add a method:
+
+1. Add an exported method to the service struct.
+2. Run `bun run generate`.
+3. Add the wrapper you need in `frontend/src/lib/api.ts`.
+4. Run the type check and tests.
+
+Rules:
+
+- Every exported method becomes an IPC method that the renderer can call.
+- Do not export a method for tests or internal use.
+- Validate parameters from the page as untrusted input.
+- Check workspace boundaries and symlinks for path parameters.
+- Add context to errors. Do not return a zero value silently.
+- Check the workspace boundary and symlinks for path parameters.
+
+`frontend/src/mygo.ts` is generated. Do not edit it by hand.
+
+## Change settings
+
+The settings structure is in `internal/settings/settings.go`.
+
+To add a user setting:
+
+1. Add a field to `Settings`.
+2. Add the default in `Defaults`.
+3. Add validation or migration in `merge`.
+4. Add a nullable field to `app.Preferences`.
+5. Apply the field in `SetPreferences`.
+6. Add a control in `frontend/src/components/SettingsDialog.tsx`.
+7. If the setting changes style, apply a CSS variable or attribute in `App.tsx`.
+8. Run `bun run generate`.
+9. Add load and migration tests.
+
+Define the default when the field is missing. When a boolean cannot tell "unset" from `false`, use a schema version migration.
+
+The current version is `settings.Version`. Version 1 files have no `sendOnEnter`; brandy keeps it `true`. Version 2 files have no `palette`; brandy keeps the Amber default.
+
+## Change the bridge
+
+The bridge source is in `internal/bridge/bridge.ts`.
+
+1. Change the source.
+2. Increase `Version` in `internal/bridge/bridge.go`.
+3. Run the bridge tests.
+4. Test the commands with real pi.
+
+`Ensure` writes a new file and deletes old `brandy-agent-bridge-*` files. If the version does not change, an old file can be reused.
+
+The bridge registers only `brandy-agent-*` names. Do not register a common tool or command name.
+
+## Change the frontend API
+
+`frontend/src/lib/api.ts` is the wrapper between the page and IPC.
+
+- Browser mode uses mock data.
+- Mock data must load only in development builds.
+- Guard every mock branch with `import.meta.env.DEV` or `MOCK`.
+- A production build must not contain mock data.
+
+Use `t()` for user-visible text. Add the Chinese key in `frontend/src/lib/i18n.ts`. Do not call `t()` at module scope. Call it during render.
+
+## Debug
+
+### Browser UI
+
+`bun run dev:web` is for layout, style, and state debugging. Mock data covers:
+
+- Projects, sessions, and files.
+- Chat streaming, code blocks, Mermaid, and math.
+- Approval, trust, MCP, worktree, and sign-in dialogs.
+- Settings changes, including font size and send key.
+
+Mock data does not send real model requests.
+
+### Real pi
+
+`bun run dev` uses real pi. During a test:
+
+- The pi version must be between `1.6` and `2`.
+- Sessions write to the pi data directory.
+- Tool calls execute for real.
+- Test projects must not contain important data.
+
+### Real pi integration test
+
+```sh
+BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectRealPi
+```
+
+The test starts pi, reads state and commands, then closes the session. It sends no prompt. See [Testing](testing.md).
+
+### Logs and errors
+
+- App startup errors go to stderr.
+- When the pi process crashes, the interface shows the last stderr lines.
+- Diagnostics contains paths and versions, not prompts or credentials.
+- Do not print prompts, credentials, or full session content in code.
+
+## Code rules
+
+- Do not fake tool results, approval results, or session state.
+- Do not swallow errors. Add context, and deliver the error to the user or an error handler.
+- pi session, credential, model, and trust files are read-only. User actions are the exception: delete a session, write `mcp.json`.
+- Resolve symlinks in new path checks.
+- Set byte limits in new session file reads.
+- Use virtualization or a size limit in new lists.
+- Implement the UI for a new setting, or delete the setting.
+- Delete bindings and generated files with the code.
+- Documentation: user pages cover user behavior; developer pages cover design and evidence.
+
+## Build the local app
+
+```sh
+bun run build
+open "build/darwin-arm64/brandy.app"
+```
+
+A local build uses an ad-hoc signature. Gatekeeper can ask on the first open.
+
+Cross-platform builds, signing, update keys, and release steps are in [Build, sign, and release](release.md).
+
+## Related
+
+- [Architecture and data flow](architecture.md)
+- [Feature implementation](features.md)
+- [Testing](testing.md)
+- [Pitfalls](pitfalls.md)
+- [Decisions](decisions.md)

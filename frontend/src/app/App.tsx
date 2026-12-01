@@ -1,0 +1,1678 @@
+import {
+  AlertCircle,
+  Copy,
+  FolderOpen,
+  FolderGit2,
+  GitBranch,
+  HelpCircle,
+  LogIn,
+  Minimize2,
+  PanelLeft,
+  Palette as PaletteIcon,
+  PanelRight,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Server,
+  Settings2,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Toaster, toast } from "../lib/toast";
+
+import { BrandMark } from "../components/BrandMark";
+import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
+import { Composer } from "../components/Composer";
+import { CompanionDialog } from "../components/CompanionDialog";
+import { CompanionSection } from "../components/CompanionSection";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { DialogDock } from "../components/DialogDock";
+import { EmptyState } from "../components/EmptyState";
+import { LoginUnsupportedNote } from "../components/LoginUnsupported";
+import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
+import { MCPDialog } from "../components/MCPDialog";
+import { ModelPickerDialog } from "../components/ModelPickerDialog";
+import { PiConfigDialog } from "../components/PiConfigDialog";
+import { RenameDialog } from "../components/RenameDialog";
+import { RightPanel } from "../components/RightPanel";
+import { SessionActions } from "../components/SessionActions";
+import { SessionTranscript } from "../components/SessionTranscript";
+import { SessionTreeDialog } from "../components/SessionTreeDialog";
+import { SettingsDialog } from "../components/SettingsDialog";
+import { TrustDialog } from "../components/TrustDialog";
+import { WorktreeDialog } from "../components/WorktreeDialog";
+import { Sidebar } from "../components/Sidebar";
+import { TopBar } from "../components/TopBar";
+import { Button } from "../components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import { api, insideShell } from "../lib/api";
+import { setLocale, t } from "../lib/i18n";
+import { saveOptimisticChoice } from "../lib/optimistic-choice";
+import { useProjectSessions } from "../lib/project-sessions";
+import { workspaceChatKey } from "../lib/session-selection";
+import { settingsNotices } from "../lib/settings-notices";
+import { foldEntries, liveItem } from "../lib/transcript";
+import type { Companion, Info as TrustInfo, Summary } from "../mygo";
+import type { Attachment } from "../lib/pi-types";
+import { useChat } from "../store/chat";
+import {
+  paletteOf,
+  type Bootstrap,
+  type MenuCommand,
+  type Palette,
+  type Theme,
+  type Workspace,
+} from "../lib/types";
+
+const LoginDialog = lazy(() =>
+  import("../components/LoginDialog").then((m) => ({ default: m.LoginDialog })),
+);
+
+export function App() {
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [fatal, setFatal] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Workspace | null>(null);
+  const [blankDraft, setBlankDraft] = useState<{ text: string; attachments: Attachment[] }>({
+    text: "",
+    attachments: [],
+  });
+  const selectedPath = useRef(selected?.path);
+  useLayoutEffect(() => {
+    selectedPath.current = selected?.path;
+  }, [selected?.path]);
+  const [theme, setTheme] = useState<Theme>("system");
+  const [colorPalette, setColorPalette] = useState<Palette>("amber");
+  // The last theme and palette known to be saved; a failed save restores them.
+  const savedTheme = useRef<Theme>("system");
+  const savedPalette = useRef<Palette>("amber");
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window === "undefined" || !window.matchMedia("(max-width: 900px)").matches,
+  );
+  const [rightOpen, setRightOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [companions, setCompanions] = useState<Companion[] | null>(null);
+  const [companionEditor, setCompanionEditor] = useState<{ companion: Companion | null } | null>(
+    null,
+  );
+  const choosingChatProject = useRef(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mcpOpen, setMCPOpen] = useState(false);
+  const [piConfigOpen, setPiConfigOpen] = useState(false);
+  const [piConfigHash, setPiConfigHash] = useState("");
+  const piConfigChecked = useRef(false);
+  const [worktreeOpen, setWorktreeOpen] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [trustOpen, setTrustOpen] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const [trustInfo, setTrustInfo] = useState<TrustInfo | null>(null);
+  const trustResolver = useRef<((decided: boolean) => void) | null>(null);
+  // "git" when Review trust opened the dialog, which changes the saved-toast.
+  const trustOrigin = useRef<"git" | "session">("session");
+  // Bumped after every trust dialog, so the panel and the worktree dialog
+  // read the project's trust again.
+  const [trustRevision, setTrustRevision] = useState(0);
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((open) => !open);
+    if (window.matchMedia("(max-width: 900px)").matches) setRightOpen(false);
+  }, []);
+  const toggleRight = useCallback(() => {
+    setRightOpen((open) => !open);
+    if (window.matchMedia("(max-width: 900px)").matches) setSidebarOpen(false);
+  }, []);
+
+  const sessions = useChat((s) => s.sessions);
+  const activeKey = useChat((s) => s.activeKey);
+  const active = activeKey ? (sessions[activeKey] ?? null) : null;
+  const activeCompanion = active?.replacement
+    ? undefined
+    : companions?.find((item) => item.id === active?.companionId);
+  const displayWorkspace = useMemo(() => {
+    if (!active?.cwd) return selected;
+    return (
+      boot?.recents.find((r) => r.path === active.cwd) ??
+      (selected?.path === active.cwd
+        ? selected
+        : {
+            path: active.cwd,
+            name: active.cwd.split("/").pop() ?? active.cwd,
+            lastOpened: new Date().toISOString(),
+          })
+    );
+  }, [active?.cwd, boot?.recents, selected]);
+  useEffect(() => {
+    const cwd = active?.cwd;
+    if (!cwd) return;
+    setSelected((current) => {
+      if (current?.path === cwd) return current;
+      return (
+        boot?.recents.find((project) => project.path === cwd) ?? {
+          path: cwd,
+          name: cwd.split("/").pop() ?? cwd,
+          lastOpened: new Date().toISOString(),
+        }
+      );
+    });
+  }, [active?.cwd, boot?.recents]);
+  const openSessions = useMemo(() => Object.values(sessions), [sessions]);
+  // Settled history refolds only when entries or tool runs change; a streaming
+  // delta replaces only the live tail.
+  const activeEntries = active?.entries;
+  const activeRuns = active?.runs;
+  const activeLive = active?.live ?? null;
+  const folded = useMemo(
+    () => (activeEntries ? foldEntries(activeEntries, activeRuns) : null),
+    [activeEntries, activeRuns],
+  );
+  const items = useMemo(() => {
+    if (!folded) return [];
+    const tail = liveItem(activeLive, folded.results, activeRuns);
+    return tail ? [...folded.items, tail] : folded.items;
+  }, [folded, activeLive, activeRuns]);
+
+  const load = useCallback(async () => {
+    try {
+      const next = await api.bootstrap();
+      setBoot(next);
+      setCompanions((current) => current ?? next.settings.companions);
+      setTheme(next.settings.theme);
+      setColorPalette(paletteOf(next.settings.palette));
+      savedTheme.current = next.settings.theme;
+      savedPalette.current = paletteOf(next.settings.palette);
+      setSelected((current) => {
+        if (current) {
+          return next.recents.find((r) => r.path === current.path) ?? current;
+        }
+        return (
+          next.recents.find((r) => r.path === next.settings.lastWorkspace) ??
+          next.recents[0] ??
+          null
+        );
+      });
+      setFatal(null);
+    } catch (err) {
+      setFatal(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (boot) setLocale(boot.settings.language);
+    if (boot) setPiConfigHash(boot.settings.piConfigHash ?? "");
+  }, [boot?.settings.language, boot?.settings.piConfigHash, boot]);
+
+  // Runs after the locale effect above so the notice uses the saved language.
+  const newSettingsNotices = useRef(settingsNotices());
+  useEffect(() => {
+    if (!boot) return;
+    for (const notice of newSettingsNotices.current(boot)) {
+      if (notice.kind === "damaged") {
+        toast.warning(t("Settings file was damaged"), {
+          description: t("brandy kept the damaged file as {path}.", { path: notice.backup }),
+          timeout: 0,
+        });
+      } else {
+        toast.warning(t("Settings could not be read"), {
+          description: t(
+            "brandy will not change {path} until it can read it. Fix the file's permissions; the next save reloads it.",
+            { path: notice.path },
+          ),
+          timeout: 0,
+        });
+      }
+    }
+  }, [boot]);
+
+  // Review pi's configuration once per app session when it changed since the
+  // last confirmation. This reads only; the dialog writes after a user action.
+  useEffect(() => {
+    if (!boot || !insideShell || boot.pi.checking || !boot.pi.compatible) return;
+    if (piConfigChecked.current) return;
+    piConfigChecked.current = true;
+    void api
+      .piConfigInspect(selected?.path ?? "")
+      .then((snap) => {
+        // An empty configuration has nothing to review; do not interrupt.
+        const empty =
+          !snap.defaults.provider &&
+          !snap.defaults.model &&
+          !snap.defaults.thinking &&
+          snap.providers.length === 0 &&
+          snap.skills.length === 0 &&
+          snap.extensions.length === 0 &&
+          snap.packages.length === 0 &&
+          snap.userMcp.length === 0;
+        if (!empty && snap.fingerprint !== (boot.settings.piConfigHash ?? "")) {
+          setPiConfigOpen(true);
+        }
+      })
+      .catch(() => {});
+  }, [boot, selected?.path]);
+
+  useLayoutEffect(() => {
+    if (!boot) return;
+    const root = document.documentElement;
+    root.style.setProperty("--code-font-size", `${boot.settings.codeFontSize}px`);
+    root.style.setProperty("--ui-scale", String(boot.settings.uiFontSize / 14));
+  }, [boot]);
+
+  // Development-only deep link: `mygo dev` can open a real session for QA.
+  useEffect(() => {
+    if (!boot || !insideShell) return;
+    const params = new URLSearchParams(window.location.search);
+    const path = params.get("session");
+    const prompt = params.get("prompt");
+    if (!path && !prompt) return;
+    history.replaceState(null, "", window.location.pathname);
+    if (!path) return;
+    void (async () => {
+      const summary = await api.summarySession(path);
+      if (!summary.path) return;
+      setSelected(
+        boot.recents.find((r) => r.path === summary.cwd) ?? {
+          path: summary.cwd,
+          name: summary.cwd.split("/").pop() ?? summary.cwd,
+          lastOpened: new Date().toISOString(),
+        },
+      );
+      await useChat.getState().openSummary({
+        path: summary.path,
+        title: summary.title,
+        cwd: summary.cwd,
+      });
+      if (prompt) {
+        const key = useChat.getState().activeKey;
+        if (key) await useChat.getState().send(key, prompt);
+      }
+    })().catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
+  }, [boot]);
+
+  useEffect(() => {
+    return api.onAgentEvent((ev) => useChat.getState().applyEvent(ev));
+  }, []);
+
+  const busySessions = useRef<Record<string, boolean>>({});
+  useEffect(() => {
+    const enabled = Boolean(boot?.settings.notifications);
+    const next: Record<string, boolean> = {};
+    for (const session of Object.values(sessions)) {
+      const busy = session.streaming || session.status === "loading";
+      next[session.key] = busy;
+      const wasBusy = busySessions.current[session.key];
+      if (enabled && wasBusy && !busy && session.status === "ready" && !document.hasFocus()) {
+        void api
+          .notify(
+            session.key,
+            session.name || "brandy",
+            session.error ? t("Run failed") : t("Run finished"),
+          )
+          .catch(() => {});
+      }
+    }
+    busySessions.current = next;
+  }, [sessions, boot?.settings.notifications]);
+
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]");
+      if (!anchor) return;
+      const href = anchor.getAttribute("href");
+      if (!href) return;
+      if (/^(https?:|mailto:)/i.test(href)) {
+        event.preventDefault();
+        void api.openExternal(href);
+      } else if (!anchor.hasAttribute("download") && !href.startsWith("#")) {
+        // Relative, data:, javascript: and other scheme links must not replace
+        // the app page. Downloads and in-page fragments are allowed.
+        event.preventDefault();
+      }
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
+
+  useEffect(() => {
+    if (!boot) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && media.matches);
+      document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.style.colorScheme =
+        theme === "light" ? "light" : theme === "dark" ? "dark" : "light dark";
+    };
+    apply();
+    if (theme !== "system") return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme, boot]);
+
+  useEffect(() => {
+    if (!boot) return;
+    document.documentElement.dataset.palette = colorPalette;
+  }, [colorPalette, boot]);
+
+  const openSessionPaths = useMemo(
+    () =>
+      Object.values(sessions)
+        .map((session) => session.path)
+        .filter((path): path is string => Boolean(path))
+        .sort((a, b) => a.localeCompare(b))
+        .join("\n"),
+    [sessions],
+  );
+  const { projectSessions, refreshProjectSessions } = useProjectSessions(
+    boot?.recents,
+    selected?.path,
+    openSessionPaths,
+  );
+
+  // Selecting a project keeps its active chat, else shows one of its open
+  // chats or a blank chat, so the header, Changes, and the composer all follow
+  // one workspace.
+  const selectWorkspace = useCallback((ws: Workspace) => {
+    setSelected(ws);
+    const chat = useChat.getState();
+    chat.setActive(workspaceChatKey(chat.sessions, chat.activeKey, ws.path));
+  }, []);
+
+  // Resolves whether a session may start. The backend derives the trust it
+  // passes to pi from the stored decision; this only collects that decision.
+  const ensureTrust = useCallback(async (ws: Workspace | null) => {
+    if (!ws) return true;
+    try {
+      const info = await api.workspaceTrust(ws.path);
+      if (!info.requiresTrust) return true;
+      if (info.decision === "trusted" || info.decision === "untrusted") return true;
+      if (trustResolver.current) return false;
+      return await new Promise<boolean>((resolve) => {
+        trustResolver.current = resolve;
+        setTrustInfo(info);
+        setTrustOpen(true);
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, []);
+
+  const restoredLast = useRef(false);
+  useEffect(() => {
+    if (!boot || !insideShell || restoredLast.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("session")) return;
+    restoredLast.current = true;
+    let last = "";
+    try {
+      last = localStorage.getItem("brandy-agent:last-session") ?? "";
+    } catch {
+      return;
+    }
+    if (!last) return;
+    void (async () => {
+      try {
+        const summary = await api.summarySession(last);
+        if (!summary.path) return;
+        const ws: Workspace = boot.recents.find((r) => r.path === summary.cwd) ?? {
+          path: summary.cwd,
+          name: summary.cwd.split("/").pop() ?? summary.cwd,
+          lastOpened: new Date().toISOString(),
+        };
+        setSelected(ws);
+        if (!(await ensureTrust(ws))) return;
+        await useChat.getState().openSummary({
+          path: summary.path,
+          title: summary.title,
+          cwd: summary.cwd,
+        });
+        void refreshProjectSessions();
+      } catch {
+        try {
+          localStorage.removeItem("brandy-agent:last-session");
+        } catch {
+          // ignore
+        }
+      }
+    })();
+  }, [boot, ensureTrust, refreshProjectSessions]);
+
+  const settleTrust = useCallback((decided: boolean) => {
+    const resolve = trustResolver.current;
+    trustResolver.current = null;
+    trustOrigin.current = "session";
+    setTrustOpen(false);
+    setTrustInfo(null);
+    setTrustRevision((v) => v + 1);
+    resolve?.(decided);
+  }, []);
+
+  // Opens the trust dialog from Review trust, even for a folder without pi
+  // resources, because trust also decides whether brandy runs Git there.
+  // after runs once the dialog is closed, whatever was chosen.
+  const requestTrust = useCallback(async (path: string, after?: () => void) => {
+    try {
+      if (trustResolver.current) return;
+      const info = await api.workspaceTrust(path);
+      if (trustResolver.current) return;
+      await new Promise<boolean>((resolve) => {
+        trustResolver.current = resolve;
+        trustOrigin.current = "git";
+        setTrustInfo(info);
+        setTrustOpen(true);
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      after?.();
+    }
+  }, []);
+
+  const chooseTrust = useCallback(
+    async (trustedChoice: boolean) => {
+      const info = trustInfo;
+      if (!info) {
+        settleTrust(false);
+        return;
+      }
+      try {
+        await api.setTrust(info.path, trustedChoice ? "trusted" : "untrusted");
+        if (trustOrigin.current === "git" || !info.requiresTrust) {
+          toast.success(
+            trustedChoice
+              ? t("Project trusted. brandy can now run Git in {root}.", {
+                  root: info.gitRoot || info.path,
+                })
+              : t("Project set to untrusted. brandy will not run Git here."),
+          );
+        } else {
+          toast.success(
+            trustedChoice
+              ? info.gitRoot
+                ? t("Project trusted for new sessions. Git changes are shown too.")
+                : t("Project trusted for new sessions")
+              : t("Project set to untrusted"),
+          );
+        }
+      } catch (err) {
+        // Nothing was saved, so do not start a session as if it had been.
+        toast.error(err instanceof Error ? err.message : String(err));
+        settleTrust(false);
+        return;
+      }
+      settleTrust(true);
+    },
+    [settleTrust, trustInfo],
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    try {
+      const ws = await api.chooseProject();
+      if (!ws) return null;
+      toast.success(t("Opened {name}", { name: ws.name }));
+      await load();
+      selectWorkspace(ws);
+      return ws;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }, [load, selectWorkspace]);
+
+  const handleNewChat = useCallback(
+    async (companionId?: string) => {
+      if (!boot?.pi.compatible) {
+        toast.error(t("pi is not ready"), {
+          description: boot?.pi.error ?? t("Open Settings to locate a supported pi."),
+        });
+        return;
+      }
+      if (choosingChatProject.current) return;
+      choosingChatProject.current = true;
+      let workspace = selected;
+      let decided: boolean;
+      try {
+        if (!workspace) {
+          workspace = await handleOpenProject();
+          if (!workspace || !companionId) return;
+        }
+        decided = await ensureTrust(workspace);
+      } finally {
+        choosingChatProject.current = false;
+      }
+      if (!decided) return;
+      setBlankDraft({ text: "", attachments: [] });
+      await useChat.getState().startNew({ cwd: workspace.path, companionId });
+      void refreshProjectSessions();
+    },
+    [boot?.pi, selected, ensureTrust, handleOpenProject, refreshProjectSessions],
+  );
+
+  const saveCompanion = async (name: string, prompt: string, avatar: string) => {
+    const saved = await api.saveCompanion(
+      companionEditor?.companion?.id ?? "",
+      name,
+      prompt,
+      avatar,
+    );
+    setCompanions((current) => {
+      const items = current ?? [];
+      return items.some((companion) => companion.id === saved.id)
+        ? items.map((companion) => (companion.id === saved.id ? saved : companion))
+        : [...items, saved];
+    });
+  };
+
+  const deleteCompanion = async (id: string) => {
+    await api.deleteCompanion(id);
+    setCompanions((current) => current?.filter((companion) => companion.id !== id) ?? []);
+  };
+
+  const handleOpenPath = useCallback(
+    async (path: string) => {
+      try {
+        const ws = await api.openProject(path);
+        toast.success(t("Opened {name}", { name: ws.name }));
+        await load();
+        selectWorkspace(ws);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [load, selectWorkspace],
+  );
+
+  const handleOpenSummary = useCallback(
+    async (summary: Summary) => {
+      if (!selected) return;
+      const cwd = summary.cwd || selected.path;
+      const ws =
+        boot?.recents.find((item) => item.path === cwd) ??
+        ({
+          path: cwd,
+          name: cwd.split("/").pop() ?? cwd,
+          lastOpened: new Date().toISOString(),
+        } satisfies Workspace);
+      if (!(await ensureTrust(ws))) return;
+      setSelected(ws);
+      await useChat.getState().openSummary({
+        path: summary.path,
+        title: summary.title,
+        cwd,
+      });
+    },
+    [boot?.recents, selected, ensureTrust],
+  );
+
+  const startingFirstSend = useRef(false);
+  const submit = useCallback(async () => {
+    const chat = useChat.getState();
+    if (chat.activeKey !== activeKey) return;
+    const session = chat.activeSession();
+    const text = session ? session.draft : blankDraft.text;
+    const attachments = session ? session.attachments : blankDraft.attachments;
+    if (!text.trim() && !attachments.length) return;
+    if (!boot?.pi.compatible) {
+      toast.error(t("pi is not ready"), {
+        description: boot?.pi.error ?? t("Open Settings to locate a supported pi."),
+      });
+      return;
+    }
+    if (!selected) {
+      toast.error(t("Open a project first"));
+      return;
+    }
+    if (session) {
+      await chat.send(session.key, text);
+    } else {
+      if (startingFirstSend.current) return;
+      startingFirstSend.current = true;
+      try {
+        const decided = await ensureTrust(selected);
+        if (!decided || useChat.getState().activeKey || selectedPath.current !== selected.path)
+          return;
+        const key = await chat.startNew({
+          cwd: selected.path,
+          draft: text,
+          attachments,
+        });
+        if (!key) return;
+        setBlankDraft((current) =>
+          current === blankDraft ? { text: "", attachments: [] } : current,
+        );
+        await chat.send(key, text);
+      } finally {
+        startingFirstSend.current = false;
+      }
+    }
+    void refreshProjectSessions();
+  }, [activeKey, boot, blankDraft, selected, ensureTrust, refreshProjectSessions]);
+
+  const stop = useCallback(() => {
+    const key = useChat.getState().activeKey;
+    if (key) void useChat.getState().stop(key);
+  }, []);
+
+  const handleCompact = useCallback(async () => {
+    const id = useChat.getState().activeSession()?.appId;
+    if (!id) {
+      toast(t("No live session to compact"));
+      return;
+    }
+    try {
+      await api.compactSession(id);
+      toast.success(t("Context compacted"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("Compaction failed"));
+    }
+  }, []);
+
+  const handleClone = useCallback(async () => {
+    const key = useChat.getState().activeKey;
+    if (!key) return;
+    try {
+      if (!(await useChat.getState().clone(key))) return;
+      toast.success(t("Branch cloned"));
+      void refreshProjectSessions();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, [refreshProjectSessions]);
+
+  const handleNavigate = useCallback(async (entryId: string, summarize: boolean) => {
+    const key = useChat.getState().activeKey;
+    if (!key) return;
+    try {
+      await useChat.getState().navigateTree(key, entryId, summarize);
+      toast.success(t("Moved to that point in the session"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+  }, []);
+
+  const handleFork = useCallback(
+    async (entryId: string) => {
+      const key = useChat.getState().activeKey;
+      if (!key) return;
+      try {
+        if (!(await useChat.getState().fork(key, entryId))) return;
+        toast.success(t("Forked into a new session"));
+        void refreshProjectSessions();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [refreshProjectSessions],
+  );
+
+  const handleRename = useCallback(
+    async (name: string) => {
+      const key = useChat.getState().activeKey;
+      if (!key) return;
+      try {
+        await useChat.getState().rename(key, name);
+        toast.success(t("Session renamed"));
+        void refreshProjectSessions();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [refreshProjectSessions],
+  );
+
+  const handleExport = useCallback(async () => {
+    const s = useChat.getState().activeSession();
+    if (!s?.path) {
+      toast(t("Open a session before exporting"));
+      return;
+    }
+    try {
+      const path = await api.exportSession(s.path);
+      toast.success(t("Session exported"), { description: path });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleReveal = useCallback(async () => {
+    const s = useChat.getState().activeSession();
+    if (!s?.path) return;
+    try {
+      await api.revealSession(s.path);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const runMenu = useCallback(
+    (command: MenuCommand["command"]) => {
+      switch (command) {
+        case "newChat":
+          void handleNewChat();
+          break;
+        case "openProject":
+          void handleOpenProject();
+          break;
+        case "settings":
+          setSettingsOpen(true);
+          break;
+        case "commandPalette":
+          setPaletteOpen(true);
+          break;
+        case "toggleSidebar":
+          toggleSidebar();
+          break;
+        case "toggleChanges":
+          toggleRight();
+          break;
+        case "stop":
+          stop();
+          break;
+        case "closeSession":
+          if (activeKey) void useChat.getState().close(activeKey);
+          break;
+        case "compact":
+          void handleCompact();
+          break;
+        case "sessionTree":
+          setTreeOpen(true);
+          break;
+        case "renameSession":
+          setRenameOpen(true);
+          break;
+        case "exportHtml":
+          void handleExport();
+          break;
+        case "revealSession":
+          void handleReveal();
+          break;
+        case "modelPicker":
+          setModelPickerOpen(true);
+          break;
+        default:
+          toast(t("Unhandled menu command: {command}", { command }));
+      }
+    },
+    [activeKey, handleCompact, handleExport, handleNewChat, handleOpenProject, handleReveal, stop],
+  );
+
+  useEffect(() => {
+    const offMenu = api.onMenuCommand((p) => runMenu(p.command));
+    const offPi = api.onPiStatus((pi) => setBoot((b) => (b ? { ...b, pi } : b)));
+    return () => {
+      offMenu();
+      offPi();
+    };
+  }, [runMenu]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.defaultPrevented) return;
+        if (
+          document.querySelector(
+            '[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"], [role="menu"]',
+          )
+        )
+          return;
+        const session = useChat.getState().activeSession();
+        if (!session?.dialogs.length && session?.streaming) {
+          e.preventDefault();
+          stop();
+        }
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === "k") {
+        e.preventDefault();
+        setPaletteOpen(true);
+      } else if (key === "b") {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (key === "g" && e.shiftKey) {
+        e.preventDefault();
+        toggleRight();
+      } else if (key === "t" && e.shiftKey) {
+        e.preventDefault();
+        setTreeOpen(true);
+      } else if (key === "c" && e.shiftKey) {
+        e.preventDefault();
+        void handleCompact();
+      } else if (key === "m" && e.shiftKey) {
+        e.preventDefault();
+        setModelPickerOpen(true);
+      } else if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+      } else if (key === "n") {
+        e.preventDefault();
+        void handleNewChat();
+      } else if (key === "o") {
+        e.preventDefault();
+        void handleOpenProject();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleNewChat, handleOpenProject, handleCompact, stop]);
+
+  const chooseTheme = useCallback(
+    (next: Theme) =>
+      saveOptimisticChoice({
+        committed: savedTheme,
+        next,
+        apply: setTheme,
+        save: () => api.setTheme(next),
+      }),
+    [],
+  );
+
+  const choosePalette = useCallback(
+    (next: Palette) =>
+      saveOptimisticChoice({
+        committed: savedPalette,
+        next,
+        apply: setColorPalette,
+        save: () => api.setPreferences({ palette: next }),
+      }),
+    [],
+  );
+
+  const actions = useMemo<PaletteAction[]>(() => {
+    if (!boot) return [];
+    return [
+      {
+        id: "new",
+        label: "New chat",
+        group: "Session",
+        icon: Plus,
+        shortcut: "⌘N",
+        run: () => void handleNewChat(),
+      },
+      {
+        id: "open",
+        label: "Open project…",
+        group: "Workspace",
+        icon: FolderOpen,
+        shortcut: "⌘O",
+        run: () => void handleOpenProject(),
+      },
+      {
+        id: "worktrees",
+        label: "Manage worktrees…",
+        group: "Workspace",
+        icon: FolderGit2,
+        run: () => setWorktreeOpen(true),
+      },
+      {
+        id: "tree",
+        label: "Session tree…",
+        group: "Session",
+        icon: GitBranch,
+        shortcut: "⌘⇧T",
+        run: () => setTreeOpen(true),
+      },
+      {
+        id: "clone",
+        label: "Clone branch",
+        group: "Session",
+        icon: Copy,
+        run: () => void handleClone(),
+      },
+      {
+        id: "compact",
+        label: "Compact context",
+        group: "Session",
+        icon: Minimize2,
+        shortcut: "⌘⇧C",
+        run: () => void handleCompact(),
+      },
+      {
+        id: "rename",
+        label: "Rename session…",
+        group: "Session",
+        icon: Pencil,
+        run: () => setRenameOpen(true),
+      },
+      boot.loginSupported
+        ? {
+            id: "login",
+            label: "Connect a provider…",
+            group: "Providers",
+            icon: LogIn,
+            run: () => setLoginOpen(true),
+          }
+        : {
+            id: "login-terminal",
+            label: "Sign in from a terminal…",
+            group: "Providers",
+            icon: LogIn,
+            detail: t("See Models and providers in Pi configuration."),
+            run: () => setPiConfigOpen(true),
+          },
+      {
+        id: "mcp",
+        label: "Manage MCP servers…",
+        group: "Providers",
+        icon: Server,
+        run: () => setMCPOpen(true),
+      },
+      {
+        id: "model",
+        label: "Model & thinking…",
+        group: "Preferences",
+        icon: Sparkles,
+        shortcut: "⌘⇧M",
+        run: () => setModelPickerOpen(true),
+      },
+      {
+        id: "palette-amber",
+        label: "Palette: Amber",
+        group: "Preferences",
+        icon: PaletteIcon,
+        run: () => void choosePalette("amber"),
+      },
+      {
+        id: "palette-graphite",
+        label: "Palette: Graphite",
+        group: "Preferences",
+        icon: PaletteIcon,
+        run: () => void choosePalette("graphite"),
+      },
+      {
+        id: "palette-teal",
+        label: "Palette: Teal",
+        group: "Preferences",
+        icon: PaletteIcon,
+        run: () => void choosePalette("teal"),
+      },
+      {
+        id: "palette-ink",
+        label: "Palette: Ink",
+        group: "Preferences",
+        icon: PaletteIcon,
+        run: () => void choosePalette("ink"),
+      },
+      {
+        id: "settings",
+        label: "Open settings",
+        group: "Preferences",
+        icon: Settings2,
+        shortcut: "⌘,",
+        run: () => setSettingsOpen(true),
+      },
+      {
+        id: "sidebar",
+        label: "Toggle sidebar",
+        group: "View",
+        icon: PanelLeft,
+        shortcut: "⌘B",
+        run: toggleSidebar,
+      },
+      {
+        id: "changes",
+        label: "Toggle changes panel",
+        group: "View",
+        icon: PanelRight,
+        shortcut: "⌘⇧G",
+        run: toggleRight,
+      },
+      {
+        id: "pi",
+        label: "Check pi installation",
+        group: "Help",
+        icon: RefreshCw,
+        run: async () => {
+          const st = await api.checkPi();
+          toast(
+            st.compatible
+              ? t("pi {version} is ready", { version: st.version ?? "" })
+              : (st.error ?? t("pi was not found")),
+          );
+          await load();
+        },
+      },
+      {
+        id: "pi-docs",
+        label: "Open pi documentation",
+        group: "Help",
+        icon: HelpCircle,
+        run: () => void api.openExternal("https://pi.dev/docs/latest"),
+      },
+      ...(!insideShell
+        ? [
+            {
+              id: "preview-trust",
+              label: "Preview trust dialog",
+              group: "Preview",
+              icon: Settings2,
+              run: () => {
+                setTrustInfo({
+                  path: "/Users/you/Projects/atlas",
+                  requiresTrust: true,
+                  resources: [".pi/settings.json", ".pi/extensions/local-tools.ts", ".pi/skills"],
+                  decision: "undecided",
+                  source: "none",
+                  effective: false,
+                  changed: false,
+                  gitAllowed: false,
+                  gitRoot: "/Users/you/Projects/atlas",
+                });
+                setTrustOpen(true);
+              },
+            },
+            {
+              id: "preview-trust-changed",
+              label: "Preview changed trust dialog",
+              group: "Preview",
+              icon: Settings2,
+              run: () => {
+                setTrustInfo({
+                  path: "/Users/you/Projects/atlas",
+                  requiresTrust: true,
+                  resources: [".pi/extensions", ".pi/mcp.json", ".pi/settings.json"],
+                  decision: "undecided",
+                  source: "app",
+                  effective: false,
+                  changed: true,
+                  gitAllowed: false,
+                  gitRoot: "/Users/you/Projects/atlas",
+                });
+                setTrustOpen(true);
+              },
+            },
+            {
+              id: "preview-approval",
+              label: "Preview approval dock",
+              group: "Preview",
+              icon: ShieldAlert,
+              run: () => {
+                const state = useChat.getState();
+                const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
+                if (!active?.appId) {
+                  toast("Open a chat before previewing an approval.");
+                  return;
+                }
+                void api.previewApproval(active.appId);
+              },
+            },
+          ]
+        : []),
+    ];
+  }, [boot, load, handleClone, handleCompact, handleNewChat, handleOpenProject, choosePalette]);
+
+  if (fatal) {
+    return (
+      <div className="flex h-full items-center justify-center bg-canvas p-8">
+        <div className="w-full max-w-[440px] rounded-xl border border-border bg-surface p-6">
+          <BrandMark size={34} />
+          <h1 className="mt-4 text-title font-semibold">{t("brandy could not start")}</h1>
+          <p className="mt-2 text-label leading-5 text-subtle">{fatal}</p>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-5 h-8 rounded-md border border-border px-3 text-label hover:bg-surface-2"
+          >
+            {t("Try again")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!boot) {
+    return (
+      <div className="flex h-full items-center justify-center bg-canvas">
+        <div className="flex items-center gap-3 text-label text-subtle">
+          <BrandMark size={30} />
+          <span className="pulse-soft">{t("Starting brandy…")}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const state = active?.dialogs.length
+    ? "needs-input"
+    : active?.status === "error" || active?.status === "exited"
+      ? "error"
+      : active?.streaming
+        ? "working"
+        : active?.status === "loading"
+          ? "working"
+          : boot.pi.found && !boot.pi.compatible
+            ? "error"
+            : "idle";
+  const running = Boolean(active?.streaming);
+  const closeNarrowSidebar = () => {
+    if (window.matchMedia("(max-width: 900px)").matches) setSidebarOpen(false);
+  };
+  const composerDraft = active ? active.draft : blankDraft.text;
+  const setComposerDraft = (text: string) => {
+    if (activeKey) useChat.getState().setDraft(activeKey, text);
+    else setBlankDraft((current) => ({ ...current, text }));
+  };
+
+  return (
+    <div className="relative flex h-full bg-canvas text-fg">
+      {sidebarOpen ? (
+        <>
+          <button
+            type="button"
+            className="sidebar-scrim"
+            aria-label={t("Hide sidebar")}
+            onClick={() => setSidebarOpen(false)}
+          />
+          <div className="sidebar-shell">
+            <Sidebar
+              boot={boot}
+              selected={displayWorkspace}
+              onSelect={(ws) => {
+                closeNarrowSidebar();
+                selectWorkspace(ws);
+              }}
+              onNewChat={() => {
+                closeNarrowSidebar();
+                void handleNewChat();
+              }}
+              onOpenProject={() => {
+                closeNarrowSidebar();
+                void handleOpenProject();
+              }}
+              onSettings={() => {
+                closeNarrowSidebar();
+                setSettingsOpen(true);
+              }}
+              companions={
+                <CompanionSection
+                  companions={companions ?? []}
+                  onCreate={() => setCompanionEditor({ companion: null })}
+                  onStart={(companion) => {
+                    closeNarrowSidebar();
+                    void handleNewChat(companion.id);
+                  }}
+                  onEdit={(companion) => setCompanionEditor({ companion })}
+                />
+              }
+              companionProfiles={companions}
+              projectSessions={projectSessions}
+              openSessions={openSessions}
+              activeKey={activeKey}
+              onOpenSummary={(summary) => {
+                closeNarrowSidebar();
+                void handleOpenSummary(summary);
+              }}
+              onDeleteSession={(path) => setDeleteTargets([path])}
+              onDeleteSessions={(paths) => setDeleteTargets(paths)}
+              onSelectOpen={(key) => {
+                closeNarrowSidebar();
+                const s = useChat.getState().sessions[key];
+                if (s) {
+                  setSelected(
+                    boot.recents.find((r) => r.path === s.cwd) ?? {
+                      path: s.cwd,
+                      name: s.cwd.split("/").pop() ?? s.cwd,
+                      lastOpened: new Date().toISOString(),
+                    },
+                  );
+                }
+                useChat.getState().setActive(key);
+              }}
+            />
+          </div>
+        </>
+      ) : null}
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          workspace={displayWorkspace}
+          title={active?.name || t("New chat")}
+          state={state}
+          rightOpen={rightOpen}
+          sidebarOpen={sidebarOpen}
+          preview={!insideShell}
+          sessionActions={
+            active ? (
+              <>
+                {activeCompanion ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={<Button variant="outline" size="sm" className="max-w-36 px-1.5" />}
+                      aria-label={t("Edit companion {name}", { name: activeCompanion.name })}
+                      onClick={() => setCompanionEditor({ companion: activeCompanion })}
+                    >
+                      <Sparkles data-icon="inline-start" aria-hidden />
+                      <span className="hidden truncate group-data-[topbar-stage=0]/topbar:inline">
+                        {activeCompanion.name}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {t("Edit companion {name}", { name: activeCompanion.name })}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
+                <SessionActions
+                  onRename={() => setRenameOpen(true)}
+                  onClone={() => void handleClone()}
+                  onTree={() => setTreeOpen(true)}
+                  onCompact={() => void handleCompact()}
+                  onExport={() => void handleExport()}
+                  onReveal={() => void handleReveal()}
+                  onClose={() => void useChat.getState().close(active.key)}
+                  onDelete={() => active?.path && setDeleteTargets([active.path])}
+                />
+              </>
+            ) : undefined
+          }
+          onPalette={() => setPaletteOpen(true)}
+          onToggleRight={toggleRight}
+          onToggleSidebar={toggleSidebar}
+        />
+        <div className="flex min-h-0 flex-1">
+          <section className="flex min-w-0 flex-1 flex-col">
+            {!boot.pi.checking && !boot.pi.compatible ? (
+              <div className="flex items-start gap-2 border-b border-warning/25 bg-warning/5 px-4 py-2.5 text-label leading-5 text-warning">
+                <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  {boot.pi.found
+                    ? boot.pi.error || `pi ${boot.pi.version} is outside the supported range.`
+                    : t("pi was not found. Install pi to use brandy.")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="shrink-0 rounded border border-warning/30 px-2 py-0.5 text-micro hover:bg-warning/10"
+                >
+                  {t("Locate pi")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void api.openExternal("https://pi.dev/docs/latest/quickstart")}
+                  className="shrink-0 rounded border border-warning/30 px-2 py-0.5 text-micro hover:bg-warning/10"
+                >
+                  {t("Install guide")}
+                </button>
+              </div>
+            ) : null}
+            {active?.error ? (
+              <div className="flex items-start gap-2 border-b border-danger/20 bg-danger/5 px-4 py-2 text-label leading-4 text-danger">
+                <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1 whitespace-pre-wrap">{active.error}</span>
+                <button
+                  type="button"
+                  onClick={() => useChat.getState().close(active.key)}
+                  className="shrink-0 rounded border border-danger/30 px-1.5 py-0.5 text-micro hover:bg-danger/10"
+                >
+                  {t("Close")}
+                </button>
+              </div>
+            ) : null}
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {active && active.status === "ready" && active.models.length === 0 ? (
+                <div className="flex items-center gap-2 border-b border-brand/20 bg-brand-soft/40 px-4 py-2 text-label text-subtle">
+                  {boot.loginSupported ? (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        {t("No models are available. Connect a provider in pi to start.")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setLoginOpen(true)}
+                        className="shrink-0 rounded-md border border-brand/30 bg-surface px-2 py-1 text-micro text-brand-ink hover:bg-surface-2"
+                      >
+                        {t("Connect")}
+                      </button>
+                    </>
+                  ) : (
+                    <LoginUnsupportedNote className="min-w-0 flex-1" />
+                  )}
+                </div>
+              ) : null}
+              {active &&
+              (items.length > 0 ||
+                active.streaming ||
+                active.status === "loading" ||
+                active.truncated ||
+                active.error) ? (
+                <SessionTranscript
+                  key={active.path || active.key}
+                  session={active}
+                  items={items}
+                  onFork={(entryId) => void handleFork(entryId)}
+                />
+              ) : (
+                <div className="h-full overflow-y-auto scroll-thin">
+                  <EmptyState
+                    workspace={selected}
+                    onStarter={(prompt) => setComposerDraft(prompt)}
+                  />
+                </div>
+              )}
+            </div>
+            {active ? (
+              <ExtensionStatusRail
+                statuses={active.statuses}
+                widgets={active.widgets}
+                showWidgets={boot.settings.showWidgets}
+              />
+            ) : null}
+            {active && active.dialogs[0] ? (
+              <DialogDock
+                key={active.dialogs[0].id}
+                dialog={active.dialogs[0]}
+                pending={active.dialogs.length}
+                onRespond={(response) =>
+                  void useChat.getState().respondDialog(active.key, active.dialogs[0]!.id, response)
+                }
+                onTimeout={() =>
+                  useChat.getState().dismissDialog(active.key, active.dialogs[0]!.id)
+                }
+              />
+            ) : null}
+            <Composer
+              draft={composerDraft}
+              onDraft={setComposerDraft}
+              onSubmit={() => void submit()}
+              running={running}
+              submitting={active?.submitting}
+              onStop={stop}
+              disabled={!boot.pi.compatible || active?.status === "loading"}
+              modelLabel={active?.model?.name ?? t("Choose model")}
+              thinking={active?.thinking}
+              contextUsage={active?.stats?.contextUsage ?? null}
+              contextBreakdown={active?.context ?? null}
+              compacting={active?.compacting}
+              onCompact={() => void handleCompact()}
+              onContextOpen={() => {
+                const key = useChat.getState().activeKey;
+                if (key) void useChat.getState().refreshContext(key);
+              }}
+              onOpenModelPicker={() => setModelPickerOpen(true)}
+              workspace={selected?.path}
+              commands={active?.commands}
+              attachments={active ? active.attachments : blankDraft.attachments}
+              onAddAttachment={(a) => {
+                if (!activeKey) {
+                  setBlankDraft((current) =>
+                    current.attachments.some((item) => item.id === a.id)
+                      ? current
+                      : { ...current, attachments: [...current.attachments, a] },
+                  );
+                  return;
+                }
+                const chat = useChat.getState();
+                const target = chat.sessions[activeKey];
+                if (target && !target.replacement && target.path === active?.path) {
+                  chat.addAttachment(activeKey, a);
+                }
+              }}
+              onRemoveAttachment={(id) => {
+                const key = useChat.getState().activeKey;
+                if (key) useChat.getState().removeAttachment(key, id);
+                else
+                  setBlankDraft((current) => ({
+                    ...current,
+                    attachments: current.attachments.filter((item) => item.id !== id),
+                  }));
+              }}
+              planMode={active?.statuses["brandy-agent:plan"] === "plan"}
+              externalPlanCommand={
+                active?.commands.find((c) => /^plan(-mode)?$/i.test(c.name))?.name
+              }
+              sendOnEnter={boot.settings.sendOnEnter}
+              loginSupported={boot.loginSupported}
+              onTogglePlan={() => {
+                const key = useChat.getState().activeKey;
+                if (key)
+                  void useChat
+                    .getState()
+                    .togglePlan(key)
+                    .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
+              }}
+            />
+          </section>
+          {rightOpen ? (
+            <>
+              <button
+                type="button"
+                className="right-scrim"
+                aria-label={t("Close panel")}
+                onClick={() => setRightOpen(false)}
+              />
+              <div className="right-shell">
+                <RightPanel
+                  workspace={displayWorkspace}
+                  session={active}
+                  onClose={() => setRightOpen(false)}
+                  trustRevision={trustRevision}
+                  onRequestTrust={() => {
+                    if (displayWorkspace) void requestTrust(displayWorkspace.path);
+                  }}
+                />
+              </div>
+            </>
+          ) : null}
+        </div>
+      </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        actions={actions}
+        workspace={displayWorkspace?.path}
+        onOpenSession={(summary) => void handleOpenSummary(summary)}
+      />
+      {companionEditor ? (
+        <CompanionDialog
+          key={companionEditor.companion?.id ?? "new"}
+          companion={companionEditor.companion}
+          onClose={() => setCompanionEditor(null)}
+          onSave={saveCompanion}
+          onDelete={deleteCompanion}
+        />
+      ) : null}
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        boot={boot}
+        theme={theme}
+        onTheme={(t) => void chooseTheme(t)}
+        palette={colorPalette}
+        onPalette={(p) => void choosePalette(p)}
+        onReload={() => void load()}
+        onMCP={() => {
+          setSettingsOpen(false);
+          setMCPOpen(true);
+        }}
+        onLogin={() => {
+          setSettingsOpen(false);
+          setLoginOpen(true);
+        }}
+        workspace={displayWorkspace?.path}
+        confirmedHash={piConfigHash}
+        onConfirmed={setPiConfigHash}
+      />
+      <PiConfigDialog
+        open={piConfigOpen}
+        onOpenChange={setPiConfigOpen}
+        workspace={displayWorkspace?.path}
+        confirmedHash={piConfigHash}
+        onConfirmed={setPiConfigHash}
+        onOpenMCP={() => {
+          setPiConfigOpen(false);
+          setMCPOpen(true);
+        }}
+        loginSupported={boot.loginSupported}
+        onLogin={() => {
+          setPiConfigOpen(false);
+          setLoginOpen(true);
+        }}
+      />
+      <MCPDialog open={mcpOpen} onOpenChange={setMCPOpen} workspace={displayWorkspace?.path} />
+      <WorktreeDialog
+        open={worktreeOpen}
+        onOpenChange={setWorktreeOpen}
+        workspace={displayWorkspace?.path}
+        onOpen={(path) => {
+          setWorktreeOpen(false);
+          void handleOpenPath(path);
+        }}
+        trustRevision={trustRevision}
+        onRequestTrust={() => {
+          const path = displayWorkspace?.path;
+          if (!path) return;
+          // Close first so the two dialogs never stack, then reopen it.
+          setWorktreeOpen(false);
+          void requestTrust(path, () => setWorktreeOpen(true));
+        }}
+      />
+      <Suspense fallback={null}>
+        <LoginDialog
+          open={loginOpen}
+          onOpenChange={setLoginOpen}
+          codeFontSize={boot.settings.codeFontSize}
+          onDone={() => {
+            void load();
+            const key = useChat.getState().activeKey;
+            if (key)
+              void useChat
+                .getState()
+                .refreshModels(key)
+                .catch(() => {});
+          }}
+        />
+      </Suspense>
+      <ConfirmDialog
+        open={deleteTargets.length > 0}
+        onOpenChange={(next) => {
+          if (!next && deleting) return;
+          if (!next) setDeleteTargets([]);
+        }}
+        busy={deleting}
+        title={
+          deleteTargets.length > 1
+            ? t("Delete {count} sessions?", { count: deleteTargets.length })
+            : t("Delete this session?")
+        }
+        message={
+          deleteTargets.length > 1
+            ? t("The session files move to the Trash. Your project files are untouched.")
+            : t("The session file moves to the Trash. Your project files are untouched.")
+        }
+        confirmLabel={t("Move to Trash")}
+        danger
+        onConfirm={async () => {
+          if (deleting) return;
+          setDeleting(true);
+          const targets = [...deleteTargets];
+          let deleted = 0;
+          let failed = 0;
+          let firstError = "";
+          try {
+            const live = Object.values(useChat.getState().sessions).filter(
+              (item) => item.path && targets.includes(item.path),
+            );
+            await Promise.all(
+              live.map(async (item) => {
+                try {
+                  await useChat.getState().close(item.key);
+                } catch (err) {
+                  if (!firstError) firstError = err instanceof Error ? err.message : String(err);
+                }
+              }),
+            );
+            for (const path of targets) {
+              try {
+                await api.deleteSession(path);
+                deleted++;
+              } catch (err) {
+                failed++;
+                if (!firstError) firstError = err instanceof Error ? err.message : String(err);
+              }
+            }
+            if (failed > 0) {
+              toast.error(
+                t(
+                  failed === 1 ? "Session was not deleted." : "{count} sessions were not deleted.",
+                  { count: failed },
+                ),
+                firstError ? { description: firstError } : undefined,
+              );
+            }
+            if (deleted > 0) {
+              toast.success(
+                t(deleted === 1 ? "Session moved to Trash" : "{count} sessions moved to Trash", {
+                  count: deleted,
+                }),
+              );
+            }
+          } finally {
+            setDeleting(false);
+            setDeleteTargets([]);
+            void refreshProjectSessions();
+          }
+        }}
+      />
+      <SessionTreeDialog
+        open={treeOpen}
+        onOpenChange={setTreeOpen}
+        sessionId={active?.appId}
+        onNavigate={handleNavigate}
+        onClone={handleClone}
+      />
+      <TrustDialog
+        info={trustInfo}
+        open={trustOpen}
+        onOpenChange={(open) => {
+          if (!open) settleTrust(false);
+        }}
+        onChoose={(trusted) => void chooseTrust(trusted)}
+      />
+      <ModelPickerDialog
+        open={modelPickerOpen}
+        onOpenChange={setModelPickerOpen}
+        session={active}
+        onChooseModel={async (model) => {
+          const key = useChat.getState().activeKey;
+          if (key) await useChat.getState().chooseModel(key, model);
+        }}
+        onChooseThinking={async (level) => {
+          const key = useChat.getState().activeKey;
+          if (key) await useChat.getState().chooseThinking(key, level);
+        }}
+        onToggleAutoCompaction={async (enabled) => {
+          const key = useChat.getState().activeKey;
+          if (key) await useChat.getState().setAutoCompaction(key, enabled);
+        }}
+        onRefresh={async () => {
+          const key = useChat.getState().activeKey;
+          if (key) await useChat.getState().refreshModels(key);
+        }}
+      />
+      <RenameDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        initial={active?.name ?? ""}
+        onSave={handleRename}
+      />
+      <Toaster />
+    </div>
+  );
+}

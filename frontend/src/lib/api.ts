@@ -1,0 +1,650 @@
+import { isMyGo } from "mygo-runtime";
+
+import {
+  Agent,
+  Auth,
+  PiConfig,
+  Desktop,
+  Files,
+  Git,
+  MCP,
+  Sessions,
+  events,
+  type AddRequest,
+  type AddWorktreeResult,
+  type AvailableModel,
+  type Bootstrap,
+  type Companion,
+  type Diagnostics,
+  type Event,
+  type Exit,
+  type FileView,
+  type Hit,
+  type Info,
+  type Listing,
+  type MenuCommand,
+  type Model,
+  type Output,
+  type PiStatus,
+  type Preferences,
+  type PromptRequest,
+  type ProviderInput,
+  type SearchHit,
+  type Snapshot as PiConfigSnapshot,
+  type SessionInfo,
+  type StartRequest,
+  type Status,
+  type Summary,
+  type Transcript,
+  type UIResponse,
+  type Workspace,
+  type Worktree,
+} from "../mygo";
+
+/** True when the page is running inside the mygo shell. */
+export const insideShell = isMyGo();
+
+// The browser preview is a development tool. A dynamic, DEV-guarded import
+// keeps its fixture data out of packaged builds.
+const MOCK = import.meta.env.DEV;
+type MockModule = typeof import("./mock");
+let mockModule: Promise<MockModule> | null = null;
+async function loadMock(): Promise<MockModule> {
+  if (!MOCK) throw new Error("mock mode is only available in development");
+  mockModule ??= import("./mock");
+  return mockModule;
+}
+
+export const api = {
+  async bootstrap(): Promise<Bootstrap> {
+    if (!insideShell && MOCK) return (await loadMock()).mockBootstrap();
+    return Desktop.bootstrap();
+  },
+  async chooseProject(): Promise<Workspace | null> {
+    if (!insideShell) return null;
+    const ws = await Desktop.chooseProject();
+    return ws.path ? ws : null;
+  },
+  async openProject(path: string): Promise<Workspace> {
+    return Desktop.openProject(path);
+  },
+  async removeRecent(path: string): Promise<void> {
+    if (!insideShell) return;
+    await Desktop.removeRecent(path);
+  },
+  async workspaceTrust(workspace: string): Promise<Info> {
+    if (!insideShell && MOCK) return (await loadMock()).mockWorkspaceTrust(workspace);
+    if (!insideShell) {
+      return {
+        path: workspace,
+        requiresTrust: false,
+        resources: [],
+        decision: "trusted",
+        source: "none",
+        effective: true,
+        changed: false,
+        gitAllowed: false,
+      };
+    }
+    return Desktop.workspaceTrust(workspace);
+  },
+  async setTrust(workspace: string, decision: string): Promise<Info> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSetTrust(workspace, decision);
+    if (!insideShell) {
+      return {
+        path: workspace,
+        requiresTrust: true,
+        resources: [".pi/extensions"],
+        decision,
+        source: "app",
+        effective: decision === "trusted",
+        changed: false,
+        gitAllowed: false,
+      };
+    }
+    return Desktop.setTrust(workspace, decision);
+  },
+  async setTheme(theme: string): Promise<void> {
+    if (!insideShell) return;
+    await Desktop.setTheme(theme);
+  },
+  async setPreferences(p: Preferences): Promise<void> {
+    if (!insideShell) {
+      if (MOCK) (await loadMock()).setMockPreferences(p);
+      return;
+    }
+    await Desktop.setPreferences(p);
+  },
+  async saveCompanion(
+    id: string,
+    name: string,
+    prompt: string,
+    avatar: string,
+  ): Promise<Companion> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSaveCompanion(id, name, prompt, avatar);
+    return Desktop.saveCompanion(id, name, prompt, avatar);
+  },
+  async deleteCompanion(id: string): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockDeleteCompanion(id);
+    await Desktop.deleteCompanion(id);
+  },
+  async notify(id: string, title: string, body: string): Promise<void> {
+    if (!insideShell) return;
+    await Desktop.notify(id, title, body);
+  },
+  async setPiPath(path: string): Promise<PiStatus> {
+    if (!insideShell && MOCK) return (await loadMock()).mockBootstrap().pi;
+    return Desktop.setPiPath(path);
+  },
+  async checkPi(): Promise<PiStatus> {
+    if (!insideShell && MOCK) return (await loadMock()).mockBootstrap().pi;
+    return Desktop.checkPi();
+  },
+  async checkUpdates(): Promise<void> {
+    if (!insideShell) return;
+    await Desktop.checkUpdates();
+  },
+  async diagnostics(): Promise<Diagnostics | null> {
+    if (!insideShell && MOCK) return (await loadMock()).mockDiagnostics();
+    if (!insideShell) return null;
+    return Desktop.diagnostics();
+  },
+  async openExternal(url: string): Promise<void> {
+    if (!insideShell) return;
+    await Desktop.openExternal(url);
+  },
+  async reveal(path: string): Promise<void> {
+    if (!insideShell) return;
+    await Desktop.reveal(path);
+  },
+  onMenuCommand(listener: (payload: MenuCommand) => void): () => void {
+    if (!insideShell) return () => {};
+    return events.menuCommand.on(listener);
+  },
+  onPiStatus(listener: (status: PiStatus) => void): () => void {
+    if (!insideShell) return () => {};
+    return events.piStatusChanged.on((p) => listener(p.status));
+  },
+  async listSessions(workspace: string, limit = 50): Promise<Summary[]> {
+    if (!insideShell && MOCK) return [(await loadMock()).mockSummary()];
+    return Sessions.list(workspace, limit);
+  },
+  async searchSessions(workspace: string, query: string, limit = 12): Promise<SearchHit[]> {
+    if (!insideShell && MOCK) {
+      const hit = (await loadMock()).mockSummary();
+      return [{ ...hit, snippet: `…${query}…`, role: "assistant" }];
+    }
+    return Sessions.search(workspace, query, limit);
+  },
+  async readSession(path: string): Promise<Transcript> {
+    if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
+    return Sessions.read(path);
+  },
+  async summarySession(path: string): Promise<Summary> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSummary();
+    return Sessions.summary(path);
+  },
+  async readSessionAt(path: string, leafId: string): Promise<Transcript> {
+    if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
+    return Sessions.readAt(path, leafId);
+  },
+  async getTree(id: string): Promise<unknown> {
+    if (!insideShell && MOCK) return (await loadMock()).mockTree();
+    return Agent.getTree(id);
+  },
+  async getEntries(id: string): Promise<unknown> {
+    if (!insideShell) return { leafId: "a3", entries: [] };
+    return Agent.getEntries(id);
+  },
+  async forkSession(id: string, entryId: string): Promise<SessionInfo> {
+    if (!insideShell && MOCK) return (await loadMock()).mockStart({});
+    return Agent.fork(id, entryId);
+  },
+  async cloneSession(id: string): Promise<SessionInfo> {
+    if (!insideShell && MOCK) return (await loadMock()).mockStart({});
+    return Agent.clone(id);
+  },
+  async navigateTree(id: string, entryId: string, summarize: boolean): Promise<void> {
+    if (!insideShell) return;
+    await Agent.navigateTree(id, entryId, summarize);
+  },
+  async setName(id: string, name: string): Promise<void> {
+    if (!insideShell) return;
+    await Agent.setName(id, name);
+  },
+  async exportSession(path: string): Promise<string> {
+    if (!insideShell) return "/tmp/mock-session.html";
+    return Sessions.exportHtml(path);
+  },
+  async deleteSession(path: string): Promise<void> {
+    if (!insideShell) return;
+    await Sessions.delete(path);
+  },
+  async revealSession(path: string): Promise<void> {
+    if (!insideShell) return;
+    await Sessions.reveal(path);
+  },
+  async startSession(req: StartRequest): Promise<SessionInfo> {
+    if (!insideShell && MOCK) {
+      const info = (await loadMock()).mockStart(req);
+      if (req.companionId) {
+        mockEmit({
+          sessionId: info.id,
+          kind: "extension-ui",
+          raw: {
+            type: "extension_ui_request",
+            id: "companion-status",
+            method: "setStatus",
+            statusKey: "brandy-agent:companion",
+            statusText: req.companionId,
+          },
+        });
+      }
+      return info;
+    }
+    return Agent.start(req);
+  },
+  async closeSession(id: string): Promise<void> {
+    if (!insideShell) return;
+    await Agent.close(id);
+  },
+  async previewApproval(sessionId: string): Promise<void> {
+    if (insideShell) return;
+    mockEmit({
+      sessionId,
+      kind: "extension-ui",
+      raw: {
+        type: "extension_ui_request",
+        id: `mock-approval-${Date.now()}`,
+        method: "select",
+        title: "Allow bash?",
+        message:
+          "Command:\nrm -rf /tmp/brandy-agent-old-cache\n\nRisk: deletes files outside the workspace.",
+        options: ["Allow once", "Allow for session", "Deny"],
+      },
+    });
+  },
+  async prompt(req: PromptRequest): Promise<{ disposition: string }> {
+    if (!insideShell) {
+      if (!MOCK) throw new Error("mock mode is only available in development");
+      return mockPrompt(req, mockEmit);
+    }
+    return Agent.prompt(req);
+  },
+  async abortSession(id: string): Promise<void> {
+    if (!insideShell) {
+      if (!MOCK) return;
+      clearInterval(mockStream);
+      mockStream = undefined;
+      mockEmit({ sessionId: id, kind: "event", raw: { type: "agent_settled", aborted: true } });
+      return;
+    }
+    await Agent.abort(id);
+  },
+  async respondUI(sessionId: string, resp: UIResponse): Promise<void> {
+    if (!insideShell) return;
+    await Agent.respondUI(sessionId, resp);
+  },
+  async compactSession(id: string): Promise<unknown> {
+    if (!insideShell) return null;
+    return Agent.compact(id);
+  },
+  async getModels(id: string): Promise<Model[]> {
+    if (!insideShell && MOCK) return (await loadMock()).mockModels();
+    return Agent.getModels(id);
+  },
+  async getThinkingLevels(id: string): Promise<string[]> {
+    if (!insideShell) return ["off", "low", "medium", "high"];
+    return Agent.getThinkingLevels(id);
+  },
+  async setModel(id: string, provider: string, model: string): Promise<Model> {
+    if (!insideShell && MOCK) return (await loadMock()).mockModels()[0]!;
+    return Agent.setModel(id, provider, model);
+  },
+  async setThinking(id: string, level: string): Promise<void> {
+    if (!insideShell) return;
+    await Agent.setThinking(id, level);
+  },
+  async setAutoCompaction(id: string, enabled: boolean): Promise<void> {
+    if (!insideShell) return;
+    await Agent.setAutoCompaction(id, enabled);
+  },
+  async mcpList(workspace: string): Promise<Listing> {
+    if (!insideShell) {
+      // The mock project is untrusted so the layout preview shows a personal
+      // server beside an unloaded project entry with the same name.
+      return {
+        projectTrusted: false,
+        servers: [
+          {
+            name: "filesystem",
+            source: "user",
+            kind: "stdio",
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+            description: "Project files",
+            enabled: true,
+          },
+          {
+            name: "filesystem",
+            source: "project",
+            kind: "stdio",
+            command: "node",
+            args: ["./tools/fs-server.js"],
+            description: "Project file tools",
+            enabled: true,
+            untrusted: true,
+          },
+          {
+            name: "docs",
+            source: "project",
+            kind: "http",
+            url: "https://example.com/mcp",
+            description: "Documentation search",
+            enabled: false,
+            untrusted: true,
+          },
+        ],
+      };
+    }
+    return MCP.list(workspace);
+  },
+  async mcpSetEnabled(
+    workspace: string,
+    name: string,
+    enabled: boolean,
+    local: boolean,
+  ): Promise<void> {
+    if (!insideShell) return;
+    await MCP.setEnabled(workspace, name, enabled, local);
+  },
+  async mcpRemove(workspace: string, name: string, local: boolean): Promise<void> {
+    if (!insideShell) return;
+    await MCP.remove(workspace, name, local);
+  },
+  async mcpAdd(workspace: string, req: AddRequest): Promise<void> {
+    if (!insideShell) return;
+    await MCP.add(workspace, req);
+  },
+  async piConfigInspect(workspace: string): Promise<PiConfigSnapshot> {
+    if (!insideShell && MOCK) return (await loadMock()).mockPiConfig();
+    return PiConfig.inspect(workspace);
+  },
+  async piConfigModels(): Promise<AvailableModel[]> {
+    if (!insideShell && MOCK) return (await loadMock()).mockPiModels();
+    return PiConfig.models();
+  },
+  async piConfigSetDefaults(provider: string, model: string, thinking: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.setDefaults(provider, model, thinking);
+  },
+  async piConfigSaveProvider(input: ProviderInput): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.saveProvider(input);
+  },
+  async piConfigRemoveProvider(id: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.removeProvider(id);
+  },
+  async piConfigAddPath(kind: string, path: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.addPath(kind, path);
+  },
+  async piConfigRemovePath(kind: string, path: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.removePath(kind, path);
+  },
+  async piConfigAddPackage(source: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.addPackage(source);
+  },
+  async piConfigRemovePackage(source: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.removePackage(source);
+  },
+  async gitStatus(workspace: string): Promise<Status> {
+    if (!insideShell && MOCK) return (await loadMock()).mockGitStatus();
+    return Git.status(workspace);
+  },
+  async gitDiff(workspace: string, path: string): Promise<string> {
+    if (!insideShell && MOCK) return (await loadMock()).mockDiff(path);
+    return Git.diff(workspace, path);
+  },
+  async revertFile(workspace: string, path: string): Promise<void> {
+    if (!insideShell) return;
+    await Git.revert(workspace, path);
+  },
+  async worktrees(workspace: string): Promise<Worktree[]> {
+    if (!insideShell) {
+      return [
+        { path: "/Users/you/Projects/atlas", branch: "main", head: "9f3c2a1" },
+        { path: "/Users/you/Projects/atlas-feature", branch: "feature/cache", head: "2b7d9e0" },
+      ];
+    }
+    return Git.worktrees(workspace);
+  },
+  async addWorktree(
+    workspace: string,
+    path: string,
+    branch: string,
+    createBranch: boolean,
+  ): Promise<AddWorktreeResult> {
+    if (!insideShell) return { trustSaved: true };
+    return Git.addWorktree(workspace, path, branch, createBranch);
+  },
+  async removeWorktree(workspace: string, path: string, force: boolean): Promise<void> {
+    if (!insideShell) return;
+    await Git.removeWorktree(workspace, path, force);
+  },
+  async listFiles(workspace: string, limit = 300): Promise<Hit[]> {
+    if (!insideShell) {
+      return browserFiles()
+        .slice(0, limit)
+        .map((path) => ({ path, name: path.split("/").pop() ?? path }));
+    }
+    return Files.list(workspace, limit);
+  },
+  async readFile(workspace: string, path: string): Promise<FileView> {
+    if (!insideShell) {
+      return {
+        path,
+        text: `// ${path}\n\nexport const demo = true;\n`,
+        size: 42,
+        truncated: false,
+        binary: false,
+      };
+    }
+    return Files.read(workspace, path, 512 * 1024);
+  },
+  async searchFiles(workspace: string, query: string, limit = 12): Promise<Hit[]> {
+    if (!insideShell) {
+      return browserFiles()
+        .filter((f) => !query || f.toLowerCase().includes(query.toLowerCase()))
+        .slice(0, limit)
+        .map((path) => ({ path, name: path.split("/").pop() ?? path }));
+    }
+    return Files.search(workspace, query, limit);
+  },
+  async getStats(id: string): Promise<unknown> {
+    if (!insideShell) {
+      return { contextUsage: { tokens: 128000, contextWindow: 200000, percent: 64 } };
+    }
+    return Agent.getStats(id);
+  },
+  async getCommands(id: string): Promise<unknown> {
+    if (!insideShell) {
+      return {
+        commands: [
+          { name: "review", description: "Review the current changes", source: "prompt" },
+          {
+            name: "skill:frontend-design",
+            description: "Apply the frontend design skill",
+            source: "skill",
+          },
+          { name: "subagents", description: "Administer subagents", source: "extension" },
+        ],
+      };
+    }
+    return Agent.getCommands(id);
+  },
+  async startAuth(provider: string, apiKey: boolean): Promise<{ id: string; provider: string }> {
+    if (!insideShell) {
+      const id = `mock-login-${Date.now()}`;
+      // pi can print before Start returns its id; the mock does the same so the
+      // preview exercises the dialog's early-event buffer.
+      for (const listener of mockAuthOutput)
+        listener({
+          id,
+          data: "Provider login (mock)\r\nPaste your key or complete the browser flow.\r\n> ",
+        });
+      return { id, provider };
+    }
+    return Auth.start(provider, apiKey);
+  },
+  async authWrite(id: string, data: string): Promise<void> {
+    if (!insideShell) {
+      for (const listener of mockAuthOutput)
+        listener({ id, data: data === "\r" ? "\r\nDone.\r\n" : data });
+      if (data === "\r") {
+        for (const listener of mockAuthExit) listener({ id, code: 0 });
+      }
+      return;
+    }
+    await Auth.write(id, data);
+  },
+  async authResize(id: string, cols: number, rows: number): Promise<void> {
+    if (!insideShell) return;
+    await Auth.resize(id, cols, rows);
+  },
+  async authCancel(id: string): Promise<void> {
+    if (!insideShell) return;
+    await Auth.cancel(id);
+  },
+  onAuthOutput(listener: (o: Output) => void): () => void {
+    if (!insideShell) {
+      if (!MOCK) return () => {};
+      mockAuthOutput.add(listener);
+      return () => mockAuthOutput.delete(listener);
+    }
+    return events.authOutput.on(listener);
+  },
+  onAuthExit(listener: (o: Exit) => void): () => void {
+    if (!insideShell) {
+      if (!MOCK) return () => {};
+      mockAuthExit.add(listener);
+      return () => mockAuthExit.delete(listener);
+    }
+    return events.authExit.on(listener);
+  },
+  onAgentEvent(listener: (ev: Event) => void): () => void {
+    if (!insideShell) {
+      if (!MOCK) return () => {};
+      mockListeners.add(listener);
+      return () => mockListeners.delete(listener);
+    }
+    return events.agentEvent.on(listener);
+  },
+};
+
+const mockListeners = new Set<(ev: Event) => void>();
+const mockAuthOutput = new Set<(o: Output) => void>();
+const mockAuthExit = new Set<(o: Exit) => void>();
+function mockEmit(ev: Event) {
+  for (const listener of mockListeners) listener(ev);
+}
+
+// More files than the right panel lists, so the browser preview shows the
+// truncated list and search beyond it.
+function browserFiles(): string[] {
+  return [
+    "src/cache/watch.ts",
+    "src/cache/index.ts",
+    "src/api/client.ts",
+    "tests/cache.test.ts",
+    "README.md",
+    ...Array.from({ length: 320 }, (_, i) => `fixtures/file-${String(i).padStart(3, "0")}.txt`),
+  ];
+}
+
+let mockStream: ReturnType<typeof setInterval> | undefined;
+function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {
+  if (req.message === "/brandy-agent-plan on" || req.message === "/brandy-agent-plan off") {
+    emit({
+      sessionId: req.sessionId,
+      kind: "extension-ui",
+      raw: {
+        type: "extension_ui_request",
+        id: `mock-plan-${Date.now()}`,
+        method: "setStatus",
+        statusKey: "brandy-agent:plan",
+        statusText: req.message.endsWith("on") ? "plan" : undefined,
+      },
+    });
+    return { disposition: "handled" };
+  }
+  if (mockStream) clearInterval(mockStream);
+  const sessionId = req.sessionId;
+  const stamp = Date.now();
+  emit({ sessionId, kind: "event", raw: { type: "agent_start" } });
+  emit({
+    sessionId,
+    kind: "event",
+    raw: {
+      type: "message_end",
+      message: { role: "user", content: req.message, timestamp: stamp },
+    },
+  });
+  const text =
+    "Here is the shape of the change I would make.\n\n```go\nfunc invalidateRename(oldPath, newPath string) {\n    cache.Delete(oldPath)\n    cache.Delete(newPath)\n}\n```\n\n```mermaid\nflowchart LR\n  A[Watcher] --> B[Cache]\n  B --> C{Rename?}\n  C -->|yes| D[Invalidate old + new]\n  C -->|no| E[Keep entry]\n```\n\n| Path | Cache result |\n| --- | --- |\n| old | invalidated |\n| new | reloaded |\n\nThe old path alone was not enough: the next read reused the stale entry under the new path. The lookup is $O(1)$ either way.";
+  let i = 0;
+  mockStream = setInterval(() => {
+    if (i === 0) {
+      emit({
+        sessionId,
+        kind: "event",
+        raw: {
+          type: "message_start",
+          message: {
+            role: "assistant",
+            content: [],
+            model: "claude-sonnet-4-5",
+            provider: "anthropic",
+          },
+        },
+      });
+    }
+    const step = Math.max(2, Math.ceil(text.length / 90));
+    const next = text.slice(i, i + step);
+    i += step;
+    if (next) emit({ sessionId, kind: "text", contentIndex: 0, delta: next });
+    if (i >= text.length) {
+      if (mockStream) clearInterval(mockStream);
+      mockStream = undefined;
+      emit({
+        sessionId,
+        kind: "event",
+        raw: {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            model: "claude-sonnet-4-5",
+            provider: "anthropic",
+            stopReason: "stop",
+            timestamp: stamp + 1,
+            usage: {
+              input: 100,
+              output: 80,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 180,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+          },
+        },
+      });
+      emit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
+    }
+  }, 24);
+  return { disposition: "started" };
+}

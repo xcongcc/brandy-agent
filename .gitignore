@@ -1,0 +1,12 @@
+node_modules/
+frontend/dist/
+build/
+.cache/
+.mygo/
+.DS_Store
+*.log
+*.key
+update-keys/
+
+docs-user-build/
+.vite-hooks/_/

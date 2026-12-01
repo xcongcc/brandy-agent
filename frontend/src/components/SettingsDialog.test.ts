@@ -1,0 +1,325 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Bootstrap, Diagnostics, PiStatus } from "../lib/types";
+import { SettingsDialog } from "./SettingsDialog";
+
+const mocks = vi.hoisted(() => ({
+  api: {
+    diagnostics: vi.fn<() => Promise<Diagnostics | null>>(async () => null),
+    setPreferences: vi.fn<(patch: unknown) => Promise<void>>(async () => {}),
+    setPiPath: vi.fn<(path: string) => Promise<PiStatus>>(),
+  },
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+}));
+vi.mock("../lib/api", () => ({ api: mocks.api }));
+vi.mock("../lib/toast", () => ({ toast: mocks.toast }));
+
+function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
+  return {
+    appName: "brandy",
+    appVersion: "0.0.0",
+    platform: "darwin",
+    arch: "arm64",
+    dataDir: "/tmp/brandy",
+    recents: [],
+    settings: {
+      version: 4,
+      theme: "system",
+      palette: "amber",
+      recents: [],
+      companions: [],
+      trust: {},
+      trustSnapshots: {},
+      permissions: { policy: "smart", disabled: false, force: false },
+      piPath,
+      showWidgets: false,
+      notifications: true,
+      codeFontSize: 13,
+      uiFontSize: 14,
+      sendOnEnter: true,
+      language: "en",
+    },
+    pi: { found: false, compatible: false, checking: false, ...pi },
+    guard: { policy: "smart", detected: [], active: false, force: false, disabled: false },
+    loginSupported: true,
+    settingsPath: "/tmp/brandy/settings.json",
+  };
+}
+
+const checking = bootWith({ checking: true });
+const discovered = bootWith({
+  found: true,
+  compatible: true,
+  path: "/usr/local/bin/pi",
+  version: "1.6.0",
+});
+
+let root: Root | null = null;
+const onReload = vi.fn();
+
+function render(boot: Bootstrap, open = true) {
+  if (!root) {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  }
+  const current = root;
+  act(() =>
+    current.render(
+      createElement(SettingsDialog, {
+        open,
+        onOpenChange: () => {},
+        boot,
+        theme: "system",
+        onTheme: () => {},
+        palette: "amber",
+        onPalette: () => {},
+        onReload,
+        confirmedHash: "",
+        onConfirmed: () => {},
+      }),
+    ),
+  );
+}
+
+function button(name: string) {
+  const match = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+    (el) => el.textContent?.trim() === name,
+  );
+  if (!match) throw new Error(`no button named ${name}`);
+  return match;
+}
+
+function checkbox(name: string) {
+  const match = document.body.querySelector<HTMLElement>(`[role=checkbox][aria-label="${name}"]`);
+  if (!match) throw new Error(`no checkbox named ${name}`);
+  return match;
+}
+
+function pathField() {
+  const match = document.body.querySelector<HTMLInputElement>('input[aria-label="pi executable"]');
+  if (!match) throw new Error("no pi path field");
+  return match;
+}
+
+async function click(el: HTMLElement) {
+  await act(async () => {
+    el.click();
+  });
+}
+
+function type(input: HTMLInputElement, value: string) {
+  act(() => {
+    input.setRangeText(value, 0, input.value.length, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+// jsdom does not implement element scrolling.
+const scrollTo = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTo");
+const unhandled: unknown[] = [];
+const onUnhandled = (reason: unknown) => unhandled.push(reason);
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: () => {} });
+  process.on("unhandledRejection", onUnhandled);
+});
+
+afterEach(() => {
+  if (root) {
+    const current = root;
+    act(() => current.unmount());
+    root = null;
+  }
+  if (scrollTo) Object.defineProperty(Element.prototype, "scrollTo", scrollTo);
+  else Reflect.deleteProperty(Element.prototype, "scrollTo");
+  process.off("unhandledRejection", onUnhandled);
+  unhandled.length = 0;
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+  mocks.api.setPreferences.mockReset();
+  mocks.api.setPiPath.mockReset();
+  mocks.toast.error.mockReset();
+  onReload.mockReset();
+});
+
+// Each case mounts the whole settings dialog (Base UI dialog, select, and
+// checkboxes) in jsdom and switches sections. The first mount in a worker took
+// over 5 s on a contended 2-core host, so these cases get a 15 s budget.
+vi.setConfig({ testTimeout: 15_000 });
+
+describe("when a preference cannot be saved", () => {
+  const cases: [string, string, () => HTMLElement, Record<string, unknown>][] = [
+    [
+      "appearance",
+      "Appearance",
+      () => checkbox("Show raw extension widgets"),
+      { showWidgets: true },
+    ],
+    [
+      "notifications",
+      "Notifications",
+      () => checkbox("Desktop notifications"),
+      { notifications: false },
+    ],
+    [
+      "approval policy",
+      "Approvals",
+      () => button("Ask all"),
+      { policy: "ask", guardDisabled: false, guardForce: false },
+    ],
+    [
+      "approval guard",
+      "Approvals",
+      () => checkbox("Use brandy approvals"),
+      { guardDisabled: false, guardForce: true },
+    ],
+  ];
+
+  it.each(cases)(
+    "the %s control shows the error and can retry",
+    async (_, section, control, patch) => {
+      mocks.api.setPreferences.mockRejectedValue(new Error("settings.json is read-only"));
+      render(discovered);
+      await click(button(section));
+      await click(control());
+      await act(async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+
+      expect(mocks.api.setPreferences).toHaveBeenCalledWith(expect.objectContaining(patch));
+      expect(mocks.toast.error).toHaveBeenCalledWith("settings.json is read-only");
+      expect(onReload).not.toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+
+      await click(control());
+      expect(mocks.api.setPreferences).toHaveBeenCalledTimes(2);
+
+      await click(button("pi executable"));
+      expect(button("Use path").disabled).toBe(false);
+    },
+  );
+
+  it("the language control shows the error and can retry", async () => {
+    mocks.api.setPreferences.mockRejectedValue(new Error("settings.json is read-only"));
+    render(discovered);
+    const chooseChinese = async () => {
+      const trigger = document.body.querySelector<HTMLElement>('[aria-label="Language"]');
+      if (!trigger) throw new Error("no language select");
+      await act(async () => {
+        trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+        trigger.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+        trigger.click();
+      });
+      const option = [...document.body.querySelectorAll<HTMLElement>("[role=option]")].find(
+        (el) => el.textContent?.trim() === "中文",
+      );
+      if (!option) throw new Error("no 中文 option");
+      await act(async () => {
+        option.click();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+    };
+
+    await chooseChinese();
+    expect(mocks.api.setPreferences).toHaveBeenCalledWith({ language: "zh" });
+    expect(mocks.toast.error).toHaveBeenCalledWith("settings.json is read-only");
+    expect(onReload).not.toHaveBeenCalled();
+    expect(unhandled).toEqual([]);
+    expect(document.body.querySelector('[aria-label="Language"]')?.textContent).toContain(
+      "English",
+    );
+
+    await chooseChinese();
+    expect(mocks.api.setPreferences).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the pi path field", () => {
+  it("shows the discovered pi once discovery finishes", async () => {
+    render(checking);
+    await click(button("pi executable"));
+    expect(pathField().value).toBe("");
+
+    render(discovered);
+    expect(pathField().value).toBe("/usr/local/bin/pi");
+  });
+
+  it("keeps an unsaved edit when discovery finishes", async () => {
+    render(checking);
+    await click(button("pi executable"));
+    type(pathField(), "/opt/pi/bin/pi");
+
+    render(discovered);
+    expect(pathField().value).toBe("/opt/pi/bin/pi");
+  });
+
+  it("prefers the configured path over the discovered one", async () => {
+    render(bootWith({ checking: true }, "/opt/custom/pi"));
+    await click(button("pi executable"));
+    render(bootWith({ found: true, path: "/usr/local/bin/pi" }, "/opt/custom/pi"));
+    expect(pathField().value).toBe("/opt/custom/pi");
+  });
+
+  it("shows the detected pi after the configured path is cleared and saved", async () => {
+    mocks.api.setPiPath.mockResolvedValue({
+      found: true,
+      compatible: true,
+      path: "/usr/local/bin/pi",
+      version: "1.6.0",
+      checking: false,
+    });
+    render(bootWith({ found: true, path: "/usr/local/bin/pi" }, "/opt/custom/pi"));
+    await click(button("pi executable"));
+    expect(pathField().value).toBe("/opt/custom/pi");
+
+    type(pathField(), "");
+    await click(button("Use path"));
+    expect(mocks.api.setPiPath).toHaveBeenCalledWith("");
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    render(discovered);
+    expect(pathField().value).toBe("/usr/local/bin/pi");
+  });
+
+  it("drops an unsaved edit when the dialog opens again", async () => {
+    render(checking);
+    await click(button("pi executable"));
+    type(pathField(), "/opt/pi/bin/pi");
+
+    render(discovered, false);
+    render(discovered, true);
+    await click(button("pi executable"));
+    expect(pathField().value).toBe("/usr/local/bin/pi");
+  });
+});
+
+describe("diagnostics", () => {
+  it("shows and copies the damaged settings backup", async () => {
+    const backup = "/tmp/brandy/settings.json.corrupt-20261201T090000.000000000Z";
+    mocks.api.diagnostics.mockResolvedValueOnce({
+      appVersion: "0.0.0",
+      platform: "darwin",
+      arch: "arm64",
+      dataDir: "/tmp/brandy",
+      settings: "/tmp/brandy/settings.json",
+      pi: { found: false, compatible: false, checking: false },
+      settingsBackup: backup,
+      notes: [],
+    });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      Reflect.deleteProperty(navigator, "clipboard");
+    });
+    render(checking);
+    await click(button("Diagnostics"));
+    expect(document.body.textContent).toContain(`backup ${backup}`);
+    await click(button("Copy report"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`settings backup: ${backup}`));
+  });
+});
