@@ -27,7 +27,7 @@ brandy does not connect to servers and does not store MCP credentials. brandy li
 
 Open it from the command palette or Settings:
 
-1. Press `⌘K`.
+1. Press `⌘K` (`Ctrl+K` on Windows and Linux).
 2. Select Manage MCP servers….
 3. Or open Settings → Pi configuration → MCP servers, then click Open MCP servers.
 

@@ -1,8 +1,9 @@
-import { ChevronRight, Command, PanelLeft, PanelRight, Search } from "lucide-react";
+import { ChevronRight, PanelLeft, PanelRight, Search } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
+import { formatShortcut } from "../lib/platform";
 import type { RunState, Workspace } from "../lib/types";
 import { useWidthStage } from "../lib/use-width-stage";
 import { Kbd } from "./ui/kbd";
@@ -33,15 +34,15 @@ const stateTone: Record<RunState, PillTone> = {
  *
  * Each threshold is the widest bar the previous stage needs with an empty
  * title, plus 120 px for the title. The widest case is WebKit at UI 11, where
- * rem lengths are not zoomed: 663 px with everything shown and 515 px without
- * the companion name (English, "Needs input", a companion, no Preview pill).
- * Chrome needs 553 and 438. The fully collapsed bar needs at most 361 px; the
- * desktop header is at least 611 px (a 960 px window at UI 22, where the
- * sidebar overlays). The measured
+ * rem lengths are not zoomed, with the Windows `Ctrl+K` hint: 686 px with
+ * everything shown and 538 px without the companion name (English, "Needs
+ * input", a companion, no Preview pill). Chrome needs 575 and 460. The fully
+ * collapsed bar needs at most 361 px; the desktop header is at least 611 px
+ * (a 960 px window at UI 22, where the sidebar overlays). The measured
  * numbers are in the top bar notes in docs-dev/ux.md.
  */
-export const TOPBAR_STAGE1_BELOW = 783;
-export const TOPBAR_STAGE2_BELOW = 635;
+export const TOPBAR_STAGE1_BELOW = 806;
+export const TOPBAR_STAGE2_BELOW = 658;
 
 export type TopBarStage = 0 | 1 | 2;
 
@@ -138,17 +139,11 @@ export function TopBar({
           >
             <Search size={12} aria-hidden />
             <span className={tight ? "sr-only" : "whitespace-nowrap"}>{t("Commands")}</span>
-            {tight ? null : (
-              <Kbd className="ml-0.5">
-                <Command size={9} />K
-              </Kbd>
-            )}
+            {tight ? null : <Kbd className="ml-0.5">{formatShortcut("Mod+K")}</Kbd>}
           </TooltipTrigger>
           <TooltipContent side="bottom" className="flex items-center gap-1.5">
             {t("Command palette")}
-            <Kbd>
-              <Command size={9} />K
-            </Kbd>
+            <Kbd>{formatShortcut("Mod+K")}</Kbd>
           </TooltipContent>
         </Tooltip>
 

@@ -166,10 +166,13 @@ export function mockPiModels(): AvailableModel[] {
   ];
 }
 
-// `?platform=windows` previews the Windows build. Add `&login=unsupported` to
-// preview Windows before 10 1809, where in-app sign-in is unavailable.
+// `?platform=windows` or `?platform=linux` previews that build; the default is
+// macOS. Add `&login=unsupported` to preview Windows before 10 1809, where
+// in-app sign-in is unavailable.
 const query = new URLSearchParams(globalThis.location?.search ?? "");
-const platform = query.get("platform") === "windows" ? "windows" : "darwin";
+const platformParam = query.get("platform");
+const platform =
+  platformParam === "windows" || platformParam === "linux" ? platformParam : "darwin";
 const loginSupported = !(platform === "windows" && query.get("login") === "unsupported");
 
 // `?lang=zh` previews the Chinese UI.

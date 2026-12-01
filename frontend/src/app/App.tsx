@@ -59,6 +59,7 @@ import { api, insideShell } from "../lib/api";
 import { setLocale, t } from "../lib/i18n";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
 import { usePanelLayout } from "../lib/panel-layout";
+import { formatShortcut, setPlatform } from "../lib/platform";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
@@ -194,8 +195,9 @@ export function App() {
   const load = useCallback(async () => {
     try {
       const next = await api.bootstrap();
-      // Before the first render with this boot, so the App root measurement
-      // already sees the interface size.
+      // Before the first render with this boot, so shortcuts and the App root
+      // measurement already see the platform and the interface size.
+      setPlatform(next.platform);
       applyDisplaySettings(next.settings);
       setBoot(next);
       setCompanions((current) => current ?? next.settings.companions);
@@ -908,7 +910,7 @@ export function App() {
         label: "New chat",
         group: "Session",
         icon: Plus,
-        shortcut: "⌘N",
+        shortcut: formatShortcut("Mod+N"),
         run: () => void handleNewChat(),
       },
       {
@@ -916,7 +918,7 @@ export function App() {
         label: "Open project…",
         group: "Workspace",
         icon: FolderOpen,
-        shortcut: "⌘O",
+        shortcut: formatShortcut("Mod+O"),
         run: () => void handleOpenProject(),
       },
       {
@@ -931,7 +933,7 @@ export function App() {
         label: "Session tree…",
         group: "Session",
         icon: GitBranch,
-        shortcut: "⌘⇧T",
+        shortcut: formatShortcut("Mod+Shift+T"),
         run: () => setTreeOpen(true),
       },
       {
@@ -946,7 +948,7 @@ export function App() {
         label: "Compact context",
         group: "Session",
         icon: Minimize2,
-        shortcut: "⌘⇧C",
+        shortcut: formatShortcut("Mod+Shift+C"),
         run: () => void handleCompact(),
       },
       {
@@ -984,7 +986,7 @@ export function App() {
         label: "Model & thinking…",
         group: "Preferences",
         icon: Sparkles,
-        shortcut: "⌘⇧M",
+        shortcut: formatShortcut("Mod+Shift+M"),
         run: () => setModelPickerOpen(true),
       },
       {
@@ -1020,7 +1022,7 @@ export function App() {
         label: "Open settings",
         group: "Preferences",
         icon: Settings2,
-        shortcut: "⌘,",
+        shortcut: formatShortcut("Mod+,"),
         run: () => setSettingsOpen(true),
       },
       {
@@ -1028,7 +1030,7 @@ export function App() {
         label: "Toggle sidebar",
         group: "View",
         icon: PanelLeft,
-        shortcut: "⌘B",
+        shortcut: formatShortcut("Mod+B"),
         run: toggleSidebar,
       },
       {
@@ -1036,7 +1038,7 @@ export function App() {
         label: "Toggle changes panel",
         group: "View",
         icon: PanelRight,
-        shortcut: "⌘⇧G",
+        shortcut: formatShortcut("Mod+Shift+G"),
         run: toggleRight,
       },
       {

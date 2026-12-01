@@ -46,7 +46,7 @@ Each chat row shows its title, with the current status or last update on the rig
 
 Use the sidebar search field to filter projects and chats in the tree. It matches project names, project paths, and chat titles.
 
-Press `⌘K` to open the command palette, then type at least two characters.
+Press `⌘K` (`Ctrl+K` on Windows and Linux) to open the command palette, then type at least two characters.
 
 The palette searches:
 
@@ -94,7 +94,7 @@ Fork and clone differ in one way:
 The session tree shows the branches of the current session.
 
 
-Press `⌘⇧T`, or select Session tree… from the session actions menu.
+Press `⌘⇧T` (`Ctrl+Shift+T` on Windows and Linux), or select Session tree… from the session actions menu.
 
 The tree lists all nodes:
 

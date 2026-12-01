@@ -1,6 +1,8 @@
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
 import { COMPOSER_HINT_BELOW, COMPOSER_TOOLS_BELOW, Composer } from "./Composer";
 
 vi.mock("../lib/api", () => ({
@@ -34,6 +36,8 @@ beforeEach(() => {
 afterEach(() => {
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   vi.unstubAllGlobals();
+  setPlatform("");
+  setLocale("en");
 });
 
 function resize(next: number) {
@@ -176,6 +180,23 @@ describe("Composer while disabled", () => {
         b.textContent?.includes("Plan"),
       );
       expect(plan?.disabled).toBe(true);
+    });
+  });
+});
+
+describe("Composer send hint", () => {
+  const hint = (container: HTMLElement) => container.querySelector('[role="status"]')!;
+
+  it.each([
+    ["windows", "en", "Ctrl+Enter sends · Enter newline"],
+    ["linux", "en", "Ctrl+Enter sends · Enter newline"],
+    ["darwin", "en", "⌘Enter sends · Enter newline"],
+    ["darwin", "zh", "⌘Enter 发送 · Enter 换行"],
+  ])("shows the platform modifier with Send on Enter off (%s, %s)", (platform, lang, text) => {
+    setPlatform(platform);
+    setLocale(lang);
+    return withComposer({ sendOnEnter: false }, (_input, _onSubmit, container) => {
+      expect(hint(container).textContent).toBe(text);
     });
   });
 });

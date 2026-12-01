@@ -25,9 +25,9 @@ The top bar shows the current location and state.
 
 - The left side shows "project > session".
 - The Ready, Working, Needs input, Error, and Sleeping labels show the session state.
-- The Commands button opens the command palette. You can also press `⌘K` (`Ctrl+K` on Windows and Linux).
+- The Commands button opens the command palette. You can also press `⌘K` (`Ctrl+K` on Windows and Linux); the button shows the shortcut for your system.
 - For a companion chat, a companion button shows the companion name. Click it to edit the companion.
-- The button on the right shows or hides the right panel. The shortcut is `⌘⇧G`.
+- The button on the right shows or hides the right panel. The shortcut is `⌘⇧G` (`Ctrl+Shift+G` on Windows and Linux).
 - In a narrow window or at a large interface size, the session title shortens first. Then the companion button and the Commands button show only their icons; hover over or focus a button to see its name.
 
 A running session keeps the Working label. A session that waits for an approval shows Needs input.
@@ -64,7 +64,7 @@ See [Composer](/guide/composer) for the full use.
 
 ## Right panel
 
-The right panel is hidden by default. Click the button at the right of the top bar, or press `⌘⇧G`.
+The right panel is hidden by default. Click the button at the right of the top bar, or press `⌘⇧G` (`Ctrl+Shift+G` on Windows and Linux).
 
 The right panel has four tabs:
 

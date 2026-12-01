@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { t } from "../lib/i18n";
+import { formatShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
 
 export function DialogDock({
@@ -161,7 +162,9 @@ export function DialogDock({
                 className="w-full resize-y rounded-md border border-control bg-canvas px-2.5 py-2 text-label leading-5 outline-none placeholder:text-faint focus:border-brand"
               />
               <div className="mt-2 flex items-center justify-end gap-2">
-                <span className="mr-auto text-micro text-faint">{t("⌘Enter to send")}</span>
+                <span className="mr-auto text-micro text-faint">
+                  {t("{shortcut} to send", { shortcut: formatShortcut("Mod+Enter") })}
+                </span>
                 <button
                   type="button"
                   disabled={!text.trim()}

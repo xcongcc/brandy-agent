@@ -7,7 +7,7 @@ brandy can list, create, open, and remove worktrees.
 
 ## Open the worktree dialog
 
-1. Press `⌘K` to open the command palette.
+1. Press `⌘K` (`Ctrl+K` on Windows and Linux) to open the command palette.
 2. Select Manage worktrees….
 
 The dialog needs a current project. Without a project, it asks you to open one.

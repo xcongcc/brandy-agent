@@ -28,6 +28,7 @@ import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import type { ContextBreakdown } from "../mygo";
 import type { Attachment, CommandInfo } from "../lib/pi-types";
+import { formatShortcut } from "../lib/platform";
 import { useWidthStage } from "../lib/use-width-stage";
 
 /**
@@ -548,7 +549,9 @@ export function Composer({
                     ? t("Enter queues · Esc stops")
                     : sendOnEnter
                       ? t("Enter sends · Shift+Enter newline")
-                      : t("⌘Enter sends · Enter newline")}
+                      : t("{shortcut} sends · Enter newline", {
+                          shortcut: formatShortcut("Mod+Enter"),
+                        })}
               </span>
               <Popover onOpenChange={(open) => open && onContextOpen?.()}>
                 <PopoverTrigger
