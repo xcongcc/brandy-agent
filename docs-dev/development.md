@@ -91,7 +91,18 @@ Dependabot (`.github/dependabot.yml`) opens update PRs:
 
 Releases younger than seven days are skipped (`cooldown`). Commit titles are `build(deps): …`, `build(deps-dev): …`, and `ci(deps): …`.
 
-A Dependabot PR is reviewed like any other PR: read the diff and the upstream release notes it links, and wait for `CI` and `Security` to pass. A bun group that touches UI libraries (Streamdown, KaTeX, Mermaid, Base UI, Tailwind, xterm, React) needs the UI checks in [`AGENTS.md`](../AGENTS.md). A gomod group needs `bun run check`, plus a desktop launch when `golang.org/x/sys` or `purego` moves. Do not push commits onto a Dependabot branch; comment `@dependabot rebase` or `@dependabot recreate`. If one update in a group breaks, comment `@dependabot ignore <dependency> <version>` or fix it in a normal PR. Add a CHANGELOG line only when the update changes user-visible behavior.
+Review the diff and the linked upstream release notes. Wait for `CI` and `Security` to pass. A Bun group that touches UI libraries (Streamdown, KaTeX, Mermaid, Base UI, Tailwind, xterm, React) also needs the UI checks in [`AGENTS.md`](../AGENTS.md). A Go module group needs `bun run check`, plus a desktop launch when `golang.org/x/sys` or `purego` changes. If one update in a group breaks, comment `@dependabot ignore <dependency> <version>` or fix it in a separate PR. Add a CHANGELOG entry only when the update changes user-visible behavior.
+
+#### Regenerate a Bun update's lockfile before merging
+
+Dependabot may generate `bun.lock` with a different Bun version from CI. That can change unrelated entries, such as removing `libc` metadata from native Linux packages. For a Bun update that changes `package.json`:
+
+1. Ask Dependabot to rebase with `@dependabot rebase`. Fetch the updated branch and confirm it is based on the current `origin/main`.
+2. On the update branch, keep the proposed `package.json` changes. Restore only `bun.lock` from `origin/main`, then run `bun install --lockfile-only` with the [Bun version pinned in CI](../.github/workflows/ci.yml).
+3. Compare `package.json` and `bun.lock` against `origin/main`. Confirm the proposed versions and their required transitive updates are present, and that unrelated entries and platform metadata are unchanged. If the PR changes only `bun.lock`, do not restore it from `main` and assume the update survived; review the proposed resolution separately.
+4. If regeneration changed the lockfile, push only the lockfile correction as the last commit on the Dependabot branch. Wait for checks on that commit before merging.
+
+Do not push other manual changes to a Dependabot branch. After a manual lockfile commit, Dependabot no longer automatically rebases it. If it needs another update, use `@dependabot recreate` and repeat the lockfile check; recreating discards the manual commit.
 
 ### Manual updates
 
