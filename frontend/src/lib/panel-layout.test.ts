@@ -1,0 +1,136 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { layoutStage, usePanelLayout } from "./panel-layout";
+
+// jsdom has no layout or ResizeObserver: the test sets the root width and fires the callbacks.
+const resizeCallbacks: Array<() => void> = [];
+class StubResizeObserver {
+  constructor(callback: () => void) {
+    resizeCallbacks.push(callback);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+let width = 1280;
+let host: HTMLDivElement;
+let root: Root;
+let layout: ReturnType<typeof usePanelLayout>;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  resizeCallbacks.length = 0;
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).dataset.root ? width : 0;
+    },
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  vi.unstubAllGlobals();
+});
+
+function Harness() {
+  layout = usePanelLayout(14);
+  return createElement("div", {
+    ref: layout.rootRef,
+    "data-root": "1",
+    "data-layout-stage": layout.stage ?? undefined,
+  });
+}
+
+function start(at: number) {
+  width = at;
+  act(() => root.render(createElement(Harness)));
+}
+
+function resize(next: number) {
+  width = next;
+  act(() => resizeCallbacks.forEach((callback) => callback()));
+}
+
+describe("layoutStage", () => {
+  it("overlays the right panel at 1100 and the sidebar at 900", () => {
+    expect(layoutStage(1101)).toBe(0);
+    expect(layoutStage(1100)).toBe(1);
+    expect(layoutStage(901)).toBe(1);
+    expect(layoutStage(900)).toBe(2);
+  });
+});
+
+describe("usePanelLayout", () => {
+  it("starts with the sidebar hidden when it would overlay", () => {
+    // A 960 px window at UI 22.
+    start(611);
+    expect(layout.stage).toBe(2);
+    expect(layout.sidebarOpen).toBe(false);
+    expect(host.querySelector("[data-layout-stage]")?.getAttribute("data-layout-stage")).toBe("2");
+  });
+
+  it("starts with the sidebar shown when it docks and keeps it on resize", () => {
+    start(1280);
+    expect(layout.stage).toBe(0);
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.rightOpen).toBe(false);
+
+    resize(611);
+    expect(layout.stage).toBe(2);
+    expect(layout.sidebarOpen).toBe(true);
+
+    // With both panels overlaying, opening one closes the other.
+    act(() => layout.toggleRight());
+    expect(layout.rightOpen).toBe(true);
+    expect(layout.sidebarOpen).toBe(false);
+    act(() => layout.toggleSidebar());
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.rightOpen).toBe(false);
+  });
+
+  it("keeps the sidebar when the right panel opens as a sheet", () => {
+    start(1000);
+    expect(layout.stage).toBe(1);
+    expect(layout.sidebarOpen).toBe(true);
+    act(() => layout.toggleRight());
+    expect(layout.rightOpen).toBe(true);
+    expect(layout.sidebarOpen).toBe(true);
+  });
+
+  it("closes the sidebar after a choice only when it overlays", () => {
+    start(1280);
+    act(() => layout.closeSidebarIfOverlay());
+    expect(layout.sidebarOpen).toBe(true);
+
+    resize(800);
+    act(() => layout.closeSidebarIfOverlay());
+    expect(layout.sidebarOpen).toBe(false);
+  });
+
+  it("keeps the toggles stable across stages", () => {
+    start(1280);
+    const { toggleSidebar, toggleRight, closeSidebarIfOverlay, setSidebarOpen, setRightOpen } =
+      layout;
+    resize(611);
+    expect(layout.toggleSidebar).toBe(toggleSidebar);
+    expect(layout.toggleRight).toBe(toggleRight);
+    expect(layout.closeSidebarIfOverlay).toBe(closeSidebarIfOverlay);
+    expect(layout.setSidebarOpen).toBe(setSidebarOpen);
+    expect(layout.setRightOpen).toBe(setRightOpen);
+
+    // The captured toggle uses the stage-2 rule.
+    act(() => toggleRight());
+    expect(layout.rightOpen).toBe(true);
+    expect(layout.sidebarOpen).toBe(false);
+  });
+});

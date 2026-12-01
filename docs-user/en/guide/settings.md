@@ -66,7 +66,7 @@ Code font size affects:
 
 The default is 13 px. The selectable range is 10 px to 20 px.
 
-Interface size scales the whole window, including dialogs. The default is 100%.
+Interface size scales the whole window, including dialogs. The default is 100%. At a large size the window holds less, so the sidebar and the right panel open over the transcript, as in a narrow window.
 
 Send on Enter controls the send key.
 

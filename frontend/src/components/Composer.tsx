@@ -28,6 +28,27 @@ import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import type { ContextBreakdown } from "../mygo";
 import type { Attachment, CommandInfo } from "../lib/pi-types";
+import { useWidthStage } from "../lib/use-width-stage";
+
+/**
+ * Composer widths, in CSS px, below which the toolbar drops items. The width
+ * is the composer's own `clientWidth` (P-076). Each threshold is the widest
+ * toolbar the previous stage needs with the model label at 96 px: WebKit at
+ * UI 11, where rem lengths are not zoomed, English, the longest send hint, a
+ * thinking level, and the Plan button. The measured numbers are in the
+ * composer notes in docs-dev/ux.md.
+ */
+export const COMPOSER_HINT_BELOW = 674;
+export const COMPOSER_TOOLS_BELOW = 470;
+
+export type ComposerStage = 0 | 1 | 2;
+
+/** 0: everything shows. 1: the send hint hides. 2: the thinking level and Plan button also hide. */
+export function composerStage(width: number): ComposerStage {
+  if (width >= COMPOSER_HINT_BELOW) return 0;
+  if (width >= COMPOSER_TOOLS_BELOW) return 1;
+  return 2;
+}
 
 export function Composer({
   draft,
@@ -55,6 +76,7 @@ export function Composer({
   onTogglePlan,
   sendOnEnter = true,
   loginSupported = true,
+  uiFontSize,
 }: {
   draft: string;
   onDraft: (text: string) => void;
@@ -86,6 +108,8 @@ export function Composer({
   sendOnEnter?: boolean;
   /** False on platforms where the in-app login terminal cannot run. */
   loginSupported?: boolean;
+  /** Re-measures the composer when the interface size changes. */
+  uiFontSize?: number;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [focused, setFocused] = useState(false);
@@ -94,6 +118,12 @@ export function Composer({
   const [fileHits, setFileHits] = useState<{ path: string; name: string }[]>([]);
   const [fileLoading, setFileLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The wrapper's width comes from the page, not from the toolbar.
+  const [widthRef, stage] = useWidthStage<HTMLDivElement, ComposerStage>(
+    composerStage,
+    0,
+    uiFontSize,
+  );
 
   const token = useToken(draft, cursor);
   const suggestions: Suggestion[] =
@@ -260,7 +290,7 @@ export function Composer({
 
   return (
     <div className="shrink-0 px-5 pb-5 pt-2">
-      <div className="@container mx-auto w-full max-w-chat">
+      <div ref={widthRef} data-composer-stage={stage} className="mx-auto w-full max-w-chat">
         <div
           className={cn(
             "rounded-2xl border bg-surface shadow-float transition-colors",
@@ -461,7 +491,10 @@ export function Composer({
                 <Tooltip>
                   <TooltipTrigger
                     onClick={onOpenModelPicker}
-                    className="hidden h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-micro capitalize text-faint transition-colors hover:bg-surface-2 hover:text-fg sm:flex"
+                    className={cn(
+                      "h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-micro capitalize text-faint transition-colors hover:bg-surface-2 hover:text-fg",
+                      stage === 2 ? "hidden" : "flex",
+                    )}
                   >
                     {thinking}
                   </TooltipTrigger>
@@ -491,7 +524,8 @@ export function Composer({
                     }
                   }}
                   className={cn(
-                    "hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-label transition-colors hover:bg-surface-2 sm:flex",
+                    "h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-label transition-colors hover:bg-surface-2",
+                    stage === 2 ? "hidden" : "flex",
                     planMode ? "bg-brand-soft text-brand-ink" : "text-subtle hover:text-fg",
                   )}
                 >
@@ -507,7 +541,7 @@ export function Composer({
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <span className="hidden text-micro text-faint @[26rem]:inline" role="status">
+              <span className={cn("text-micro text-faint", stage > 0 && "hidden")} role="status">
                 {submitting
                   ? t("Sending…")
                   : running

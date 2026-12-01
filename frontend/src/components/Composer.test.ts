@@ -1,14 +1,54 @@
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
-import { Composer } from "./Composer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPOSER_HINT_BELOW, COMPOSER_TOOLS_BELOW, Composer } from "./Composer";
 
 vi.mock("../lib/api", () => ({
   api: { searchFiles: async () => [{ path: "package.json", name: "package.json" }] },
 }));
 
+// jsdom has no layout or ResizeObserver: the test sets the composer width and fires the callbacks.
+const resizeCallbacks: Array<() => void> = [];
+class StubResizeObserver {
+  constructor(callback: () => void) {
+    resizeCallbacks.push(callback);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+let width = 800;
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  resizeCallbacks.length = 0;
+  width = 800;
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).dataset.composerStage === undefined ? 0 : width;
+    },
+  });
+});
+
+afterEach(() => {
+  delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  vi.unstubAllGlobals();
+});
+
+function resize(next: number) {
+  width = next;
+  act(() => resizeCallbacks.forEach((callback) => callback()));
+}
+
 async function withComposer(
-  options: { draft?: string; sendOnEnter?: boolean; workspace?: string; disabled?: boolean },
+  options: {
+    draft?: string;
+    sendOnEnter?: boolean;
+    workspace?: string;
+    disabled?: boolean;
+    thinking?: string;
+  },
   check: (
     input: HTMLTextAreaElement,
     onSubmit: () => void,
@@ -31,6 +71,7 @@ async function withComposer(
       commands: [{ name: "plan", source: "extension" }],
       sendOnEnter: options.sendOnEnter,
       workspace: options.workspace,
+      thinking: options.thinking,
     });
   }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -137,4 +178,32 @@ describe("Composer while disabled", () => {
       expect(plan?.disabled).toBe(true);
     });
   });
+});
+
+describe("Composer width stages", () => {
+  const find = (container: HTMLElement, text: string) =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+  const hidden = (el: Element) => el.classList.contains("hidden");
+
+  it("hides the send hint before the thinking level and the Plan button", () =>
+    withComposer({ thinking: "high" }, (_input, _onSubmit, container) => {
+      const hint = container.querySelector('[role="status"]')!;
+      expect(hidden(hint)).toBe(false);
+      expect(hidden(find(container, "Plan"))).toBe(false);
+      expect(hidden(find(container, "high"))).toBe(false);
+
+      resize(COMPOSER_HINT_BELOW - 1);
+      expect(hidden(hint)).toBe(true);
+      expect(hidden(find(container, "Plan"))).toBe(false);
+      expect(hidden(find(container, "high"))).toBe(false);
+
+      resize(COMPOSER_TOOLS_BELOW - 1);
+      expect(hidden(hint)).toBe(true);
+      expect(hidden(find(container, "Plan"))).toBe(true);
+      expect(hidden(find(container, "high"))).toBe(true);
+
+      resize(COMPOSER_HINT_BELOW);
+      expect(hidden(hint)).toBe(false);
+      expect(hidden(find(container, "Plan"))).toBe(false);
+    }));
 });

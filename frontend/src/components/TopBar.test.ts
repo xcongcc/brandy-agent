@@ -98,8 +98,8 @@ describe("TopBar stages", () => {
     resize(TOPBAR_STAGE2_BELOW - 1);
     expect(header().dataset.topbarStage).toBe("2");
 
-    // 960 px window at UI 22 with the sidebar open.
-    resize(331);
+    // A 344 px browser window at UI 14, the design floor.
+    resize(344);
     expect(header().dataset.topbarStage).toBe("2");
     expect(commandsLabel().classList).toContain("sr-only");
     expect(commands().querySelector("kbd")).toBeNull();

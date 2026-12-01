@@ -593,15 +593,25 @@ it in both engines. Chrome evaluates container queries and resolves `rem` in
 zoomed CSS px. WebKit evaluates container queries against the unzoomed width
 (a 318 CSS px container at zoom 1.57 matched `max-width: 550px` and not
 `max-width: 400px`) and does not zoom `rem` lengths, so `rem`-sized controls
-take more CSS px at small interface sizes and fewer at large ones (#111).
+take more CSS px at small interface sizes and fewer at large ones (#41).
 `clientWidth` and `offsetWidth` are zoomed CSS px in both engines. WebKit's
 `ResizeObserver` `contentRect` is not (padding is unzoomed), and the rect APIs
 differ: `getBoundingClientRect` is zoomed CSS px in WebKit and screen px in
-Chrome, while WebKit's `elementFromPoint` takes screen px.
-**Rule.** Size-dependent collapse inside the zoomed UI reads the element's own
-`clientWidth` from a `ResizeObserver` callback, as the top bar does; do not use
-viewport breakpoints or container queries for it. Set thresholds from widths
-measured in Chrome and WebKit at the smallest and largest interface sizes.
+Chrome, while WebKit's `elementFromPoint` takes screen px. The sidebar and
+right panel had the same fault (#38): `@media (max-width: 900px/1100px)` and
+`matchMedia` kept both panels docked in a 1280 px window at UI 22, where the
+body is 815 CSS px, so the transcript was 175 px wide. Tailwind `sm:` variants
+in the composer, starter grid, and pi configuration forms also followed the
+viewport. `vw` units under body zoom resolve differently in the two engines,
+so overlay widths sized with `100vw` were not reliable either.
+**Rule.** Size-dependent layout inside the zoomed UI reads the element's own
+`clientWidth` through `useWidthStage` (`lib/use-width-stage.ts`), which
+observes it with a `ResizeObserver` and measures again when the interface size
+changes; do not use viewport breakpoints, container queries, or `matchMedia`
+widths for it. A test in `use-width-stage.test.ts` rejects them in
+`frontend/src`. Overlays are positioned against the App root and sized in `%`,
+not `vw`. Set thresholds from widths measured in Chrome and WebKit at the
+smallest and largest interface sizes.
 
 ### P-077 — A failed settings load was overwritten by the next save
 **Evidence.** `settings.Open` returned defaults with an error for an

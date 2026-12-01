@@ -1,9 +1,10 @@
 import { ChevronRight, Command, PanelLeft, PanelRight, Search } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
 import type { RunState, Workspace } from "../lib/types";
+import { useWidthStage } from "../lib/use-width-stage";
 import { Kbd } from "./ui/kbd";
 import { StatusPill, type PillTone } from "./ui/status-pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -34,8 +35,9 @@ const stateTone: Record<RunState, PillTone> = {
  * title, plus 120 px for the title. The widest case is WebKit at UI 11, where
  * rem lengths are not zoomed: 663 px with everything shown and 515 px without
  * the companion name (English, "Needs input", a companion, no Preview pill).
- * Chrome needs 553 and 438. The fully collapsed bar needs at most 300 px in
- * Chrome at UI 22, inside the 331 px header of a 960 px window. The measured
+ * Chrome needs 553 and 438. The fully collapsed bar needs at most 361 px; the
+ * desktop header is at least 611 px (a 960 px window at UI 22, where the
+ * sidebar overlays). The measured
  * numbers are in the top bar notes in docs-dev/ux.md.
  */
 export const TOPBAR_STAGE1_BELOW = 783;
@@ -59,6 +61,7 @@ export function TopBar({
   state,
   rightOpen,
   sidebarOpen,
+  uiFontSize,
   preview,
   sessionActions,
   onPalette,
@@ -70,26 +73,17 @@ export function TopBar({
   state: RunState;
   rightOpen: boolean;
   sidebarOpen: boolean;
+  /** Re-measures the header when the interface size changes. */
+  uiFontSize?: number;
   preview?: boolean;
   sessionActions?: ReactNode;
   onPalette: () => void;
   onToggleRight: () => void;
   onToggleSidebar: () => void;
 }) {
-  const header = useRef<HTMLElement>(null);
-  const [stage, setStage] = useState<TopBarStage>(0);
-
   // The header's width comes from its parent, not from the stage, so the
   // stage change cannot feed back into the observed size.
-  useLayoutEffect(() => {
-    const el = header.current;
-    if (!el) return;
-    const measure = () => setStage(topBarStage(el.clientWidth));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const [header, stage] = useWidthStage<HTMLElement, TopBarStage>(topBarStage, 0, uiFontSize);
 
   const tight = stage === 2;
 

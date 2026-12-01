@@ -58,6 +58,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/toolti
 import { api, insideShell } from "../lib/api";
 import { setLocale, t } from "../lib/i18n";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
+import { usePanelLayout } from "../lib/panel-layout";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
@@ -70,6 +71,7 @@ import {
   type Bootstrap,
   type MenuCommand,
   type Palette,
+  type Settings,
   type Theme,
   type Workspace,
 } from "../lib/types";
@@ -77,6 +79,13 @@ import {
 const LoginDialog = lazy(() =>
   import("../components/LoginDialog").then((m) => ({ default: m.LoginDialog })),
 );
+
+/** Applies the interface and code sizes. `load()` is the only writer, so the App root mounts already zoomed. */
+function applyDisplaySettings(settings: Settings) {
+  const root = document.documentElement;
+  root.style.setProperty("--code-font-size", `${settings.codeFontSize}px`);
+  root.style.setProperty("--ui-scale", String(settings.uiFontSize / 14));
+}
 
 export function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -95,10 +104,17 @@ export function App() {
   // The last theme and palette known to be saved; a failed save restores them.
   const savedTheme = useRef<Theme>("system");
   const savedPalette = useRef<Palette>("amber");
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window === "undefined" || !window.matchMedia("(max-width: 900px)").matches,
-  );
-  const [rightOpen, setRightOpen] = useState(false);
+  const {
+    rootRef,
+    stage: layoutStage,
+    sidebarOpen,
+    rightOpen,
+    setSidebarOpen,
+    setRightOpen,
+    toggleSidebar,
+    toggleRight,
+    closeSidebarIfOverlay,
+  } = usePanelLayout(boot?.settings.uiFontSize);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [companions, setCompanions] = useState<Companion[] | null>(null);
   const [companionEditor, setCompanionEditor] = useState<{ companion: Companion | null } | null>(
@@ -125,14 +141,6 @@ export function App() {
   // Bumped after every trust dialog, so the panel and the worktree dialog
   // read the project's trust again.
   const [trustRevision, setTrustRevision] = useState(0);
-  const toggleSidebar = useCallback(() => {
-    setSidebarOpen((open) => !open);
-    if (window.matchMedia("(max-width: 900px)").matches) setRightOpen(false);
-  }, []);
-  const toggleRight = useCallback(() => {
-    setRightOpen((open) => !open);
-    if (window.matchMedia("(max-width: 900px)").matches) setSidebarOpen(false);
-  }, []);
 
   const sessions = useChat((s) => s.sessions);
   const activeKey = useChat((s) => s.activeKey);
@@ -186,6 +194,9 @@ export function App() {
   const load = useCallback(async () => {
     try {
       const next = await api.bootstrap();
+      // Before the first render with this boot, so the App root measurement
+      // already sees the interface size.
+      applyDisplaySettings(next.settings);
       setBoot(next);
       setCompanions((current) => current ?? next.settings.companions);
       setTheme(next.settings.theme);
@@ -264,13 +275,6 @@ export function App() {
       })
       .catch(() => {});
   }, [boot, selected?.path]);
-
-  useLayoutEffect(() => {
-    if (!boot) return;
-    const root = document.documentElement;
-    root.style.setProperty("--code-font-size", `${boot.settings.codeFontSize}px`);
-    root.style.setProperty("--ui-scale", String(boot.settings.uiFontSize / 14));
-  }, [boot]);
 
   // Development-only deep link: `mygo dev` can open a real session for QA.
   useEffect(() => {
@@ -1161,9 +1165,6 @@ export function App() {
             ? "error"
             : "idle";
   const running = Boolean(active?.streaming);
-  const closeNarrowSidebar = () => {
-    if (window.matchMedia("(max-width: 900px)").matches) setSidebarOpen(false);
-  };
   const composerDraft = active ? active.draft : blankDraft.text;
   const setComposerDraft = (text: string) => {
     if (activeKey) useChat.getState().setDraft(activeKey, text);
@@ -1171,7 +1172,11 @@ export function App() {
   };
 
   return (
-    <div className="relative flex h-full bg-canvas text-fg">
+    <div
+      ref={rootRef}
+      data-layout-stage={layoutStage ?? undefined}
+      className="relative flex h-full bg-canvas text-fg"
+    >
       {sidebarOpen ? (
         <>
           <button
@@ -1185,19 +1190,19 @@ export function App() {
               boot={boot}
               selected={displayWorkspace}
               onSelect={(ws) => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 selectWorkspace(ws);
               }}
               onNewChat={() => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 void handleNewChat();
               }}
               onOpenProject={() => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 void handleOpenProject();
               }}
               onSettings={() => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 setSettingsOpen(true);
               }}
               companions={
@@ -1205,7 +1210,7 @@ export function App() {
                   companions={companions ?? []}
                   onCreate={() => setCompanionEditor({ companion: null })}
                   onStart={(companion) => {
-                    closeNarrowSidebar();
+                    closeSidebarIfOverlay();
                     void handleNewChat(companion.id);
                   }}
                   onEdit={(companion) => setCompanionEditor({ companion })}
@@ -1216,13 +1221,13 @@ export function App() {
               openSessions={openSessions}
               activeKey={activeKey}
               onOpenSummary={(summary) => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 void handleOpenSummary(summary);
               }}
               onDeleteSession={(path) => setDeleteTargets([path])}
               onDeleteSessions={(paths) => setDeleteTargets(paths)}
               onSelectOpen={(key) => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 const s = useChat.getState().sessions[key];
                 if (s) {
                   setSelected(
@@ -1247,6 +1252,7 @@ export function App() {
           state={state}
           rightOpen={rightOpen}
           sidebarOpen={sidebarOpen}
+          uiFontSize={boot.settings.uiFontSize}
           preview={!insideShell}
           sessionActions={
             active ? (
@@ -1361,6 +1367,7 @@ export function App() {
                 <div className="h-full overflow-y-auto scroll-thin">
                   <EmptyState
                     workspace={selected}
+                    uiFontSize={boot.settings.uiFontSize}
                     onStarter={(prompt) => setComposerDraft(prompt)}
                   />
                 </div>
@@ -1438,6 +1445,7 @@ export function App() {
               }
               sendOnEnter={boot.settings.sendOnEnter}
               loginSupported={boot.loginSupported}
+              uiFontSize={boot.settings.uiFontSize}
               onTogglePlan={() => {
                 const key = useChat.getState().activeKey;
                 if (key)

@@ -175,6 +175,10 @@ const loginSupported = !(platform === "windows" && query.get("login") === "unsup
 // `?lang=zh` previews the Chinese UI.
 if (query.get("lang") === "zh") settings.language = "zh";
 
+// `?ui=N` starts at interface size N (11 to 22), like a saved setting.
+const uiParam = Number(query.get("ui"));
+if (Number.isInteger(uiParam) && uiParam >= 11 && uiParam <= 22) settings.uiFontSize = uiParam;
+
 // `?settings=damaged` previews a settings file brandy kept as a backup at
 // startup; `?settings=unreadable` previews one it cannot read.
 const settingsState = query.get("settings");

@@ -17,6 +17,8 @@ The sidebar is on the left. You can hide it.
 
 Press `⌘B` (`Ctrl+B` on Windows and Linux) to show or hide the sidebar.
 
+On launch, the sidebar is shown when the window is wide enough for it at the current interface size; otherwise it is hidden. In a narrow window or at a large interface size, the sidebar and the right panel open over the transcript; click outside them to close them.
+
 ## Top bar
 
 The top bar shows the current location and state.
