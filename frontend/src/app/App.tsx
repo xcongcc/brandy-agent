@@ -58,6 +58,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/toolti
 import { api, insideShell } from "../lib/api";
 import { setLocale, t } from "../lib/i18n";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
+import { usePanelLayout } from "../lib/panel-layout";
+import { formatShortcut, setPlatform } from "../lib/platform";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
@@ -70,6 +72,7 @@ import {
   type Bootstrap,
   type MenuCommand,
   type Palette,
+  type Settings,
   type Theme,
   type Workspace,
 } from "../lib/types";
@@ -77,6 +80,13 @@ import {
 const LoginDialog = lazy(() =>
   import("../components/LoginDialog").then((m) => ({ default: m.LoginDialog })),
 );
+
+/** Applies the interface and code sizes. `load()` is the only writer, so the App root mounts already zoomed. */
+function applyDisplaySettings(settings: Settings) {
+  const root = document.documentElement;
+  root.style.setProperty("--code-font-size", `${settings.codeFontSize}px`);
+  root.style.setProperty("--ui-scale", String(settings.uiFontSize / 14));
+}
 
 export function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -95,10 +105,17 @@ export function App() {
   // The last theme and palette known to be saved; a failed save restores them.
   const savedTheme = useRef<Theme>("system");
   const savedPalette = useRef<Palette>("amber");
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window === "undefined" || !window.matchMedia("(max-width: 900px)").matches,
-  );
-  const [rightOpen, setRightOpen] = useState(false);
+  const {
+    rootRef,
+    stage: layoutStage,
+    sidebarOpen,
+    rightOpen,
+    setSidebarOpen,
+    setRightOpen,
+    toggleSidebar,
+    toggleRight,
+    closeSidebarIfOverlay,
+  } = usePanelLayout(boot?.settings.uiFontSize);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [companions, setCompanions] = useState<Companion[] | null>(null);
   const [companionEditor, setCompanionEditor] = useState<{ companion: Companion | null } | null>(
@@ -125,14 +142,6 @@ export function App() {
   // Bumped after every trust dialog, so the panel and the worktree dialog
   // read the project's trust again.
   const [trustRevision, setTrustRevision] = useState(0);
-  const toggleSidebar = useCallback(() => {
-    setSidebarOpen((open) => !open);
-    if (window.matchMedia("(max-width: 900px)").matches) setRightOpen(false);
-  }, []);
-  const toggleRight = useCallback(() => {
-    setRightOpen((open) => !open);
-    if (window.matchMedia("(max-width: 900px)").matches) setSidebarOpen(false);
-  }, []);
 
   const sessions = useChat((s) => s.sessions);
   const activeKey = useChat((s) => s.activeKey);
@@ -186,6 +195,10 @@ export function App() {
   const load = useCallback(async () => {
     try {
       const next = await api.bootstrap();
+      // Before the first render with this boot, so shortcuts and the App root
+      // measurement already see the platform and the interface size.
+      setPlatform(next.platform);
+      applyDisplaySettings(next.settings);
       setBoot(next);
       setCompanions((current) => current ?? next.settings.companions);
       setTheme(next.settings.theme);
@@ -264,13 +277,6 @@ export function App() {
       })
       .catch(() => {});
   }, [boot, selected?.path]);
-
-  useLayoutEffect(() => {
-    if (!boot) return;
-    const root = document.documentElement;
-    root.style.setProperty("--code-font-size", `${boot.settings.codeFontSize}px`);
-    root.style.setProperty("--ui-scale", String(boot.settings.uiFontSize / 14));
-  }, [boot]);
 
   // Development-only deep link: `mygo dev` can open a real session for QA.
   useEffect(() => {
@@ -904,7 +910,7 @@ export function App() {
         label: "New chat",
         group: "Session",
         icon: Plus,
-        shortcut: "⌘N",
+        shortcut: formatShortcut("Mod+N"),
         run: () => void handleNewChat(),
       },
       {
@@ -912,7 +918,7 @@ export function App() {
         label: "Open project…",
         group: "Workspace",
         icon: FolderOpen,
-        shortcut: "⌘O",
+        shortcut: formatShortcut("Mod+O"),
         run: () => void handleOpenProject(),
       },
       {
@@ -927,7 +933,7 @@ export function App() {
         label: "Session tree…",
         group: "Session",
         icon: GitBranch,
-        shortcut: "⌘⇧T",
+        shortcut: formatShortcut("Mod+Shift+T"),
         run: () => setTreeOpen(true),
       },
       {
@@ -942,7 +948,7 @@ export function App() {
         label: "Compact context",
         group: "Session",
         icon: Minimize2,
-        shortcut: "⌘⇧C",
+        shortcut: formatShortcut("Mod+Shift+C"),
         run: () => void handleCompact(),
       },
       {
@@ -980,7 +986,7 @@ export function App() {
         label: "Model & thinking…",
         group: "Preferences",
         icon: Sparkles,
-        shortcut: "⌘⇧M",
+        shortcut: formatShortcut("Mod+Shift+M"),
         run: () => setModelPickerOpen(true),
       },
       {
@@ -1016,7 +1022,7 @@ export function App() {
         label: "Open settings",
         group: "Preferences",
         icon: Settings2,
-        shortcut: "⌘,",
+        shortcut: formatShortcut("Mod+,"),
         run: () => setSettingsOpen(true),
       },
       {
@@ -1024,7 +1030,7 @@ export function App() {
         label: "Toggle sidebar",
         group: "View",
         icon: PanelLeft,
-        shortcut: "⌘B",
+        shortcut: formatShortcut("Mod+B"),
         run: toggleSidebar,
       },
       {
@@ -1032,7 +1038,7 @@ export function App() {
         label: "Toggle changes panel",
         group: "View",
         icon: PanelRight,
-        shortcut: "⌘⇧G",
+        shortcut: formatShortcut("Mod+Shift+G"),
         run: toggleRight,
       },
       {
@@ -1161,9 +1167,6 @@ export function App() {
             ? "error"
             : "idle";
   const running = Boolean(active?.streaming);
-  const closeNarrowSidebar = () => {
-    if (window.matchMedia("(max-width: 900px)").matches) setSidebarOpen(false);
-  };
   const composerDraft = active ? active.draft : blankDraft.text;
   const setComposerDraft = (text: string) => {
     if (activeKey) useChat.getState().setDraft(activeKey, text);
@@ -1171,7 +1174,11 @@ export function App() {
   };
 
   return (
-    <div className="relative flex h-full bg-canvas text-fg">
+    <div
+      ref={rootRef}
+      data-layout-stage={layoutStage ?? undefined}
+      className="relative flex h-full bg-canvas text-fg"
+    >
       {sidebarOpen ? (
         <>
           <button
@@ -1185,19 +1192,19 @@ export function App() {
               boot={boot}
               selected={displayWorkspace}
               onSelect={(ws) => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 selectWorkspace(ws);
               }}
               onNewChat={() => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 void handleNewChat();
               }}
               onOpenProject={() => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 void handleOpenProject();
               }}
               onSettings={() => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 setSettingsOpen(true);
               }}
               companions={
@@ -1205,7 +1212,7 @@ export function App() {
                   companions={companions ?? []}
                   onCreate={() => setCompanionEditor({ companion: null })}
                   onStart={(companion) => {
-                    closeNarrowSidebar();
+                    closeSidebarIfOverlay();
                     void handleNewChat(companion.id);
                   }}
                   onEdit={(companion) => setCompanionEditor({ companion })}
@@ -1216,13 +1223,13 @@ export function App() {
               openSessions={openSessions}
               activeKey={activeKey}
               onOpenSummary={(summary) => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 void handleOpenSummary(summary);
               }}
               onDeleteSession={(path) => setDeleteTargets([path])}
               onDeleteSessions={(paths) => setDeleteTargets(paths)}
               onSelectOpen={(key) => {
-                closeNarrowSidebar();
+                closeSidebarIfOverlay();
                 const s = useChat.getState().sessions[key];
                 if (s) {
                   setSelected(
@@ -1247,6 +1254,7 @@ export function App() {
           state={state}
           rightOpen={rightOpen}
           sidebarOpen={sidebarOpen}
+          uiFontSize={boot.settings.uiFontSize}
           preview={!insideShell}
           sessionActions={
             active ? (
@@ -1361,6 +1369,7 @@ export function App() {
                 <div className="h-full overflow-y-auto scroll-thin">
                   <EmptyState
                     workspace={selected}
+                    uiFontSize={boot.settings.uiFontSize}
                     onStarter={(prompt) => setComposerDraft(prompt)}
                   />
                 </div>
@@ -1438,6 +1447,7 @@ export function App() {
               }
               sendOnEnter={boot.settings.sendOnEnter}
               loginSupported={boot.loginSupported}
+              uiFontSize={boot.settings.uiFontSize}
               onTogglePlan={() => {
                 const key = useChat.getState().activeKey;
                 if (key)

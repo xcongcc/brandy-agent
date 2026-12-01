@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-brandy uses native menus. On Windows and Linux, `⌘` means `Ctrl`.
+brandy uses native menus. On Windows and Linux, `⌘` means `Ctrl`. brandy shows ⌘ on macOS and Ctrl on Windows and Linux.
 
 ## Global
 

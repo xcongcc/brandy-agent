@@ -1,6 +1,6 @@
 # 快捷键
 
-brandy 使用原生菜单。Windows 和 Linux 中，`⌘` 对应 `Ctrl`。
+brandy 使用原生菜单。Windows 和 Linux 中，`⌘` 对应 `Ctrl`。brandy 在 macOS 上显示 ⌘，在 Windows 和 Linux 上显示 Ctrl。
 
 ## 全局
 

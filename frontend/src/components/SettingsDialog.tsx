@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { platformName } from "../lib/format";
 import { t as tr } from "../lib/i18n";
+import { formatShortcut } from "../lib/platform";
 import type { Bootstrap, Diagnostics, Palette, Theme } from "../lib/types";
 import { Button } from "./ui/button";
 import { DialogHeader, DialogOverlay, DialogSurface } from "./ui/dialog-shell";
@@ -569,7 +570,9 @@ export function SettingsDialog({
                           <span>
                             {tr("Send on Enter")}
                             <span className="block text-micro text-faint">
-                              {tr("Off: ⌘Enter sends and Enter adds a line.")}
+                              {tr("Off: {shortcut} sends and Enter adds a line.", {
+                                shortcut: formatShortcut("Mod+Enter"),
+                              })}
                             </span>
                           </span>
                         </CheckboxField>

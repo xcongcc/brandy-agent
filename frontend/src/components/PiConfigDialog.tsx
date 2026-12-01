@@ -25,6 +25,7 @@ import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
+import { useWidthStage } from "../lib/use-width-stage";
 import type {
   AvailableModel,
   Provider,
@@ -41,6 +42,23 @@ const THINKING_LEVELS = ["", "off", "minimal", "low", "medium", "high", "xhigh",
 export type PiConfigSection = "defaults" | "models" | "skills" | "extensions" | "mcp";
 let modelsCache: { at: number; models: AvailableModel[] } | null = null;
 const MODELS_TTL = 60_000;
+
+/**
+ * Form grid widths, in CSS px, from which the fields sit side by side: each
+ * grid's `clientWidth` at UI 14 in a 640 px window, where the fields went side
+ * by side. The width is the grid's own (P-076); below it the
+ * fields stack.
+ */
+export const DEFAULTS_GRID_COLUMNS_AT = 332;
+export const PROVIDER_GRID_COLUMNS_AT = 306;
+
+function defaultsColumns(width: number): 1 | 3 {
+  return width >= DEFAULTS_GRID_COLUMNS_AT ? 3 : 1;
+}
+
+function providerColumns(width: number): 1 | 2 {
+  return width >= PROVIDER_GRID_COLUMNS_AT ? 2 : 1;
+}
 
 const API_OPTIONS = [
   "openai-completions",
@@ -103,6 +121,8 @@ export function PiConfigPanel({
   section?: PiConfigSection;
 }) {
   const [snapshot, setSnapshot] = useState<PiConfigSnapshot | null>(null);
+  // The grid's width comes from the dialog, not from its columns.
+  const [defaultsGrid, defaultsCols] = useWidthStage<HTMLDivElement, 1 | 3>(defaultsColumns, 3);
   const [models, setModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -480,7 +500,10 @@ export function PiConfigPanel({
                   "The model pi and new sessions start with. Built-in models come from pi; custom models come from models.json.",
                 )}
               >
-                <div className="grid gap-2 sm:grid-cols-3">
+                <div
+                  ref={defaultsGrid}
+                  className={cn("grid gap-2", defaultsCols === 3 && "grid-cols-3")}
+                >
                   <label className="flex flex-col gap-1 text-micro text-subtle">
                     {t("Default provider")}
                     <Combobox
@@ -1041,6 +1064,8 @@ function ProviderForm({
   onCancel: () => void;
   onSave: () => void;
 }) {
+  // The grid's width comes from the dialog, not from its columns.
+  const [grid, columns] = useWidthStage<HTMLDivElement, 1 | 2>(providerColumns, 2);
   const patch = (next: Partial<ProviderInput>) => onChange({ ...input, ...next });
   const patchModel = (index: number, next: Partial<ProviderModel>) => {
     const models = input.models.map((m, i) => (i === index ? { ...m, ...next } : m));
@@ -1048,7 +1073,7 @@ function ProviderForm({
   };
   return (
     <div className="rounded-lg border border-border bg-canvas/60 p-3">
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div ref={grid} className={cn("grid gap-2", columns === 2 && "grid-cols-2")}>
         <label className="flex flex-col gap-1 text-micro text-subtle">
           {t("Provider id")}
           <input

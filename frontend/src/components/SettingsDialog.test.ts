@@ -1,6 +1,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { setLocale, t } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
 import type { Bootstrap, Diagnostics, PiStatus } from "../lib/types";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -143,6 +145,8 @@ afterEach(() => {
   mocks.api.setPiPath.mockReset();
   mocks.toast.error.mockReset();
   onReload.mockReset();
+  setPlatform("");
+  setLocale("en");
 });
 
 // Each case mounts the whole settings dialog (Base UI dialog, select, and
@@ -236,6 +240,20 @@ describe("when a preference cannot be saved", () => {
 
     await chooseChinese();
     expect(mocks.api.setPreferences).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Send on Enter", () => {
+  it.each([
+    ["windows", "en", "Off: Ctrl+Enter sends and Enter adds a line."],
+    ["windows", "zh", "关闭时：Ctrl+Enter 发送，Enter 换行。"],
+    ["darwin", "zh", "关闭时：⌘Enter 发送，Enter 换行。"],
+  ])("names the platform modifier (%s, %s)", async (platform, lang, text) => {
+    setPlatform(platform);
+    setLocale(lang);
+    render(discovered);
+    await click(button(t("Text and input")));
+    expect(document.body.textContent).toContain(text);
   });
 });
 

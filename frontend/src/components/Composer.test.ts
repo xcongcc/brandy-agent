@@ -1,14 +1,59 @@
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
-import { Composer } from "./Composer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
+import { COMPOSER_HINT_BELOW, Composer } from "./Composer";
 
 vi.mock("../lib/api", () => ({
   api: { searchFiles: async () => [{ path: "package.json", name: "package.json" }] },
 }));
 
+// jsdom has no layout or ResizeObserver: the test sets the composer width and fires the callbacks.
+const resizeCallbacks: Array<() => void> = [];
+class StubResizeObserver {
+  constructor(callback: () => void) {
+    resizeCallbacks.push(callback);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+let width = 800;
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  resizeCallbacks.length = 0;
+  width = 800;
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).dataset.composerStage === undefined ? 0 : width;
+    },
+  });
+});
+
+afterEach(() => {
+  delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  vi.unstubAllGlobals();
+  setPlatform("");
+  setLocale("en");
+});
+
+function resize(next: number) {
+  width = next;
+  act(() => resizeCallbacks.forEach((callback) => callback()));
+}
+
 async function withComposer(
-  options: { draft?: string; sendOnEnter?: boolean; workspace?: string; disabled?: boolean },
+  options: {
+    draft?: string;
+    sendOnEnter?: boolean;
+    workspace?: string;
+    disabled?: boolean;
+    thinking?: string;
+    builtInPlan?: boolean;
+  },
   check: (
     input: HTMLTextAreaElement,
     onSubmit: () => void,
@@ -20,6 +65,7 @@ async function withComposer(
   const onSubmit = vi.fn();
   function Harness() {
     const [draft, setDraft] = useState(options.draft ?? "检查 api");
+    const [planMode, setPlanMode] = useState(false);
     return createElement(Composer, {
       draft,
       onDraft: setDraft,
@@ -28,9 +74,12 @@ async function withComposer(
       disabled: options.disabled ?? false,
       running: false,
       modelLabel: "Test model",
-      commands: [{ name: "plan", source: "extension" }],
+      commands: options.builtInPlan ? [] : [{ name: "plan", source: "extension" }],
+      planMode,
+      onTogglePlan: () => setPlanMode(!planMode),
       sendOnEnter: options.sendOnEnter,
       workspace: options.workspace,
+      thinking: options.thinking,
     });
   }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -137,4 +186,56 @@ describe("Composer while disabled", () => {
       expect(plan?.disabled).toBe(true);
     });
   });
+});
+
+describe("Composer send hint", () => {
+  const hint = (container: HTMLElement) => container.querySelector('[role="status"]')!;
+
+  it.each([
+    ["windows", "en", "Ctrl+Enter sends · Enter newline"],
+    ["linux", "en", "Ctrl+Enter sends · Enter newline"],
+    ["darwin", "en", "⌘Enter sends · Enter newline"],
+    ["darwin", "zh", "⌘Enter 发送 · Enter 换行"],
+  ])("shows the platform modifier with Send on Enter off (%s, %s)", (platform, lang, text) => {
+    setPlatform(platform);
+    setLocale(lang);
+    return withComposer({ sendOnEnter: false }, (_input, _onSubmit, container) => {
+      expect(hint(container).textContent).toBe(text);
+    });
+  });
+});
+
+describe("Composer width stages", () => {
+  const find = (container: HTMLElement, text: string) =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+  const hidden = (el: Element) => el.classList.contains("hidden");
+
+  it("collapses toolbar labels without losing the Plan toggle at 461 px", () =>
+    withComposer({ thinking: "high", builtInPlan: true }, (_input, _onSubmit, container) => {
+      const hint = container.querySelector('[role="status"]')!;
+      const plan = container.querySelector<HTMLButtonElement>('[aria-label="Plan"]')!;
+      expect(hidden(hint)).toBe(false);
+      expect(hidden(find(container, "Plan"))).toBe(false);
+      expect(hidden(find(container, "high"))).toBe(false);
+
+      resize(COMPOSER_HINT_BELOW - 1);
+      expect(hidden(hint)).toBe(true);
+      expect(hidden(find(container, "Plan"))).toBe(false);
+      expect(hidden(find(container, "high"))).toBe(false);
+
+      resize(461);
+      expect(hidden(hint)).toBe(true);
+      expect(hidden(find(container, "high"))).toBe(true);
+      expect(hidden(plan)).toBe(false);
+      expect(plan.textContent?.trim()).toBe("");
+      expect(plan.getAttribute("aria-pressed")).toBe("false");
+      act(() => plan.click());
+      expect(plan.getAttribute("aria-pressed")).toBe("true");
+      act(() => plan.click());
+      expect(plan.getAttribute("aria-pressed")).toBe("false");
+
+      resize(COMPOSER_HINT_BELOW);
+      expect(hidden(hint)).toBe(false);
+      expect(hidden(find(container, "Plan"))).toBe(false);
+    }));
 });

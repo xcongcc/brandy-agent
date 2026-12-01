@@ -46,7 +46,7 @@ pi 将 brandy 的会话以 JSONL 格式保存在 `~/.brandy-agent/sessions/`。�
 
 用侧边栏的搜索框过滤项目树中的项目和对话。它匹配项目名、项目路径和对话标题。
 
-按 `⌘K` 打开命令面板，输入至少两个字符。
+在 macOS 上按 `⌘K`，在 Windows 或 Linux 上按 `Ctrl+K` 打开命令面板，再输入至少两个字符。
 
 命令面板会搜索：
 
@@ -94,7 +94,7 @@ pi 将 brandy 的会话以 JSONL 格式保存在 `~/.brandy-agent/sessions/`。�
 会话树显示当前会话的分支结构。
 
 
-按 `⌘⇧T` 打开会话树，或在会话操作菜单里选择「会话树…」。
+在 macOS 上按 `⌘⇧T`，在 Windows 或 Linux 上按 `Ctrl+Shift+T`。也可以在会话操作菜单里选择「会话树…」。
 
 会话树列出所有节点：
 
