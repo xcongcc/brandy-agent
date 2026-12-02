@@ -42,6 +42,17 @@ brandy first reads the session JSONL file and shows the history. The pi process 
 
 Each chat row shows its title, with the current status or last update on the right. Companion chats show the companion’s avatar before the title, even when closed. A session without a name shows its first message; a new chat shows New chat until you send one. The title is the same whether the chat is open or closed. If an extension clears the name, the title goes back to the first message.
 
+### Generated titles
+
+After the first reply in a new chat, brandy asks the chat's model for a short title, once. The title is in the language of your conversation and replaces the first message everywhere the chat appears.
+
+- The request sends your first message and the reply text again, up to 1,500 characters each. Images, tool output, and companion prompts are not sent.
+- Your provider bills the request as usual. Its tokens do not appear in the session's usage.
+- A rename always wins. A chat you named, even while the first reply is running, is never titled.
+- Forks and clones keep the source's name, or show their first message. Resumed chats are not titled.
+- If the request fails or times out, the chat keeps its first message as the title. No error is shown and the request is not repeated.
+- Turn it off in **Settings → Sessions**. The switch applies to chats started after the change; a chat that is already open keeps the value it started with.
+
 ## Search sessions
 
 Use the sidebar search field to filter projects and chats in the tree. It matches project names, project paths, and chat titles.

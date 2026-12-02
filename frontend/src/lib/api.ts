@@ -221,7 +221,10 @@ export const api = {
     await Agent.navigateTree(id, entryId, summarize);
   },
   async setName(id: string, name: string): Promise<void> {
-    if (!insideShell) return;
+    if (!insideShell) {
+      if (MOCK) (await loadMock()).mockNamed(id);
+      return;
+    }
     await Agent.setName(id, name);
   },
   async exportSession(path: string): Promise<string> {
@@ -240,6 +243,7 @@ export const api = {
     if (!insideShell && MOCK) {
       const mock = await loadMock();
       const info = mock.mockStart(req);
+      mock.mockTrackTitle(info.id, !req.path);
       mockEmit({
         sessionId: info.id,
         kind: "extension-ui",
@@ -683,6 +687,11 @@ function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { dispositio
         },
       });
       emit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
+      // The bridge titles a new session after its first exchange.
+      void loadMock().then((mock) => {
+        const name = mock.mockTakeTitle(sessionId);
+        if (name) emit({ sessionId, kind: "event", raw: { type: "session_info_changed", name } });
+      });
     }
   }, 24);
   return { disposition: "started" };

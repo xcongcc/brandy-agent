@@ -274,6 +274,7 @@ export interface PiStatusChanged {
 export interface Preferences {
   showWidgets?: boolean;
   notifications?: boolean;
+  autoTitle?: boolean;
   palette?: string;
   codeFontSize?: number;
   uiFontSize?: number;
@@ -442,6 +443,7 @@ export interface Settings {
   piPath?: string;
   showWidgets: boolean;
   notifications: boolean;
+  autoTitle: boolean;
   codeFontSize: number;
   uiFontSize: number;
   sendOnEnter: boolean;

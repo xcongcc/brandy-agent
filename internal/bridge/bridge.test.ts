@@ -3,18 +3,22 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
-import loadExtension from "./bridge";
+import loadExtension, { callModelOnce, cleanTitle, REASONING_HEADROOM, titleInput } from "./bridge";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Handler = (event: any, ctx: any) => any;
 
-type Entry = { type: "custom"; customType: string; data: unknown };
+type Entry =
+  | { type: "custom"; customType: string; data: unknown }
+  | { type: "session_info"; name: string }
+  | { type: "message"; message: { role: string; content: unknown } };
 
 function loadBridge(overrides: Record<string, string> = {}) {
   const handlers = new Map<string, Handler>();
   const commands = new Map<string, Handler>();
   const activeTools: string[] = [];
   const entries: Entry[] = [];
+  const names: string[] = [];
   const pi = {
     registerCommand(name: string, spec: { handler: Handler }) {
       commands.set(name, spec.handler);
@@ -27,6 +31,12 @@ function loadBridge(overrides: Record<string, string> = {}) {
     appendEntry(customType: string, data: unknown) {
       entries.push({ type: "custom", customType, data });
     },
+    // Like pi: append a session_info entry, then tell extensions.
+    setSessionName(name: string) {
+      names.push(name);
+      entries.push({ type: "session_info", name });
+      handlers.get("session_info_changed")?.({ type: "session_info_changed", name }, {});
+    },
   };
   const env = {
     BRANDY_AGENT_GUARD: "on",
@@ -36,6 +46,7 @@ function loadBridge(overrides: Record<string, string> = {}) {
     BRANDY_AGENT_COMPANION_ID: "",
     BRANDY_AGENT_COMPANION_SESSION_ID: "",
     PI_CODING_AGENT_DIR: "/home/someone/.brandy-agent/agent",
+    BRANDY_AGENT_AUTO_TITLE: "off",
     ...overrides,
   };
   const original = Object.keys(env).map((key) => [key, process.env[key]] as const);
@@ -48,7 +59,7 @@ function loadBridge(overrides: Record<string, string> = {}) {
       else process.env[key] = value;
     }
   }
-  return { handlers, commands, activeTools, entries };
+  return { handlers, commands, activeTools, entries, names };
 }
 
 function context(
@@ -784,5 +795,376 @@ describe("bridge permission modes", () => {
         result: undefined,
       });
     }
+  });
+});
+
+type ModelCall = {
+  model: any;
+  context: any;
+  options: any;
+  resolve: (message: unknown) => void;
+  reject: (error: unknown) => void;
+};
+
+function fakeModel(model: any = { provider: "test", id: "model-1", reasoning: false }) {
+  const calls: ModelCall[] = [];
+  const modelRegistry = {
+    streamSimple(model: any, context: any, options: any) {
+      let resolve!: (message: unknown) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      calls.push({ model, context, options, resolve, reject });
+      return { result: () => promise };
+    },
+  };
+  return { calls, model, modelRegistry };
+}
+
+const reply = (text: string, extra: Record<string, unknown> = {}) => ({
+  role: "assistant",
+  content: [{ type: "text", text }],
+  stopReason: "stop",
+  ...extra,
+});
+
+const message = (role: string, content: unknown): Entry => ({
+  type: "message",
+  message: { role, content },
+});
+
+// Runs every queued microtask and the promise chain behind a resolved call.
+const settleTasks = () => new Promise((resolve) => setImmediate(resolve));
+
+function titleSession(
+  options: {
+    env?: Record<string, string>;
+    reason?: string;
+    entries?: Entry[];
+    model?: any;
+    ctx?: Record<string, unknown>;
+  } = {},
+) {
+  const bridge = loadBridge({ BRANDY_AGENT_AUTO_TITLE: "on", ...options.env });
+  bridge.entries.push(...(options.entries ?? []));
+  const fake = fakeModel(options.model);
+  const notes: unknown[] = [];
+  const base = context(() => {}, bridge.entries);
+  const ctx = {
+    ...base,
+    ui: { ...base.ui, notify: (...args: unknown[]) => notes.push(args) },
+    model: fake.model,
+    modelRegistry: fake.modelRegistry,
+    ...options.ctx,
+  };
+  bridge.handlers.get("session_start")!({ reason: options.reason ?? "startup" }, ctx);
+  const exchange = (user = "Fix the cache bug", assistant = "I fixed the cache bug.") =>
+    bridge.entries.push(
+      message("user", [{ type: "text", text: user }]),
+      message("assistant", [{ type: "text", text: assistant }]),
+    );
+  const settle = (aborted = false) =>
+    bridge.handlers.get("agent_settled")!({ type: "agent_settled", aborted }, ctx);
+  return { ...bridge, ctx, fake, notes, exchange, settle };
+}
+
+describe("bridge session titles", () => {
+  it("titles a new session once after its first exchange without blocking settle", async () => {
+    const session = titleSession();
+    session.exchange();
+    expect(session.settle()).toBeUndefined();
+    expect(session.fake.calls).toHaveLength(1);
+    expect(session.names).toEqual([]);
+    session.fake.calls[0].resolve(reply("Fix cache bug."));
+    await settleTasks();
+    expect(session.names).toEqual(["Fix cache bug"]);
+    expect(session.entries.at(-1)).toEqual({ type: "session_info", name: "Fix cache bug" });
+    session.exchange("Thanks", "You're welcome.");
+    session.settle();
+    expect(session.fake.calls).toHaveLength(1);
+    expect(session.notes).toEqual([]);
+  });
+
+  it("asks the session model without cache or reasoning", () => {
+    const session = titleSession();
+    session.exchange();
+    session.settle();
+    const [call] = session.fake.calls;
+    expect(call.model).toBe(session.fake.model);
+    expect(call.context.systemPrompt).toContain("You name chat sessions");
+    expect(call.options).toEqual({
+      maxTokens: 64,
+      signal: expect.any(AbortSignal),
+      cacheRetention: "none",
+      sessionId: expect.any(String),
+    });
+    expect("reasoning" in call.options).toBe(false);
+  });
+
+  it("asks a reasoning model for minimal reasoning with headroom", () => {
+    const session = titleSession({ model: { provider: "test", id: "r1", reasoning: true } });
+    session.exchange();
+    session.settle();
+    expect(session.fake.calls[0].options.reasoning).toBe("minimal");
+    expect(session.fake.calls[0].options.maxTokens).toBe(64 + REASONING_HEADROOM);
+  });
+
+  it("sends only the first user text and the final assistant text", () => {
+    const session = titleSession({
+      entries: [{ type: "custom", customType: "brandy-agent:companion", data: { id: "x" } }],
+    });
+    session.entries.push(
+      message("user", [
+        { type: "text", text: "Why is the cache stale?" },
+        { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+      ]),
+      message("assistant", [
+        { type: "thinking", thinking: "secret reasoning" },
+        { type: "text", text: "Let me look." },
+        { type: "toolCall", id: "t1", name: "read", arguments: { path: "cache.ts" } },
+      ]),
+      message("toolResult", [{ type: "text", text: "file contents" }]),
+      message("assistant", [{ type: "text", text: "The TTL was never reset." }]),
+    );
+    session.settle();
+    const sent = session.fake.calls[0].context.messages;
+    expect(sent).toEqual([
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "<user_message>\nWhy is the cache stale?\n</user_message>\n<assistant_reply>\nThe TTL was never reset.\n</assistant_reply>",
+          },
+        ],
+        timestamp: expect.any(Number),
+      },
+    ]);
+  });
+
+  it("caps each text at 1,500 code points", () => {
+    for (const unit of ["a", "汉", "😀"]) {
+      const long = unit.repeat(3000);
+      const input = titleInput([
+        message("user", long),
+        message("assistant", [{ type: "text", text: long }]),
+      ])!;
+      const capped = `${unit.repeat(1500)} [truncated]`;
+      expect(input).toBe(
+        `<user_message>\n${capped}\n</user_message>\n<assistant_reply>\n${capped}\n</assistant_reply>`,
+      );
+    }
+    expect(
+      titleInput([message("user", "hi"), message("assistant", [{ type: "text", text: "ok" }])]),
+    ).toBe("<user_message>\nhi\n</user_message>\n<assistant_reply>\nok\n</assistant_reply>");
+  });
+
+  it("makes one attempt, also after a failure", async () => {
+    const session = titleSession();
+    session.exchange();
+    session.settle();
+    session.fake.calls[0].resolve(reply("", { stopReason: "error", errorMessage: "401" }));
+    await settleTasks();
+    session.exchange("Again", "Done.");
+    session.settle();
+    expect(session.fake.calls).toHaveLength(1);
+    expect(session.names).toEqual([]);
+  });
+
+  it("waits for a run that was not aborted and has text", () => {
+    const session = titleSession();
+    session.exchange();
+    session.settle(true);
+    expect(session.fake.calls).toHaveLength(0);
+    session.settle();
+    expect(session.fake.calls).toHaveLength(1);
+
+    const empty = titleSession();
+    empty.entries.push(message("user", [{ type: "image", data: "x", mimeType: "image/png" }]));
+    empty.settle();
+    empty.entries.push(
+      message("user", "Describe it"),
+      message("assistant", [{ type: "toolCall" }]),
+    );
+    empty.settle();
+    expect(empty.fake.calls).toHaveLength(0);
+    empty.entries.push(message("assistant", [{ type: "text", text: "A cat." }]));
+    empty.settle();
+    expect(empty.fake.calls).toHaveLength(1);
+  });
+
+  it("never titles resumed, reloaded, forked, named, or switched-off sessions", () => {
+    const history = [
+      message("user", "Old question"),
+      message("assistant", [{ type: "text", text: "Old answer" }]),
+    ];
+    const cases: [string, Parameters<typeof titleSession>[0]][] = [
+      ["resume", { reason: "resume", entries: history }],
+      ["reload", { reason: "reload", entries: history }],
+      ["startup with history", { reason: "startup", entries: history }],
+      ["fork or clone", { reason: "fork" }],
+      ["named before the first message", { entries: [{ type: "session_info", name: "Mine" }] }],
+      ["cleared name", { entries: [{ type: "session_info", name: "" }] }],
+      ["switched off", { env: { BRANDY_AGENT_AUTO_TITLE: "off" } }],
+      ["unset", { env: { BRANDY_AGENT_AUTO_TITLE: "" } }],
+    ];
+    for (const [name, options] of cases) {
+      const session = titleSession(options);
+      session.exchange();
+      session.settle();
+      expect(session.fake.calls, name).toHaveLength(0);
+    }
+  });
+
+  it("does not ask after a rename during the first run", () => {
+    const session = titleSession();
+    session.entries.push({ type: "session_info", name: "Mine" });
+    session.handlers.get("session_info_changed")!({ name: "Mine" }, session.ctx);
+    session.exchange();
+    session.settle();
+    expect(session.fake.calls).toHaveLength(0);
+  });
+
+  it("drops the title when the user renames while it is generated", async () => {
+    const session = titleSession();
+    session.exchange();
+    session.settle();
+    session.entries.push({ type: "session_info", name: "Mine" });
+    session.handlers.get("session_info_changed")!({ name: "Mine" }, session.ctx);
+    expect(session.fake.calls[0].options.signal.aborted).toBe(true);
+    session.fake.calls[0].resolve(reply("Generated"));
+    await settleTasks();
+    expect(session.names).toEqual([]);
+  });
+
+  it("drops the title when a name appears without an event", async () => {
+    const session = titleSession();
+    session.exchange();
+    session.settle();
+    session.entries.push({ type: "session_info", name: "" });
+    session.fake.calls[0].resolve(reply("Generated"));
+    await settleTasks();
+    expect(session.names).toEqual([]);
+  });
+
+  it("cancels the call when the session shuts down", async () => {
+    const session = titleSession();
+    session.exchange();
+    session.settle();
+    session.handlers.get("session_shutdown")!({ type: "session_shutdown" }, session.ctx);
+    expect(session.fake.calls[0].options.signal.aborted).toBe(true);
+    session.fake.calls[0].resolve(reply("Generated"));
+    await settleTasks();
+    expect(session.names).toEqual([]);
+  });
+
+  it("fails silently", async () => {
+    const outcomes: [string, (call: ModelCall) => void][] = [
+      ["error", (call) => call.resolve(reply("x", { stopReason: "error" }))],
+      ["length", (call) => call.resolve(reply("Fix the", { stopReason: "length" }))],
+      ["aborted", (call) => call.resolve(reply("x", { stopReason: "aborted" }))],
+      ["errorMessage", (call) => call.resolve(reply("x", { errorMessage: "bad key" }))],
+      ["throw", (call) => call.reject(new Error("network"))],
+      ["empty", (call) => call.resolve(reply("  "))],
+      ["unusable title", (call) => call.resolve(reply("word ".repeat(20)))],
+    ];
+    for (const [name, outcome] of outcomes) {
+      const session = titleSession();
+      session.exchange();
+      session.settle();
+      const before = session.entries.length;
+      outcome(session.fake.calls[0]);
+      await settleTasks();
+      expect(session.names, name).toEqual([]);
+      expect(session.entries.length, name).toBe(before);
+      expect(session.notes, name).toEqual([]);
+      expect(session.fake.calls, name).toHaveLength(1);
+    }
+    for (const ctx of [{ modelRegistry: undefined }, { model: undefined }]) {
+      const session = titleSession({ ctx });
+      session.exchange();
+      session.settle();
+      await settleTasks();
+      expect(session.names).toEqual([]);
+      expect(session.notes).toEqual([]);
+    }
+  });
+});
+
+describe("cleanTitle", () => {
+  it("keeps a plain one-line title", () => {
+    const cases: [string, string | undefined][] = [
+      ["Fix login bug.", "Fix login bug"],
+      ["Title: Cache fix", "Cache fix"],
+      ["标题：修复缓存", "修复缓存"],
+      ["**Cache fix**", "Cache fix"],
+      ["# Cache fix", "Cache fix"],
+      ['"Cache fix"', "Cache fix"],
+      ["「修复登录」。", "修复登录"],
+      ["《登录问题》", "登录问题"],
+      ["`make check` fails", "`make check` fails"],
+      ["<think>a\nb</think>\nCache fix", "Cache fix"],
+      ["\n\nFirst line\nSecond line", "First line"],
+      ["Cache   fix\tnow", "Cache fix now"],
+      ["Why does it fail?", "Why does it fail"],
+      ["a".repeat(50), "a".repeat(50)],
+      ["a".repeat(51), undefined],
+      ["", undefined],
+      ["  \n ", undefined],
+      ["...", undefined],
+      ["bad\u0007title", undefined],
+    ];
+    for (const [input, want] of cases) expect(cleanTitle(input), JSON.stringify(input)).toBe(want);
+  });
+});
+
+describe("callModelOnce", () => {
+  const request = { systemPrompt: "S", user: "U", maxTokens: 10, timeoutMs: 10000 };
+
+  it("returns the joined text without thinking", async () => {
+    const fake = fakeModel();
+    const pending = callModelOnce(fake, request);
+    fake.calls[0].resolve({
+      role: "assistant",
+      stopReason: "stop",
+      content: [
+        { type: "thinking", thinking: "hmm" },
+        { type: "text", text: " Hello " },
+        { type: "text", text: "world" },
+      ],
+    });
+    expect(await pending).toEqual({ ok: true, text: "Hello world", model: "test/model-1" });
+  });
+
+  it("reports a missing model or registry without a call", async () => {
+    const fake = fakeModel();
+    expect(await callModelOnce({ modelRegistry: fake.modelRegistry }, request)).toEqual({
+      ok: false,
+      failure: "no_model",
+    });
+    expect(await callModelOnce({ model: fake.model, modelRegistry: {} }, request)).toEqual({
+      ok: false,
+      failure: "no_model",
+    });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("times out on its own signal", async () => {
+    const fake = fakeModel();
+    const pending = callModelOnce(fake, { ...request, timeoutMs: 5 });
+    const { options, resolve } = fake.calls[0];
+    options.signal.addEventListener("abort", () => resolve(reply("", { stopReason: "aborted" })));
+    expect(await pending).toEqual({ ok: false, failure: "timeout" });
+  });
+
+  it("stops when the caller aborts, even if the provider ignores the signal", async () => {
+    const fake = fakeModel();
+    const caller = new AbortController();
+    const pending = callModelOnce(fake, { ...request, signal: caller.signal });
+    caller.abort();
+    expect(await pending).toEqual({ ok: false, failure: "aborted" });
+    expect(fake.calls[0].options.signal.aborted).toBe(true);
   });
 });

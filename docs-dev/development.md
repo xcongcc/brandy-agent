@@ -190,7 +190,7 @@ To add a user setting:
 
 Define the default when the field is missing. When a boolean cannot tell "unset" from `false`, use a schema version migration.
 
-The current version is `settings.Version`. Version 1 files have no `sendOnEnter`; brandy keeps it `true`. Version 2 files have no `palette`; brandy keeps the Amber default.
+The current version is `settings.Version`. Version 1 files have no `sendOnEnter`; brandy keeps it `true`. Version 2 files have no `palette`; brandy keeps the Amber default. Files before version 6 have no `autoTitle`; brandy turns it on.
 
 ## Change the bridge
 

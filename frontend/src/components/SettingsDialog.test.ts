@@ -37,6 +37,7 @@ function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
       piPath,
       showWidgets: false,
       notifications: true,
+      autoTitle: true,
       codeFontSize: 13,
       uiFontSize: 14,
       sendOnEnter: true,
@@ -239,6 +240,39 @@ describe("approval settings", () => {
   });
 });
 
+describe("session title setting", () => {
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+
+  it("shows the saved value and sends only autoTitle", async () => {
+    for (const saved of [true, false]) {
+      const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+      boot.settings.autoTitle = saved;
+      render(boot);
+      await click(button("Sessions"));
+      const control = checkbox("Generate session titles");
+      expect(control.getAttribute("aria-checked")).toBe(String(saved));
+      expect(document.body.textContent).toContain("Changes apply to sessions started afterwards.");
+      await click(control);
+      await settle();
+      expect(mocks.api.setPreferences.mock.calls).toEqual([[{ autoTitle: !saved }]]);
+      mocks.api.setPreferences.mockReset();
+    }
+  });
+
+  it("shows the copy in Chinese", async () => {
+    setLocale("zh");
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.language = "zh";
+    render(boot);
+    await click(button("会话"));
+    expect(checkbox("自动生成会话标题")).toBeTruthy();
+    expect(document.body.textContent).toContain("这部分用量不计入会话的用量显示");
+  });
+});
+
 describe("when a preference cannot be saved", () => {
   const cases: [string, string, () => HTMLElement, Record<string, unknown>][] = [
     [
@@ -253,6 +287,7 @@ describe("when a preference cannot be saved", () => {
       () => checkbox("Desktop notifications"),
       { notifications: false },
     ],
+    ["session title", "Sessions", () => checkbox("Generate session titles"), { autoTitle: false }],
     ["approval policy", "Approvals", () => button("Default"), { policy: "smart" }],
     [
       "approval guard",

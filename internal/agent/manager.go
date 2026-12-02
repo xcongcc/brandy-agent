@@ -229,8 +229,14 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		guardGate = "off"
 	}
 	var settingsPath string
+	// Without a settings store no title is generated; the bridge treats
+	// anything but "on" as off.
+	autoTitle := "off"
 	if m.settings != nil {
 		settingsPath = m.settings.Path()
+		if m.settings.Snapshot().AutoTitle {
+			autoTitle = "on"
+		}
 	}
 	env := append(os.Environ(),
 		"BRANDY_AGENT=1",
@@ -241,6 +247,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		"BRANDY_AGENT_SETTINGS_PATH="+settingsPath,
 		"BRANDY_AGENT_COMPANION_ID="+req.CompanionID,
 		"BRANDY_AGENT_COMPANION_SESSION_ID="+companionSessionID,
+		"BRANDY_AGENT_AUTO_TITLE="+autoTitle,
 	)
 
 	s := &session{info: SessionInfo{

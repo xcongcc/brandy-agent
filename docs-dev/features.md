@@ -30,6 +30,14 @@ The sidebar search matches project names, project paths, and chat titles. A proj
 
 Tests: `frontend/src/store/chat.test.ts` covers close during start; delete uses the existing session service.
 
+## Generated session titles
+
+The bridge titles a new session after its first settled run with the session's model (`startTitle` and `callModelOnce` in `internal/bridge/bridge.ts`; see [One-off model calls](architecture.md#one-off-model-calls)). It writes the title with `pi.setSessionName`, so the existing `session_info_changed` path in `internal/agent/manager.go` and `frontend/src/store/chat.ts` shows it, and closed rows read it from the file. No title code exists in Go or the frontend besides the setting.
+
+The setting is `settings.AutoTitle` (version 6, default on), set through `SetPreferences` (`autoTitle`) in Settings → Sessions. `Manager.Start` passes it as `BRANDY_AGENT_AUTO_TITLE`, so a change applies to sessions started afterwards. The browser preview emits a canned `session_info_changed` after the first mock reply of a new chat while the setting is on.
+
+Tests: `internal/bridge/bridge.test.ts` (eligibility, input, cancellation, failures, `cleanTitle`, `callModelOnce`), `internal/settings/settings_test.go`, `internal/app/service_test.go`, `internal/agent/manager_test.go` (env), `TestAutoTitleRealPi` (opt-in real pi with a fake provider), `frontend/src/components/SettingsDialog.test.ts`.
+
 ## Companions
 
 `CompanionSection` shows saved role prompts as an expanded list or a compact avatar view. Selecting a companion starts a new chat in the project without sending a message. The sidebar and chat header both open the companion editor. See [Companions](architecture.md#companions) for prompt injection and session metadata.

@@ -291,6 +291,7 @@ func ApplyTheme(t settings.Theme) {
 type Preferences struct {
 	ShowWidgets   *bool   `json:"showWidgets,omitempty"`
 	Notifications *bool   `json:"notifications,omitempty"`
+	AutoTitle     *bool   `json:"autoTitle,omitempty"`
 	Palette       *string `json:"palette,omitempty"`
 	CodeFontSize  *int    `json:"codeFontSize,omitempty"`
 	UIFontSize    *int    `json:"uiFontSize,omitempty"`
@@ -310,6 +311,9 @@ func (s *Service) SetPreferences(p Preferences) error {
 		}
 		if p.Notifications != nil {
 			c.Notifications = *p.Notifications
+		}
+		if p.AutoTitle != nil {
+			c.AutoTitle = *p.AutoTitle
 		}
 		if p.Palette != nil {
 			pal := settings.Palette(*p.Palette)
