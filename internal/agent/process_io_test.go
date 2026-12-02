@@ -507,8 +507,8 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 			t.Fatalf("%s did not finish after the exit", name)
 		}
 	}
-	// shutdown closes the coalescer after it has delivered everything it
-	// holds, so no event for the session can follow the drain below.
+	// shutdown flushes pending deltas before Close returns, so a delta held
+	// back past `exited` shows up in the drain below.
 	m.shutdown()
 	for drained := false; !drained; {
 		select {
