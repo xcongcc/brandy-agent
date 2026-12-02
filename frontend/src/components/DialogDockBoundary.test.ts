@@ -55,4 +55,35 @@ describe("DialogDockBoundary", () => {
     expect(onRespond).toHaveBeenCalledExactlyOnceWith({ cancelled: true });
     await act(async () => root.unmount());
   });
+
+  it("still times out the request while the fallback is shown", async () => {
+    vi.useFakeTimers();
+    try {
+      const onTimeout = vi.fn();
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container, rootErrorOptions);
+      const dialog = {
+        type: "extension_ui_request",
+        id: "d2",
+        method: "select",
+        title: "brandy-agent:approval\n{}",
+        options: ["Allow once", "Deny"],
+        timeout: 5000,
+      } as ExtensionDialog;
+      await act(async () =>
+        root.render(
+          createElement(DialogDockBoundary, { dialog, pending: 1, onRespond: vi.fn(), onTimeout }),
+        ),
+      );
+      expect(container.textContent).toContain("Could not display this request");
+      await act(async () => vi.advanceTimersByTime(4999));
+      expect(onTimeout).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(onTimeout).toHaveBeenCalledOnce();
+      await act(async () => root.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -53,16 +53,22 @@ export class ErrorBoundary extends Component<Props, State> {
     return { failed: true, error };
   }
 
+  /** The resetKeys of the last catch; other keys start a new generation. */
+  private caughtKeys: unknown[] | undefined;
+
   componentDidCatch(error: unknown, info: ErrorInfo) {
     recordUiError(this.props.region, error, info.componentStack);
-    this.setState((state) => ({ catches: state.catches + 1 }));
+    const fresh = changed(this.caughtKeys, this.props.resetKeys);
+    this.caughtKeys = this.props.resetKeys;
+    // The first catch for new data is a first failure, not a repeat.
+    this.setState((state) => ({ catches: fresh ? 1 : state.catches + 1 }));
   }
 
-  componentDidUpdate(prev: Props) {
-    if (!changed(prev.resetKeys, this.props.resetKeys)) return;
-    // New data starts a new generation: the region gets a fresh try.
-    if (this.state.failed || this.state.catches) {
-      this.setState({ failed: false, error: null, catches: 0 });
+  componentDidUpdate(prev: Props, prevState: State) {
+    // Only an error from an earlier commit is cleared by new data. When the
+    // new data itself threw in this commit, the fallback stays.
+    if (prevState.failed && this.state.failed && changed(prev.resetKeys, this.props.resetKeys)) {
+      this.setState({ failed: false, error: null });
     }
   }
 

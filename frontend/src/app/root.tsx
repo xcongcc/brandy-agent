@@ -25,7 +25,9 @@ export function RootTree() {
       fallback={({ reset }) => (
         <LocaleFallback>
           <PanelErrorFallback kind="restart" reset={reset} className="bg-canvas text-fg" />
-          <Toaster />
+          <ErrorBoundary region="toaster" fallback={() => null}>
+            <Toaster />
+          </ErrorBoundary>
         </LocaleFallback>
       )}
     >

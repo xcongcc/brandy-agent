@@ -29,7 +29,19 @@ type DockProps = {
  * The dock behind an error boundary. pi waits for an answer, so the fallback
  * keeps a way to answer: Cancel request.
  */
-export function DialogDockBoundary(props: DockProps) {
+export function DialogDockBoundary({ onTimeout, ...props }: DockProps) {
+  const { dialog } = props;
+  // pi resolves a dialog with a timeout on its own; the dock must not linger.
+  // The timer lives here so it also runs while the fallback is shown.
+  const expired = useRef(onTimeout);
+  useEffect(() => {
+    expired.current = onTimeout;
+  }, [onTimeout]);
+  useEffect(() => {
+    if (!dialog.timeout) return;
+    const timer = setTimeout(() => expired.current?.(), dialog.timeout);
+    return () => clearTimeout(timer);
+  }, [dialog.id, dialog.timeout]);
   return (
     <ErrorBoundary
       region="dialog-dock"
@@ -58,19 +70,10 @@ export function DialogDockBoundary(props: DockProps) {
   );
 }
 
-export function DialogDock({ dialog, pending, onRespond, onTimeout }: DockProps) {
+/** Only the dock UI; `DialogDockBoundary` owns the timeout and the error boundary. */
+export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTimeout">) {
   crashCheck("approval");
   const [text, setText] = useState(dialog.prefill ?? "");
-  // pi resolves a dialog with a timeout on its own; the dock must not linger.
-  const expired = useRef(onTimeout);
-  useEffect(() => {
-    expired.current = onTimeout;
-  }, [onTimeout]);
-  useEffect(() => {
-    if (!dialog.timeout) return;
-    const timer = setTimeout(() => expired.current?.(), dialog.timeout);
-    return () => clearTimeout(timer);
-  }, [dialog.id, dialog.timeout]);
   const options = (dialog.options ?? []).filter(
     (option) => !/type something\.?$/i.test(option.trim()),
   );

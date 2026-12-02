@@ -1808,7 +1808,9 @@ export function App() {
           onSave={handleRename}
         />
       </DialogBoundary>
-      <Toaster />
+      <ErrorBoundary region="toaster" fallback={() => null}>
+        <Toaster />
+      </ErrorBoundary>
     </div>
   );
 }

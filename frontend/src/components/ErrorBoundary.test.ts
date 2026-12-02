@@ -117,6 +117,28 @@ describe("ErrorBoundary", () => {
     expect(view.container.textContent).toContain("child ok");
   });
 
+  it("treats new data that fails in the same commit as a first failure", async () => {
+    control.fail = false;
+    const view = await render(tree("a"));
+    expect(view.container.textContent).toContain("child ok");
+
+    control.fail = true;
+    await view.rerender(tree("b"));
+    const text = view.container.textContent ?? "";
+    expect(text).toContain("This part of the window hit an error.");
+    expect(text).not.toContain("brandy hit an interface error");
+    expect(consoleError).toHaveBeenCalledTimes(1);
+
+    // A later failure for other data, after Try again succeeded, is a first failure too.
+    control.fail = false;
+    await act(async () => button("Try again").click());
+    control.fail = true;
+    await view.rerender(tree("c"));
+    expect(view.container.textContent).toContain("This part of the window hit an error.");
+    expect(view.container.textContent).not.toContain("brandy hit an interface error");
+    expect(consoleError).toHaveBeenCalledTimes(2);
+  });
+
   it("copies a report with the redacted error and no payload", async () => {
     control.fail = true;
     mocks.diagnostics.mockResolvedValueOnce(null);

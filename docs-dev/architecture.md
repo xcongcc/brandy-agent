@@ -179,7 +179,7 @@ A render error in one region must not blank the window. `frontend/src/components
 | Sidebar, top bar, composer, right panel | Panel notice in the slot; sidebar and panel also offer Hide/Close | Try again; the right panel also on a project or session change |
 | Each App-level dialog (`DialogBoundary`) | A dialog that still closes with Escape | The dialog closes and reopens |
 
-A second failure right after Try again, with no new data, switches a region's fallback to the restart copy (Reload window). Settings, pi configuration, MCP, and the model picker use the `config` kind: the copy says a settings file may hold a value brandy cannot show.
+A second failure right after Try again, with no new data, switches a region's fallback to the restart copy (Reload window). New data that fails at once counts as a first failure. Settings, pi configuration, MCP, and the model picker use the `config` kind: the copy says a settings file may hold a value brandy cannot show.
 
 Try again on the root remounts `App`. State that must survive is outside React:
 
