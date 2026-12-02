@@ -33,7 +33,6 @@ type Manager struct {
 	bridgePath string
 	guardGate  string
 	settings   *settings.Store
-	emit       func(Event)
 	coalesce   *coalescer
 }
 
@@ -46,7 +45,6 @@ func NewManager(store *settings.Store, resolve func(context.Context) (string, er
 		sessions: map[string]*session{},
 		resolve:  resolve,
 		settings: store,
-		emit:     emit,
 	}
 	m.coalesce = newCoalescer(emit)
 	return m
@@ -258,15 +256,11 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		Name:        req.Name,
 		StartedAt:   time.Now(),
 	}}
-	// Ordinary sessions retain their existing delivery path. Only a companion
-	// launch can reject after the bridge has sent its own startup events.
-	emit := func(ev Event) {
-		if ev.Kind == "event" {
-			m.coalesce.Push(id, ev.Raw)
-		} else {
-			m.emit(ev)
-		}
-	}
+	// Every event goes through the one ordered coalescer queue, so a status
+	// or extension UI event never overtakes records read before it. Only a
+	// companion launch holds events back first: it can still reject after
+	// the bridge has sent its own startup events.
+	emit := m.coalesce.Push
 	starting := Event{SessionID: id, Kind: "status", Status: "starting"}
 	var startup *companionStartEvents
 	if req.CompanionID != "" {

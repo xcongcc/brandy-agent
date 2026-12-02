@@ -10,11 +10,6 @@ import (
 
 const coalesceInterval = 16 * time.Millisecond
 
-type coalesceInput struct {
-	sessionID string
-	raw       []byte
-}
-
 type pendingDelta struct {
 	sessionID string
 	kind      string
@@ -23,12 +18,14 @@ type pendingDelta struct {
 	order     uint64
 }
 
-// coalescer turns pi's token-level message updates into at most one text and
-// one thinking event per 16 ms window. Everything else passes through in
-// order, with pending text flushed before a boundary.
+// coalescer is the single ordered delivery path for a manager's UI events. It
+// turns pi's token-level message updates into at most one text and one
+// thinking event per 16 ms window. Everything else, including status and
+// extension UI events, passes through in order, with pending text flushed
+// before it.
 type coalescer struct {
 	emit func(Event)
-	in   chan coalesceInput
+	in   chan Event
 	stop chan struct{}
 	done chan struct{}
 	once sync.Once
@@ -37,7 +34,7 @@ type coalescer struct {
 func newCoalescer(emit func(Event)) *coalescer {
 	c := &coalescer{
 		emit: emit,
-		in:   make(chan coalesceInput, 2048),
+		in:   make(chan Event, 2048),
 		stop: make(chan struct{}),
 		done: make(chan struct{}),
 	}
@@ -45,9 +42,10 @@ func newCoalescer(emit func(Event)) *coalescer {
 	return c
 }
 
-func (c *coalescer) Push(sessionID string, raw []byte) {
+// Push queues one event. Events pushed after Close are dropped.
+func (c *coalescer) Push(ev Event) {
 	select {
-	case c.in <- coalesceInput{sessionID: sessionID, raw: raw}:
+	case c.in <- ev:
 	case <-c.stop:
 	}
 }
@@ -85,13 +83,15 @@ func (c *coalescer) run() {
 		}
 		clear(pending)
 	}
-	rawEvent := func(sessionID string, raw []byte) {
-		c.emit(Event{SessionID: sessionID, Kind: "event", Raw: RawJSON(raw)})
-	}
 
 	for {
 		select {
 		case in := <-c.in:
+			if in.Kind != "event" {
+				flushAll()
+				c.emit(in)
+				continue
+			}
 			var env struct {
 				Type                  string `json:"type"`
 				AssistantMessageEvent struct {
@@ -100,13 +100,13 @@ func (c *coalescer) run() {
 					Delta        string `json:"delta"`
 				} `json:"assistantMessageEvent"`
 			}
-			if err := json.Unmarshal(in.raw, &env); err != nil {
-				rawEvent(in.sessionID, in.raw)
+			if err := json.Unmarshal(in.Raw, &env); err != nil {
+				c.emit(in)
 				continue
 			}
 			if env.Type != "message_update" {
 				flushAll()
-				rawEvent(in.sessionID, in.raw)
+				c.emit(in)
 				continue
 			}
 			ev := env.AssistantMessageEvent
@@ -116,23 +116,23 @@ func (c *coalescer) run() {
 				if ev.Type == "thinking_delta" {
 					kind = "thinking"
 				}
-				key := in.sessionID + "\x00" + kind + "\x00" + strconv.Itoa(ev.ContentIndex)
+				key := in.SessionID + "\x00" + kind + "\x00" + strconv.Itoa(ev.ContentIndex)
 				item, ok := pending[key]
 				if !ok {
 					order++
-					item = &pendingDelta{sessionID: in.sessionID, kind: kind, index: ev.ContentIndex, order: order}
+					item = &pendingDelta{sessionID: in.SessionID, kind: kind, index: ev.ContentIndex, order: order}
 					pending[key] = item
 				}
 				item.text += ev.Delta
 			case "text_end", "thinking_end":
 				flushAll()
-				rawEvent(in.sessionID, in.raw)
+				c.emit(in)
 			case "toolcall_start", "toolcall_end":
 				flushAll()
-				rawEvent(in.sessionID, in.raw)
+				c.emit(in)
 			default:
 				flushAll()
-				rawEvent(in.sessionID, in.raw)
+				c.emit(in)
 			}
 		case <-ticker.C:
 			flushAll()

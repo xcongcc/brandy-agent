@@ -167,6 +167,19 @@ describe("transcript viewport", () => {
     expect(viewport.scrollTop).toBe(1000);
   });
 
+  it("stops following after a reveal, so later output does not pull the view back", () => {
+    const { viewport, grow, binding, followingChanged } = mountViewport();
+    expect(viewport.scrollTop).toBe(700);
+    binding.reveal(() => {
+      viewport.scrollTop = 120;
+    });
+    expect(followingChanged).toHaveBeenLastCalledWith(false);
+    grow();
+    expect(viewport.scrollTop).toBe(120);
+    binding.scrollToLatest();
+    expect(viewport.scrollTop).toBe(850);
+  });
+
   it("publishes the visible height as --transcript-height only when it changes", () => {
     const { viewport, binding, grow, setVisible, setProperty } = mountViewport();
     const published = () => viewport.style.getPropertyValue("--transcript-height");

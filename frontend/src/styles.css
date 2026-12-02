@@ -112,6 +112,8 @@
 :root {
   --scrim: light-dark(rgb(27 24 18 / 0.32), rgb(0 0 0 / 0.56));
   --focus-ring: var(--brand);
+  --find-match: color-mix(in srgb, var(--warning) 28%, transparent);
+  --find-current: color-mix(in srgb, var(--warning) 60%, transparent);
   --duration-fast: 120ms;
   --duration-base: 160ms;
   --duration-slow: 200ms;
@@ -269,6 +271,15 @@
 
   ::selection {
     background: color-mix(in srgb, var(--brand) 30%, transparent);
+  }
+
+  /* Find in chat (components/TranscriptFind.tsx): CSS Custom Highlight API. */
+  ::highlight(transcript-find) {
+    background-color: var(--find-match);
+  }
+
+  ::highlight(transcript-find-current) {
+    background-color: var(--find-current);
   }
 }
 

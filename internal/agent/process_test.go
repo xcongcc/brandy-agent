@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,5 +85,51 @@ func TestNothingIsDeliveredAfterExit(t *testing.T) {
 	p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))
 	if len(delivered) != 0 {
 		t.Fatalf("records delivered after exit: %q", delivered)
+	}
+}
+
+func TestStderrTailSkipsOverlongLine(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &process{stderr: r, stderrDone: make(chan struct{})}
+	written := make(chan error, 1)
+	go func() {
+		var b strings.Builder
+		for i := range 300 {
+			fmt.Fprintf(&b, "line %d\n", i)
+		}
+		b.WriteString(strings.Repeat("x", stderrLineBytes+1) + "\n")
+		b.WriteString("\n\r\n")
+		b.WriteString(strings.Repeat("y", stderrLineBytes) + "\n")
+		b.WriteString("last words\n")
+		_, err := io.WriteString(w, b.String())
+		_ = w.Close()
+		written <- err
+	}()
+	p.readStderr()
+	_ = r.Close()
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(p.StderrTail(), "\n")
+	if len(lines) != stderrLines {
+		t.Fatalf("tail has %d lines, want %d", len(lines), stderrLines)
+	}
+	want := []string{stderrTooLong, strings.Repeat("y", stderrLineBytes), "last words"}
+	if got := lines[len(lines)-3:]; !slices.Equal(got, want) {
+		t.Fatalf("tail ends with lines of %d, %d and %d bytes; want the marker, the line at the limit, and the last line", len(got[0]), len(got[1]), len(got[2]))
+	}
+	if lines[0] != "line 103" {
+		t.Fatalf("oldest kept line = %q, want %q", lines[0], "line 103")
+	}
+	for i, line := range lines {
+		if line == "" {
+			t.Fatalf("blank stderr line kept at %d", i)
+		}
+		if len(line) > stderrLineBytes {
+			t.Fatalf("line %d has %d bytes, over the %d-byte limit", i, len(line), stderrLineBytes)
+		}
 	}
 }

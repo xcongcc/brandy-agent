@@ -246,6 +246,8 @@ func buildMenu() *mygo.Menu {
 			{Role: mygo.RoleToggleFullScreen},
 		}},
 		{Label: "Session", Submenu: []*mygo.MenuItem{
+			{Label: "Find in Chat…", Accelerator: "CmdOrCtrl+F", Click: emit("find")},
+			mygo.Separator(),
 			{Label: "Stop Run", Click: emit("stop")},
 			{Label: "Compact Context…", Accelerator: "CmdOrCtrl+Shift+C", Click: emit("compact")},
 			{Label: "Session Tree…", Accelerator: "CmdOrCtrl+Shift+T", Click: emit("sessionTree")},
