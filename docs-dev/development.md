@@ -99,10 +99,12 @@ Dependabot may generate `bun.lock` with a different Bun version from CI. That ca
 
 1. Ask Dependabot to rebase with `@dependabot rebase`. Fetch the updated branch and confirm it is based on the current `origin/main`.
 2. On the update branch, keep the proposed `package.json` changes. Restore only `bun.lock` from `origin/main`, then run `bun install --lockfile-only` with the [Bun version pinned in CI](../.github/workflows/ci.yml).
-3. Compare `package.json` and `bun.lock` against `origin/main`. Confirm the proposed versions and their required transitive updates are present, and that unrelated entries and platform metadata are unchanged. If the PR changes only `bun.lock`, do not restore it from `main` and assume the update survived; review the proposed resolution separately.
+3. Compare `package.json` and `bun.lock` against `origin/main`. Confirm the proposed versions and their required transitive updates are present, and that unrelated entries and platform metadata are unchanged.
 4. If regeneration changed the lockfile, push only the lockfile correction as the last commit on the Dependabot branch. Wait for checks on that commit before merging.
 
 Do not push other manual changes to a Dependabot branch. After a manual lockfile commit, Dependabot no longer automatically rebases it. If it needs another update, use `@dependabot recreate` and repeat the lockfile check; recreating discards the manual commit.
+
+A Bun update that changes only `bun.lock` (a transitive update) cannot be regenerated this way: restoring `bun.lock` from `main` would drop the update itself. Compare its `libc` and `hasInstallScript` entries with `origin/main` instead. If it keeps them, review the proposed resolution like any other update. If it drops them, close the PR. On a branch from `origin/main`, run `bun update <package> --lockfile-only --minimum-release-age=604800` with the pinned Bun. This updates the transitive package within its dependants' ranges without adding it to `package.json`, and keeps Dependabot's seven-day cooldown. A version suffix is ignored, so the result can differ from Dependabot's proposed version. Then check that only the intended packages changed.
 
 ### Manual updates
 
