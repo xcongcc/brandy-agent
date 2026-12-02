@@ -661,6 +661,35 @@ func (m *Manager) Abort(ctx context.Context, id string) error {
 	return err
 }
 
+// ClearQueue removes every queued steering and follow-up message and returns
+// their text. pi has no command that removes a single queued message.
+func (m *Manager) ClearQueue(ctx context.Context, id string) (QueuedMessages, error) {
+	resp, err := m.call(ctx, id, map[string]any{"type": "clear_queue"}, 15*time.Second)
+	if err != nil {
+		return QueuedMessages{}, err
+	}
+	var out QueuedMessages
+	if len(resp.Data) > 0 {
+		if err := json.Unmarshal(resp.Data, &out); err != nil {
+			return QueuedMessages{}, err
+		}
+	}
+	if out.Steering == nil {
+		out.Steering = []string{}
+	}
+	if out.FollowUp == nil {
+		out.FollowUp = []string{}
+	}
+	return out, nil
+}
+
+// AbortRetry cancels a pending automatic retry. pi then reports the end of
+// the retry with "Retry cancelled".
+func (m *Manager) AbortRetry(ctx context.Context, id string) error {
+	_, err := m.call(ctx, id, map[string]any{"type": "abort_retry"}, 15*time.Second)
+	return err
+}
+
 // GetModels returns the models pi can currently use.
 func (m *Manager) GetModels(ctx context.Context, id string) ([]Model, error) {
 	resp, err := m.call(ctx, id, map[string]any{"type": "get_available_models"}, 30*time.Second)

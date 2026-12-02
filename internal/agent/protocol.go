@@ -126,6 +126,13 @@ type PromptResult struct {
 	Disposition string `json:"disposition"`
 }
 
+// QueuedMessages is the text pi removed from its queues. pi does not return
+// queued images or extension custom messages.
+type QueuedMessages struct {
+	Steering []string `json:"steering"`
+	FollowUp []string `json:"followUp"`
+}
+
 // UIResponse answers an extension dialog request.
 type UIResponse struct {
 	ID        string  `json:"id"`

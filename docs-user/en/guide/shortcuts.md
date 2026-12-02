@@ -23,6 +23,8 @@ brandy uses native menus and shows `⌘` on macOS and `Ctrl` on Windows and Linu
 - The current session is running.
 - No inline dialog is open.
 
+Before it stops the run, `Esc` moves the queued messages back to the composer, so pi does not run them afterwards.
+
 ## Composer
 
 | Action | Key |
@@ -37,7 +39,7 @@ brandy uses native menus and shows `⌘` on macOS and `Ctrl` on Windows and Linu
 | Insert a suggestion | Enter or Tab |
 | Close suggestions | Esc |
 
-While pi runs, Enter adds the message to the current run. The composer hint shows "Enter queues".
+While pi runs, Enter adds the message to the current run. The composer hint shows "Enter queues"; the queue appears above the composer (see [Queued messages](./composer.md#queued-messages)).
 
 ## Command palette
 
