@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { setLocale, t } from "../lib/i18n";
 import { setPlatform } from "../lib/platform";
+import { pressWithMouse } from "../lib/test-press";
 import type { Bootstrap, Diagnostics, PiStatus } from "../lib/types";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -349,11 +350,7 @@ describe("when a preference cannot be saved", () => {
     const chooseChinese = async () => {
       const trigger = document.body.querySelector<HTMLElement>('[aria-label="Language"]');
       if (!trigger) throw new Error("no language select");
-      await act(async () => {
-        trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-        trigger.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
-        trigger.click();
-      });
+      await pressWithMouse(trigger);
       const option = [...document.body.querySelectorAll<HTMLElement>("[role=option]")].find(
         (el) => el.textContent?.trim() === "中文",
       );
@@ -398,11 +395,7 @@ describe("font sizes", () => {
   async function optionsOf(name: string) {
     const trigger = document.body.querySelector<HTMLElement>(`[aria-label="${name}"]`);
     if (!trigger) throw new Error(`no ${name} select`);
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-      trigger.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
-      trigger.click();
-    });
+    await pressWithMouse(trigger);
     const labels = [...document.body.querySelectorAll<HTMLElement>("[role=option]")].map((el) =>
       el.textContent?.trim(),
     );
