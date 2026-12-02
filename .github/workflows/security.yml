@@ -38,6 +38,6 @@ jobs:
           cache: true
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - name: Scan Go and npm dependencies for known vulnerabilities
         run: sh scripts/audit.sh

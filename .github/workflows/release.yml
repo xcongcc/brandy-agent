@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run check:web
 
@@ -53,7 +53,7 @@ jobs:
           cache: true
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - name: Install Windows installer and inspection tools
         if: matrix.system == 'windows'
@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - uses: actions/download-artifact@v8
         with:
           pattern: brandy-release-*

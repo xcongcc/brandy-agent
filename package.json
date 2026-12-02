@@ -58,5 +58,6 @@
   },
   "overrides": {
     "katex": "$katex"
-  }
+  },
+  "packageManager": "bun@1.4.5"
 }
