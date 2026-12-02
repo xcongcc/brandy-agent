@@ -9,8 +9,8 @@ is distributed under the MIT license reproduced in [`LICENSE`](LICENSE).
 
 ## Project artwork
 
-Copyright 2026 XD Inc. All rights reserved. The MIT license in `LICENSE`
-applies to the source code, not to the project artwork listed here:
+The artwork listed below belongs to the brandy-agent project. All rights reserved.
+The MIT license in `LICENSE` applies to the source code, not to this artwork:
 
 - `resources/icon.png`
 - `frontend/public/icon.png`
