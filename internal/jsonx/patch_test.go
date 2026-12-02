@@ -164,3 +164,9 @@ func TestApplyPatchKeepsCRLF(t *testing.T) {
 	edit(t, before, `{"models": [{"id": "a"}, {"id": "b", "n": 1}], "x": {}}`,
 		"{\r\n  // note\r\n  \"models\": [\r\n    {\"id\": \"a\"},\r\n    {\r\n      \"id\": \"b\",\r\n      \"n\": 1\r\n    }\r\n  ],\r\n  \"x\": {}\r\n}\r\n")
 }
+
+func TestApplyPatchMoveInCRLFAddsNoBlankLine(t *testing.T) {
+	before := "{\r\n  \"m\": [\r\n    {\"id\": \"a\"},\r\n    // b note\r\n    {\"id\": \"b\"},\r\n    {\"id\": \"c\"} // c note\r\n  ]\r\n}\r\n"
+	edit(t, before, `{"m": [{"id": "a"}, {"id": "c"}, {"id": "b"}]}`,
+		"{\r\n  \"m\": [\r\n    {\"id\": \"a\"},\r\n    {\"id\": \"c\"}, // c note\r\n    // b note\r\n    {\"id\": \"b\"}\r\n  ]\r\n}\r\n")
+}

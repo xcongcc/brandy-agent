@@ -387,6 +387,12 @@ func applyOp(tree *hujson.Value, op Op, f format) error {
 			after = bytes.Clone(*c.before(skip + 1))
 		}
 	}
+	// A move puts the moved child's same-line comment in front of the text
+	// that was at its new place; keep that text to undo a doubled line break.
+	var site []byte
+	if op.Op == "move" && from > idx {
+		site = bytes.Clone(*c.before(idx))
+	}
 
 	patch := map[string]any{"op": op.Op, "path": op.Path}
 	if op.From != "" {
@@ -412,6 +418,9 @@ func applyOp(tree *hujson.Value, op Op, f format) error {
 
 	if c, err = findContainer(tree, parentPtr); err != nil {
 		return err
+	}
+	if site != nil {
+		undoDoubledCRLF(c.before(idx+1), site)
 	}
 	switch op.Op {
 	case "add", "move":
@@ -585,6 +594,24 @@ func indentComments(extra *hujson.Extra, indent string) {
 	if out != nil {
 		*extra = append(out, b[last:]...)
 	}
+}
+
+// undoDoubledCRLF removes the line break that hujson doubles when it puts a
+// moved child's same-line comment in front of site, the text that was at
+// the child's new place. hujson drops the comment's "\n" when site starts
+// with "\n", but not when site starts with "\r\n". This mirrors that case:
+// the comment's line break goes and site's own line break stays.
+func undoDoubledCRLF(extra *hujson.Extra, site []byte) {
+	cur := []byte(*extra)
+	if len(cur) <= len(site) || !bytes.HasSuffix(cur, site) || !bytes.HasPrefix(site, []byte("\r\n")) {
+		return
+	}
+	moved := cur[:len(cur)-len(site)]
+	if !bytes.HasSuffix(moved, []byte("\n")) || !hasComment(moved) {
+		return
+	}
+	moved = bytes.TrimSuffix(moved[:len(moved)-1], []byte("\r"))
+	*extra = append(bytes.Clone(moved), site...)
 }
 
 // restoreGap puts back the blank lines that hujson drops when it removes a

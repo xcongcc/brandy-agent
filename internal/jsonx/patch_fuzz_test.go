@@ -12,8 +12,9 @@ import (
 // randomDoc writes a JSONC document whose "list" array (or "obj" object)
 // holds the given ids. Each entry may have a comment directly above it
 // (// l<id>) and one on its line (// t<id>); section comments (// s<n>) are
-// separated by blank lines. It returns the text and every comment it wrote.
-func randomDoc(r *rand.Rand, ids []int, object, crlf bool) (string, []string) {
+// separated by blank lines. Line breaks are LF, CRLF, or a random mix. It
+// returns the text and every comment it wrote.
+func randomDoc(r *rand.Rand, ids []int, object bool, breaks lineBreaks) (string, []string) {
 	var b strings.Builder
 	var comments []string
 	open, close := "[", "]"
@@ -56,8 +57,18 @@ func randomDoc(r *rand.Rand, ids []int, object, crlf bool) (string, []string) {
 	}
 	b.WriteString("  " + close + "\n}\n")
 	text := b.String()
-	if crlf {
+	switch breaks {
+	case crlfBreaks:
 		text = strings.ReplaceAll(text, "\n", "\r\n")
+	case mixedBreaks:
+		var b strings.Builder
+		for _, c := range text {
+			if c == '\n' && r.Intn(2) == 0 {
+				b.WriteByte('\r')
+			}
+			b.WriteRune(c)
+		}
+		text = b.String()
 	}
 	return text, comments
 }
@@ -73,13 +84,13 @@ func TestApplyPatchKeepsOtherComments(t *testing.T) {
 	}
 	r := rand.New(rand.NewSource(seed))
 	for n := range cases {
-		object, crlf := r.Intn(2) == 0, r.Intn(5) == 0
+		object, breaks := r.Intn(2) == 0, lineBreaks(r.Intn(3))
 		count := 1 + r.Intn(6)
 		ids := make([]int, count)
 		for i := range ids {
 			ids[i] = i + 1
 		}
-		before, comments := randomDoc(r, ids, object, crlf)
+		before, comments := randomDoc(r, ids, object, breaks)
 		var kept []int
 		for _, id := range ids {
 			if r.Intn(2) == 0 {
@@ -125,29 +136,44 @@ func TestApplyPatchKeepsOtherComments(t *testing.T) {
 		for _, c := range comments {
 			owner := strings.TrimLeft(c[3:], "lt")
 			removable := (c[3] == 'l' || c[3] == 't') && !keep[owner]
-			if !removable && !strings.Contains(got, c+lineEnd(crlf)) {
+			if !removable && !strings.Contains(got, c+"\n") && !strings.Contains(got, c+"\r\n") {
 				t.Fatalf("case %d: %q lost\n%s\n->\n%s", n, c, before, got)
 			}
 		}
-		for _, line := range strings.Split(got, lineEnd(crlf)) {
+		for _, line := range strings.Split(got, "\n") {
 			if strings.HasPrefix(line, "//") {
 				t.Fatalf("case %d: comment lost its indentation\n%s\n->\n%s", n, before, got)
 			}
 		}
-		if crlf && strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
+		if blankLines(got) > blankLines(before) {
+			t.Fatalf("case %d: new blank line\n%q\n->\n%q", n, before, got)
+		}
+		if breaks == crlfBreaks && strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 			t.Fatalf("case %d: bare LF in a CRLF file\n%q", n, got)
 		}
 	}
 }
 
-func lineEnd(crlf bool) string {
-	if crlf {
-		return "\r\n"
-	}
-	return "\n"
-}
+type lineBreaks int
+
+const (
+	lfBreaks lineBreaks = iota
+	crlfBreaks
+	mixedBreaks
+)
 
 func equalJSON(t *testing.T, a, b string) bool {
 	t.Helper()
 	return fmt.Sprint(decode(t, a)) == fmt.Sprint(decode(t, b))
+}
+
+// blankLines counts lines that hold only whitespace.
+func blankLines(text string) int {
+	n := 0
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			n++
+		}
+	}
+	return n
 }
