@@ -209,9 +209,11 @@ export function App() {
     try {
       const next = await api.bootstrap();
       // Before the first render with this boot, so shortcuts and the App root
-      // measurement already see the platform and the interface size.
+      // measurement already see the platform and the interface size, and the
+      // first frame is in the language the app shows.
       setPlatform(next.platform);
       applyDisplaySettings(next.settings);
+      setLocale(next.language);
       setBoot(next);
       setCompanions((current) => current ?? next.settings.companions);
       setTheme(next.settings.theme);
@@ -239,17 +241,16 @@ export function App() {
   }, [load]);
 
   useEffect(() => {
-    if (boot) setLocale(boot.settings.language);
     if (boot) setPiConfigHash(boot.settings.piConfigHash ?? "");
-  }, [boot?.settings.language, boot?.settings.piConfigHash, boot]);
+  }, [boot?.settings.piConfigHash, boot]);
 
-  // The preview's crash probe; after the locale effect so the fallback uses the
-  // saved language.
+  // The preview's crash probe. load() applies the language before setBoot, so
+  // the fallback is in the language the app shows.
   useEffect(() => {
     if (boot) crashCheck("root");
   });
 
-  // Runs after the locale effect above so the notice uses the saved language.
+  // load() applies the language before setBoot, so the notice is in it.
   useEffect(() => {
     if (!boot) return;
     for (const notice of newSettingsNotices(boot)) {

@@ -388,3 +388,8 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-083：测试按压缺少 `pointerdown` 会让 Base UI 菜单打开两次
 **证据。** Base UI 的菜单和选择框在鼠标 `mousedown` 之后的下一个动画帧打开，并忽略同一次按压结尾的 `click`；这个忽略依赖浏览器先发出的 `pointerdown`。测试辅助函数只派发 `mousedown`、`mouseup` 和 `click`，菜单由 `click` 立即打开，那一帧仍在排队。CI 机器较慢时，这一帧在下一步关闭菜单之后才执行，把菜单重新打开，于是后一次按压把它切换为关闭，菜单项查找失败（PR #79，`Composer.test.ts`）。
 **规则。** 测试中按压 Base UI 触发器一律使用 `frontend/src/lib/test-press.ts` 的 `pressWithMouse`。它按浏览器的事件顺序派发，并在 `act` 内等待触发器打开所依赖的那一帧，不给后续步骤留下待执行的状态变更。
+
+### P-084：只调用 `SetLocale` 而不调用 `SetLanguages`，应用仍是英文
+**证据。** brandy 调用了 `mygo.App.SetLocale("zh-Hans")`，却从未调用 `SetLanguages`，也没有注册 mygo 语言目录，mygo 因此认为应用只有英文，`App.Locale()` 始终是 `en`。即使选择了中文，更新器窗口和页面的 `mygo-runtime` `locale()` 仍是英文。另外，`App.tsx` 在 `setBoot` 之后的 effect 里才应用保存的语言，启动画面和第一帧启动后的界面都以英文绘制。
+**规则。** 在第一次 `SetLocale` 之前用 `mygo.App.SetLanguages` 声明页面支持的语言。在首次渲染之前应用语言：`renderRoot` 读取外壳的 `locale()`，`load()` 在 `setBoot` 之前调用 `setLocale`，不要放在 effect 里。旧版 brandy 把语言值 `system` 视为无效，下次保存时写入 `en`，所以降级会丢失「跟随系统」的选择。
+

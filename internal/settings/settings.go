@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the current settings schema version.
-const Version = 6
+const Version = 7
 
 // Theme is the application appearance.
 type Theme string
@@ -45,6 +45,22 @@ func (p Palette) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// Language is the interface language preference. System follows the
+// operating system's preferred languages; English and Chinese are explicit
+// choices.
+type Language string
+
+const (
+	LanguageSystem  Language = "system"
+	LanguageEnglish Language = "en"
+	LanguageChinese Language = "zh"
+)
+
+// Valid reports whether l is a known language preference.
+func (l Language) Valid() bool {
+	return l == LanguageSystem || l == LanguageEnglish || l == LanguageChinese
 }
 
 // PermissionPolicy is a session's permission mode. The setting holds the
@@ -102,11 +118,13 @@ type Settings struct {
 	Notifications  bool              `json:"notifications"`
 	// AutoTitle lets new sessions ask their model for a title after the
 	// first exchange. Each session reads it once when it starts.
-	AutoTitle    bool   `json:"autoTitle"`
-	CodeFontSize int    `json:"codeFontSize"`
-	UIFontSize   int    `json:"uiFontSize"`
-	SendOnEnter  bool   `json:"sendOnEnter"`
-	Language     string `json:"language"`
+	AutoTitle    bool `json:"autoTitle"`
+	CodeFontSize int  `json:"codeFontSize"`
+	UIFontSize   int  `json:"uiFontSize"`
+	SendOnEnter  bool `json:"sendOnEnter"`
+	// Language is the interface language preference, not the language
+	// shown; internal/app resolves System against the operating system.
+	Language Language `json:"language"`
 	// PiConfigHash records the pi configuration the user confirmed. An empty
 	// value means pi's configuration was not reviewed yet.
 	PiConfigHash string `json:"piConfigHash,omitempty"`
@@ -139,7 +157,7 @@ func Defaults() Settings {
 		CodeFontSize:   13,
 		UIFontSize:     14,
 		SendOnEnter:    true,
-		Language:       "en",
+		Language:       LanguageSystem,
 	}
 }
 
@@ -275,6 +293,12 @@ func merge(def, cfg Settings) Settings {
 		if cfg.Version < 6 {
 			cfg.AutoTitle = def.AutoTitle
 		}
+		// "system" arrived in version 7. Older files wrote the language
+		// whether or not the user chose it, so they keep the language they
+		// showed: Chinese stays Chinese, anything else stays English.
+		if cfg.Version < 7 && cfg.Language != LanguageChinese {
+			cfg.Language = LanguageEnglish
+		}
 		cfg.Version = Version
 	}
 	if cfg.Theme != ThemeLight && cfg.Theme != ThemeDark {
@@ -295,7 +319,7 @@ func merge(def, cfg Settings) Settings {
 	if cfg.UIFontSize < 11 || cfg.UIFontSize > 22 {
 		cfg.UIFontSize = def.UIFontSize
 	}
-	if cfg.Language != "en" && cfg.Language != "zh" {
+	if !cfg.Language.Valid() {
 		cfg.Language = def.Language
 	}
 	if cfg.Recents == nil {

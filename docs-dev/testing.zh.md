@@ -61,7 +61,7 @@ bun run check:web
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
 - `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮、按钮形式的 BubbleContent、附件条及其移除按钮）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`，也没有半透明焦点阴影（`ring-*/NN`）。
 - `components/ui/dialog-inputs.test.ts`：用 TypeScript 编译器 API 解析组件，在 `ui/field.tsx` 和 `Composer.tsx` 之外的组件中拒绝原生文本类 `<input>` 和 `<textarea>`。`MCPDialog.test.ts`、`PiConfigDialog.test.ts`、`ModelPickerDialog.test.ts` 检查对话框字段都有名称，且与示例占位符不同（中英文）。
-- `lib/i18n.test.ts`：翻译回退和插值。
+- `lib/i18n.test.ts`：翻译回退和插值、操作系统语言标签的规则（`localeOf`）和外壳语言的启动应用（`initShellLocale`）。`app/App.locale.test.ts` 在中文外壳中挂载真实的 App，检查从启动画面到第一帧启动后界面都没有绘制过英文。`lib/mock.test.ts`：预览中的「跟随系统」跟随浏览器的语言。
 - `lib/i18n-coverage.test.ts`：字典的源码守卫（没有未使用的条目、占位符一致、没有手写语言分支、可访问名称、`alt`、`title` 和占位提示中没有英文字面量）。
 - `lib/paths.test.ts`：`pathName` 处理 Windows 路径（盘符根、UNC 根、`\\?\` 根、两种分隔符）和 POSIX 路径；另有守卫禁止手写按 `/` 切分路径。
 - `lib/format.test.ts`：英文和中文的相对时间。
@@ -178,6 +178,7 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
 - MCP：添加、启用、删除、重载会话。
 - 工作树：创建、打开、移除、脏工作树二次确认。
 - 扩展对话框、状态和 widget。
+- 界面语言：使用新档案（移走 `~/.brandy-agent/settings.json`），操作系统中第一个受支持的语言是中文时，启动画面和应用都显示中文，没有英文帧（录一段慢速屏幕录像）；英文或法文在前（且其后没有中文）时显示英文。重启后保持不变。在中文系统上选择 English 并重启：仍为英文；选择「跟随系统」：重新跟随系统。Linux：`LANGUAGE=zh_TW:zh LANG=zh_TW.UTF-8` 显示中文，`LANG=C` 显示英文。Windows 显示语言为中文(繁體)、macOS 首选繁体中文时显示简体中文。检查更新：更新器窗口使用应用的语言。在中文下检查各系统上输入框的右键菜单和拼写检查。
 - 设置：主题模式、四套色板、语言、字号、发送键、通知。「外观」和「通知」是独立分区；不再有单独的「提供商」页。
 - 侧边栏树：展开和收起项目，检查单行会话列表，搜索项目名和对话标题，从「项目」标题批量选择对话。
 - 提供商登录：提供商列表从 pi 加载，可搜索；默认保持 anthropic，选择后才切换。

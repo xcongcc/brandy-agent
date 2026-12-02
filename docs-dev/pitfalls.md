@@ -720,3 +720,17 @@ it closed and the menu item lookup failed (PR #79, `Composer.test.ts`).
 `frontend/src/lib/test-press.ts`. It sends the browser's event order and
 waits inside `act` for the frame the trigger opens on, so no state change is
 left for a later step.
+
+### P-084 — `SetLocale` without `SetLanguages` leaves the app in English
+**Evidence.** brandy called `mygo.App.SetLocale("zh-Hans")` but never
+`SetLanguages` and registers no mygo catalog, so mygo took the app to be
+written in English only and `App.Locale()` stayed `en`. The updater window and
+the page's `mygo-runtime` `locale()` were English even with Chinese selected.
+Separately, `App.tsx` applied the saved language in an effect after `setBoot`,
+so the splash and the first boot render were painted in English.
+**Rule.** Declare the page's languages with `mygo.App.SetLanguages` before the
+first `SetLocale`. Apply the language before the first render: `renderRoot`
+reads the shell's `locale()`, and `load()` calls `setLocale` before `setBoot`,
+never in an effect. An older brandy reads the `system` language as invalid
+and, on its next save, writes `en`, so a downgrade loses the System choice.
+

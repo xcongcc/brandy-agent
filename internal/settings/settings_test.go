@@ -401,17 +401,68 @@ func TestSendOnEnterDefaultsForOldFile(t *testing.T) {
 	}
 }
 
-func TestLanguageValidation(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"language":"zh"}`), 0o600); err != nil {
-		t.Fatal(err)
+func TestLanguageDefaultsAndMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		want       Language
+	}{
+		{"missing file", "", LanguageSystem},
+		{"version 0 with zh", `{"language":"zh"}`, LanguageChinese},
+		{"version 6 with en", `{"version":6,"language":"en"}`, LanguageEnglish},
+		{"version 6 with zh", `{"version":6,"language":"zh"}`, LanguageChinese},
+		{"version 6 without the key", `{"version":6}`, LanguageEnglish},
+		{"version 6 with an invalid value", `{"version":6,"language":"fr"}`, LanguageEnglish},
+		{"version 6 with system", `{"version":6,"language":"system"}`, LanguageEnglish},
+		{"version 7 with system", `{"version":7,"language":"system"}`, LanguageSystem},
+		{"version 7 with en", `{"version":7,"language":"en"}`, LanguageEnglish},
+		{"version 7 with zh", `{"version":7,"language":"zh"}`, LanguageChinese},
+		{"version 7 without the key", `{"version":7}`, LanguageSystem},
+		{"version 7 with an invalid value", `{"version":7,"language":"fr"}`, LanguageSystem},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "settings.json")
+			if tc.file != "" {
+				if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.Snapshot().Language; got != tc.want {
+				t.Fatalf("language = %q, want %q", got, tc.want)
+			}
+			if tc.file == "" {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("Open wrote a file without an update: %v", err)
+				}
+			}
+		})
 	}
+}
+
+func TestLanguageRoundTrip(t *testing.T) {
+	dir := t.TempDir()
 	store, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := store.Snapshot().Language; got != "zh" {
-		t.Fatalf("language = %q, want zh", got)
+	for _, lang := range []Language{LanguageChinese, LanguageSystem, LanguageEnglish} {
+		if err := store.Update(func(c *Settings) error {
+			c.Language = lang
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		again, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := again.Snapshot().Language; got != lang {
+			t.Fatalf("saved %q, loaded %q", lang, got)
+		}
 	}
 	if err := store.Update(func(c *Settings) error {
 		c.Language = "fr"
@@ -423,8 +474,8 @@ func TestLanguageValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := again.Snapshot().Language; got != "en" {
-		t.Fatalf("invalid language = %q, want en", got)
+	if got := again.Snapshot().Language; got != LanguageSystem {
+		t.Fatalf("invalid language = %q, want system", got)
 	}
 }
 

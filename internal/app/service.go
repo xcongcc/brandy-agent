@@ -49,9 +49,15 @@ type Bootstrap struct {
 	Arch       string            `json:"arch"`
 	DataDir    string            `json:"dataDir"`
 	Settings   settings.Settings `json:"settings"`
-	Recents    []Workspace       `json:"recents"`
-	Pi         PiStatus          `json:"pi"`
-	Guard      GuardStatus       `json:"guard"`
+	// Language is the interface language shown, "en" or "zh": the settings'
+	// preference resolved at launch or at the last language save.
+	Language string `json:"language"`
+	// SystemLanguage is what the System preference resolves to now, for
+	// the Settings label.
+	SystemLanguage string      `json:"systemLanguage"`
+	Recents        []Workspace `json:"recents"`
+	Pi             PiStatus    `json:"pi"`
+	Guard          GuardStatus `json:"guard"`
 	// LoginSupported is false where the in-app login terminal cannot run.
 	LoginSupported bool `json:"loginSupported"`
 	// SettingsPath is the app settings file the two fields below refer to.
@@ -116,6 +122,8 @@ func (s *Service) Bootstrap() Bootstrap {
 		Arch:           osArch(),
 		DataDir:        s.dir,
 		Settings:       cfg,
+		Language:       CurrentLanguage(),
+		SystemLanguage: SystemLanguage(preferredLanguages()),
 		Recents:        recents(cfg),
 		Pi:             s.pi.Status(),
 		Guard:          s.guardStatus(cfg),
@@ -333,9 +341,9 @@ func (s *Service) SetPreferences(p Preferences) error {
 			c.SendOnEnter = *p.SendOnEnter
 		}
 		if p.Language != nil {
-			lang := *p.Language
-			if lang != "en" && lang != "zh" {
-				return fmt.Errorf("unknown language %q", lang)
+			lang := settings.Language(*p.Language)
+			if !lang.Valid() {
+				return fmt.Errorf("unknown language %q", *p.Language)
 			}
 			c.Language = lang
 		}
@@ -359,18 +367,14 @@ func (s *Service) SetPreferences(p Preferences) error {
 	})
 	if err == nil {
 		s.refreshGuardGate()
-		ApplyLanguage(s.store.Snapshot().Language)
+		// Only a language save resolves again: in System mode a later read
+		// of the OS list could switch the shell while the page keeps the
+		// language it started with.
+		if p.Language != nil {
+			ApplyLanguage(s.store.Snapshot().Language)
+		}
 	}
 	return err
-}
-
-// ApplyLanguage sets the native shell language and the updater window.
-func ApplyLanguage(language string) {
-	if language == "zh" {
-		mygo.App.SetLocale("zh-Hans")
-		return
-	}
-	mygo.App.SetLocale("en")
 }
 
 // Notify shows a native completion notification when the user enabled them.
