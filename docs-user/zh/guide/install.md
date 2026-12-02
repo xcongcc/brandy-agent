@@ -1,8 +1,72 @@
 # 安装与第一次运行
 
-## 从源码运行
+## 安装发布版本
 
-项目暂未发布安装包。请安装 [Go](https://go.dev/dl/) 1.27.4 或更高版本、[Bun](https://bun.sh/) 1.4.5 和 [pi](https://pi.dev) `>= 1.6 < 2`。brandy 使用你安装的 pi，但不沿用终端 pi 的登录状态。Linux 运行时需要 WebKitGTK。Windows 使用 WebView2。
+从项目的 [GitHub Releases](https://github.com/xcongcc/brandy-agent/releases) 下载适合你系统的文件。发布说明列出了每个系统对应的文件，以及在终端中一行安装的命令。brandy 不捆绑 pi：请另行安装 [pi](https://pi.dev) `>= 1.6 < 2`。brandy 使用你安装的 pi，但不沿用终端 pi 的登录状态。Linux 运行时需要 WebKitGTK。Windows 使用 WebView2。
+
+### 打开未签名的安装包 {#open-an-unsigned-installer}
+
+这个版本没有做代码签名：既没有 Apple Developer ID 签名，也没有 Windows 代码签名证书，也没有经过 Apple 公证。macOS 应用只有 ad-hoc 签名。因此 macOS 和 Windows 无法确认下载文件的发布者，会在第一次打开时提示。提示的原因是缺少签名，而不是在文件中发现了问题。放行之前，请先[核对下载文件](#check-a-download)。
+
+在 macOS 15 Sequoia 及更高版本上：
+
+1. 打开磁盘映像，把 `brandy-agent` 拖到「应用程序」，再从那里打开。macOS 无法验证这个应用，会阻止第一次启动。关闭提示，不要把应用移到废纸篓。
+2. 打开「系统设置 → 隐私与安全性」。
+3. 在「安全性」下找到应用已被阻止的提示，点击「仍要打开」。
+4. 在随后的对话框中再次确认「仍要打开」，按要求输入密码。
+
+每个安装的副本只需要放行一次。安装新下载的磁盘映像后，需要再放行一次。
+
+如果你习惯用终端，也可以移除隔离属性，效果相同。只对已经核对过的文件这样做：
+
+```sh
+xattr -dr com.apple.quarantine /Applications/brandy-agent.app
+```
+
+在 Windows 上，Microsoft Defender SmartScreen 显示「Windows 已保护你的电脑」时：
+
+1. 点击「更多信息」。
+2. 确认文件名就是你下载的安装包，然后点击「仍要运行」。
+
+如果组织策略或智能应用控制禁止未签名程序，就不会出现「仍要运行」按钮。请联系管理员，或[从源码运行 brandy](#run-from-source)。
+
+在 Linux 上，`.deb`、`.rpm` 和 `.tar.gz` 包不会出现这个提示，按常规方式安装即可。
+
+用终端命令安装时情况不同：
+
+- 在 macOS 上，`install.sh` 用 `curl` 下载应用，`curl` 不会把文件标记为从互联网下载，所以 macOS 不会提示。脚本不修改隔离属性。替换应用之前，它会核对压缩包的大小，并用项目的更新公钥验证签名。
+- 在 Linux 上，`install.sh` 安装便携压缩包，不需要这些步骤。
+- 在 Windows 上，`install.ps1` 下载适合这台电脑的安装包，用 `SHA256SUMS` 核对它的 SHA-256，然后运行它。如果 SmartScreen 仍然提示，按上面的步骤操作。
+
+### 核对下载文件 {#check-a-download}
+
+每个发布版本都附带 `SHA256SUMS`，列出所有安装包、压缩包和脚本的 SHA-256 校验值。把它下载到你的文件所在的文件夹，计算文件的校验值，再与同名文件那一行比较。
+
+在 macOS 上：
+
+```sh
+shasum -a 256 brandy-agent-0.1.0-arm64.dmg
+```
+
+在 Linux 上，`sha256sum` 可以一次核对文件夹中所有列出的文件：
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+在 Windows 上，在 PowerShell 中运行：
+
+```powershell
+Get-FileHash .\brandy-agent-setup-0.1.0-amd64.exe -Algorithm SHA256
+```
+
+`Get-FileHash` 输出大写字母，`SHA256SUMS` 使用小写字母。字母和数字相同，校验值就一致。把示例中的文件名换成你下载的文件。
+
+`SHA256SUMS` 与发布文件一起发布，本身没有签名。校验值一致说明文件完整、与发布页上的文件相同，但不能证明发布者是谁。
+
+## 从源码运行 {#run-from-source}
+
+要自己构建 brandy，请安装 [Go](https://go.dev/dl/) 1.27.4 或更高版本、[Bun](https://bun.sh/) 1.4.5 和 [pi](https://pi.dev) `>= 1.6 < 2`。WebKitGTK 和 WebView2 的要求同上。
 
 在项目目录中运行：
 

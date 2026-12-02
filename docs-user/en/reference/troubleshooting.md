@@ -35,31 +35,11 @@ After the upgrade, click Check in Settings.
 
 ## macOS cannot open the app
 
-The current build uses an ad-hoc signature.
-
-Steps:
-
-1. Open System Settings.
-2. Open Privacy & Security.
-3. Find brandy, then click Open Anyway.
-
-You can also run:
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/brandy.app"
-```
-
-Do this only for a file from this repository's Releases.
+This release is not code-signed or notarized; the app has only an ad-hoc signature. Allow it once in **System Settings → Privacy & Security** with **Open Anyway**. See [Open an unsigned installer](/guide/install#open-an-unsigned-installer) for the steps and a terminal alternative.
 
 ## Windows says unknown publisher
 
-The current installer is not code-signed.
-
-1. Click More info.
-2. Click Run anyway.
-3. Finish the installation.
-
-Confirm the download source and checksum. When a security policy blocks unsigned programs, use a signed build or build brandy yourself.
+The installer is not code-signed. In the SmartScreen prompt, click **More info**, then **Run anyway**. See [Open an unsigned installer](/guide/install#open-an-unsigned-installer). Check the download against `SHA256SUMS` first ([Check a download](/guide/install#check-a-download)). When a security policy blocks unsigned programs, [run brandy from source](/guide/install#run-from-source).
 
 ## Sign-in fails
 

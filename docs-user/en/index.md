@@ -6,7 +6,7 @@ hero:
   tagline: Organize conversations by project, review changes, and decide which actions to approve.
   actions:
     - theme: brand
-      text: Run brandy from source
+      text: Install brandy
       link: /guide/install
     - theme: alt
       text: Explore the interface
@@ -17,7 +17,7 @@ Use brandy to explore a codebase, plan a change, or work through a fix. Conversa
 
 ## Start here
 
-1. [Run brandy from source](/guide/install). There is no published installer yet.
+1. [Install brandy](/guide/install) from a release, or run it from source.
 2. [Open a project](/guide/projects). Review the trust prompt if it lists project resources.
 3. [Sign in or configure a model](/guide/models) before starting a session. The app does not import sign-in from another installation.
 
