@@ -812,10 +812,20 @@ with their options; an unknown wrapper option, `case`, `function`, `coproc`,
 or `select` makes every later word a candidate. The parser only adds codes:
 the `privilege`, `remote_script`, and `force_push` rows above, and Default-only
 `destructive:destructive_git` for `reset --hard`, `clean -f`, remote deletes
-(`--delete`, `--prune`, short `d`, `:ref`), `checkout` with `--`, `-f`, `-m`, or
-a long option other than the tracking and progress ones, and `restore` unless
-it is `--staged` alone. Deletes stay off the floor because they name what they
-remove, so the check can match them to the request. On Windows,
+(`--delete`, `--prune`, short `d`, `:ref`), `checkout` with `--`, `-f`, `-m`, a
+long option other than the tracking and progress ones, or any argument without
+`--track`, `-t`, `-b`, `-B`, `--orphan`, or `--detach` (`git checkout main`,
+`git checkout src/a.ts`; only `-` and `@{-N}` are exempt), `switch` with `-f`,
+`-m`, or a long option outside its table (`--discard-changes`, `--merge`,
+`--conflict`), and `restore` unless it is `--staged` alone. The policy cannot
+see refs or files, and `git checkout <name>` overwrites the path `name` when no
+such ref exists, so an argument without a branch option asks; `git switch`
+never takes paths and stays silent. git takes a unique prefix of a long option
+in a subcommand (`--har` is `--hard`), so long options are matched as git
+does: destructive options by prefix, allowlisted options exactly, and an
+abbreviation of an allowed option counts as unknown. Deletes stay off the floor
+because they name what they remove, so the check can match them to the
+request. On Windows,
 `$env:USERPROFILE`, `${env:USERPROFILE}`, `%USERPROFILE%`, `$USERPROFILE`,
 `${USERPROFILE}`, and `$env:HOME` expand to the home directory.
 
@@ -825,24 +835,40 @@ completely; it has no `;`, `&`, `|`, newline, carriage return, redirection,
 here-doc or here-string, `$`, backtick, backslash, `(`, `)`, `{`, `}`, glob
 (`*?[]`), `~`, or `#` outside quotes, and no `$`, backtick, backslash, or line
 break inside them; and its first word is not a `NAME=value` assignment. Then
-two kinds of evidence apply: **message** (`privilege` only) — the command word
-is literally `git` with the subcommand `commit` or `tag` and the keyword lies
-in the `-m`/`--message` value, or the command word is literally `echo`,
-`printf`, `grep`, or `rg` (without `--pre`) and the keyword lies in its
-arguments; **git** (`destructive_git`, `force_push`) — the command word is
+two kinds of evidence apply: **message** (`privilege`, `recursive_removal`,
+`system`, `raw_disk_write`, `recursive_permission`, `package_change`,
+`package_install`) — the command word is literally `git` with the subcommand
+`commit` or `tag` and the keyword lies in the `-m`/`--message` value, or the
+command word is literally `echo`, `printf`, `grep`, or `rg` and the keyword
+lies in its arguments (patterns and paths alike: none of them runs an
+argument); **git** (`destructive_git`, `force_push`) — the command word is
 literally `git` with no global options, the subcommand is `push`, `checkout`,
 or `restore`, and every option is in that subcommand's table and not
 destructive; a `checkout` also needs `--track`, `-t`, `-b`, `-B`, `--orphan`,
 or `--detach`, because without one its arguments may be paths it overwrites
-(`git checkout --quiet .`). Every other hit keeps main's ask, including hits in comments
-and in compound commands (`git push origin main && ls -f`). PowerShell is
-never dropped. The invariant is risks ⊇ main and floor ⊇ main except for
+(`git checkout --quiet .`). A text command that runs text through its own
+options gets no message evidence: `printf` with any argument starting with
+`-v` (bash evaluates an array subscript such as `-v 'a[$(sudo ls)]'`), and
+`rg` with `--pre`, `--pre-glob`, or `--hostname-bin` (rg runs the program they
+name; it takes no abbreviated long options). These options are read from the
+unquoted word, so `printf "-v" …` counts. `remote_script` and `fork_bomb` are
+never dropped, nor are `destructive_git` and `force_push` hits inside a message
+(`git commit -m "undo git push -f"` asks). Every other hit keeps main's ask,
+including hits in comments and in compound commands (`git push origin main &&
+ls -f`, `echo x; rm -rf /`, `echo "rm -rf x" | sh`). PowerShell is never
+dropped. A floor code (`privilege`, `system`) disappears only through message
+evidence, which exists only for one literal command whose command word is a
+text command that runs none of its arguments; a real `sudo`, `shutdown`, or
+`dd if=` is the command word or sits in a compound or wrapped command, so it
+keeps its floor. A dropped hit removes the risk entirely, so
+`grep -rn shutdown src` also runs in Auto without the check. The invariant is risks ⊇ main and floor ⊇ main except for
 codes listed in `explain().suppressed`. The test `no regression from main`
 checks it against a frozen copy of the previous policy
 (`internal/bridge/testdata/policy-<sha>.ts`) over a generated corpus, next to
 a table of every review input that must keep asking and the exact list of
 commands that are silent now. Plan mode blocks the regex patterns, any parser
-finding, and the mutating git subcommands.
+finding, the mutating git subcommands, and `git branch` with `-d`/`-D`,
+`-f`, `-m`/`-M`, `-c`/`-C`, or their long options and abbreviations.
 
 Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
 `x=$(curl u); sh -c "$x"`), aliases, functions, brace expansion
@@ -850,9 +876,7 @@ Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
 `--exec-path`, `GIT_*` overrides, `curl u > x && bash x`,
 `powershell -EncodedCommand`, ANSI-C escapes (`$'\x73udo'`), or code quoted
 more than eight levels deep; main did not ask for these either. An
-unresolved `$x` never asks on its own. Other regex rules (`rm`, package
-installs, `system`) still read quoted text, so `git commit -m "rm -rf build"`
-asks.
+unresolved `$x` never asks on its own.
 
 The check goes through `callModelOnce` with the session's model, 512 output
 tokens, and an 8 s timeout linked to `ctx.signal`. Its input is one JSON

@@ -109,7 +109,7 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 Smart 检查以下情况：
 
-- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git restore <文件>`，以及删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`）。
+- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`），以及删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`）。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
 - shell 命令中工作区外的路径，包括绝对路径、`../` 相对路径和 `$HOME` 路径。在 Windows 上，`$env:USERPROFILE`、`${env:USERPROFILE}` 和 `%USERPROFILE%` 开头的路径按主目录路径处理。
 - 编辑或写入工作区外的文件。
 - shell 命令、编辑和写入涉及的敏感文件，例如 `.env`、SSH 私钥、npm 和 PyPI 凭据、`auth.json`。
@@ -123,10 +123,10 @@ Smart 检查以下情况：
 Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（没有 `;`、`&&`、`|`、重定向、`$`、反引号、注释、通配符，开头也没有 `NAME=value`），可以确定某些单词不会被执行：
 
 - 提交或标签说明：`git commit -m 'fix: su bug'`、`git tag -m 'su' v1`；
-- `echo`、`printf`、`grep`、`rg` 的参数：`echo sudo`、`grep -rn sudo .`；
+- `echo`、`printf`、`grep`、`rg` 的参数：`echo sudo`、`grep -rn shutdown src`、`echo "run npm install first"`。`printf -v` 以及带 `--pre`、`--pre-glob` 或 `--hostname-bin` 的 `rg` 除外，它们可以执行收到的内容；
 - 子命令前没有 Git 选项的 `git push`、`git restore` 的选项，以及用 `--track`、`-t`、`-b`、`-B`、`--orphan` 或 `--detach` 切换分支的 `git checkout` 的选项：`git push origin feature-fix`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`。其他带选项的 `git checkout`（例如 `git checkout --quiet .`）可能覆盖文件，仍然询问。
 
-这些不触发提权和 Git 检查。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。其他检查（例如递归删除）同样读取引号中的文字：`git commit -m "rm -rf build"` 会询问。
+这些单词不触发提权、递归删除、系统与磁盘、递归改权限、软件包和 Git 检查：`git commit -m "rm -rf build"` 不询问，而 `echo x; rm -rf build` 会询问。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。
 
 Smart 是启发式规则。它不覆盖所有命令。脚本解释器可以绕过命令检查，例如：
 

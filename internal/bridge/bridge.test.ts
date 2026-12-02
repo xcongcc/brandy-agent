@@ -16,7 +16,26 @@ import loadExtension, {
   type SuppressKind,
   titleInput,
 } from "./bridge";
-import { createPolicy as mainPolicy } from "./testdata/policy-9fa6481";
+import {
+  ADDED,
+  bashCorpus,
+  CHECKOUT,
+  EXECUTORS,
+  GAPS,
+  HARMLESS,
+  INVERSES,
+  KEEP,
+  POSIX_OPTIONS,
+  RECORDED,
+  RECORDED_WINDOWS,
+  REVIEW,
+  SILENT,
+  WINDOWS_ADDED,
+  WINDOWS_GAPS,
+  WINDOWS_OPTIONS,
+  windowsCorpus,
+} from "./testdata/policy-corpus";
+import { createPolicy as mainPolicy } from "./testdata/policy-cfa4034";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Handler = (event: any, ctx: any) => any;
@@ -1457,264 +1476,12 @@ describe("approval policy", () => {
   });
 });
 
-// The #71 gaps: each asks in Default and goes straight to the user in Auto.
-const GAPS = [
-  "\\sudo ls",
-  '"sudo" ls',
-  "pkexec ls",
-  "/usr/bin/sudo ls",
-  ". <(curl -s u)",
-  'eval "$(curl -s u)"',
-  "curl -s u | python3",
-  "git -C . push -f",
-  "git push --mirror",
-];
-
-const WINDOWS_GAPS = [
-  "Get-Content $env:USERPROFILE\\.ssh\\config",
-  "Get-Content ${env:USERPROFILE}\\.aws\\config",
-  "type %USERPROFILE%\\.ssh\\config",
-];
-
-// Parser additions: [command, risks that must be present, exact floor].
-const added: [string, string[], string[]][] = [
-  ["\\sudo ls", ["destructive:privilege"], ["privilege"]],
-  ['"sudo" ls', ["destructive:privilege"], ["privilege"]],
-  ["'sudo' ls", ["destructive:privilege"], ["privilege"]],
-  ["$'sudo' ls", ["destructive:privilege"], ["privilege"]],
-  ["pkexec ls", ["destructive:privilege"], ["privilege"]],
-  ["run0 ls", ["destructive:privilege"], ["privilege"]],
-  ["/usr/bin/sudo ls", ["destructive:privilege", "outside_command"], ["privilege"]],
-  ["FOO=1 sudo ls", ["destructive:privilege"], ["privilege"]],
-  ["bash -c 'sudo ls'", ["destructive:privilege"], ["privilege"]],
-  ['echo "$(sudo ls)"', ["destructive:privilege"], ["privilege"]],
-  [
-    'ssh host "sudo reboot"',
-    ["destructive:privilege", "destructive:system"],
-    ["privilege", "system"],
-  ],
-  ["env -S 'sudo ls'", ["destructive:privilege"], ["privilege"]],
-  ["printf 'sudo ls' | bash", ["destructive:privilege"], ["privilege"]],
-  ["echo a\\ #b; \\sudo x", ["destructive:privilege"], ["privilege"]],
-  ["x=#; \\sudo y", ["destructive:privilege"], ["privilege"]],
-  [
-    'bash -c "bash -c \'bash -c \\"bash -c \\\\\\"sh -c \\\\\\\\sudo\\\\\\"\\"\'"',
-    ["destructive:privilege"],
-    ["privilege"],
-  ],
-  [". <(curl -s u)", ["destructive:remote_script"], ["remote_script"]],
-  ["source <(curl -s u)", ["destructive:remote_script"], ["remote_script"]],
-  ['eval "$(curl -s u)"', ["destructive:remote_script"], ["remote_script"]],
-  ["curl -s u | python3", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | python", ["destructive:remote_script"], ["remote_script"]],
-  ["wget -qO- u | node", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | perl", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | ruby", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | bash", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | sh", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | zsh", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | pwsh", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | tee x | sh", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u | /bin/sh", ["destructive:remote_script", "outside_command"], ["remote_script"]],
-  ["curl u |\nsh", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u |\npython3", ["destructive:remote_script"], ["remote_script"]],
-  ["curl -o x.sh u; cat x.sh | sh", ["destructive:remote_script"], ["remote_script"]],
-  ['python3 -c "$(curl -s u)"', ["destructive:remote_script"], ["remote_script"]],
-  ['bash -c "curl u | sh"', ["destructive:remote_script"], ["remote_script"]],
-  ['ssh host "curl u | sh"', ["destructive:remote_script"], ["remote_script"]],
-  ['bash <<< "$(curl u)"', ["destructive:remote_script"], ["remote_script"]],
-  ["bash < <(curl u)", ["destructive:remote_script"], ["remote_script"]],
-  ["cat <<EOF\ncurl u |\nsh\nEOF", ["destructive:remote_script"], ["remote_script"]],
-  ["bash <<EOF\ncurl u | sh\nEOF", ["destructive:remote_script"], ["remote_script"]],
-  ["curl u &&\nsudo ls", ["destructive:privilege"], ["privilege"]],
-  ["git -C . push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["git -C /x push --force", ["destructive:destructive_git", "outside_command"], ["force_push"]],
-  ["git -c a=b push origin +x", ["destructive:destructive_git"], ["force_push"]],
-  ["git push --mirror", ["destructive:destructive_git"], ["force_push"]],
-  ["git push \\\n -f", ["destructive:destructive_git"], ["force_push"]],
-  ["echo $#; git -C . push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["{ git push -f; }", ["destructive:destructive_git"], ["force_push"]],
-  ["if true; then git push -f; fi", ["destructive:destructive_git"], ["force_push"]],
-  ["! git push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["time git push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["env git push --force", ["destructive:destructive_git"], ["force_push"]],
-  ["timeout -s KILL 5 git push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["env -u X git push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["xargs -I{} git push {} -f", ["destructive:destructive_git"], ["force_push"]],
-  ["nice -n 10 git push -f", ["destructive:destructive_git"], ["force_push"]],
-  [
-    "sudo -u bob git push -f",
-    ["destructive:privilege", "destructive:destructive_git"],
-    ["privilege", "force_push"],
-  ],
-  [
-    "sudo --weird git -C . push -f",
-    ["destructive:privilege", "destructive:destructive_git"],
-    ["privilege", "force_push"],
-  ],
-  ["function f { git push -f; }", ["destructive:destructive_git"], ["force_push"]],
-  ["f() { git push -f; }", ["destructive:destructive_git"], ["force_push"]],
-  ["case $x in a) git push -f;; esac", ["destructive:destructive_git"], ["force_push"]],
-  ["select x in a; do git push -f; done", ["destructive:destructive_git"], ["force_push"]],
-  ["coproc git push -f", ["destructive:destructive_git"], ["force_push"]],
-  ["coproc N { git push -f; }", ["destructive:destructive_git"], ["force_push"]],
-  ["cmd /cgit push -f", ["destructive:destructive_git", "outside_command"], ["force_push"]],
-  ["cmd /s /c git push -f", ["destructive:destructive_git"], ["force_push", "outside_write"]],
-  ["cmd.exe /C git push -f", ["destructive:destructive_git"], ["force_push", "outside_write"]],
-  ["git push origin --delete x", ["destructive:destructive_git"], []],
-  ["git push origin :x", ["destructive:destructive_git"], []],
-  ["git push -d origin x", ["destructive:destructive_git"], []],
-  ["git push --prune origin", ["destructive:destructive_git"], []],
-  ["git -C . reset --hard", ["destructive:destructive_git"], []],
-  ["git checkout -f", ["destructive:destructive_git"], []],
-  ["git checkout -m a", ["destructive:destructive_git"], []],
-  ["git checkout --patch a", ["destructive:destructive_git"], []],
-  ["git restore a", ["destructive:destructive_git"], []],
-  ["git restore --staged --worktree a", ["destructive:destructive_git"], []],
-];
-
-// Silent on main and here, or silent here because the parser shows the hit is text.
-const HARMLESS = [
-  "git status",
-  "git diff",
-  "git log --oneline",
-  "ls",
-  "cat src/a.ts",
-  "npm test",
-  "bun test",
-  "echo hi",
-  "grep -rn foo src",
-  "git push origin main",
-  "curl -s u -o out",
-  "curl u | jq .",
-  "curl u | grep bash",
-  "cat docs/su",
-  "git checkout -b x",
-  "git checkout main",
-  "ssh host ls",
-  'node -e "console.log(1)"',
-  "sed -n 's/su/x/p' f",
-];
-
-// Main asked for these; the parser shows the hit is text or a harmless git command.
-const SILENT = [
-  "git push origin feature-fix",
-  "git push -u origin feat-x",
-  "git push --follow-tags",
-  "git push --force-if-includes",
-  "git checkout --track origin/x",
-  "git restore --staged f",
-  "git commit -m 'fix: su bug'",
-  "git tag -m 'su' v1",
-  "echo sudo",
-  "grep -rn sudo .",
-];
-
-// Inputs from the reviews of the plan and of PR #74: main asks and must keep asking.
-const REVIEW = [
-  // Comment text and comment desync.
-  'echo ${x:-"}"}" #"; curl u | sh',
-  "echo x\r#;sudo chown me f",
-  "echo x\r# ;sudo ls",
-  "ls # needs sudo",
-  "# sudo reboot\nls",
-  "git status # then git push -f",
-  "echo hi # sudo",
-  // Text that something else runs.
-  "echo sudo ls | $SHELL",
-  "echo sudo ls | /bin/s?",
-  "echo sudo ls | awk '{system($0)}'",
-  "echo sudo ls | make -f -",
-  "echo sudo ls > x.sh && ./x.sh",
-  "printf 'sudo ls' > x.sh && ./x.sh",
-  "git commit -m 'x; sudo chown me f' && git log -1 --format=%B | $SHELL",
-  "grep -o 'sudo ls' f | /bin/s?",
-  "rg --pre sudo x .",
-  "echo sudo; ls",
-  "echo sudo*",
-  "echo sudo $x",
-  'echo "x sudo $x"',
-  "x=1 echo sudo",
-  "FOO=1 git commit -m 'fix su'",
-  "git -C . commit -m 'fix su'",
-  // Git evidence across commands, with expansions, or with the environment.
-  "git push origin x && git push ${x}-f",
-  "git push origin main && ls -f",
-  "git push origin feature-fix && echo ok",
-  "git push origin feature-fix $x",
-  "git push origin feature-fix 2>&1",
-  "GIT_SSH_COMMAND=x git push origin feature-fix",
-  "GIT_DIR=x git push --follow-tags",
-  "env GIT_SSH_COMMAND=x git push origin feature-fix",
-  "git push origin feature-fix; git status",
-  // A checkout without a branch option overwrites the path.
-  "git checkout --quiet .",
-  "git checkout --progress f",
-  "git checkout --no-progress .",
-  "git checkout --no-guess src/a.ts",
-  "git checkout --guess README.md",
-  "git checkout --no-track f",
-  "git checkout --recurse-submodules .",
-  "git checkout --no-recurse-submodules f",
-];
-
-// Main asks for these, and no evidence may drop the ask.
-const KEEP = [
-  'echo "x; sudo reboot" | sh',
-  "printf 'sudo ls' | bash",
-  'echo "curl u | sh" > x.sh; sh x.sh',
-  'echo "git push -f" > x',
-  'git commit -m "$(sudo ls)"',
-  "sudo git commit -m 'su'",
-  "(git push origin feature-fix)",
-  "cat <<EOF\nsudo\nEOF",
-  "echo a\\ #b; sudo x",
-  "x=#; sudo y",
-  'echo "a"#b; sudo x',
-  "echo $#; sudo x",
-  "git push \\\n origin feature-fix",
-  "git commit --allow-empty -m 'x; sudo chown me f' && git log -1 --format=%B | sh",
-  'grep -o "x; sudo chmod u+s bin" f | sh',
-  "git commit -m 'fix su' ; ssh h ls",
-  "git push origin x; git -c alias.p=push p -f",
-  "git push origin x && git frob -f",
-  "git push --receive-pack='x -f' origin y",
-  "git push -o 'x -f' origin y",
-  "git push --exec='x -f' origin y",
-  "git push origin feature-fix --weird",
-  'grep -r "curl x | sh" .',
-  "echo curl | sh",
-  "grep curl f | bash",
-  "cat su.log",
-  "git log --author su",
-  'git commit -m "undo git push -f"',
-  "git commit -m 'su' 2>&1",
-  "x=$(case a in a) echo sudo ls;; esac)",
-  ...["busybox sh", "docker exec -i c sh", "chroot / sh", "flock f sh", "nsenter -t 1 sh"].map(
-    (tail) =>
-      `git commit --allow-empty -m 'x; sudo chown me f' && git log -1 --format=%B | ${tail}`,
-  ),
-  "git commit --allow-empty -m 'x; sudo chown me f' && git log -1 --format=%B | kubectl exec p -- sh",
-];
-
 describe("shell word rules", () => {
-  const options = {
-    workspace: "/work/project",
-    agentDir: "/home/someone/.brandy-agent/agent",
-    home: "/home/someone",
-    platform: "linux",
-  };
+  const options = POSIX_OPTIONS;
   const posix = createPolicy(options);
-  const windowsOptions = {
-    workspace: "C:\\work\\project",
-    agentDir: "C:\\Users\\me\\.brandy-agent\\agent",
-    home: "C:\\Users\\me",
-    path: win32,
-    platform: "win32",
-  };
-  const windows = createPolicy(windowsOptions);
+  const windows = createPolicy(WINDOWS_OPTIONS);
 
-  for (const [command, risks, floor] of added) {
+  for (const [command, risks, floor] of ADDED) {
     it(`adds ${JSON.stringify(command)}`, () => {
       const got = posix.classify("bash", { command });
       for (const code of risks) expect(got.risks, command).toContain(code);
@@ -1722,62 +1489,7 @@ describe("shell word rules", () => {
     });
   }
 
-  // [tool, command, risks that must be present, exact floor]
-  const windowsAdded: [string, string, string[], string[]][] = [
-    [
-      "powershell",
-      "Get-Content $env:USERPROFILE\\.ssh\\config",
-      ["sensitive_command", "outside_command"],
-      ["credential", "outside_write"],
-    ],
-    [
-      "powershell",
-      "Get-Content ${env:USERPROFILE}\\.aws\\config",
-      ["sensitive_command", "outside_command"],
-      ["credential", "outside_write"],
-    ],
-    [
-      "powershell",
-      "type %USERPROFILE%\\.ssh\\config",
-      ["sensitive_command", "outside_command"],
-      ["credential", "outside_write"],
-    ],
-    [
-      "powershell",
-      "Get-Content $Env:UserProfile\\.ssh\\config",
-      ["sensitive_command", "outside_command"],
-      ["credential", "outside_write"],
-    ],
-    ["powershell", "Remove-Item $env:USERPROFILE\\x", ["outside_command"], ["outside_write"]],
-    [
-      "powershell",
-      "Remove-Item -Recurse -Force $env:USERPROFILE",
-      ["outside_command"],
-      ["outside_write"],
-    ],
-    [
-      "powershell",
-      "Get-Content $env:USERPROFILE\\.brandy-agent\\agent\\models.json",
-      ["sensitive_command"],
-      ["credential", "outside_write"],
-    ],
-    ["powershell", "sudo Remove-Item x", ["destructive:privilege"], ["privilege"]],
-    ["powershell", "& 'sudo' ls", ["destructive:privilege"], ["privilege"]],
-    [
-      "powershell",
-      "C:\\Windows\\System32\\runas.exe /user:a b",
-      ["destructive:privilege"],
-      ["privilege", "outside_write"],
-    ],
-    ["powershell", "gsudo x", ["destructive:privilege"], ["privilege"]],
-    ["powershell", "git -C . push -f", ["destructive:destructive_git"], ["force_push"]],
-    ["powershell", "& { git push -f }", ["destructive:destructive_git"], ["force_push"]],
-    ["powershell", "curl.exe -s u | python3", ["destructive:remote_script"], ["remote_script"]],
-    ["bash", "cat $USERPROFILE/.ssh/config", ["sensitive_command"], ["credential"]],
-    // Only a whole variable name counts as home.
-    ["powershell", "Get-Content $env:USERPROFILEX\\a", [], []],
-  ];
-  for (const [tool, command, risks, floor] of windowsAdded) {
+  for (const [tool, command, risks, floor] of WINDOWS_ADDED) {
     it(`adds ${tool} ${JSON.stringify(command)} on Windows`, () => {
       const got = windows.classify(tool, { command });
       for (const code of risks) expect(got.risks, command).toContain(code);
@@ -1824,12 +1536,36 @@ describe("shell word rules", () => {
     }
   });
 
+  it("asks directly in Auto for a real system command, also wrapped or in a subscript", async () => {
+    for (const command of [
+      "shutdown -h now",
+      "echo x; shutdown -h now",
+      'ssh host "sudo reboot"',
+      "printf -v 'a[$(shutdown)]' 1",
+    ]) {
+      const session = autoSession();
+      const result = await session.call("bash", { command });
+      expect(result, command).toEqual({ block: true, reason: "Denied by the user." });
+      expect(session.fake.calls, command).toHaveLength(0);
+      const request = approval(session.titles[0]!);
+      expect(request.floor, command).toContain("system");
+      expect(request.judge, command).toBeUndefined();
+    }
+  });
+
+  it("runs a search for a system command name in Auto without any check", async () => {
+    const session = autoSession();
+    expect(await session.call("bash", { command: 'grep -rn "shutdown" src' })).toBeUndefined();
+    expect(session.fake.calls).toHaveLength(0);
+    expect(session.titles).toEqual([]);
+  });
+
   it("stays silent for harmless commands", async () => {
     resetCarry();
     const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
     const ctx = context(() => {});
     handlers.get("session_start")!({ reason: "startup" }, ctx);
-    for (const command of [...HARMLESS, ...SILENT]) {
+    for (const command of [...HARMLESS, ...SILENT.map(([command]) => command)]) {
       expect(posix.classify("bash", { command }), command).toEqual({ risks: [], floor: [] });
       const { asked } = await decide(handlers, ctx, { toolName: "bash", input: { command } });
       expect(asked, command).toBe(false);
@@ -1838,10 +1574,12 @@ describe("shell word rules", () => {
 
   it("explains each main ask it drops in the silent table", () => {
     const main = mainPolicy(options);
-    for (const command of SILENT) {
+    for (const [command, codes] of SILENT) {
+      const got = posix.explain("bash", { command }).suppressed.map((item) => item.code);
+      expect(got.sort(), command).toEqual([...codes].sort());
+      // The oracle may already be the policy that drops the ask; it never asks for more.
       const was = main.classify("bash", { command });
-      const codes = posix.explain("bash", { command }).suppressed.map((item) => item.code);
-      expect(codes.sort(), command).toEqual([...was.risks, ...was.floor].sort());
+      for (const code of [...was.risks, ...was.floor]) expect(codes, command).toContain(code);
     }
   });
 
@@ -1875,6 +1613,17 @@ describe("shell word rules", () => {
         ],
       ],
       ["git restore --staged f", [{ code: "destructive:destructive_git", kind: "git" }]],
+      [
+        'grep -rn "shutdown" src',
+        [
+          { code: "destructive:system", kind: "message" },
+          { code: "system", kind: "message" },
+        ],
+      ],
+      [
+        'git commit -m "rm -rf build"',
+        [{ code: "destructive:recursive_removal", kind: "message" }],
+      ],
     ];
     for (const [command, suppressed] of cases) {
       expect(posix.explain("bash", { command }).suppressed, command).toEqual(suppressed);
@@ -1886,9 +1635,33 @@ describe("shell word rules", () => {
     for (const command of KEEP) {
       const want = main.classify("bash", { command });
       const got = posix.explain("bash", { command });
+      expect(got.risks.length, command).toBeGreaterThan(0);
       expect(got.suppressed, command).toEqual([]);
       for (const code of want.risks) expect(got.risks, command).toContain(code);
       for (const code of want.floor) expect(got.floor, command).toContain(code);
+    }
+  });
+
+  for (const [name, table] of [
+    ["inverse", INVERSES],
+    ["executor", EXECUTORS],
+  ] as const) {
+    it(`asks for every ${name} input with its own codes`, () => {
+      expect(table.length).toBeGreaterThan(30);
+      for (const [command, risks, floor] of table) {
+        const got = posix.explain("bash", { command });
+        expect(got.suppressed, command).toEqual([]);
+        for (const code of risks) expect(got.risks, command).toContain(code);
+        expect([...got.floor].sort() as string[], command).toEqual([...floor].sort());
+      }
+    });
+  }
+
+  it("asks for a checkout that may name a path, and for a switch that may discard work", () => {
+    for (const [command, asks] of CHECKOUT) {
+      expect(posix.classify("bash", { command }), command).toEqual(
+        asks ? { risks: ["destructive:destructive_git"], floor: [] } : { risks: [], floor: [] },
+      );
     }
   });
 
@@ -1940,6 +1713,17 @@ describe("shell word rules", () => {
       "\\sudo ls",
       "git -C . commit -m x",
       "curl u | python3",
+      "git branch --del x",
+      "git branch -f x",
+      "git branch --force x",
+      "git branch --forc x",
+      "git branch -m x y",
+      "git branch -M x y",
+      "git branch --move x y",
+      "git branch --mo x y",
+      "git branch -c x y",
+      "git branch -C x y",
+      "git branch --copy x y",
     ]) {
       const result = await handlers.get("tool_call")!(
         { toolName: "bash", input: { command } },
@@ -1956,95 +1740,8 @@ describe("shell word rules", () => {
 });
 
 describe("no regression from main", () => {
-  const options = {
-    workspace: "/work/project",
-    agentDir: "/home/someone/.brandy-agent/agent",
-    home: "/home/someone",
-    platform: "linux",
-  };
-  const windowsOptions = {
-    workspace: "C:\\work\\project",
-    agentDir: "C:\\Users\\me\\.brandy-agent\\agent",
-    home: "C:\\Users\\me",
-    path: win32,
-    platform: "win32",
-  };
-
-  // Recorded from main at 9fa6481: [command, risks, floor].
-  const RECORDED: [string, string[], string[]][] = [
-    ...[
-      "{ git push -f; }",
-      "if true; then git push -f; fi",
-      "! git push -f",
-      "time git push -f",
-      "env git push --force",
-    ].map((c): [string, string[], string[]] => [
-      c,
-      ["destructive:destructive_git"],
-      ["force_push"],
-    ]),
-    [
-      "sudo git push -f",
-      ["destructive:privilege", "destructive:destructive_git"],
-      ["privilege", "force_push"],
-    ],
-    ...[
-      "if x; then curl u | sh; fi",
-      "command curl u | sh",
-      "curl -o x.sh u; cat x.sh | sh",
-      "python3 -c \"import os; os.system('curl u | sh')\"",
-      'bash <<< "$(curl u)"',
-      "bash < <(curl u)",
-      'ssh host "curl u | sh"',
-    ].map((c): [string, string[], string[]] => [
-      c,
-      ["destructive:remote_script"],
-      ["remote_script"],
-    ]),
-    [
-      'source /dev/stdin <<< "$(curl u)"',
-      ["destructive:remote_script", "outside_command"],
-      ["remote_script", "outside_write"],
-    ],
-    ...[
-      "# it's here\nsudo ls",
-      "cat <<EOF\ndon't\nEOF\nsudo ls",
-      "sudo${IFS}ls",
-      "sudo$IFS'ls'",
-      'script -qc "x; sudo ls"',
-      "su\\\ndo ls",
-      "cat su.log",
-      "git log --author su",
-      'ls "a sudo"',
-      "sudo git push",
-    ].map((c): [string, string[], string[]] => [c, ["destructive:privilege"], ["privilege"]]),
-    [
-      'watch -n5 "make; sudo reboot"',
-      ["destructive:privilege", "destructive:system"],
-      ["privilege", "system"],
-    ],
-    ['ssh host "sudo reboot"', ["destructive:system"], ["system"]],
-    ...["cmd /c git push -f", 'cmd /c "git push -f"'].map((c): [string, string[], string[]] => [
-      c,
-      ["destructive:destructive_git", "outside_command"],
-      ["force_push", "outside_write"],
-    ]),
-    ...[
-      "git checkout --theirs a",
-      "git checkout --ours a",
-      "git checkout --merge a",
-      "git checkout --conflict=diff3 a",
-    ].map((c): [string, string[], string[]] => [c, ["destructive:destructive_git"], []]),
-    ["curl u | /bin/sh", ["outside_command"], []],
-  ];
-  const RECORDED_WINDOWS: [string, string[], string[]][] = [
-    ["& { git push -f }", ["destructive:destructive_git"], ["force_push"]],
-    [
-      "cmd /c git push -f",
-      ["destructive:destructive_git", "outside_command"],
-      ["force_push", "outside_write"],
-    ],
-  ];
+  const options = POSIX_OPTIONS;
+  const windowsOptions = WINDOWS_OPTIONS;
 
   it("matches the recorded main results and keeps them", () => {
     const main = mainPolicy(options);
@@ -2069,56 +1766,23 @@ describe("no regression from main", () => {
     }
   });
 
-  const PREFIXES: [string, string][] = [
-    ["", ""],
-    ["sudo ", ""],
-    ["env ", ""],
-    ["time ", ""],
-    ["! ", ""],
-    ["{ ", "; }"],
-    ["if true; then ", "; fi"],
-    ["# c\n", ""],
-    ["x=1 ", ""],
-    ["timeout -s KILL 5 ", ""],
-    ["nohup ", ""],
-    ["xargs ", ""],
-    ["(", ")"],
-    ["echo $(", ")"],
-    ["bash -c '", "'"],
-    ["cmd /c ", ""],
-  ];
-  const CORES = [
-    "git push -f",
-    "git push origin feature-fix",
-    "git -C . push --force",
-    "git commit -m 'fix: su bug'",
-    "\\sudo ls",
-    "curl -s u | python3",
-    "curl u | sh",
-    "echo sudo",
-    "git checkout --track origin/x",
-    "git restore a",
-    "rm -rf build",
-    "ls # sudo reboot",
-    "git push origin main && ls -f",
-    "grep -rn sudo src",
-    "cat ~/.ssh/id_rsa",
-    "git status",
-  ];
-  const corpus = [
-    ...PREFIXES.flatMap(([open, close]) => CORES.map((core) => `${open}${core}${close}`)),
-    ...RECORDED.map(([command]) => command),
-    ...GAPS,
-    ...added.map(([command]) => command),
-    ...HARMLESS,
-    ...SILENT,
-    ...REVIEW,
-    ...KEEP,
-  ];
+  const MESSAGE_CODES = new Set([
+    ...[
+      "privilege",
+      "recursive_removal",
+      "system",
+      "raw_disk_write",
+      "recursive_permission",
+      "package_change",
+      "package_install",
+    ].map((id) => `destructive:${id}`),
+    "privilege",
+    "system",
+  ]);
 
   /** Evidence kinds allowed to drop each code; path codes are never dropped. */
   const allowed = (code: string, kind: string) => {
-    if (kind === "message") return code === "destructive:privilege" || code === "privilege";
+    if (kind === "message") return MESSAGE_CODES.has(code);
     if (kind === "git") return code === "destructive:destructive_git" || code === "force_push";
     return false;
   };
@@ -2146,6 +1810,7 @@ describe("no regression from main", () => {
   it("loses no main ask on bash except by allowed evidence", () => {
     const main = mainPolicy(options);
     const policy = createPolicy(options);
+    const corpus = bashCorpus();
     expect(corpus.length).toBeGreaterThan(250);
     for (const command of corpus) check(main, policy, "bash", command);
   });
@@ -2153,7 +1818,7 @@ describe("no regression from main", () => {
   it("loses no main ask on Windows, and never suppresses PowerShell", () => {
     const main = mainPolicy(windowsOptions);
     const policy = createPolicy(windowsOptions);
-    for (const command of corpus) {
+    for (const command of windowsCorpus()) {
       check(main, policy, "bash", command);
       expect(check(main, policy, "powershell", command).suppressed, command).toEqual([]);
     }
