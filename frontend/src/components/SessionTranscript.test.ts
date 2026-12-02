@@ -165,8 +165,9 @@ describe("find in chat", () => {
     return document.body;
   }
 
-  const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Find in chat…"]');
-  const status = () => document.querySelector('[role="search"] [role="status"]')?.textContent;
+  const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Find in chat"]');
+  const status = () => document.querySelector('[data-slot="find-count"]')?.textContent;
+  const announced = () => document.querySelector('[data-slot="find-announcement"]')?.textContent;
   const row = (index: number) => document.querySelector(`[data-index="${index}"]`);
   const current = () => document.querySelector("[data-find-current]")?.getAttribute("data-index");
   const highlighted = (name: string) =>
@@ -223,6 +224,32 @@ describe("find in chat", () => {
     expect(highlighted("transcript-find")).toEqual([]);
   });
 
+  it("announces the result after a step and once typing pauses, not per keystroke", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const items = transcript(40, { 2: "cache one", 30: "cache two" });
+      await renderTranscript(items, 0);
+      await renderTranscript(items, 1);
+      const live = document.querySelector('[data-slot="find-announcement"]');
+      expect(live?.getAttribute("aria-live")).toBe("polite");
+      expect(document.querySelector('[data-slot="find-count"]')?.getAttribute("role")).toBeNull();
+      await type("cac");
+      await type("cache");
+      expect(status()).toBe("1 of 2");
+      expect(announced()).toBe("");
+      await act(async () => vi.advanceTimersByTime(600));
+      expect(announced()).toBe("1 of 2");
+      await press("Enter");
+      expect(announced()).toBe("2 of 2");
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="Previous match"]')!.click(),
+      );
+      expect(announced()).toBe("1 of 2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not step on an IME Enter", async () => {
     const items = transcript(40, { 2: "cache one", 30: "cache two" });
     await renderTranscript(items, 0);
@@ -275,7 +302,7 @@ describe("find in chat", () => {
     const items = transcript(5, { 1: "缓存失效", 3: "缓存命中" });
     await renderTranscript(items, 0);
     await renderTranscript(items, 1);
-    const field = document.querySelector<HTMLInputElement>('input[aria-label="在对话中查找…"]');
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="在对话中查找"]');
     expect(field).not.toBeNull();
     await type("缓存", field!);
     expect(status()).toBe("第 1 条，共 2 条");

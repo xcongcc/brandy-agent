@@ -161,12 +161,12 @@ describe("find in chat", () => {
 
     const open = await press({ key: "f", ctrlKey: true });
     expect(open.defaultPrevented).toBe(true);
-    const input = document.querySelector('input[aria-label="Find in chat…"]');
+    const input = document.querySelector('input[aria-label="Find in chat"]');
     expect(input).not.toBeNull();
     expect(document.activeElement).toBe(input);
 
     await press({ key: "Escape" });
-    expect(document.querySelector('input[aria-label="Find in chat…"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="Find in chat"]')).toBeNull();
     expect(stop).not.toHaveBeenCalled();
   });
 });

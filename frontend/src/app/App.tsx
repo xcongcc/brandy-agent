@@ -160,8 +160,14 @@ export function App() {
   const [treeOpen, setTreeOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  // Bumped to open find in chat or move focus back to it (Mod+F, the menu, or the palette).
+  // Bumped to open find in chat or move focus back to it.
   const [findSignal, setFindSignal] = useState(0);
+  /** Opens find in chat (Mod+F, the menu, the palette) unless a modal dialog holds focus. */
+  const requestFind = useCallback(() => {
+    if (document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]'))
+      return;
+    setFindSignal((n) => n + 1);
+  }, []);
   const [trustOpen, setTrustOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
@@ -821,13 +827,22 @@ export function App() {
           setModelPickerOpen(true);
           break;
         case "find":
-          setFindSignal((n) => n + 1);
+          requestFind();
           break;
         default:
           toast(t("Unhandled menu command: {command}", { command }));
       }
     },
-    [activeKey, handleCompact, handleExport, handleNewChat, handleOpenProject, handleReveal, stop],
+    [
+      activeKey,
+      handleCompact,
+      handleExport,
+      handleNewChat,
+      handleOpenProject,
+      handleReveal,
+      requestFind,
+      stop,
+    ],
   );
 
   useEffect(() => {
@@ -888,16 +903,12 @@ export function App() {
         void handleOpenProject();
       } else if (key === "f" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
-        // A modal dialog keeps focus; find in chat would open behind it.
-        if (
-          !document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]')
-        )
-          setFindSignal((n) => n + 1);
+        requestFind();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleNewChat, handleOpenProject, handleCompact, stop]);
+  }, [handleNewChat, handleOpenProject, handleCompact, requestFind, stop]);
 
   const chooseTheme = useCallback(
     (next: Theme) =>
@@ -961,7 +972,7 @@ export function App() {
         group: "Session",
         icon: Search,
         shortcut: formatShortcut("Mod+F"),
-        run: () => setFindSignal((n) => n + 1),
+        run: requestFind,
       },
       {
         id: "clone",
@@ -1165,7 +1176,16 @@ export function App() {
           ] satisfies PaletteAction[])
         : []),
     ];
-  }, [boot, load, handleClone, handleCompact, handleNewChat, handleOpenProject, choosePalette]);
+  }, [
+    boot,
+    load,
+    handleClone,
+    handleCompact,
+    handleNewChat,
+    handleOpenProject,
+    choosePalette,
+    requestFind,
+  ]);
 
   if (fatal) {
     return (

@@ -42,10 +42,13 @@ export function searchableText(item: ChatItem): string {
  * length (such as "İ") stays as it is.
  */
 export function foldCase(text: string): string {
+  const lower = text.toLowerCase();
+  // Lowercasing never shortens a character, so an equal length means none grew.
+  if (lower.length === text.length) return lower;
   let out = "";
   for (const char of text) {
-    const lower = char.toLowerCase();
-    out += lower.length === char.length ? lower : char;
+    const folded = char.toLowerCase();
+    out += folded.length === char.length ? folded : char;
   }
   return out;
 }
@@ -55,13 +58,26 @@ export function findQuery(query: string): string {
   return foldCase(query.trim());
 }
 
+// A settled row keeps its object identity across updates, so its folded text
+// is computed once; only the streaming row, a new object per delta, is folded again.
+const folded = new WeakMap<ChatItem, string>();
+
+function foldedText(item: ChatItem): string {
+  let text = folded.get(item);
+  if (text === undefined) {
+    text = foldCase(searchableText(item));
+    folded.set(item, text);
+  }
+  return text;
+}
+
 /** The indices of the rows whose searchable text contains the query, case-insensitively. */
 export function findInTranscript(items: ChatItem[], query: string): number[] {
   const needle = findQuery(query);
   if (!needle) return [];
   const found: number[] = [];
   items.forEach((item, index) => {
-    if (foldCase(searchableText(item)).includes(needle)) found.push(index);
+    if (foldedText(item).includes(needle)) found.push(index);
   });
   return found;
 }
@@ -110,4 +126,33 @@ export function findRanges(root: Element, query: string): Range[] {
     }
   }
   return ranges;
+}
+
+const SCROLLING = /(auto|scroll|overlay)/;
+
+/**
+ * Scrolls every scroll box between `range` and `within` (exclusive), innermost
+ * first, so the range is visible inside each: a code block or table capped in
+ * height, or a wide line that scrolls sideways. The outer transcript is left
+ * to the caller. Only scroll positions change.
+ */
+export function revealInScrollers(range: Range, within: Element) {
+  const start = range.startContainer;
+  let box = start instanceof Element ? start : start.parentElement;
+  while (box && box !== within && within.contains(box)) {
+    const style = getComputedStyle(box);
+    const r = range.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    if (SCROLLING.test(style.overflowY) && box.scrollHeight > box.clientHeight) {
+      if (r.top < b.top || r.bottom > b.bottom) {
+        box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+      }
+    }
+    if (SCROLLING.test(style.overflowX) && box.scrollWidth > box.clientWidth) {
+      if (r.left < b.left || r.right > b.right) {
+        box.scrollLeft += r.left - b.left - (b.width - r.width) / 2;
+      }
+    }
+    box = box.parentElement;
+  }
 }

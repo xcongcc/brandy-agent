@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ChatItem, ToolBlock } from "./transcript";
-import { findInTranscript, findRanges, foldCase, searchableText } from "./transcript-search";
+import {
+  findInTranscript,
+  findRanges,
+  foldCase,
+  revealInScrollers,
+  searchableText,
+} from "./transcript-search";
 
 const tool: ToolBlock = {
   kind: "tool",
@@ -92,5 +98,54 @@ describe("findRanges", () => {
     const row = document.createElement("div");
     row.innerHTML = "<div data-find-text><p>The <strong>needle</strong></p></div>";
     expect(findRanges(row, "**needle**")).toEqual([]);
+  });
+});
+
+describe("findInTranscript cache", () => {
+  it("folds a settled row once and only the changed row again", () => {
+    const settled: ChatItem = { kind: "user", id: "s1", text: "A Settled Needle", images: [] };
+    const live = (text: string): ChatItem => ({
+      kind: "assistant",
+      id: "live",
+      live: true,
+      blocks: [{ kind: "text", text }],
+    });
+    expect(findInTranscript([settled, live("needle")], "needle")).toEqual([0, 1]);
+    const lower = vi.spyOn(String.prototype, "toLowerCase");
+    try {
+      expect(findInTranscript([settled, live("needle and more")], "needle")).toEqual([0, 1]);
+      // The query and the new live row; the settled row's text is not folded again.
+      expect(lower.mock.contexts.map(String)).toEqual(["needle", "needle and more"]);
+    } finally {
+      lower.mockRestore();
+    }
+  });
+});
+
+describe("revealInScrollers", () => {
+  it("scrolls an inner scroll box so the range is inside it", () => {
+    const row = document.createElement("div");
+    row.innerHTML =
+      '<div data-find-text><div class="overflow-y-auto" style="overflow: auto"><pre>line\nzebra</pre></div></div>';
+    document.body.append(row);
+    const box = row.querySelector<HTMLElement>(".overflow-y-auto")!;
+    // The box shows 0–100 (vertically) and 0–200 (horizontally); the match sits at 400 and 500.
+    Object.defineProperties(box, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 1000 },
+      clientWidth: { value: 200 },
+      scrollWidth: { value: 900 },
+    });
+    box.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+    const range = findRanges(row, "zebra")[0]!;
+    range.getBoundingClientRect = () =>
+      new DOMRect(500 - box.scrollLeft, 400 - box.scrollTop, 40, 20);
+    revealInScrollers(range, row);
+    expect(box.scrollTop).toBe(360);
+    expect(box.scrollLeft).toBe(420);
+    const shown = range.getBoundingClientRect();
+    expect(shown.top).toBeGreaterThanOrEqual(0);
+    expect(shown.bottom).toBeLessThanOrEqual(100);
+    expect(shown.right).toBeLessThanOrEqual(200);
   });
 });

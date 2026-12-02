@@ -70,7 +70,7 @@ Press `⌘F` (`Ctrl+F` on Windows and Linux), choose Session → Find in Chat…
 - Search ignores case and covers the whole session, including messages that are scrolled far away.
 - It searches what a message shows without expanding anything: user messages, assistant answers, branch summaries, and extension messages. Thinking blocks, text folded into a thinking block, and tool calls with their output are not searched.
 - Assistant answers are searched as their Markdown source. A word inside formatting such as `**bold**` is found; a search for Markdown syntax can find a message that shows no highlighted text.
-- The counter reads "2 of 5": the result is counted per message. Enter goes to the next message with a result and Shift+Enter to the previous one; both wrap around. The current message gets a tinted background, its first occurrence is scrolled into view, and the other occurrences in the visible messages are highlighted.
+- The counter reads "2 of 5": the result is counted per message. Enter goes to the next message with a result and Shift+Enter to the previous one; both wrap around. The current message gets a tinted background, its first occurrence is scrolled into view (also inside a code block or table that scrolls on its own), and the other occurrences in the visible messages are highlighted.
 - When you type, the first result at or below the top of the view is selected.
 - Going to a result stops following new output, so a running reply does not pull the view away. New results are counted as the reply streams. Click the down button to return to the latest message.
 - Esc closes the find bar and returns focus to where it was; it does not stop a running reply. `⌘F` again selects the search text.

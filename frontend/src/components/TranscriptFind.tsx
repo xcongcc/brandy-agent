@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { t } from "../lib/i18n";
 import { isImeEnter } from "../lib/ime";
 import type { ChatItem } from "../lib/transcript";
-import { findInTranscript, findRanges } from "../lib/transcript-search";
+import { findInTranscript, findRanges, revealInScrollers } from "../lib/transcript-search";
 
 /** Highlight names; `styles.css` paints them with `::highlight()`. */
 export const FIND_MATCH = "transcript-find";
@@ -83,8 +83,22 @@ export function useTranscriptFind({
   const returnFocus = useRef<HTMLElement | null>(null);
   const pendingReveal = useRef<string | null>(null);
   const seenSignal = useRef(findSignal);
+  const [announcement, setAnnouncement] = useState("");
+  const [announceRequest, setAnnounceRequest] = useState(0);
+  const typingPause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const matches = useMemo(() => (open ? findInTranscript(items, query) : []), [open, items, query]);
+  // A keystroke searches once: `changeQuery` and the render that follows ask
+  // for the same items and query.
+  const lastFind = useRef<{ items: ChatItem[]; query: string; found: number[] } | null>(null);
+  const find = useCallback((list: ChatItem[], text: string) => {
+    const last = lastFind.current;
+    if (last && last.items === list && last.query === text) return last.found;
+    const found = findInTranscript(list, text);
+    lastFind.current = { items: list, query: text, found };
+    return found;
+  }, []);
+
+  const matches = useMemo(() => (open ? find(items, query) : []), [open, items, query, find]);
   const position = useMemo(() => {
     if (!matches.length) return -1;
     if (current) {
@@ -97,6 +111,21 @@ export function useTranscriptFind({
   }, [matches, items, current]);
   const currentIndex = position === -1 ? -1 : matches[position]!;
   const onCurrent = position !== -1 && current !== null && items[currentIndex]?.id === current.id;
+  const status = !query.trim()
+    ? ""
+    : matches.length
+      ? t("{current} of {total}", { current: position + 1, total: matches.length })
+      : t("No results");
+
+  // The visible counter changes with every keystroke and is not live; the
+  // result is announced after a step, and once typing pauses.
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  useEffect(() => {
+    if (announceRequest) setAnnouncement(statusRef.current);
+  }, [announceRequest]);
+  const announce = useCallback(() => setAnnounceRequest((n) => n + 1), []);
+  useEffect(() => () => clearTimeout(typingPause.current), []);
 
   const latest = useRef({ open, query, matches, currentIndex, items });
   latest.current = { open, query, matches, currentIndex, items };
@@ -132,6 +161,9 @@ export function useTranscriptFind({
     const id = state.currentIndex === -1 ? null : state.items[state.currentIndex]?.id;
     if (!currentRow || !pendingReveal.current || pendingReveal.current !== id) return;
     pendingReveal.current = null;
+    // Inner scroll boxes first (a code block or table capped in height, a wide
+    // line), then the transcript.
+    if (currentRanges[0]) revealInScrollers(currentRanges[0], currentRow);
     // The first occurrence when the rendered text has one; a match only in
     // Markdown syntax has none, so the row's top is shown instead.
     const target = (currentRanges[0] ?? currentRow).getBoundingClientRect();
@@ -195,6 +227,8 @@ export function useTranscriptFind({
 
   const close = useCallback(() => {
     setOpen(false);
+    setAnnouncement("");
+    clearTimeout(typingPause.current);
     pendingReveal.current = null;
     const target = returnFocus.current;
     returnFocus.current = null;
@@ -222,8 +256,10 @@ export function useTranscriptFind({
         ? (position + delta + matches.length) % matches.length
         : Math.max(position, 0);
       jump(matches[next]!);
+      clearTimeout(typingPause.current);
+      announce();
     },
-    [matches, onCurrent, position, jump],
+    [matches, onCurrent, position, jump, announce],
   );
 
   const changeQuery = useCallback(
@@ -232,17 +268,21 @@ export function useTranscriptFind({
       // Like a browser: the first result at or below the top of the view.
       const offset = virtualizer.scrollOffset ?? 0;
       const top = virtualizer.getVirtualItems().find((row) => row.end > offset)?.index ?? 0;
-      const found = findInTranscript(items, next);
+      const found = find(items, next);
       const index = found.find((i) => i >= top) ?? found[0];
       if (index === undefined) setCurrent(null);
       else jump(index);
+      clearTimeout(typingPause.current);
+      typingPause.current = setTimeout(announce, TYPING_PAUSE_MS);
     },
-    [items, jump, virtualizer],
+    [items, jump, virtualizer, find, announce],
   );
 
   return {
     open,
     query,
+    status,
+    announcement,
     total: matches.length,
     position,
     currentIndex: open ? currentIndex : -1,
@@ -254,6 +294,9 @@ export function useTranscriptFind({
   };
 }
 
+/** How long typing must pause before the result count is announced. */
+const TYPING_PAUSE_MS = 600;
+
 const iconButton =
   "flex size-6 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50";
 
@@ -262,15 +305,17 @@ export function TranscriptFindBar({
 }: {
   find: Pick<
     ReturnType<typeof useTranscriptFind>,
-    "query" | "total" | "position" | "inputRef" | "barRef" | "changeQuery" | "step" | "close"
+    | "query"
+    | "status"
+    | "announcement"
+    | "total"
+    | "inputRef"
+    | "barRef"
+    | "changeQuery"
+    | "step"
+    | "close"
   >;
 }) {
-  const status = !find.query.trim()
-    ? ""
-    : find.total
-      ? t("{current} of {total}", { current: find.position + 1, total: find.total })
-      : t("No results");
-
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Escape") return;
     if (e.nativeEvent.isComposing) {
@@ -304,16 +349,19 @@ export function TranscriptFindBar({
         onChange={(e) => find.changeQuery(e.target.value)}
         onKeyDown={onInputKeyDown}
         placeholder={t("Find in chat…")}
-        aria-label={t("Find in chat…")}
+        aria-label={t("Find in chat")}
         spellCheck={false}
         autoComplete="off"
         className="h-7 w-44 min-w-0 rounded-sm border-0 bg-transparent px-1.5 text-label focus-visible:-outline-offset-2"
       />
       <span
-        role="status"
+        data-slot="find-count"
         className="min-w-16 shrink-0 px-1 text-right text-micro tabular-nums text-faint"
       >
-        {status}
+        {find.status}
+      </span>
+      <span data-slot="find-announcement" aria-live="polite" className="sr-only">
+        {find.announcement}
       </span>
       <Tooltip>
         <TooltipTrigger
