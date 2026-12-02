@@ -20,9 +20,9 @@ echo "== go vet"
 go vet ./...
 echo "== go test"
 go test ./...
-echo "== release script and license tests"
+echo "== release script, license, and workflow tests"
 sh scripts/test-release-verify.sh
-bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts
+bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts
 echo "== bun version pin"
 sh scripts/check-bun-version.sh
 sh scripts/test-bun-version.sh

@@ -12,7 +12,7 @@ bun run check
 BRANDY_AGENT_VERSION=$(cat VERSION) ./scripts/release.sh build
 ```
 
-This writes build outputs under `build/`. Local builds cannot upload. Use `bun run build` for the default host build; it uses the same packaging checks. Check the name, identifier, version, executable, and notices in the package. Test startup with a fresh home and a compatible pi. One source build does not verify every installer or architecture.
+This writes build outputs under `build/`. Local builds cannot upload. Use `bun run build` for the default host build; it uses the same packaging checks. `build` runs two steps that can also run on their own: `release.sh web` builds the frontend, checks it for the crash probe, and writes the license notices; `release.sh package [mygo build flags]` has mygo assemble and sign packages from that output without running npm code, and fails if the `web` output is missing. Check the name, identifier, version, executable, and notices in the package. Test startup with a fresh home and a compatible pi. One source build does not verify every installer or architecture.
 
 The packaging script writes `THIRD_PARTY_NOTICES.md` before signing. It combines the dependencies Vite includes in the app, CSS and asset notices, and Go packages selected across the supported desktop targets. A missing license or an unreviewed license expression or Go module blocks packaging. When dependencies change, review their actual terms and required notices; do not add exceptions just to make the build pass.
 
@@ -31,7 +31,7 @@ A release candidate such as `0.1.0-rc.2` is a draft for testing the final versio
 3. For another candidate, fix `main` and push the next number. Do not move or reuse a candidate tag.
 4. Publish the final version from `main` with an explicit version: `BRANDY_AGENT_VERSION=0.1.0 ./scripts/release.sh publish`. `publish` refuses a candidate version. Candidate tags do not count as releases: the suggested next version and the changelog range ignore them, but set the version explicitly anyway.
 
-`scripts/release.sh build` handles a candidate's update notes. mygo signs the changelog section of the exact version into each update manifest, so for a version with a `-` suffix the script writes the base version's section, under a heading for the candidate, to `.cache/release-notes/CHANGELOG.md` and passes it to `mygo.config.ts` through `BRANDY_AGENT_UPDATE_CHANGELOG`. The build stops if `CHANGELOG.md` has no base section. Final versions use `CHANGELOG.md` directly.
+`scripts/release.sh package` (and so `build`) handles a candidate's update notes. mygo signs the changelog section of the exact version into each update manifest, so for a version with a `-` suffix the script writes the base version's section, under a heading for the candidate, to `.cache/release-notes/CHANGELOG.md` and passes it to `mygo.config.ts` through `BRANDY_AGENT_UPDATE_CHANGELOG`. The build stops if `CHANGELOG.md` has no base section. Final versions use `CHANGELOG.md` directly.
 
 mygo names Linux packages with the package manager's version (`brandy-agent_0.1.0~rc.2_amd64.deb`, `brandy-agent-0.1.0~rc.2-1.x86_64.rpm`). The release stage copies them under the SemVer names that the download table links to. Windows file version resources keep only the numbers (`0.1.0.0`); the version strings keep the full candidate version.
 
@@ -42,6 +42,24 @@ mygo names Linux packages with the package manager's version (`brandy-agent_0.1.
 3. Run `./scripts/release.sh publish <version>` only when authorized to push and publish. It runs the full checks, pushes `main` and the tag, waits for the matching workflow, validates the draft's assets for that tag, and publishes.
 4. Run `./scripts/release.sh verify <version>` to check an existing draft without changing it. This verifies asset digests and checks that each update manifest points to its target's archive.
 
-The workflow builds each platform without uploading to Releases. It compares the notices inside the packaged payload with the source and generated notices, and verifies update archives with the project public key. The upload job checks the version, commit, and asset digests, then generates one `SHA256SUMS`, including the update manifests. It requires the remote tag to point to the verified commit and writes only to a verified draft. GitHub can answer 404 for a draft created moments ago, or list it a moment late, so right after creating the draft the job retries a 404 or a missing draft for up to about 15 seconds; any other error, or a 404 for a draft that already existed, fails at once. An existing asset with identical bytes is kept; different bytes require a new version or an authorized draft correction. These checks do not prove that an installer or update ran successfully on a target machine.
+The workflow builds each platform without uploading to Releases (see [Release workflow](#release-workflow)). It compares the notices inside the packaged payload with the source and generated notices, and verifies update archives with the project public key. The upload job checks the version, commit, and asset digests, then generates one `SHA256SUMS`, including the update manifests. It requires the remote tag to point to the verified commit and writes only to a verified draft. GitHub can answer 404 for a draft created moments ago, or list it a moment late, so right after creating the draft the job retries a 404 or a missing draft for up to about 15 seconds; any other error, or a 404 for a draft that already existed, fails at once. An existing asset with identical bytes is kept; different bytes require a new version or an authorized draft correction. These checks do not prove that an installer or update ran successfully on a target machine.
 
 [scripts/release-notes-header.md](../scripts/release-notes-header.md) is the download table. Its links must match the artifacts that mygo produces. Do not publish without checking the installed package, the app's configured update source and key, and the included licenses on each supported target.
+
+## Release workflow
+
+`.github/workflows/release.yml` runs on a `v*` tag push or a manual run from a tag. Its jobs:
+
+1. `guard` stops a run that did not start from a version tag. A manual run on a branch fails here, and every later job is skipped.
+2. `quality` calls `ci.yml` for the tagged commit, with read-only permissions and no secrets. Every CI job, including `package-macos`, must pass before `build` starts. This covers the release commit, which reaches `main` without PR checks, and candidate tags.
+3. `web` runs alongside `quality`. It installs the npm dependencies and runs `release.sh web`. It has no secrets and passes on only `frontend/dist` and `THIRD_PARTY_NOTICES.md`, as the `brandy-web` artifact.
+4. `build` needs `quality` and `web` and runs once per platform. It is the only job with the update key, so it runs no npm code: no package install, no `bun run`, and no restored Go or Bun cache. It copies only `frontend/dist` and the notices file from `brandy-web`, creates an empty `node_modules` so Bun cannot install a package on import, and runs `release.sh package`. Only that step receives `MYGO_UPDATER_PRIVATE_KEY`.
+5. `upload` needs `build` and is the only job that can write to the repository.
+
+`scripts/workflows.test.ts` (in `bun run check` and CI) fails when an action is not pinned to a commit, when `build` no longer needs `quality` and `web`, when the key appears anywhere else, or when `build` gains npm code or a restored cache. Do not add an install or dependency step to `build`.
+
+These still run while the key is present: mygo, the Go toolchain, this repository's Go code and its Go module dependencies (mygo runs the app to generate the TypeScript client), Bun evaluating `mygo.config.ts`, and the platform's signing and packaging tools. `mygo.config.ts` therefore imports only types from `mygo-cli`; a runtime npm import stops the release build with `Cannot find package`. Go dependencies are pinned by `go.sum` and scanned by `bun run audit`. mygo passes its whole environment, the key included, to these child processes; [#95](https://github.com/xcongcc/brandy-agent/issues/95) tracks removing it upstream.
+
+Do not start CI by hand on a release tag (`gh workflow run ci.yml --ref v…`). That run shares the concurrency group of the release's `quality` call and cancels it; `build` and `upload` are then skipped and no draft changes. Once the stray run is gone, re-run the release with `gh run rerun <id>` or `./scripts/release.sh publish`, which re-runs a cancelled run.
+
+A release run takes longer than CI alone: it runs all of CI first, and `build` compiles without a Go cache.
