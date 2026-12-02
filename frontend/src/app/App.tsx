@@ -57,6 +57,7 @@ import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
 import { setLocale, t } from "../lib/i18n";
+import { sessionTitle } from "../lib/session-title";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
 import { usePanelLayout } from "../lib/panel-layout";
 import { formatShortcut, setPlatform } from "../lib/platform";
@@ -325,7 +326,7 @@ export function App() {
         void api
           .notify(
             session.key,
-            session.name || "brandy",
+            sessionTitle(session),
             session.error ? t("Run failed") : t("Run finished"),
           )
           .catch(() => {});
@@ -1253,7 +1254,7 @@ export function App() {
       <main className="flex min-w-0 flex-1 flex-col">
         <TopBar
           workspace={displayWorkspace}
-          title={active?.name || t("New chat")}
+          title={active ? sessionTitle(active) : t("New chat")}
           state={state}
           rightOpen={rightOpen}
           sidebarOpen={sidebarOpen}
@@ -1683,6 +1684,7 @@ export function App() {
         open={renameOpen}
         onOpenChange={setRenameOpen}
         initial={active?.name ?? ""}
+        placeholder={active ? sessionTitle(active) : undefined}
         onSave={handleRename}
       />
       <Toaster />

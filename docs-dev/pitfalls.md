@@ -628,3 +628,14 @@ message. The transcript read and pi's `getSessionName` saw the new name.
 pi reads it; an empty name clears it. A prefix limit applies only to data that
 is written once at the start of the file, such as the header and the first
 user message.
+
+### P-079 — The open chat and the session list used different title rules
+**Evidence.** The store kept a display title in pi's name field: the literal
+"New chat" for a new chat, "Forked chat" after a fork, and the last known
+name after an extension cleared it or a fork dropped the rename. An open chat
+showed a title the file no longer had, in English in the Chinese UI, while the
+closed row showed the first user message.
+**Rule.** Keep pi's explicit name and the display title apart. Derive the
+title in one helper with the list's rule (name, else the first user message in
+file order, else the localized "New chat"), and take pi's reported name as
+authoritative, also when it is empty.

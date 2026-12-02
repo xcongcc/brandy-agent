@@ -4,6 +4,7 @@ import { create } from "zustand";
 import type { ContextBreakdown, Entry, Event, Model, SessionInfo, Transcript } from "../mygo";
 import { api } from "../lib/api";
 import { t } from "../lib/i18n";
+import { oneLineTitle, userText } from "../lib/session-title";
 import {
   normalizeUsage,
   type Attachment,
@@ -39,7 +40,13 @@ export type ChatSession = {
   // reopened chat ignores the earlier start's result.
   startToken?: number;
   cwd: string;
+  /** pi's explicit session name; "" when the session is unnamed or the name was cleared. */
   name: string;
+  /**
+   * The first user message with text in file order, cut like a list title.
+   * The display title is derived by sessionTitle in lib/session-title.
+   */
+  firstMessage: string;
   entries: Entry[];
   live: LiveAssistant | null;
   runs: Record<string, ToolRunView>;
@@ -167,13 +174,14 @@ function saveDraft(session: ChatSession, text: string) {
 function emptySession(input: {
   key: string;
   cwd: string;
-  name: string;
+  firstMessage?: string;
   path?: string;
 }): ChatSession {
   const session: ChatSession = {
     key: input.key,
     cwd: input.cwd,
-    name: input.name,
+    name: "",
+    firstMessage: input.firstMessage ?? "",
     path: input.path,
     entries: [],
     live: null,
@@ -220,7 +228,8 @@ export const useChat = create<Store>((set, get) => ({
       sessions: {
         ...state.sessions,
         [tempKey]: {
-          ...emptySession({ key: tempKey, cwd, name: title, path }),
+          // The list title stands in for the title until the transcript is read.
+          ...emptySession({ key: tempKey, cwd, firstMessage: title, path }),
           status: "loading",
           persisted: true,
           startToken: token,
@@ -244,7 +253,8 @@ export const useChat = create<Store>((set, get) => ({
             [tempKey]: {
               ...s,
               entries: tr.entries,
-              name: s.name || tr.name,
+              name: tr.name,
+              firstMessage: tr.firstMessage,
               context: tr.context,
               truncated: tr.truncated,
             },
@@ -269,7 +279,9 @@ export const useChat = create<Store>((set, get) => ({
           key: info.id,
           appId: info.id,
           path: info.file || path,
-          name: info.name || s.name,
+          // pi's answer is authoritative, also when the session is unnamed.
+          name: info.name,
+          firstMessage: transcript ? transcript.firstMessage : s.firstMessage,
           context: s.context ?? transcript?.context,
           truncated: s.entries.length > 0 ? s.truncated : transcript?.truncated,
           draft: s.draft || loadDraft({ ...s, path: info.file || path }),
@@ -329,7 +341,7 @@ export const useChat = create<Store>((set, get) => ({
       sessions: {
         ...state.sessions,
         [tempKey]: {
-          ...emptySession({ key: tempKey, cwd, name: "New chat" }),
+          ...emptySession({ key: tempKey, cwd }),
           companionId,
           draft: draft ?? "",
           attachments: attachments ?? [],
@@ -353,7 +365,7 @@ export const useChat = create<Store>((set, get) => ({
           key: info.id,
           appId: info.id,
           path: info.file,
-          name: info.name || "New chat",
+          name: info.name,
           draft: draft !== undefined ? s.draft : s.draft || loadDraft({ ...s, path: info.file }),
           model: info.model,
           thinking: info.thinkingLevel,
@@ -553,7 +565,6 @@ export const useChat = create<Store>((set, get) => ({
           [key]: {
             ...cur,
             entries: tr.entries,
-            name: cur.name || tr.name,
             context: tr.context,
             truncated: tr.truncated,
           },
@@ -584,7 +595,7 @@ export const useChat = create<Store>((set, get) => ({
       }
       id = resolved;
     }
-    return replaceSession(key, (appId) => api.forkSession(appId, id), "Forked chat");
+    return replaceSession(key, (appId) => api.forkSession(appId, id));
   },
 
   async clone(key) {
@@ -866,7 +877,9 @@ function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         };
       }
       if (msg.role === "user") {
-        return { ...cur, entries: [...cur.entries, entry], streaming: true };
+        // A new chat has no file to read the first message from yet.
+        const firstMessage = cur.firstMessage || oneLineTitle(userText(msg.content));
+        return { ...cur, entries: [...cur.entries, entry], streaming: true, firstMessage };
       }
       return { ...cur, entries: [...cur.entries, entry] };
     }
@@ -990,7 +1003,8 @@ function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
     case "queue_update":
       return { ...cur, queues: { steering: event.steering ?? [], followUp: event.followUp ?? [] } };
     case "session_info_changed":
-      return { ...cur, name: event.name || cur.name };
+      // An absent or empty name is a clear (pi's getSessionName is undefined).
+      return { ...cur, name: (event.name ?? "").trim() };
     case "thinking_level_changed":
       return { ...cur, thinking: event.level };
     case "compaction_start":
@@ -1065,11 +1079,7 @@ export function activeItems(): ChatItem[] {
 
 // pi reuses the app id but reports the destination's companion before the
 // fork/clone response returns its path. Commit the two together.
-async function replaceSession(
-  key: string,
-  switchPi: (appId: string) => Promise<SessionInfo>,
-  fallbackName?: string,
-) {
+async function replaceSession(key: string, switchPi: (appId: string) => Promise<SessionInfo>) {
   const current = useChat.getState().sessions[key];
   if (!current?.appId || current.replacement || current.submitting) return false;
   useChat.setState((state) => ({
@@ -1101,7 +1111,8 @@ async function replaceSession(
             [key]: {
               ...cur,
               path: info.file,
-              name: info.name || fallbackName || cur.name,
+              name: info.name,
+              firstMessage: tr?.firstMessage ?? "",
               model: info.model,
               entries: tr?.entries ?? [],
               context: tr?.context,

@@ -789,3 +789,82 @@ func TestTailScanParsesOnlyBlocksWithToken(t *testing.T) {
 		t.Fatalf("tail = %+v, %v", tail, err)
 	}
 }
+
+// The transcript's title inputs follow the list: Name is only the explicit
+// name, and FirstMessage is the first user text in file order, not on the
+// active branch.
+func TestTranscriptTitleMatchesListAcrossBranches(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", base)
+	cwd := t.TempDir()
+	dir := filepath.Join(base, EncodeWorkspace(cwd))
+	image := map[string]any{
+		"type": "message", "id": "img", "parentId": nil, "timestamp": "2026-01-01T00:00:00Z",
+		"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "image", "data": "AAAA", "mimeType": "image/png"}}},
+	}
+	path := writeSession(t, dir, "branches.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "branches-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		image,
+		msg("blank", "", "user", " \n\t"),
+		msg("a", "", "user", "  first\n  root  "),
+		msg("a2", "a", "assistant", "reply A"),
+		msg("b", "", "user", "second root"),
+		msg("b2", "b", "assistant", "reply B"),
+	}, cwd)
+
+	tr, err := ReadAt(path, "b2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Name != "" {
+		t.Fatalf("Name = %q, want empty without a session_info", tr.Name)
+	}
+	if tr.FirstMessage != "first root" {
+		t.Fatalf("FirstMessage = %q, want the first user text in file order", tr.FirstMessage)
+	}
+	for _, e := range tr.Entries {
+		if e.ID == "a" {
+			t.Fatalf("branch B contains entry a: %s", entryIDs(tr))
+		}
+	}
+	sum, err := ReadSummary(path)
+	if err != nil || sum.Title != tr.FirstMessage {
+		t.Fatalf("summary title = %q, %v; want %q", sum.Title, err, tr.FirstMessage)
+	}
+}
+
+func TestTranscriptNameIsExplicitAndTrimmed(t *testing.T) {
+	cwd := t.TempDir()
+	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "s-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		msg("a", "", "user", "hello"),
+		{"type": "session_info", "id": "b", "parentId": "a", "name": "  Named  "},
+		{"type": "session_info", "id": "c", "parentId": "b", "name": "   "},
+	}, cwd)
+	tr, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Name != "" || tr.FirstMessage != "hello" {
+		t.Fatalf("cleared name: Name = %q, FirstMessage = %q", tr.Name, tr.FirstMessage)
+	}
+}
+
+func TestSummaryTitleEmptyWithoutNameOrText(t *testing.T) {
+	cwd := t.TempDir()
+	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "s-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		{
+			"type": "message", "id": "a", "parentId": nil, "timestamp": "2026-01-01T00:00:00Z",
+			"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "image", "data": "AAAA", "mimeType": "image/png"}}},
+		},
+	}, cwd)
+	sum, err := ReadSummary(path)
+	if err != nil || sum.Title != "" {
+		t.Fatalf("summary title = %q, %v; want empty for the frontend's placeholder", sum.Title, err)
+	}
+	tr, err := Read(path)
+	if err != nil || tr.Name != "" || tr.FirstMessage != "" {
+		t.Fatalf("transcript = %+v, %v", tr, err)
+	}
+}

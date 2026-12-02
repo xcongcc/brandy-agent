@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Event, SessionInfo } from "../mygo";
+import { setLocale } from "../lib/i18n";
+import { sessionTitle } from "../lib/session-title";
 import { toast } from "../lib/toast";
 import { useChat } from "./chat";
 
@@ -59,8 +61,8 @@ beforeEach(() => {
   mocks.getThinkingLevels.mockResolvedValue([]);
   mocks.getCommands.mockResolvedValue({ commands: [] });
   mocks.getStats.mockResolvedValue(null);
-  mocks.readSession.mockResolvedValue({ entries: [], name: "" });
-  mocks.readSessionAt.mockResolvedValue({ entries: [], name: "" });
+  mocks.readSession.mockResolvedValue({ entries: [], name: "", firstMessage: "" });
+  mocks.readSessionAt.mockResolvedValue({ entries: [], name: "", firstMessage: "" });
 });
 
 function statusEvent(sessionId: string, statusText: string): Event {
@@ -797,7 +799,7 @@ describe("chat store", () => {
 
     await expect(useChat.getState().rename(key, "New name")).resolves.toBe(false);
     expect(mocks.setName).not.toHaveBeenCalled();
-    expect(useChat.getState().sessions[key]?.name).toBe("Saved");
+    expect(useChat.getState().sessions[key]?.name).toBe("");
 
     start.reject(new Error("stopped"));
     await opening;
@@ -1167,5 +1169,114 @@ describe("early events for unknown sessions", () => {
     await Promise.resolve();
     expect(useChat.getState().sessions["second-1"]?.statuses).toEqual({ probe: "early" });
     expect(useChat.getState().orphan).toEqual({});
+  });
+});
+
+describe("session titles", () => {
+  afterEach(() => setLocale("en"));
+
+  function userEnd(sessionId: string, content: unknown): Event {
+    return {
+      sessionId,
+      kind: "event",
+      raw: { type: "message_end", message: { role: "user", content, timestamp: 1 } },
+    };
+  }
+
+  function title(key: string): string {
+    return sessionTitle(useChat.getState().sessions[key]!);
+  }
+
+  it("shows New chat in the UI language until the first user message, then that message", async () => {
+    setLocale("zh");
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValueOnce(start.promise);
+    const starting = useChat.getState().startNew({ cwd: "/work" });
+    const tempKey = useChat.getState().activeKey!;
+    expect(useChat.getState().sessions[tempKey]?.name).toBe("");
+    expect(title(tempKey)).toBe("新对话");
+    start.resolve({ ...info("title-new"), name: "" });
+    await starting;
+    expect(title("title-new")).toBe("新对话");
+
+    useChat.getState().applyEvent(userEnd("title-new", "  Fix   the\nbuild "));
+    expect(title("title-new")).toBe("Fix the build");
+    useChat.getState().applyEvent(userEnd("title-new", "Second message"));
+    expect(title("title-new")).toBe("Fix the build");
+  });
+
+  it("skips an image-only first prompt", async () => {
+    mocks.startSession.mockResolvedValue({ ...info("title-image"), name: "" });
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat
+      .getState()
+      .applyEvent(userEnd("title-image", [{ type: "image", data: "AAAA", mimeType: "image/png" }]));
+    expect(title("title-image")).toBe("New chat");
+    useChat.getState().applyEvent(userEnd("title-image", [{ type: "text", text: "Describe it" }]));
+    expect(title("title-image")).toBe("Describe it");
+  });
+
+  it("falls back to the first message when an extension clears the name", async () => {
+    mocks.startSession.mockResolvedValue({ ...info("title-clear"), name: "" });
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent(userEnd("title-clear", "Fix the build"));
+    useChat.getState().applyEvent({
+      sessionId: "title-clear",
+      kind: "event",
+      raw: { type: "session_info_changed", name: "Release prep" },
+    });
+    expect(title("title-clear")).toBe("Release prep");
+
+    // pi's getSessionName is undefined for a cleared name, so the key is absent.
+    useChat.getState().applyEvent({
+      sessionId: "title-clear",
+      kind: "event",
+      raw: { type: "session_info_changed" },
+    });
+    expect(useChat.getState().sessions["title-clear"]?.name).toBe("");
+    expect(title("title-clear")).toBe("Fix the build");
+  });
+
+  it("shows the list title for an opened session and keeps the file's first message after a tree move", async () => {
+    const path = "/sessions/branches.jsonl";
+    mocks.readSession.mockResolvedValue({
+      entries: [
+        { id: "a", type: "message", role: "user", message: { role: "user", content: "A" } },
+      ],
+      name: "",
+      firstMessage: "A",
+    });
+    mocks.startSession.mockResolvedValue({ ...info("title-open"), name: "", file: path });
+    await useChat.getState().openSummary({ path, title: "A", cwd: "/work" });
+    expect(useChat.getState().sessions["title-open"]?.name).toBe("");
+    expect(title("title-open")).toBe("A");
+
+    mocks.readSessionAt.mockResolvedValue({
+      entries: [
+        { id: "b", type: "message", role: "user", message: { role: "user", content: "B" } },
+      ],
+      name: "",
+      firstMessage: "A",
+    });
+    await useChat.getState().refreshTranscript("title-open", "b");
+    expect(useChat.getState().sessions["title-open"]?.entries[0]?.id).toBe("b");
+    expect(title("title-open")).toBe("A");
+  });
+
+  it("takes pi's name after a fork, also when the fork is unnamed", async () => {
+    mocks.startSession.mockResolvedValue({ ...info("title-fork"), name: "Old name" });
+    await useChat.getState().startNew({ cwd: "/work" });
+    expect(title("title-fork")).toBe("Old name");
+    mocks.forkSession.mockResolvedValueOnce({
+      ...info("title-fork"),
+      name: "",
+      file: "/sessions/fork.jsonl",
+    });
+    mocks.readSession.mockResolvedValueOnce({ entries: [], name: "", firstMessage: "First ask" });
+
+    await expect(useChat.getState().fork("title-fork", "entry-1")).resolves.toBe(true);
+
+    expect(useChat.getState().sessions["title-fork"]?.name).toBe("");
+    expect(title("title-fork")).toBe("First ask");
   });
 });

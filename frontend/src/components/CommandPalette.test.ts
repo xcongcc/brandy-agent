@@ -1,9 +1,12 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setLocale } from "../lib/i18n";
+import type { SearchHit } from "../mygo";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 
-vi.mock("../lib/api", () => ({ api: { searchSessions: async () => [] } }));
+const searchSessions = vi.hoisted(() => vi.fn(async (): Promise<SearchHit[]> => []));
+vi.mock("../lib/api", () => ({ api: { searchSessions } }));
 
 const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
 const scrollIntoView = vi.fn();
@@ -21,6 +24,9 @@ afterEach(() => {
   if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
   else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   scrollIntoView.mockReset();
+  searchSessions.mockClear();
+  setLocale("en");
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
@@ -127,3 +133,67 @@ it("does not scroll when a row is hovered", () =>
     expect(highlighted()).toEqual(["login"]);
     expect(scrollIntoView).not.toHaveBeenCalled();
   }));
+
+function hit(id: string, title: string): SearchHit {
+  return {
+    path: `/sessions/${id}.jsonl`,
+    id,
+    title,
+    cwd: "/work",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    snippet: "…match…",
+    role: "user",
+  };
+}
+
+function type(input: HTMLInputElement, value: string) {
+  act(() => {
+    input.setRangeText(value, 0, input.value.length, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+// Session titles are user content: shown as is, and an empty one reads New chat.
+it.each([
+  ["en", "New chat"],
+  ["zh", "新对话"],
+])("labels session hits untranslated in %s", async (locale, untitled) => {
+  setLocale(locale);
+  vi.useFakeTimers();
+  searchSessions.mockResolvedValue([hit("named", "New chat"), hit("untitled", "")]);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(CommandPalette, {
+          open: true,
+          onOpenChange: () => {},
+          actions: [
+            { id: "settings", label: "Settings", group: "App", translate: false, run() {} },
+          ],
+          workspace: "/work",
+          onOpenSession: () => {},
+        }),
+      ),
+    );
+    const input = document.body.querySelector<HTMLInputElement>("input")!;
+    type(input, "match");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(searchSessions).toHaveBeenCalledWith("/work", "match", 8);
+    const shown = rows().map((row) => row.textContent);
+    expect(shown).toEqual(["New chat…match…", `${untitled}…match…`]);
+
+    // An untranslated label matches only its own text.
+    type(input, "设置");
+    expect(rows().map((row) => row.textContent)).not.toContain("Settings");
+    type(input, "Settings");
+    expect(rows().map((row) => row.textContent)).toContain("Settings");
+  } finally {
+    act(() => root.unmount());
+  }
+});

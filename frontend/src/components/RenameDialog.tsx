@@ -10,11 +10,15 @@ export function RenameDialog({
   open,
   onOpenChange,
   initial,
+  placeholder,
   onSave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** pi's explicit name; "" for an unnamed session. */
   initial: string;
+  /** The title shown for an unnamed session; it is never a value to save. */
+  placeholder?: string;
   onSave: (name: string) => Promise<void>;
 }) {
   const [name, setName] = useState(initial);
@@ -52,6 +56,7 @@ export function RenameDialog({
                 id={inputId}
                 autoFocus
                 value={name}
+                placeholder={placeholder}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) void save();

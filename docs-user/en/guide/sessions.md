@@ -40,7 +40,7 @@ pi saves brandy sessions as JSONL under `~/.brandy-agent/sessions/`. The session
 
 brandy first reads the session JSONL file and shows the history. The pi process then starts and takes over new messages. If the file is too long to read in full, brandy shows the beginning of the history with a note above it.
 
-Each chat row shows its title, with the current status or last update on the right. Companion chats show the companion’s avatar before the title, even when closed. A session without a title uses the first user message as the title.
+Each chat row shows its title, with the current status or last update on the right. Companion chats show the companion’s avatar before the title, even when closed. A session without a name shows its first message; a new chat shows New chat until you send one. The title is the same whether the chat is open or closed. If an extension clears the name, the title goes back to the first message.
 
 ## Search sessions
 
