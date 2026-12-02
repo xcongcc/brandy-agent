@@ -407,6 +407,8 @@ func TestLanguageDefaultsAndMigration(t *testing.T) {
 		want       Language
 	}{
 		{"missing file", "", LanguageSystem},
+		{"corrupt file", `{"language":`, LanguageSystem},
+		{"version 0 without the key", `{}`, LanguageEnglish},
 		{"version 0 with zh", `{"language":"zh"}`, LanguageChinese},
 		{"version 6 with en", `{"version":6,"language":"en"}`, LanguageEnglish},
 		{"version 6 with zh", `{"version":6,"language":"zh"}`, LanguageChinese},
@@ -441,6 +443,36 @@ func TestLanguageDefaultsAndMigration(t *testing.T) {
 			}
 		})
 	}
+	t.Run("missing file, then another setting is saved", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Update(func(c *Settings) error {
+			c.ShowWidgets = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var onDisk struct {
+			Version  int    `json:"version"`
+			Language string `json:"language"`
+		}
+		if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "settings.json"))), &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		if onDisk.Version != 7 || onDisk.Language != "system" {
+			t.Fatalf("written version %d, language %q; want 7 and system", onDisk.Version, onDisk.Language)
+		}
+		again, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := again.Snapshot().Language; got != LanguageSystem {
+			t.Fatalf("reopened language = %q, want system", got)
+		}
+	})
 }
 
 func TestLanguageRoundTrip(t *testing.T) {

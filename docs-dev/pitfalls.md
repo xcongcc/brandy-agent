@@ -733,4 +733,3 @@ first `SetLocale`. Apply the language before the first render: `renderRoot`
 reads the shell's `locale()`, and `load()` calls `setLocale` before `setBoot`,
 never in an effect. An older brandy reads the `system` language as invalid
 and, on its next save, writes `en`, so a downgrade loses the System choice.
-

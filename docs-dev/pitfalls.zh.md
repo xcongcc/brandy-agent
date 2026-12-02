@@ -392,4 +392,3 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-084：只调用 `SetLocale` 而不调用 `SetLanguages`，应用仍是英文
 **证据。** brandy 调用了 `mygo.App.SetLocale("zh-Hans")`，却从未调用 `SetLanguages`，也没有注册 mygo 语言目录，mygo 因此认为应用只有英文，`App.Locale()` 始终是 `en`。即使选择了中文，更新器窗口和页面的 `mygo-runtime` `locale()` 仍是英文。另外，`App.tsx` 在 `setBoot` 之后的 effect 里才应用保存的语言，启动画面和第一帧启动后的界面都以英文绘制。
 **规则。** 在第一次 `SetLocale` 之前用 `mygo.App.SetLanguages` 声明页面支持的语言。在首次渲染之前应用语言：`renderRoot` 读取外壳的 `locale()`，`load()` 在 `setBoot` 之前调用 `setLocale`，不要放在 effect 里。旧版 brandy 把语言值 `system` 视为无效，下次保存时写入 `en`，所以降级会丢失「跟随系统」的选择。
-

@@ -250,6 +250,7 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 - 版本 2 增加 `sendOnEnter`；版本 1 文件保持 Enter 发送。
 - `SetPreferences` 校验范围和语言值。
 - `language` 取 `system`（默认）、`en` 或 `zh`。版本 7 增加 `system`。旧文件不论用户是否选过都会写入 `language`，所以 `merge` 保留它们当时显示的语言：`zh` 仍为 `zh`；`en`、缺失值或无效值变为 `en`。只有新档案（没有 `settings.json`）或选择「跟随系统」的用户才跟随操作系统。版本 7 文件中的无效值或缺失值按 `system` 读取。
+- macOS 限制：mygo 的 `SetLocale` 把标签保存到应用自己的 `AppleLanguages` 偏好中，AppKit 和 WKWebView 只在启动时读取它，而 `SetLanguages` 在 macOS 上不做任何事。在「跟随系统」下，操作系统从中文切换到英文后，第一次启动时 AppKit 和 WebKit 自己的文字（右键菜单、拼写检查、文件对话框）仍是旧语言，页面和更新器已跟随新语言；下一次启动才一致。用户从未在系统设置中排列过语言时，mygo 回退到 `NSLocale.preferredLanguages`，其中包含 brandy 保存的标签，「跟随系统」因此保持上一次的结果。
 - 旧版 brandy 把 `system` 视为无效值并显示英文。如果它随后保存任何设置，会以版本 7 写入 `en`，「跟随系统」的选择因此丢失，新版应用把 `en` 当作明确选择保留。
 - `internal/app/language.go` 解析「跟随系统」：依次查看 `mygo.App.PreferredLanguages()`（macOS 系统设置中的顺序、Windows 显示语言、Linux 先 `LANGUAGE` 再 `LC_ALL`/`LC_MESSAGES`/`LANG`），第一个英文或中文标签决定结果。所有中文标签（包括繁体）都显示简体中文；两者都没有时显示英文。不读取地区和时区。
 - `main.go` 在 `Run` 之前先调用 `mygo.App.SetLanguages("en", "zh-Hans")`，再调用 `ApplyLanguage`。`ApplyLanguage` 向 `SetLocale` 传入明确的标签，因此原生外壳、更新器窗口和页面的 `mygo-runtime` `locale()` 显示同一种语言。它在启动时和用户保存语言时运行，保存其他设置时不运行；操作系统语言的变化在下次启动时生效。
