@@ -30,8 +30,8 @@ const (
 )
 
 // errInputStalled reports a command write that did not finish within its
-// deadline. Part of the frame may already be in the pipe, so the session
-// cannot continue.
+// deadline, whether or not its caller was still waiting. Part of the frame
+// may already be in the pipe, so the session cannot continue.
 var errInputStalled = errors.New("pi stopped reading input; the session was closed")
 
 type processOptions struct {
@@ -403,11 +403,22 @@ func responseResult(resp Response) (Response, error) {
 	return resp, nil
 }
 
-// write sends one frame. Waiting for the write slot and the write itself
-// both honor ctx. A request whose context has ended is never sent late. A
-// write still blocked when ctx ends leaves a partial frame in the pipe, so
-// pi is killed rather than fed a corrupt stream.
+// write sends one frame. ctx must carry a deadline; it is the stall
+// deadline. Waiting for the write slot honors ctx, and a request whose
+// context has ended is never sent late. Once the frame is being written,
+// cancelling ctx only stops the caller waiting: the frame is never
+// retracted and keeps the slot until it is written. A frame still unwritten
+// when the deadline passes means pi stopped reading, and since part of it
+// may be in the pipe, pi is killed rather than fed a corrupt stream.
+//
+// The stall check is a one-shot timer on that deadline rather than a write
+// deadline on the pipe: StdinPipe hides the file, and Windows pipes do not
+// support SetWriteDeadline.
 func (p *process) write(ctx context.Context, command map[string]any) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("pi command write has no deadline")
+	}
 	data, err := json.Marshal(command)
 	if err != nil {
 		return err
@@ -431,11 +442,25 @@ func (p *process) write(ctx context.Context, command map[string]any) error {
 		<-p.writeSlot
 		return context.Cause(ctx)
 	}
+	// The timer outlives a cancelled caller, so a frame the caller gave up
+	// on is still killed at its deadline if pi never reads it.
+	stall := time.AfterFunc(time.Until(deadline), func() {
+		select {
+		case <-p.done:
+			// pi already exited; its exit report must not change.
+			return
+		default:
+		}
+		p.kill(errInputStalled)
+	})
 	result := make(chan error, 1)
 	go func() {
 		_, err := p.stdin.Write(data)
-		// The slot is released only when Write returns, so a later frame
-		// can never interleave with a torn one.
+		// Stopped before the slot is released, so a stale timer never
+		// fires during the next frame. The slot is released only when
+		// Write returns, so a later frame can never interleave with a torn
+		// one.
+		stall.Stop()
 		<-p.writeSlot
 		result <- err
 	}()
@@ -448,8 +473,15 @@ func (p *process) write(ctx context.Context, command map[string]any) error {
 			return writeResult(err)
 		default:
 		}
-		p.kill(errInputStalled)
-		return errInputStalled
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// The deadline is the stall deadline; killing here makes the
+			// error and the exit report agree. The timer's kill is then a
+			// no-op.
+			p.kill(errInputStalled)
+			return errInputStalled
+		}
+		// The caller gave up; the frame stays in flight behind the slot.
+		return context.Cause(ctx)
 	case <-p.done:
 		return p.exitError()
 	}

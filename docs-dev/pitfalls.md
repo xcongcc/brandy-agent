@@ -784,3 +784,17 @@ session after. `wait()` closes `done` before it runs the exit callback, so
 `closeFile` do, so a failed start never reports `exited`; `Start` returns
 the error itself. `TestStartFailsWhenPiNeverAnswers` and
 `TestAbortDuringStart` pin it.
+
+### P-088 — Cancelling a call mid-write killed a healthy pi
+**Evidence.** #108: `write` treated any end of its context as a stalled
+write, so a caller that cancelled while its frame was being written killed
+pi and the session reported `exited`. It showed up as a flaky
+`TestAbortDuringStart` "cancel" case (#15) when the cancel met the
+`get_state` write.
+**Rule.** Only a frame still unwritten at its command deadline is a stall.
+A caller cancel returns its cause and leaves the frame in flight behind the
+write slot; pi still runs the command and its response is dropped. The
+stall check is a one-shot timer on the write's own deadline, so it survives
+the cancel. `TestCancelMidWriteKeepsPiRunning`,
+`TestQueuedWriteHonorsItsOwnDeadline`, and
+`TestStalledWriteClosesSessionAtItsDeadline` pin it.

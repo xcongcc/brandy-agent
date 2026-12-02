@@ -122,7 +122,7 @@ go test ./internal/...
 - `settings`：版本 6 之前的文件把 `autoTitle` 读为开启，版本 6 保留已保存的值，保存的 `ask` 策略按 `smart` 读取、默认值、损坏文件备份（启动时和运行中；修改被拒绝或写入失败时损坏文件留在原处）、拒绝覆盖无法读取的文件及其恢复、同一文件上的两个存储、并发保存、迁移、校验、快照隔离。
 - `trust`：资源检测、祖先 `.agents/skills`、用户全局技能排除、pi 信任记录，没有资源的文件夹、pi 上级目录和资源变化时的 `GitAllowed`，没有资源的文件夹的 pi 资源字段保持不变，以及工作树信任继承。
 - `workspace`：不运行 git 的仓库查找（`.git` 目录和文件、`commondir`、裸仓库、嵌套目录、伪装和无效的层级、HEAD 的各种形式、不可访问的 `objects`），并与 git 创建的仓库对照。
-- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达）、唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量），以及经 `Manager` 走完的会话生命周期：pi 从不回答 `get_state`；调用超时后迟到、带过期 id 的响应；忽略 stdin EOF 的卡死 pi 在关闭宽限期后被杀；调用等待中 pi 退出；畸形记录和响应；超长记录；退出后和关闭后重新打开同一会话文件；中止启动（取消、`Close`、`CloseByFile`、关闭应用）；取消等待中的调用；流式输出中中止和关闭；以及各阶段会话并存时关闭应用。每个生命周期测试最后都检查：进程已回收、两个读取协程已返回、退出回调已执行、没有写协程仍占着写入槽。
+- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞到命令期限时被杀、被取消的阻塞写入仍占着写入槽并在其期限被杀而排队写入按自身期限结束（`TestStalledWriteClosesSessionAtItsDeadline`、`TestQueuedWriteHonorsItsOwnDeadline`）、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达）、唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量），以及经 `Manager` 走完的会话生命周期：pi 从不回答 `get_state`；调用超时后迟到、带过期 id 的响应；忽略 stdin EOF 的卡死 pi 在关闭宽限期后被杀；调用等待中 pi 退出；畸形记录和响应；超长记录；退出后和关闭后重新打开同一会话文件；中止启动（取消、`Close`、`CloseByFile`、关闭应用）；取消等待中的调用；写入途中取消调用不会杀掉 pi（`TestCancelMidWriteKeepsPiRunning`：pi 按序收到完整的帧，过了被取消帧的期限仍在运行）；流式输出中中止和关闭；以及各阶段会话并存时关闭应用。每个生命周期测试最后都检查：进程已回收、两个读取协程已返回、退出回调已执行、没有写协程仍占着写入槽。
 
 启动进程的 Go 测试分三类，互不混用：
 

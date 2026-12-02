@@ -404,3 +404,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-087：启动失败时有时报告 `exited`，有时不报告
 **证据。** #15：`Start` 的失败路径先关闭 pi，再移除会话。`wait()` 在执行退出回调之前就关闭了 `done`，于是 `Start` 的移除和回调的移除相互竞争，启动失败或被取消时，渲染进程大约一半的运行会收到 `exited`。
 **规则。** 先移除会话，再关闭进程，与 `Close` 和 `closeFile` 一致，这样启动失败永远不会报告 `exited`；错误由 `Start` 自己返回。由 `TestStartFailsWhenPiNeverAnswers` 和 `TestAbortDuringStart` 固定。
+
+### P-088：写入途中取消调用会杀掉正常的 pi
+**证据。** #108：`write` 把上下文的任何结束都当作写入阻塞，调用方在帧写入途中取消时，pi 被杀，会话报告 `exited`。表现为 `TestAbortDuringStart` 的「cancel」用例偶发失败（#15）：取消恰好遇上 `get_state` 的写入。
+**规则。** 只有到命令期限仍未写完的帧才算阻塞。调用方取消时返回其原因，帧留在写入槽后继续写入；pi 照常执行这条命令，其响应被丢弃。阻塞检查是挂在写入自身期限上的一次性定时器，所以取消后仍然有效。由 `TestCancelMidWriteKeepsPiRunning`、`TestQueuedWriteHonorsItsOwnDeadline` 和 `TestStalledWriteClosesSessionAtItsDeadline` 固定。
