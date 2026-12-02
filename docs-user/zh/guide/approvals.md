@@ -82,11 +82,11 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 | 始终询问 | 例子 |
 |---|---|
-| 提升权限 | `sudo`、`doas`、`su`、PowerShell `Start-Process -Verb RunAs` |
-| 运行下载的脚本 | `curl … \| sh`、`sh -c "$(curl …)"`、`bash <(curl …)`、PowerShell `iex (irm …)` |
+| 提升权限 | `sudo`、`doas`、`su`、`pkexec`、`run0`、`runas`、`gsudo`，也包括 `\sudo`、`"sudo"`、`/usr/bin/sudo` 这类写法；PowerShell `Start-Process -Verb RunAs` |
+| 运行下载的脚本 | `curl … \| sh`、`curl … \| python3` 等解释器、`sh -c "$(curl …)"`、`bash <(curl …)`、`. <(curl …)`、`eval "$(curl …)"`、PowerShell `iex (irm …)` |
 | 系统与磁盘命令 | `mkfs`、`shutdown`、`reboot`、`dd if=` |
 | fork 炸弹 | `:(){ :\|:& };:` |
-| 强制推送 | `git push --force`、`--force-with-lease`、`-f`、`git push origin +main` |
+| 强制推送 | `git push --force`、`--force-with-lease`、`-f`、`git push origin +main`、`git push --mirror`，Git 选项写在前面时也算（`git -C <dir> push -f`） |
 | 凭据与密钥 | 命令、编辑、读取或搜索涉及任何敏感文件或凭据文件夹 |
 | 修改项目之外的内容 | 编辑或写入工作区外的文件、带工作区外路径的修改类 shell 命令，以及任何带工作区外路径的 PowerShell 命令 |
 
@@ -109,8 +109,8 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 Smart 检查以下情况：
 
-- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。
-- shell 命令中工作区外的路径，包括绝对路径、`../` 相对路径和 `$HOME` 路径。
+- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git restore <文件>`，以及删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`）。
+- shell 命令中工作区外的路径，包括绝对路径、`../` 相对路径和 `$HOME` 路径。在 Windows 上，`$env:USERPROFILE`、`${env:USERPROFILE}` 和 `%USERPROFILE%` 开头的路径按主目录路径处理。
 - 编辑或写入工作区外的文件。
 - shell 命令、编辑和写入涉及的敏感文件，例如 `.env`、SSH 私钥、npm 和 PyPI 凭据、`auth.json`。
 - 读取、搜索和列出（`read`、`grep`、`find`、`ls`）敏感文件或 `~/.ssh`、`~/.aws`、`~/.gnupg`，以及指向敏感文件的 `grep` glob，例如 `.env*` 或 `id_*`。
@@ -119,6 +119,14 @@ Smart 检查以下情况：
 - 名称像修改类工具的扩展工具。
 
 读取工作区外的文件不会询问，除非目标是敏感文件。pi 会从工作区外读取技能和文档。
+
+Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（没有 `;`、`&&`、`|`、重定向、`$`、反引号、注释、通配符，开头也没有 `NAME=value`），可以确定某些单词不会被执行：
+
+- 提交或标签说明：`git commit -m 'fix: su bug'`、`git tag -m 'su' v1`；
+- `echo`、`printf`、`grep`、`rg` 的参数：`echo sudo`、`grep -rn sudo .`；
+- 子命令前没有 Git 选项的 `git push`、`git restore` 的选项，以及用 `--track`、`-t`、`-b`、`-B`、`--orphan` 或 `--detach` 切换分支的 `git checkout` 的选项：`git push origin feature-fix`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`。其他带选项的 `git checkout`（例如 `git checkout --quiet .`）可能覆盖文件，仍然询问。
+
+这些不触发提权和 Git 检查。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。其他检查（例如递归删除）同样读取引号中的文字：`git commit -m "rm -rf build"` 会询问。
 
 Smart 是启发式规则。它不覆盖所有命令。脚本解释器可以绕过命令检查，例如：
 
@@ -175,7 +183,7 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 
 - 把 pi 的活动工具限制为只读工具。
 - 阻止编辑和写入文件。
-- 阻止常见的修改类 shell 命令，例如 `git push`、`git stash`、`git rm`、`mv`、`cp`。
+- 阻止常见的修改类 shell 命令，例如 `git push`（包括 `git -C <dir> push`）、`git stash`、`git rm`、`mv`、`cp`，以及 Smart 标记为提权、运行下载的脚本或破坏性 Git 操作的所有命令。
 - 让模型先输出计划。
 
 关闭计划模式后，pi 恢复原来的工具集合。

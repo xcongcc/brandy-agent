@@ -82,11 +82,11 @@ These calls always ask you in Auto, without the AI check:
 
 | Always asks | Examples |
 |---|---|
-| Elevated privileges | `sudo`, `doas`, `su`, PowerShell `Start-Process -Verb RunAs` |
-| Downloaded scripts | `curl … \| sh`, `sh -c "$(curl …)"`, `bash <(curl …)`, PowerShell `iex (irm …)` |
+| Elevated privileges | `sudo`, `doas`, `su`, `pkexec`, `run0`, `runas`, `gsudo`, also written `\sudo`, `"sudo"`, or `/usr/bin/sudo`; PowerShell `Start-Process -Verb RunAs` |
+| Downloaded scripts | `curl … \| sh`, `curl … \| python3` and other interpreters, `sh -c "$(curl …)"`, `bash <(curl …)`, `. <(curl …)`, `eval "$(curl …)"`, PowerShell `iex (irm …)` |
 | System and disk commands | `mkfs`, `shutdown`, `reboot`, `dd if=` |
 | Fork bombs | `:(){ :\|:& };:` |
-| Force pushes | `git push --force`, `--force-with-lease`, `-f`, `git push origin +main` |
+| Force pushes | `git push --force`, `--force-with-lease`, `-f`, `git push origin +main`, `git push --mirror`, also with Git options first (`git -C <dir> push -f`) |
 | Credentials and secrets | Any sensitive file or credential folder in a command, edit, read, or search |
 | Changes outside the project | Edits and writes outside the workspace, shell commands that change files with a path outside it, and any PowerShell command with a path outside it |
 
@@ -109,8 +109,8 @@ Auto is a convenience, not a security boundary. A model can be wrong or misled b
 
 Smart checks:
 
-- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs.
-- Shell command paths outside the workspace, including absolute paths, `../` paths, and `$HOME` paths.
+- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs. Forced Git operations include `git reset --hard`, `git clean -f`, `git checkout -f` (also `--merge`, `--ours`, `--theirs`), `git restore <file>`, and deleting remote branches (`git push --delete`, `git push origin :branch`, `--prune`).
+- Shell command paths outside the workspace, including absolute paths, `../` paths, and `$HOME` paths. On Windows, `$env:USERPROFILE`, `${env:USERPROFILE}`, and `%USERPROFILE%` paths count as home paths.
 - Edits or writes to files outside the workspace.
 - Sensitive files, for example `.env`, SSH private keys, npm and PyPI credentials, and `auth.json`, in shell commands, edits, and writes.
 - Reads, searches, and listings (`read`, `grep`, `find`, `ls`) of sensitive files or of `~/.ssh`, `~/.aws`, and `~/.gnupg`, and `grep` globs that aim at sensitive files, for example `.env*` or `id_*`.
@@ -119,6 +119,14 @@ Smart checks:
 - Extension tools whose names look like tools that change files.
 
 Reads outside the workspace do not ask unless the target is sensitive. pi reads skills and documentation from outside the workspace.
+
+Smart reads a shell command word by word. When the whole command is one plain command, without `;`, `&&`, `|`, redirection, `$`, backticks, comments, globs, or a leading `NAME=value`, some words are known not to run:
+
+- a commit or tag message: `git commit -m 'fix: su bug'`, `git tag -m 'su' v1`;
+- the arguments of `echo`, `printf`, `grep`, and `rg`: `echo sudo`, `grep -rn sudo .`;
+- the options of a `git push` or `git restore` without Git options before the subcommand, and of a `git checkout` that switches to a branch with `--track`, `-t`, `-b`, `-B`, `--orphan`, or `--detach`: `git push origin feature-fix`, `git push --follow-tags`, `git push --force-if-includes`, `git checkout --track origin/x`, `git restore --staged f`. Any other `git checkout` with options, such as `git checkout --quiet .`, still asks because it can overwrite files.
+
+These do not trigger the privilege and Git checks. Anything else keeps the plain checks, so `git push origin main && ls -f`, `echo sudo | sh`, and `ls # needs sudo` still ask. Other quoted arguments are read as commands, so `bash -c 'sudo ls'` and `ssh host "sudo reboot"` ask. PowerShell commands always keep the plain checks. The other checks, such as recursive deletion, also read quoted text: `git commit -m "rm -rf build"` asks.
 
 Smart uses heuristics. It does not cover every command. A script interpreter can bypass the command checks, for example:
 
@@ -175,7 +183,7 @@ Plan mode:
 
 - Limits pi to read-only tools.
 - Blocks file edits and writes.
-- Blocks common mutating shell commands, for example `git push`, `git stash`, `git rm`, `mv`, and `cp`.
+- Blocks common mutating shell commands, for example `git push` (also `git -C <dir> push`), `git stash`, `git rm`, `mv`, and `cp`, and every command that Smart flags as privileged, a downloaded script, or a destructive Git operation.
 - Makes the model write a plan first.
 
 After you turn plan mode off, pi restores the original tool set.
