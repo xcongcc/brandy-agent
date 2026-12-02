@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -87,6 +88,37 @@ func runProcessFixture(mode string) {
 		// Holds the inherited pipes; the test kills it during cleanup.
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
+	case "stderr-flood":
+		// Floods stderr, including one line far over the diagnostic line
+		// limit, before answering. A host that stops reading stderr leaves
+		// it blocked in that write.
+		in := bufio.NewReader(os.Stdin)
+		id := readCommandFrom(in)
+		for i := range 500 {
+			fmt.Fprintf(os.Stderr, "diagnostic %d\n", i)
+		}
+		if _, err := os.Stderr.WriteString(strings.Repeat("x", 2<<20) + "\n"); err != nil {
+			os.Exit(30)
+		}
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true}`+"\n", id)
+		id = readCommandFrom(in)
+		fmt.Fprintln(os.Stderr, "last words")
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true}`+"\n", id)
+		_, _ = io.Copy(io.Discard, in)
+		os.Exit(0)
+	case "stream-exit":
+		// Starts a run and crashes in the middle of its text.
+		in := bufio.NewReader(os.Stdin)
+		id := readCommandFrom(in)
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true,"data":{}}`+"\n", id)
+		id = readCommandFrom(in)
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"prompt","success":true,"data":{"disposition":"started"}}`+"\n", id)
+		fmt.Fprintln(os.Stdout, `{"type":"agent_start"}`)
+		for _, delta := range streamExitDeltas {
+			fmt.Fprintf(os.Stdout, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":%q}}`+"\n", delta)
+		}
+		fmt.Fprintln(os.Stderr, "crash")
+		os.Exit(3)
 	case "no-read":
 		// Never reads stdin; the host kills it.
 		time.Sleep(time.Minute)
@@ -96,8 +128,18 @@ func runProcessFixture(mode string) {
 	}
 }
 
+// streamExitDeltas is the text the stream-exit fixture writes before it
+// crashes.
+var streamExitDeltas = []string{"one ", "two ", "three"}
+
 func readCommandID() string {
-	line, _ := bufio.NewReader(os.Stdin).ReadBytes('\n')
+	return readCommandFrom(bufio.NewReader(os.Stdin))
+}
+
+// readCommandFrom reads one command frame and returns its id. Fixtures that
+// read several commands keep one reader so no buffered input is lost.
+func readCommandFrom(in *bufio.Reader) string {
+	line, _ := in.ReadBytes('\n')
 	var cmd struct {
 		ID string `json:"id"`
 	}
@@ -381,5 +423,142 @@ func TestQueuedWriteHonorsItsOwnDeadline(t *testing.T) {
 	}
 	if ex := f.waitExit(t, 10*time.Second); !errors.Is(ex.err, errInputStalled) {
 		t.Fatalf("exit report error = %v", ex.err)
+	}
+}
+
+func TestStderrFloodDoesNotStallPi(t *testing.T) {
+	f := startFixture(t, "stderr-flood")
+	for i := range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		_, err := f.proc.call(ctx, map[string]any{"type": "get_state"})
+		cancel()
+		if err != nil {
+			t.Fatalf("call %d after a stderr flood: %v", i+1, err)
+		}
+	}
+	f.proc.close()
+	select {
+	case <-f.proc.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("pi did not exit after close")
+	}
+	tail := f.proc.StderrTail()
+	lines := strings.Split(tail, "\n")
+	if len(lines) > stderrLines {
+		t.Fatalf("tail has %d lines, over %d", len(lines), stderrLines)
+	}
+	if !slices.Contains(lines, stderrTooLong) {
+		t.Fatalf("tail has no %q marker for the long line", stderrTooLong)
+	}
+	if lines[len(lines)-1] != "last words" {
+		t.Fatalf("tail ends with %q, want the last diagnostic", lines[len(lines)-1])
+	}
+	for i, line := range lines {
+		if len(line) > stderrLineBytes {
+			t.Fatalf("tail line %d has %d bytes, over %d", i, len(line), stderrLineBytes)
+		}
+	}
+}
+
+func TestMidStreamExitReportsInOrder(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(processModeEnv, "stream-exit")
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	events := make(chan Event, 256)
+	m := NewManager(nil, fixedExecutable(self), func(ev Event) { events <- ev })
+	t.Cleanup(m.shutdown)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	proc := m.sessions[info.ID].proc
+	m.mu.Unlock()
+	res, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: "hi"})
+	if err != nil || res.Disposition != "started" {
+		t.Fatalf("prompt = %+v, %v", res, err)
+	}
+
+	var got []Event
+	for exited := false; !exited; {
+		select {
+		case ev := <-events:
+			got = append(got, ev)
+			exited = ev.SessionID == info.ID && ev.Kind == "status" && ev.Status == "exited"
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no exited status; events so far: %+v", got)
+		}
+	}
+	if m.info(info.ID).ID != "" {
+		t.Fatal("the crashed session is still registered")
+	}
+	if n := RunningCount(m); n != 0 {
+		t.Fatalf("RunningCount = %d after the crash", n)
+	}
+	for name, ch := range map[string]chan struct{}{"done": proc.done, "stdout": proc.stdoutDone, "stderr": proc.stderrDone} {
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s did not finish after the exit", name)
+		}
+	}
+	// shutdown closes the coalescer after it has delivered everything it
+	// holds, so no event for the session can follow the drain below.
+	m.shutdown()
+	for drained := false; !drained; {
+		select {
+		case ev := <-events:
+			got = append(got, ev)
+		default:
+			drained = true
+		}
+	}
+
+	var statuses []string
+	var text strings.Builder
+	agentStart, firstText, exitedAt := -1, -1, -1
+	for i, ev := range got {
+		if ev.SessionID != info.ID {
+			continue
+		}
+		if exitedAt >= 0 {
+			t.Fatalf("event after exited: %+v (all events: %+v)", ev, got)
+		}
+		switch ev.Kind {
+		case "status":
+			statuses = append(statuses, ev.Status)
+			if ev.Status == "exited" {
+				exitedAt = i
+				if !strings.Contains(ev.Error, "exit status 3") || !strings.Contains(ev.Error, "crash") {
+					t.Fatalf("exited error = %q", ev.Error)
+				}
+			}
+		case "event":
+			if string(ev.Raw) == `{"type":"agent_start"}` {
+				agentStart = i
+			}
+			if strings.Contains(string(ev.Raw), `"type":"response"`) {
+				t.Fatalf("a response was emitted as an event: %s", ev.Raw)
+			}
+		case "text":
+			if firstText < 0 {
+				firstText = i
+			}
+			text.WriteString(ev.Delta)
+		}
+	}
+	if !slices.Equal(statuses, []string{"starting", "ready", "exited"}) {
+		t.Fatalf("statuses = %v", statuses)
+	}
+	if agentStart < 0 || firstText < agentStart {
+		t.Fatalf("agent_start at %d, first text at %d: %+v", agentStart, firstText, got)
+	}
+	if want := strings.Join(streamExitDeltas, ""); text.String() != want {
+		t.Fatalf("text = %q, want %q", text.String(), want)
 	}
 }
