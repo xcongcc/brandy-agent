@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble, assets, checkPackage } from "./release-bundles";
+import { assemble, assets, builtName, checkPackage } from "./release-bundles";
 
 function fixture(use: (root: string) => void): void {
   const prefix = join(realpathSync(tmpdir()), "brandy-release-test-");
@@ -76,4 +76,22 @@ test("assembles only verified bytes for the current version and commit", () => {
       "changed after package verification",
     );
   });
+});
+
+test("finds mygo's Linux package files for a prerelease's SemVer asset names", () => {
+  expect(builtName("brandy-agent_0.1.0-rc.2_amd64.deb", "0.1.0-rc.2")).toBe(
+    "brandy-agent_0.1.0~rc.2_amd64.deb",
+  );
+  expect(builtName("brandy-agent-0.1.0-rc.2-1.aarch64.rpm", "0.1.0-rc.2")).toBe(
+    "brandy-agent-0.1.0~rc.2-1.aarch64.rpm",
+  );
+  expect(builtName("brandy-agent_1.0.0-beta-2_arm64.deb", "1.0.0-beta-2")).toBe(
+    "brandy-agent_1.0.0~beta.2_arm64.deb",
+  );
+  expect(builtName("brandy-agent-1.0.0-beta-2-1.x86_64.rpm", "1.0.0-beta-2")).toBe(
+    "brandy-agent-1.0.0~beta_2-1.x86_64.rpm",
+  );
+  for (const name of assets("linux", "0.1.0", "amd64")) expect(builtName(name, "0.1.0")).toBe(name);
+  for (const name of assets("windows", "0.1.0-rc.2", "arm64"))
+    expect(builtName(name, "0.1.0-rc.2")).toBe(name);
 });

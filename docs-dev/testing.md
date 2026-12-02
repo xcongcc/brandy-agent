@@ -25,7 +25,8 @@ bun run check:web
 | Frontend unit | `bun run test` | Session state, transcript, i18n, questions, todos, subagents |
 | bridge | `bun run test:bridge` | Approval rules, plan mode, path checks |
 | Go unit | `go test ./internal/... .` | Settings, trust, sessions, MCP, pi configuration, files, Git, auth, process |
-| Release script | `sh scripts/test-release-verify.sh` | Draft asset checks in `scripts/release.sh` against synthetic drafts and a stub `gh` |
+| Release script | `sh scripts/test-release-verify.sh` | Draft asset checks in `scripts/release.sh` against synthetic drafts and a stub `gh`; release candidate versions in `publish` and the suggested version |
+| Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, release asset staging and assembly, release candidate update notes |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
 | Real pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC start, state, commands, real session |
 | Manual QA | `bun run dev` | Interface, tools, approvals, layout, and cross-platform behavior |

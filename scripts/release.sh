@@ -38,15 +38,20 @@ fail() {
   exit 1
 }
 
+# Final release tags, newest first. Release candidates (v0.1.0-rc.2) are
+# not releases: the next version and the changelog range ignore them.
+final_tags() {
+  git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true
+}
+
 latest_tag() {
-  git tag --list 'v[0-9]*' --sort=-v:refname | sed -n '1p'
+  final_tags | sed -n '1p'
 }
 
 suggest_version() {
   latest=$(latest_tag)
   if [ -n "$latest" ]; then
     core=${latest#v}
-    core=${core%%-*}
     major=${core%%.*}
     rest=${core#*.}
     minor=${rest%%.*}
@@ -116,6 +121,19 @@ build_release() {
     echo "release: no updater private key; update archives will be skipped" >&2
   fi
 
+  # mygo signs the CHANGELOG section of the exact version into the update
+  # manifests. A prerelease has no section of its own: it ships the notes of
+  # the version it leads to.
+  case "${BRANDY_AGENT_VERSION%%+*}" in
+    *-*)
+      BRANDY_AGENT_UPDATE_CHANGELOG=.cache/release-notes/CHANGELOG.md
+      export BRANDY_AGENT_UPDATE_CHANGELOG
+      bun scripts/release-notes.ts "$BRANDY_AGENT_VERSION" CHANGELOG.md "$BRANDY_AGENT_UPDATE_CHANGELOG"
+      echo "release: update notes for $BRANDY_AGENT_VERSION come from its base version in CHANGELOG.md"
+      ;;
+    *) unset BRANDY_AGENT_UPDATE_CHANGELOG ;;
+  esac
+
   echo "release: collecting third-party notices"
   bun run build:web
   sh scripts/check-crash-probe.sh
@@ -183,7 +201,7 @@ changelog_section() {
     started { blanks++ }
   ' >>"$notes"
   [ -s "$notes" ] || fail "CHANGELOG.md has no $BRANDY_AGENT_VERSION section"
-  previous=$(git tag --list 'v*' --sort=-v:refname | grep -vx "v$BRANDY_AGENT_VERSION" | sed -n '1p')
+  previous=$(final_tags | grep -vx "v$BRANDY_AGENT_VERSION" | sed -n '1p')
   if [ -n "$previous" ]; then
     printf '\nFull Changelog: https://github.com/%s/compare/%s...v%s\n' "$repo" "$previous" "$BRANDY_AGENT_VERSION" >>"$notes"
   fi
@@ -429,6 +447,9 @@ publish_target() {
 }
 
 publish_release() {
+  case "${BRANDY_AGENT_VERSION%%+*}" in
+    *-*) fail "$BRANDY_AGENT_VERSION is a release candidate: push its tag to build a draft, then publish the final version" ;;
+  esac
   need git
   need gh
   need bun

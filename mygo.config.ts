@@ -6,6 +6,9 @@ const notaryProfile = process.env.MACOS_NOTARY_PROFILE;
 const updatePublicKey = process.env.BRANDY_AGENT_UPDATE_PUBLIC_KEY;
 const updateURL = process.env.BRANDY_AGENT_UPDATE_URL;
 const updateGithub = process.env.BRANDY_AGENT_UPDATE_GITHUB;
+// scripts/release.sh sets this for a prerelease, whose notes come from its
+// base version's CHANGELOG section.
+const updateChangelog = process.env.BRANDY_AGENT_UPDATE_CHANGELOG;
 const version =
   process.env.BRANDY_AGENT_VERSION ??
   readFileSync(new URL("./VERSION", import.meta.url), "utf8").trim();
@@ -27,6 +30,7 @@ export default defineConfig({
         updates: {
           publicKey: updatePublicKey,
           ...(updateURL ? { url: updateURL } : { github: updateGithub }),
+          ...(updateChangelog ? { changelog: updateChangelog } : {}),
           deltas: 0,
         },
       }

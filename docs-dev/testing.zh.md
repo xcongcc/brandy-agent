@@ -25,7 +25,8 @@ bun run check:web
 | 前端单元 | `bun run test` | 会话状态、transcript、i18n、问题卡片、待办、子代理 |
 | bridge | `bun run test:bridge` | 审批规则、计划模式、路径检查 |
 | Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程 |
-| 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查 |
+| 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
+| 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、发布资产的暂存与汇总、候选版本的更新说明 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |

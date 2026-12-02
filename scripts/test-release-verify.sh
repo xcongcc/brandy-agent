@@ -389,6 +389,40 @@ expect_upload_failure invalid 'changed after package verification'
 expect_upload_failure moved 'no longer points to the verified commit'
 expect_upload_failure existing 'refusing to change a published or replaced release'
 
+if sh "$root/scripts/release.sh" publish "$v-rc.1" </dev/null >"$tmp/publish-rc.log" 2>&1 ||
+  ! grep -Fq "$v-rc.1 is a release candidate" "$tmp/publish-rc.log"; then
+  echo 'not ok   publish refuses a release candidate' >&2
+  cat "$tmp/publish-rc.log" >&2
+  failures=$((failures + 1))
+else
+  echo 'ok   publish refuses a release candidate'
+fi
+
+# The suggested version skips release candidate tags.
+mkdir -p "$tmp/suggest/scripts"
+cp "$root/scripts/release.sh" "$tmp/suggest/scripts/release.sh"
+printf '%s\n' "$v" >"$tmp/suggest/VERSION"
+git -C "$tmp/suggest" init -q
+git -C "$tmp/suggest" -c user.name=fixture -c user.email=fixture@example.com \
+  commit -q --allow-empty -m fixture
+expect_suggested() {
+  name=$1 suggested=$2
+  if (unset BRANDY_AGENT_VERSION; sh "$tmp/suggest/scripts/release.sh" publish </dev/null) \
+    >"$tmp/suggest.log" 2>&1 ||
+    ! grep -Fq "set BRANDY_AGENT_VERSION (suggested: $suggested)" "$tmp/suggest.log"; then
+    echo "not ok   $name" >&2
+    cat "$tmp/suggest.log" >&2
+    failures=$((failures + 1))
+  else
+    echo "ok   $name"
+  fi
+}
+git -C "$tmp/suggest" tag "v$v-rc.2"
+expect_suggested suggest-before-first-release "$v"
+git -C "$tmp/suggest" tag "v$v"
+git -C "$tmp/suggest" tag "v1.2.4-rc.1"
+expect_suggested suggest-after-release 1.2.4
+
 if [ "$failures" -gt 0 ]; then
   echo "test-release-verify: $failures case(s) failed" >&2
   exit 1

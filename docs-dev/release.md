@@ -22,6 +22,19 @@ Updates are off when there is no project public key and update source. For a sig
 
 Use `BRANDY_AGENT_UPDATE_GITHUB` for this project's GitHub release repository or `BRANDY_AGENT_UPDATE_URL` for an explicitly managed feed. The GitHub workflow always uses its own repository. Do not reuse a feed or key from another product. Verify a signed update with a disposable key and a test feed before configuring production. macOS signing and notarization are separate from update signing. Updates download full archives; delta updates are disabled.
 
+## Release candidates
+
+A release candidate such as `0.1.0-rc.2` is a draft for testing the final version's installers. It never gets its own changelog section and is never published.
+
+1. Add the final version's section (`## 0.1.0`) to both changelogs on `main`.
+2. Push the tag (`git tag v0.1.0-rc.2 && git push origin v0.1.0-rc.2`). The Release workflow builds and verifies a draft for it; check it with `./scripts/release.sh verify 0.1.0-rc.2`.
+3. For another candidate, fix `main` and push the next number. Do not move or reuse a candidate tag.
+4. Publish the final version from `main` with an explicit version: `BRANDY_AGENT_VERSION=0.1.0 ./scripts/release.sh publish`. `publish` refuses a candidate version. Candidate tags do not count as releases: the suggested next version and the changelog range ignore them, but set the version explicitly anyway.
+
+`scripts/release.sh build` handles a candidate's update notes. mygo signs the changelog section of the exact version into each update manifest, so for a version with a `-` suffix the script writes the base version's section, under a heading for the candidate, to `.cache/release-notes/CHANGELOG.md` and passes it to `mygo.config.ts` through `BRANDY_AGENT_UPDATE_CHANGELOG`. The build stops if `CHANGELOG.md` has no base section. Final versions use `CHANGELOG.md` directly.
+
+mygo names Linux packages with the package manager's version (`brandy-agent_0.1.0~rc.2_amd64.deb`, `brandy-agent-0.1.0~rc.2-1.x86_64.rpm`). The release stage copies them under the SemVer names that the download table links to. Windows file version resources keep only the numbers (`0.1.0.0`); the version strings keep the full candidate version.
+
 ## Publish with authorization
 
 1. Verify the maintainer's SSH identity. Set `BRANDY_AGENT_RELEASE_ACTOR` to the expected GitHub CLI login and `BRANDY_AGENT_RELEASE_REPO` to `OWNER/brandy-agent`. The script checks the actual login and requires the Git `origin` fetch and push URLs to match the intended repository before proceeding.
