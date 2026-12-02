@@ -688,7 +688,7 @@ export function SettingsDialog({
                           permissionModeOf(boot.settings.permissions.policy) ?? "smart",
                         )}{" "}
                         {tr(
-                          "Each session keeps its own mode; change it with the shield button below the composer.",
+                          "Each session keeps its own mode; change it with the shield button next to Plan in the composer.",
                         )}
                       </p>
                       <ConfirmDialog

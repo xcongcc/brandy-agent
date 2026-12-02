@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Event, SessionInfo } from "../mygo";
 import { setLocale } from "../lib/i18n";
+import { composerPermission } from "../lib/permission-mode";
 import { sessionTitle } from "../lib/session-title";
 import { toast } from "../lib/toast";
 import { useChat } from "./chat";
@@ -97,6 +98,27 @@ describe("chat store", () => {
       permissionMode: "allow",
     });
     expect(mocks.startSession.mock.calls[0]?.[0]).toHaveProperty("permissionMode", "allow");
+  });
+
+  it("shows the requested mode while a new chat starts", async () => {
+    let resolve!: (value: SessionInfo) => void;
+    mocks.startSession.mockReturnValueOnce(new Promise<SessionInfo>((r) => (resolve = r)));
+    const started = useChat.getState().startNew({ cwd: "/work", permissionMode: "allow" });
+    try {
+      const { sessions, activeKey } = useChat.getState();
+      const loading = sessions[activeKey!]!;
+      expect(loading.status).toBe("loading");
+      expect(
+        composerPermission({
+          session: loading,
+          guard: { active: true, detected: [], force: false },
+          defaultPolicy: "smart",
+        }).mode,
+      ).toBe("allow");
+    } finally {
+      resolve(info("full-loading"));
+      await started;
+    }
   });
 
   it("switches a live session's permission mode through the bridge command", async () => {

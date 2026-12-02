@@ -55,7 +55,7 @@ Each session has a permission mode:
 
 ### Choose a mode
 
-The shield button below the composer, next to Plan, shows the mode of the current session. Click it and choose Default or Full access.
+The shield button next to Plan in the composer shows the mode of the current session. In Default it is a bare shield; point at it to see the mode name. In Full access it also reads Full access. Click it and choose Default or Full access.
 
 - The change applies to the session's next tool call, also during a run. An approval dialog that is already open keeps its question, and your answer decides that call.
 - brandy saves the mode in the session file. The session keeps it after a restart, and a fork or clone of the session starts with it.
@@ -64,7 +64,7 @@ The shield button below the composer, next to Plan, shows the mode of the curren
 
 Settings → Approvals → Default for new sessions sets the mode that new sessions start with. Choosing Full access there also asks for confirmation. Changing the default never changes an existing session. A session without a saved mode uses the default from when it was opened and saves it with its next message.
 
-When built-in approvals are off (see [Other guard extensions](#other-guard-extensions)), the button shows Approvals off or Other guard and cannot be changed.
+When built-in approvals are off (see [Other guard extensions](#other-guard-extensions)), the button is a crossed-out shield; point at it to see Approvals off or Other guard. It cannot be changed.
 
 Full access does not change plan mode or project trust. It is not a sandbox: tools run with your account's permissions.
 

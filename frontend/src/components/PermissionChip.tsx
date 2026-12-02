@@ -5,11 +5,9 @@ import * as Menu from "@/components/ui/menu-compat";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
+import type { PermissionOff } from "../lib/permission-mode";
 import type { PermissionPolicy } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
-
-/** Why a session has no permission mode: built-in approvals are off. */
-export type PermissionOff = "disabled" | "other-guard";
 
 export function permissionModeLabel(mode: PermissionPolicy): string {
   return mode === "allow" ? t("Full access") : t("Default");
@@ -35,21 +33,27 @@ export function fullAccessWarning(lead: string): string {
  * The composer control for a session's permission mode. Choosing Full access
  * asks for confirmation every time; Default applies at once. Without a mode,
  * built-in approvals are off and the chip only explains where to change that.
+ *
+ * Only Full access is named in the toolbar, and only at composer stages 0 and
+ * 1. Default and the off states are a bare shield at every width; their name
+ * is in the `aria-label` and the tooltip.
  */
 export function PermissionChip({
   mode,
   off,
   disabled,
-  iconOnly,
+  stage,
   onChange,
 }: {
   mode?: PermissionPolicy;
   off?: PermissionOff;
   disabled?: boolean;
-  iconOnly?: boolean;
+  /** The composer width stage (0, 1, or 2). */
+  stage: number;
   onChange?: (mode: PermissionPolicy) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const iconOnly = mode !== "allow" || stage === 2;
   const chip =
     "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-label transition-colors";
 
@@ -59,13 +63,13 @@ export function PermissionChip({
       <Tooltip>
         <TooltipTrigger
           render={<button type="button" aria-disabled="true" />}
-          aria-label={iconOnly ? label : undefined}
+          aria-label={label}
           className={cn(chip, "cursor-default text-faint")}
         >
           <ShieldOff aria-hidden="true" size={12} />
-          {iconOnly ? null : label}
         </TooltipTrigger>
         <TooltipContent>
+          <span className="block font-medium">{label}</span>
           {off === "other-guard"
             ? t("Another guard handles approvals. Change this in Settings → Approvals.")
             : t("Built-in approvals are off. Change this in Settings → Approvals.")}
@@ -94,7 +98,10 @@ export function PermissionChip({
             <Icon aria-hidden="true" size={12} />
             {iconOnly ? null : label}
           </TooltipTrigger>
-          <TooltipContent>{t("Permissions for this session")}</TooltipContent>
+          <TooltipContent>
+            <span className="block font-medium">{label}</span>
+            {t("Permissions for this session")}
+          </TooltipContent>
         </Tooltip>
         <Menu.Content
           align="start"

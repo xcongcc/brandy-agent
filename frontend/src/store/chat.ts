@@ -33,6 +33,9 @@ export type ChatSession = {
   appId?: string;
   companionId?: string;
   replacement?: { companionId?: string };
+  // The permission mode a new chat was started with, shown until the bridge
+  // reports the session's own mode.
+  requestedMode?: PermissionPolicy;
   path?: string;
   // The session file exists on disk: opened from history, produced by a
   // fork or clone, or written by pi after the first assistant message.
@@ -348,6 +351,7 @@ export const useChat = create<Store>((set, get) => ({
         [tempKey]: {
           ...emptySession({ key: tempKey, cwd }),
           companionId,
+          requestedMode: permissionMode,
           draft: draft ?? "",
           attachments: attachments ?? [],
           status: "loading",

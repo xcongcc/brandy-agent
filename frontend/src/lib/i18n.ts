@@ -167,8 +167,8 @@ const zh: Record<string, string> = {
   Default: "默认权限",
   "Full access": "完全权限",
   "Default for new sessions": "新会话的默认模式",
-  "Each session keeps its own mode; change it with the shield button below the composer.":
-    "每个会话保留自己的模式，可用输入框下方的盾牌按钮切换。",
+  "Each session keeps its own mode; change it with the shield button next to Plan in the composer.":
+    "每个会话保留自己的模式，可用输入框中「计划」旁的盾牌按钮切换。",
   "No built-in approval prompts.": "不弹出内置审批。",
   "Asks before risky commands, sensitive files, and changes outside the project.":
     "在执行高风险命令、访问敏感文件和修改项目外内容前询问。",

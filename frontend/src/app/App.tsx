@@ -67,11 +67,10 @@ import { settingsNotices } from "../lib/settings-notices";
 import { foldEntries, liveItem } from "../lib/transcript";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import type { Attachment } from "../lib/pi-types";
-import type { PermissionOff } from "../components/PermissionChip";
+import { composerPermission } from "../lib/permission-mode";
 import { useChat } from "../store/chat";
 import {
   paletteOf,
-  permissionModeOf,
   type Bootstrap,
   type PermissionPolicy,
   type MenuCommand,
@@ -1181,22 +1180,15 @@ export function App() {
             ? "error"
             : "idle";
   const running = Boolean(active?.streaming);
-  // A live session reports its own mode; the blank composer shows the mode the
-  // next new chat starts with. No mode means built-in approvals are off.
-  const defaultMode = permissionModeOf(boot.settings.permissions.policy) ?? "smart";
-  const permissionOff: PermissionOff =
-    boot.guard.detected.length > 0 && !boot.guard.force ? "other-guard" : "disabled";
-  const sessionMode = permissionModeOf(active?.statuses["brandy-agent:guard"]);
-  const permissionMode = !active
-    ? boot.guard.active
-      ? (blankMode ?? defaultMode)
-      : undefined
-    : active.status === "loading" && !sessionMode && boot.guard.active
-      ? defaultMode
-      : sessionMode;
+  const permission = composerPermission({
+    session: active ?? undefined,
+    guard: boot.guard,
+    defaultPolicy: boot.settings.permissions.policy,
+    blankMode,
+  });
   const onPermissionMode = !active
     ? setBlankMode
-    : active.appId && sessionMode && active.status === "ready"
+    : permission.editable
       ? (mode: PermissionPolicy) =>
           void useChat
             .getState()
@@ -1478,8 +1470,8 @@ export function App() {
                   }));
               }}
               planMode={active?.statuses["brandy-agent:plan"] === "plan"}
-              permissionMode={permissionMode}
-              permissionOff={permissionOff}
+              permissionMode={permission.mode}
+              permissionOff={permission.off}
               onPermissionMode={onPermissionMode}
               externalPlanCommand={
                 active?.commands.find((c) => /^plan(-mode)?$/i.test(c.name))?.name

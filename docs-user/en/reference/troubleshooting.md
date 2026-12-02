@@ -111,7 +111,7 @@ If the project root or an ancestor contains `.agents/skills`, brandy also lists 
 
 Check:
 
-- The session's permission mode is not Full access. The shield button below the composer shows it.
+- The session's permission mode is not Full access. The shield button next to Plan in the composer shows it.
 - Another guard extension is present.
 - The operation is in the Smart check range.
 

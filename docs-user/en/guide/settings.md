@@ -144,7 +144,7 @@ When the path does not run, brandy shows the error for that path and does not sw
 
 ## Approvals
 
-Default for new sessions sets the permission mode new sessions start with: Default or Full access. Choosing Full access asks for confirmation. Existing sessions keep their own mode; change it with the shield button below the composer.
+Default for new sessions sets the permission mode new sessions start with: Default or Full access. Choosing Full access asks for confirmation. Existing sessions keep their own mode; change it with the shield button next to Plan in the composer.
 
 Use brandy approvals controls built-in approvals:
 
