@@ -148,12 +148,23 @@ describe("AssistantMessage copy", () => {
     expect(copyButton(container)).toBeDefined();
   });
 
-  it("reveals Copy on hover and on keyboard focus", async () => {
-    const container = await render(answer());
+  it("reveals Copy and the usage details on hover and on keyboard focus", async () => {
+    const container = await render(
+      answer({
+        model: "m",
+        usage: { totalTokens: 2000, cost: { total: 0.01 } } as AssistantItem["usage"],
+      }),
+    );
     const wrapper = copyButton(container)!.parentElement!;
-    expect(wrapper.className).toContain("opacity-0");
-    expect(wrapper.className).toContain("group-hover/message:opacity-100");
-    expect(wrapper.className).toContain("group-focus-within/message:opacity-100");
+    const usage = [...container.querySelectorAll("[data-slot=message-footer] > span")].find(
+      (span) => span.textContent?.includes("2k tokens"),
+    );
+    expect(usage).toBeDefined();
+    for (const element of [wrapper, usage!]) {
+      expect(element.className).toContain("opacity-0");
+      expect(element.className).toContain("group-hover/message:opacity-100");
+      expect(element.className).toContain("group-focus-within/message:opacity-100");
+    }
     expect(copyButton(container)!.hasAttribute("title")).toBe(false);
   });
 
