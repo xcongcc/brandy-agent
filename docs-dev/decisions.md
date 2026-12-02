@@ -925,7 +925,11 @@ reorder is a move and a rename is a removal plus an addition), and
 `github.com/tailscale/hujson`. After each op it rewrites only whitespace:
 the indentation in front of an inserted or moved value (copied from a
 sibling), the space after a new member's colon, the closing line of the
-parent, and the trailing-comma state the parent had. It never writes,
+parent, and the trailing-comma state the parent had. hujson joins a removed
+or moved value's leftover comments to the next comment block and drops the
+blank lines between them; brandy puts those blank lines back, so a later op
+cannot take a blank-line-separated section comment for a neighbour's. A file
+that uses CRLF throughout keeps CRLF, including in inserted values. It never writes,
 moves, or drops comment bytes itself. hujson decides comment ownership:
 the comment block directly above a value (no blank line in between) and a
 comment on the same line after it travel with the value. brandy never

@@ -195,13 +195,43 @@ func ApplyPatch(data []byte, ops []Op) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	unit := indentUnit(tree)
+	f := format{unit: indentUnit(tree), nl: "\n"}
+	if bytes.Contains(data, []byte("\r\n")) {
+		f.nl = "\r\n"
+	}
 	for _, op := range ops {
-		if err := applyOp(&tree, op, unit); err != nil {
+		if err := applyOp(&tree, op, f); err != nil {
 			return nil, err
 		}
 	}
-	return tree.Pack(), nil
+	out := tree.Pack()
+	if f.nl == "\r\n" && !hasBareLF(data) {
+		// hujson splits "\r\n" when it moves a comment and keeps only the
+		// "\n" in place. In a file that uses CRLF throughout, every bare "\n"
+		// is such a line break: strings cannot hold raw newlines.
+		out = crlf(out)
+	}
+	return out, nil
+}
+
+func hasBareLF(b []byte) bool {
+	for i, c := range b {
+		if c == '\n' && (i == 0 || b[i-1] != '\r') {
+			return true
+		}
+	}
+	return false
+}
+
+func crlf(b []byte) []byte {
+	out := make([]byte, 0, len(b)+16)
+	for i, c := range b {
+		if c == '\n' && (i == 0 || b[i-1] != '\r') {
+			out = append(out, '\r')
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // container is the parent of the value an op changes.
@@ -277,8 +307,15 @@ func findContainer(tree *hujson.Value, pointer string) (container, error) {
 	return container{}, fmt.Errorf("%s is not an object or array", pointer)
 }
 
+// format is the file's indentation unit and line break.
+type format struct {
+	unit string
+	nl   string // "\r\n" when the file uses it, else "\n"
+}
+
 // layout is how a container places its children.
 type layout struct {
+	nl        string
 	multiline bool
 	indent    string // children's indentation when multiline
 	close     string // closing line's indentation when multiline
@@ -288,11 +325,12 @@ type layout struct {
 // childLayout copies the layout of a sibling of position i: the child before
 // it, else the child at or after it, never skip. A container with no other
 // children gets the default layout.
-func childLayout(c container, i, skip int, unit string) layout {
+func childLayout(c container, i, skip int, f format) layout {
 	l := layout{
+		nl:        f.nl,
 		multiline: true,
-		indent:    strings.Repeat(unit, c.depth+1),
-		close:     strings.Repeat(unit, c.depth),
+		indent:    strings.Repeat(f.unit, c.depth+1),
+		close:     strings.Repeat(f.unit, c.depth),
 		colon:     " ",
 	}
 	for _, k := range []int{i - 1, i, i + 1} {
@@ -313,7 +351,7 @@ func childLayout(c container, i, skip int, unit string) layout {
 	return l
 }
 
-func applyOp(tree *hujson.Value, op Op, unit string) error {
+func applyOp(tree *hujson.Value, op Op, f format) error {
 	parentPtr, _ := splitPointer(op.Path)
 	c, err := findContainer(tree, parentPtr)
 	if err != nil {
@@ -338,7 +376,17 @@ func applyOp(tree *hujson.Value, op Op, unit string) error {
 		}
 		skip = from
 	}
-	l := childLayout(c, idx, skip, unit)
+	l := childLayout(c, idx, skip, f)
+	// hujson joins a leaving child's leftover comments to the text after it
+	// and drops that text's leading blank lines; keep a copy to restore them.
+	// skip is the child that leaves its place (removed or moved).
+	var after []byte
+	if skip >= 0 {
+		after = bytes.Clone(*c.closing())
+		if skip+1 < c.len() {
+			after = bytes.Clone(*c.before(skip + 1))
+		}
+	}
 
 	patch := map[string]any{"op": op.Op, "path": op.Path}
 	if op.From != "" {
@@ -350,7 +398,7 @@ func applyOp(tree *hujson.Value, op Op, unit string) error {
 		if op.Op == "replace" {
 			prefix = lineIndent(c, idx, l)
 		}
-		if valueText, err = marshalValue(op.Value, prefix, unit, l.multiline); err != nil {
+		if valueText, err = marshalValue(op.Value, prefix, f, l.multiline); err != nil {
 			return err
 		}
 	}
@@ -367,20 +415,29 @@ func applyOp(tree *hujson.Value, op Op, unit string) error {
 	}
 	switch op.Op {
 	case "add", "move":
+		if l.multiline {
+			indentComments(c.before(idx), l.indent)
+		}
 		fixBefore(c.before(idx), l, idx == 0)
 		if idx+1 < c.len() {
 			fixBefore(c.before(idx+1), l, false)
 		}
 		if from > idx && from+1 < c.len() {
 			// The child that followed the moved one at its old place.
+			restoreGap(c.before(from+1), after)
 			fixBefore(c.before(from+1), l, false)
+		} else if from > idx {
+			restoreGap(c.closing(), after)
 		}
 		if c.obj != nil && op.Op == "add" {
 			c.obj.Members[idx].Value.BeforeExtra = hujson.Extra(l.colon)
 		}
 	case "remove":
 		if idx < c.len() {
+			restoreGap(c.before(idx), after)
 			fixBefore(c.before(idx), l, idx == 0)
+		} else {
+			restoreGap(c.closing(), after)
 		}
 	}
 	c.setTrailingComma(hadComma)
@@ -388,11 +445,11 @@ func applyOp(tree *hujson.Value, op Op, unit string) error {
 	case c.len() == 0 && !hasComment(*c.closing()):
 		*c.closing() = hujson.Extra{}
 	case wasEmpty:
-		setTail(c.closing(), true, l.close, "")
+		setTail(c.closing(), true, l.close, "", l.nl)
 	case closeMultiline:
-		setTail(c.closing(), true, closeLine, "")
+		setTail(c.closing(), true, closeLine, "", l.nl)
 	default:
-		setTail(c.closing(), false, "", string(closeExtra[commentEnd(closeExtra):]))
+		setTail(c.closing(), false, "", string(closeExtra[commentEnd(closeExtra):]), l.nl)
 	}
 	return nil
 }
@@ -439,22 +496,22 @@ func fixBefore(extra *hujson.Extra, l layout, first bool) {
 	if first {
 		inline = ""
 	}
-	setTail(extra, l.multiline, l.indent, inline)
+	setTail(extra, l.multiline, l.indent, inline, l.nl)
 }
 
 // setTail replaces the whitespace after the last comment in extra. Multiline,
 // the result ends with a newline and then indent; an existing tail that
 // already does so is left alone, so blank lines survive. Otherwise the tail
 // becomes inline.
-func setTail(extra *hujson.Extra, multiline bool, indent, inline string) {
+func setTail(extra *hujson.Extra, multiline bool, indent, inline, nl string) {
 	end := commentEnd(*extra)
 	head, tail := (*extra)[:end], (*extra)[end:]
 	var next []byte
 	if multiline {
-		if line, ok := lastLine(*extra); ok && line == indent {
+		if line, ok := lastLine(*extra); ok && line == indent && endsWithBreak((*extra)[:len(*extra)-len(line)], nl) {
 			return
 		}
-		next = append(bytes.Clone(head), lineBreak(head, tail)...)
+		next = append(bytes.Clone(head), lineBreak(head, tail, nl)...)
 		next = append(next, indent...)
 	} else {
 		if string(tail) == inline {
@@ -467,14 +524,20 @@ func setTail(extra *hujson.Extra, multiline bool, indent, inline string) {
 
 // lineBreak keeps the newline that a line comment already ends with, or the
 // newlines of the old tail (so a blank line stays), or adds one.
-func lineBreak(head, tail []byte) []byte {
+func lineBreak(head, tail []byte, nl string) []byte {
 	if n := bytes.Count(tail, []byte("\n")); n > 0 {
-		return bytes.Repeat([]byte("\n"), n)
+		return bytes.Repeat([]byte(nl), n)
 	}
 	if bytes.HasSuffix(head, []byte("\n")) {
 		return nil
 	}
-	return []byte("\n")
+	return []byte(nl)
+}
+
+// endsWithBreak reports whether b ends with nl. hujson can leave a bare
+// "\n" where a CRLF file had "\r\n".
+func endsWithBreak(b []byte, nl string) bool {
+	return bytes.HasSuffix(b, []byte(nl))
 }
 
 // lastLine returns the text after the last newline in extra. Because a line
@@ -489,33 +552,113 @@ func lastLine(extra []byte) (string, bool) {
 
 // commentEnd is the offset just past the last comment in extra (0 if none).
 func commentEnd(extra []byte) int {
-	end, n := 0, 0
-	for n < len(extra) {
-		switch extra[n] {
-		case ' ', '\t', '\r', '\n':
+	end := 0
+	for n := 0; n < len(extra); {
+		if isSpace(extra[n]) {
 			n++
-		case '/':
-			if n+1 < len(extra) && extra[n+1] == '/' {
-				i := bytes.IndexByte(extra[n:], '\n')
-				if i < 0 {
-					return len(extra)
-				}
-				n += i + 1
-			} else if n+1 < len(extra) && extra[n+1] == '*' {
-				i := bytes.Index(extra[n+2:], []byte("*/"))
-				if i < 0 {
-					return len(extra)
-				}
-				n += i + 4
-			} else {
-				return len(extra)
-			}
-			end = n
-		default:
+			continue
+		}
+		size := commentLen(extra[n:])
+		if size == 0 {
 			return len(extra)
 		}
+		n += size
+		end = n
 	}
 	return end
+}
+
+// indentComments indents comment lines that start at column 0. hujson
+// writes a moved value's leading comments right after a line break, without
+// the indentation they had.
+func indentComments(extra *hujson.Extra, indent string) {
+	b := []byte(*extra)
+	var out []byte
+	last := 0
+	for _, start := range commentStarts(b) {
+		if start > 0 && b[start-1] == '\n' {
+			out = append(out, b[last:start]...)
+			out = append(out, indent...)
+			last = start
+		}
+	}
+	if out != nil {
+		*extra = append(out, b[last:]...)
+	}
+}
+
+// restoreGap puts back the blank lines that hujson drops when it removes a
+// child. The removed child's leftover comments (a comment on the previous
+// child's line) are joined to the text that followed the child, and that
+// text loses its leading whitespace. before is that text as it was before
+// the remove. When the joined text ends with a comment block of before and
+// has fewer line breaks in front of that block than before had, the old
+// whitespace is restored. Only whitespace changes.
+func restoreGap(extra *hujson.Extra, before []byte) {
+	cur := []byte(*extra)
+	for _, start := range commentStarts(before) {
+		rest := before[start:]
+		if !bytes.HasSuffix(cur, rest) {
+			continue
+		}
+		at := len(cur) - len(rest)
+		curWS := cur[wsRunStart(cur, at):at]
+		oldWS := before[wsRunStart(before, start):start]
+		if bytes.Count(oldWS, []byte("\n")) > bytes.Count(curWS, []byte("\n")) {
+			next := append(bytes.Clone(cur[:at-len(curWS)]), oldWS...)
+			*extra = append(next, rest...)
+		}
+		return
+	}
+}
+
+// wsRunStart is the start of the whitespace run that ends at end.
+func wsRunStart(b []byte, end int) int {
+	for end > 0 && isSpace(b[end-1]) {
+		end--
+	}
+	return end
+}
+
+func isSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+// commentStarts lists the offsets where comments start in extra.
+func commentStarts(extra []byte) []int {
+	var starts []int
+	for n := 0; n < len(extra); {
+		if isSpace(extra[n]) {
+			n++
+			continue
+		}
+		size := commentLen(extra[n:])
+		if size == 0 {
+			return starts
+		}
+		starts = append(starts, n)
+		n += size
+	}
+	return starts
+}
+
+// commentLen is the length of the comment at the start of b, including a
+// line comment's newline, or 0 when b does not start with a comment. An
+// unterminated comment runs to the end.
+func commentLen(b []byte) int {
+	switch {
+	case bytes.HasPrefix(b, []byte("//")):
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			return i + 1
+		}
+		return len(b)
+	case bytes.HasPrefix(b, []byte("/*")):
+		if i := bytes.Index(b[2:], []byte("*/")); i >= 0 {
+			return i + 4
+		}
+		return len(b)
+	}
+	return 0
 }
 
 func hasComment(extra []byte) bool {
@@ -545,17 +688,19 @@ func splitPointer(p string) (parent, last string) {
 
 // marshalValue encodes an inserted value: indented below prefix when its
 // parent is multiline, compact otherwise. HTML characters are not escaped.
-func marshalValue(v any, prefix, unit string, multiline bool) ([]byte, error) {
+func marshalValue(v any, prefix string, f format, multiline bool) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if multiline {
-		enc.SetIndent(prefix, unit)
+		enc.SetIndent(prefix, f.unit)
 	}
 	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+	out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	// Encoded strings escape their newlines, so every newline is layout.
+	return bytes.ReplaceAll(out, []byte("\n"), []byte(f.nl)), nil
 }
 
 // marshalPatch builds a one-op patch. The value is spliced in as text so its

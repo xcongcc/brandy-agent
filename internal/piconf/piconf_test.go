@@ -1492,3 +1492,82 @@ func TestModelsEditThatDoesNotReadBackIsNotWritten(t *testing.T) {
 		t.Fatalf("file changed: %s", data)
 	}
 }
+
+func TestModelsRemovingNeighboursKeepsSectionComment(t *testing.T) {
+	t.Run("models", func(t *testing.T) {
+		fixture := `{
+  "providers": {
+    "lab": {
+      "baseUrl": "https://lab.example/v1",
+      "models": [
+        {"id": "a"}, // note a
+        {"id": "b"}, // note b
+
+        // section: slow models
+
+        {"id": "c"}
+      ]
+    }
+  }
+}
+`
+		got := editModels(t, fixture, labModels(ProviderModel{ID: "c"}))
+		want := replaced(t, fixture, `        {"id": "a"}, // note a
+        {"id": "b"}, // note b
+`, "")
+		assertGolden(t, got, want)
+	})
+	t.Run("provider members", func(t *testing.T) {
+		fixture := `{
+  "providers": {
+    "lab": {
+      "name": "Lab", // display name
+      "apiKey": "secret", // key
+
+      // endpoint
+
+      "baseUrl": "https://lab.example/v1",
+      "models": [{"id": "c"}]
+    }
+  }
+}
+`
+		got := editModels(t, fixture, func(s *Service) error {
+			return s.SaveProvider(ProviderInput{
+				ID: "lab", BaseURL: "https://lab.example/v1", ClearKey: true,
+				Models: []ProviderModel{{ID: "c"}},
+			})
+		})
+		want := replaced(t, fixture, `      "name": "Lab", // display name
+      "apiKey": "secret", // key
+`, "")
+		assertGolden(t, got, want)
+	})
+}
+
+func TestModelsCRLFFileKeepsCRLF(t *testing.T) {
+	fixture := strings.ReplaceAll(`{
+  // lab
+  "providers": {
+    "lab": {"baseUrl": "https://lab.example/v1", "models": [{"id": "a"}]}
+  }
+}
+`, "\n", "\r\n")
+	got := editModels(t, fixture, func(s *Service) error {
+		return s.SaveProvider(ProviderInput{
+			ID: "new", Create: true, BaseURL: "https://new.example/v1", Models: []ProviderModel{{ID: "m1"}},
+		})
+	})
+	want := replaced(t, fixture, "\r\n  }\r\n}", strings.ReplaceAll(`,
+    "new": {
+      "baseUrl": "https://new.example/v1",
+      "models": [
+        {
+          "id": "m1"
+        }
+      ]
+    }
+  }
+}`, "\n", "\r\n"))
+	assertGolden(t, got, want)
+}

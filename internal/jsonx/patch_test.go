@@ -73,7 +73,7 @@ func edit(t *testing.T, before, after, want string) {
 		t.Fatal(err)
 	}
 	if string(got) != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		t.Fatalf("got:\n%s\nwant:\n%s\n(%q)", got, want, got)
 	}
 	if !reflect.DeepEqual(decode(t, string(got)), decode(t, after)) {
 		t.Fatalf("result does not decode to the target: %s", got)
@@ -137,4 +137,30 @@ func TestApplyPatchStartsEmptyInputFromObject(t *testing.T) {
 			t.Fatalf("%q: got %q", data, got)
 		}
 	}
+}
+
+func TestApplyPatchKeepsSectionCommentWhenNeighboursGo(t *testing.T) {
+	t.Run("array", func(t *testing.T) {
+		before := "{\n  \"models\": [\n    {\"id\": \"a\"}, // note a\n    {\"id\": \"b\"}, // note b\n\n    // section: slow models\n\n    {\"id\": \"c\"}\n  ]\n}\n"
+		edit(t, before, `{"models": [{"id": "c"}]}`,
+			"{\n  \"models\": [\n\n    // section: slow models\n\n    {\"id\": \"c\"}\n  ]\n}\n")
+	})
+	t.Run("object members, removed first to last", func(t *testing.T) {
+		before := "{\n  \"api\": \"x\", // note api\n  \"name\": \"Lab\", // note name\n\n  // section\n\n  \"url\": \"u\"\n}\n"
+		edit(t, before, `{"url": "u"}`, "{\n\n  // section\n\n  \"url\": \"u\"\n}\n")
+	})
+	t.Run("object members, removed last to first", func(t *testing.T) {
+		before := "{\n  \"name\": \"Lab\", // note name\n  \"headers\": {}, // note headers\n\n  // section\n\n  \"url\": \"u\"\n}\n"
+		edit(t, before, `{"url": "u"}`, "{\n\n  // section\n\n  \"url\": \"u\"\n}\n")
+	})
+	t.Run("before the closing bracket", func(t *testing.T) {
+		before := "[\n  1, // one\n  2, // two\n  3 // three\n\n  // end\n]\n"
+		edit(t, before, `[1]`, "[\n  1 // one\n\n  // end\n]\n")
+	})
+}
+
+func TestApplyPatchKeepsCRLF(t *testing.T) {
+	before := "{\r\n  // note\r\n  \"models\": [\r\n    {\"id\": \"a\"}\r\n  ]\r\n}\r\n"
+	edit(t, before, `{"models": [{"id": "a"}, {"id": "b", "n": 1}], "x": {}}`,
+		"{\r\n  // note\r\n  \"models\": [\r\n    {\"id\": \"a\"},\r\n    {\r\n      \"id\": \"b\",\r\n      \"n\": 1\r\n    }\r\n  ],\r\n  \"x\": {}\r\n}\r\n")
 }
