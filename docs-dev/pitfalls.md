@@ -422,8 +422,10 @@ catches them, but remove stale ranges rather than renaming one copy.
 **Symptom.** The action versions were several majors behind. `upload-artifact`
 v7 and `download-artifact` v8 are ESM-based, and v8 makes a digest mismatch a
 hard error instead of a warning. `action-gh-release` v3 runs on Node 24.
-**Rule.** Pin `checkout@v7` and `setup-go@v7`, keep `upload-artifact@v7` and
-`download-artifact@v8` on artifacts produced in the same run so hashes match,
+**Rule.** Pin every action to a commit SHA with its version in a comment
+(`checkout@<sha> # v7.0.1`); `scripts/workflows.test.ts` enforces it. Keep the
+`upload-artifact` v7 and `download-artifact` v8 lines on artifacts produced in
+the same run so hashes match,
 and keep `action-gh-release@v3`'s `draft: true` on re-runs. Build Windows on
 Ubuntu with NSIS and macOS on a macOS runner; a Linux runner cannot ad-hoc sign
 or create a DMG.

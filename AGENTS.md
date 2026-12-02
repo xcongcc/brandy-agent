@@ -23,7 +23,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - Web only: `bun run dev:web` (mock data; not a real pi test).
 - User docs: `bun run docs:dev`.
 - Format: `bun run format`.
-- Full gate: `bun run check` (= `scripts/check.sh`: gofmt, go mod tidy, Go build/vet/test, release script tests, Bun version pin, Vite+ format/lint/typecheck, bridge tests, Vitest, frontend build, docs build).
+- Full gate: `bun run check` (= `scripts/check.sh`: gofmt, go mod tidy, Go build/vet/test, release script, release helper, and workflow tests, Bun version pin, Vite+ format/lint/typecheck, bridge tests, Vitest, frontend build, docs build).
 - Focused checks: `bun run check:web`, `bun run test`, `bun run test:bridge`, `go test ./internal/... .`.
 - UI changes: after every UI edit, verify the changed surface without being asked. First run `bun run dev:web` and operate the surface with the `ego-browser` skill (screenshots plus DOM checks). Then run the real desktop window with `bun run dev` and inspect the same surface. `bun run dev:web` is a layout preview; it does not test the shipped mygo window. Do not report a UI change until both checks are done; if a surface cannot be reached in the desktop window, say which check is missing.
 - Vulnerability scan: `bun run audit` (`scripts/audit.sh`: govulncheck for linux/darwin/windows, `bun audit`; needs network). CI runs it in `security.yml` on PRs that change dependencies, on main, and weekly; it blocks. Acknowledge an advisory that cannot be fixed only in `scripts/audit-allow.txt`, with a tracking issue.
@@ -84,6 +84,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 
 - `CHANGELOG.md` and `CHANGELOG.zh.md` are the release record. Add the same version section to both; `scripts/release.sh` refuses to publish without the Chinese section.
 - `scripts/release.sh` runs the full check, commits `chore(release): prepare <version>`, pushes `main` and the tag, waits for the Release workflow run that built the tagged commit, verifies the draft (`scripts/release.sh verify <version>` runs the same read-only check), and publishes with generated notes. Start a missing Release run from the tag: `gh workflow run release.yml --ref v<version>`.
+- The Release workflow runs all of `ci.yml` on the tagged commit before building. The update key lives only in the `release.sh package` step of the `build` job, which runs no npm code. Do not add a dependency install or other npm step to that job; `scripts/workflows.test.ts` enforces this and the SHA pins on every action.
 - Release notes are `scripts/release-notes-header.md` followed by the CHANGELOG section. The header links each download row to its release asset. Use `APP_VERSION` in link text and `__VERSION__` in URLs; `release.sh` replaces both. Keep the header's asset names, links, install commands, and first-launch notes in sync with the build; the draft check requires every asset the header links to.
 - Delta updates are off (`updates.deltas: 0`) and the draft check rejects `.delta` assets. Do not add them back without an explicit decision; updates download the full archive.
 - Never commit, print, or log update private keys or credentials. Signing and notarization are optional and read from environment variables.

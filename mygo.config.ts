@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "mygo-cli";
+// Type-only: the release build evaluates this file with the update key in
+// its environment and no node_modules, so it must import no npm code.
+import type { Config } from "mygo-cli";
 
 const signingIdentity = process.env.MACOS_SIGNING_IDENTITY;
 const notaryProfile = process.env.MACOS_NOTARY_PROFILE;
@@ -13,7 +15,7 @@ const version =
   process.env.BRANDY_AGENT_VERSION ??
   readFileSync(new URL("./VERSION", import.meta.url), "utf8").trim();
 
-export default defineConfig({
+export default {
   name: "brandy-agent",
   slug: "brandy-agent",
   identifier: "org.brandy-agent.desktop",
@@ -50,4 +52,4 @@ export default defineConfig({
   frontendDist: "frontend/dist",
   bindings: "frontend/src/mygo.ts",
   out: "build",
-});
+} satisfies Config;
