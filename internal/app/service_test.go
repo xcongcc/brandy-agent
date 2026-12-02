@@ -84,3 +84,32 @@ func TestBootstrapReportsSettingsRecovery(t *testing.T) {
 		t.Fatalf("an unreadable file must be reported: %+v", boot)
 	}
 }
+
+func TestSetPreferencesFontSizeBounds(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := NewPiResolver(store)
+	pi.started = true // Keep pi discovery out of this test.
+	s := New(store, dir, nil, pi)
+	size := func(n int) *int { return &n }
+	patch := func(code, ui, wantCode, wantUI int) {
+		t.Helper()
+		if err := s.SetPreferences(Preferences{CodeFontSize: size(code), UIFontSize: size(ui)}); err != nil {
+			t.Fatalf("patching code=%d ui=%d: %v", code, ui, err)
+		}
+		if cfg := store.Snapshot(); cfg.CodeFontSize != wantCode || cfg.UIFontSize != wantUI {
+			t.Fatalf("after patching code=%d ui=%d: got code=%d ui=%d, want code=%d ui=%d",
+				code, ui, cfg.CodeFontSize, cfg.UIFontSize, wantCode, wantUI)
+		}
+	}
+
+	// Out-of-range sizes are ignored without an error and keep the previous value.
+	patch(10, 11, 10, 11)
+	patch(9, 10, 10, 11)
+	patch(22, 22, 22, 22)
+	patch(23, 23, 22, 22)
+}

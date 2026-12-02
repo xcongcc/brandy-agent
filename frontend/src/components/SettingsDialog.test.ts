@@ -257,6 +257,40 @@ describe("Send on Enter", () => {
   });
 });
 
+describe("font sizes", () => {
+  async function optionsOf(name: string) {
+    const trigger = document.body.querySelector<HTMLElement>(`[aria-label="${name}"]`);
+    if (!trigger) throw new Error(`no ${name} select`);
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      trigger.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      trigger.click();
+    });
+    const labels = [...document.body.querySelectorAll<HTMLElement>("[role=option]")].map((el) =>
+      el.textContent?.trim(),
+    );
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    });
+    return labels;
+  }
+
+  // The lists span the sizes the backend accepts (10..22 and 11..22).
+  it("offers code font sizes 10 to 22 px", async () => {
+    render(discovered);
+    await click(button("Text and input"));
+    const sizes = Array.from({ length: 13 }, (_, i) => `${10 + i}px`);
+    expect(await optionsOf("Code font size")).toEqual(sizes);
+  });
+
+  it("offers interface sizes 11 to 22", async () => {
+    render(discovered);
+    await click(button("Text and input"));
+    const sizes = Array.from({ length: 12 }, (_, i) => `${Math.round(((11 + i) / 14) * 100)}%`);
+    expect(await optionsOf("Interface size")).toEqual(sizes);
+  });
+});
+
 describe("the pi path field", () => {
   it("shows the discovered pi once discovery finishes", async () => {
     render(checking);

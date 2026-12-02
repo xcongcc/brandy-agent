@@ -319,6 +319,8 @@ func (s *Service) SetPreferences(p Preferences) error {
 			}
 			c.Palette = pal
 		}
+		// Out-of-range sizes are ignored. The bounds match CODE_FONT_MIN/MAX
+		// and UI_SIZE_MIN/MAX in frontend/src/lib/types.ts.
 		if p.CodeFontSize != nil && *p.CodeFontSize >= 10 && *p.CodeFontSize <= 22 {
 			c.CodeFontSize = *p.CodeFontSize
 		}

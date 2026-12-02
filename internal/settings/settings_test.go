@@ -314,6 +314,44 @@ func TestUpdateRoundTripAndValidation(t *testing.T) {
 	}
 }
 
+func TestFontSizeBoundsOnLoad(t *testing.T) {
+	cases := []struct {
+		name             string
+		code, ui         int
+		wantCode, wantUI int
+	}{
+		{"minimum is kept", 10, 11, 10, 11},
+		{"below minimum resets to defaults", 9, 10, 13, 14},
+		{"maximum is kept", 22, 22, 22, 22},
+		{"above maximum resets to defaults", 23, 23, 13, 14},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Update(func(c *Settings) error {
+				c.CodeFontSize = tc.code
+				c.UIFontSize = tc.ui
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			again, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := again.Snapshot()
+			if cfg.CodeFontSize != tc.wantCode || cfg.UIFontSize != tc.wantUI {
+				t.Fatalf("after reload code=%d ui=%d, want code=%d ui=%d",
+					cfg.CodeFontSize, cfg.UIFontSize, tc.wantCode, tc.wantUI)
+			}
+		})
+	}
+}
+
 func TestSendOnEnterDefaultsForOldFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"version":1,"theme":"dark"}`), 0o600); err != nil {

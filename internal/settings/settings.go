@@ -269,6 +269,8 @@ func merge(def, cfg Settings) Settings {
 	if cfg.Permissions.Policy != PolicyAsk && cfg.Permissions.Policy != PolicyAllow {
 		cfg.Permissions.Policy = def.Permissions.Policy
 	}
+	// Font size bounds match CODE_FONT_MIN/MAX and UI_SIZE_MIN/MAX in
+	// frontend/src/lib/types.ts.
 	if cfg.CodeFontSize < 10 || cfg.CodeFontSize > 22 {
 		cfg.CodeFontSize = def.CodeFontSize
 	}
