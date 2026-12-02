@@ -52,12 +52,14 @@ bun run check:web
 - `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
 - `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。
-- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，以及中文计数和标签。
-- `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
+- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，以及中文计数和标签。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。
+- `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
 - `app/root.test.ts`：根兜底界面显示期间 pi 事件仍进入 store，重试会重新挂载，事件只订阅一次。`app/App.remount.test.ts` 挂载真实的 App：根的重试之后，设置提示不重复，新对话草稿保留。
 - `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。
+- `lib/transcript-folder.test.ts`：在 2,000 条目的历史上测试增量折叠。对每种事件（文本和思考增量、用户和助手的 `message_end`、`tool_execution_start`/`update`/`end`、toolResult 的 `message_end`、授权、扩展消息、`compaction_end`）统计条目和工具运行的读取次数，检查只有允许的行得到新对象，且结果等于 `foldEntries`。另外：切换到 id 相同的分支时所有行重新折叠，reset，相同输入返回同一结果（StrictMode），以及与完整折叠的带种子比较，覆盖 200 个各 60 个事件的随机序列（重复的调用 id、孤立结果、未知调用的运行、随机重新读取）。`store/session-reducer.test.ts` 检查折叠依赖的约定：追加事件保留之前的条目对象，工具事件保留其他工具运行。
+- `lib/use-transcript-items.test.ts`：在 StrictMode 下，实时行和工具运行不变时 hook 仍显示每个新条目；没有会话后再次传入相同条目时，所有行重新折叠。
 - `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
@@ -247,6 +249,7 @@ bun run dev:web
 - 会话列表扫描。
 - 命令面板搜索。
 - 流式文本更新。
+- 长会话中的流式工具输出（`lib/transcript-folder.test.ts` 中的读取次数和行数检查覆盖）。
 - 长时间会话的内存和滚动。
 
 预算不是自动测试。手工测量时记录：

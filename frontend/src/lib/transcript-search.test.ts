@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ChatItem, ToolBlock } from "./transcript";
+import { reduceEvent } from "../store/session-reducer";
+import { callId, chatSession, longHistory, toolUpdate } from "./test-transcript";
+import { createTranscriptFolder, type ChatItem, type ToolBlock } from "./transcript";
 import {
   findInTranscript,
   findRanges,
@@ -116,6 +118,24 @@ describe("findInTranscript cache", () => {
       expect(findInTranscript([settled, live("needle and more")], "needle")).toEqual([0, 1]);
       // The query and the new live row; the settled row's text is not folded again.
       expect(lower.mock.contexts.map(String)).toEqual(["needle", "needle and more"]);
+    } finally {
+      lower.mockRestore();
+    }
+  });
+
+  it("folds only the row a tool update rebuilds", () => {
+    const folder = createTranscriptFolder();
+    let s = chatSession({ entries: longHistory(20) });
+    findInTranscript(folder.fold(s.entries, s.runs).items, "output");
+    s = reduceEvent(s, toolUpdate(callId(7), "streamed output"));
+    const items = folder.fold(s.entries, s.runs).items;
+    const lower = vi.spyOn(String.prototype, "toLowerCase");
+    try {
+      expect(findInTranscript(items, "answer 7")).toEqual([items.findIndex((i) => i.id === "f7")]);
+      // The query and the one rebuilt row (its preamble is folded, so its text
+      // is empty); the other 59 rows hit the cache.
+      const rebuilt = searchableText(items.find((item) => item.id === "a7")!);
+      expect(lower.mock.contexts.map(String)).toEqual(["answer 7", rebuilt]);
     } finally {
       lower.mockRestore();
     }

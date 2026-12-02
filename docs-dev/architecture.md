@@ -382,6 +382,7 @@ Main techniques:
 
 - 16 ms delta coalescing.
 - Virtualized transcript.
+- Incremental transcript fold: settled rows keep their objects across streaming and tool events.
 - Lazy Markdown, code grammars, Mermaid, and KaTeX.
 - First paint from JSONL without a full context rebuild.
 - Session summary cache.

@@ -1,6 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PiEvent } from "../lib/pi-types";
+import {
+  approvalAppended,
+  assistantEnd,
+  chatSession,
+  compactionEnd,
+  longHistory,
+  noteAppended,
+  toolEnd,
+  toolResultEnd,
+  toolStart,
+  toolUpdate,
+  userEnd,
+} from "../lib/test-transcript";
 import { reduceEvent, reduceExit, type ChatSession } from "./session-reducer";
 
 function session(extra: Partial<ChatSession> = {}): ChatSession {
@@ -146,5 +159,39 @@ describe("session reducer", () => {
       error: "earlier",
     });
     expect(reduceExit(cur, "pi crashed").error).toBe("pi crashed");
+  });
+});
+
+// createTranscriptFolder relies on these: an appending event keeps every
+// earlier entry object, and a tool event replaces only its own run.
+describe("entries and runs the transcript fold relies on", () => {
+  it("keeps every earlier entry object when an event appends", () => {
+    let s = chatSession({ entries: longHistory(3) });
+    for (const event of [
+      userEnd("u", 1),
+      assistantEnd(["c-new"], 2),
+      toolResultEnd("c-new", 3),
+      approvalAppended("ap", "c-new"),
+      noteAppended("note", "n"),
+      compactionEnd(10),
+    ]) {
+      const next = reduceEvent(s, event);
+      expect(next.entries).toHaveLength(s.entries.length + 1);
+      s.entries.forEach((entry, i) => expect(next.entries[i]).toBe(entry));
+      s = next;
+    }
+  });
+
+  it("replaces only the event's run on a tool event", () => {
+    let s = chatSession();
+    s = reduceEvent(s, toolStart("c1"));
+    s = reduceEvent(s, toolStart("c2"));
+    for (const event of [toolUpdate("c2", "part"), toolEnd("c2", "done")]) {
+      const next = reduceEvent(s, event);
+      expect(next.runs["c1"]).toBe(s.runs["c1"]);
+      expect(next.runs["c2"]).not.toBe(s.runs["c2"]);
+      expect(next.entries).toBe(s.entries);
+      s = next;
+    }
   });
 });

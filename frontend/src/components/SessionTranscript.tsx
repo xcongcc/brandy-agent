@@ -1,6 +1,6 @@
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, Check, CircleAlert, Copy, GitFork, Loader2 } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import type { ChatSession } from "../store/chat";
 import { cn } from "../lib/cn";
 import { copyText } from "../lib/clipboard";
 import { messageTime } from "../lib/format";
-import { t } from "../lib/i18n";
+import { getLocale, subscribeLocale, t } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
@@ -205,7 +205,17 @@ export function SessionTranscript({
   );
 }
 
-function TranscriptRow({ item, onFork }: { item: ChatItem; onFork?: (entryId: string) => void }) {
+// Memoized so a settled row whose object is unchanged does not render again
+// while the chat streams. memo also stops LocaleRoot's re-render here, and rows
+// call t() and messageTime(), so each row subscribes to the locale itself.
+const TranscriptRow = memo(function TranscriptRow({
+  item,
+  onFork,
+}: {
+  item: ChatItem;
+  onFork?: (entryId: string) => void;
+}) {
+  useSyncExternalStore(subscribeLocale, getLocale);
   switch (item.kind) {
     case "user":
       return <UserMessage item={item} onFork={onFork} />;
@@ -285,7 +295,7 @@ function TranscriptRow({ item, onFork }: { item: ChatItem; onFork?: (entryId: st
       );
     }
   }
-}
+});
 
 function statusLabel(status: string): string {
   switch (status) {

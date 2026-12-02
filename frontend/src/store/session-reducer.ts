@@ -50,6 +50,12 @@ export type ChatSession = {
    * The display title is derived by sessionTitle in lib/session-title.
    */
   firstMessage: string;
+  /**
+   * Settled entries. They change only by appending to a copy of the same array
+   * (earlier entry objects kept, in order) or by replacing the array with a
+   * fresh read. Nothing edits an entry in place; the incremental transcript
+   * fold (createTranscriptFolder) relies on this.
+   */
   entries: Entry[];
   live: LiveAssistant | null;
   runs: Record<string, ToolRunView>;
