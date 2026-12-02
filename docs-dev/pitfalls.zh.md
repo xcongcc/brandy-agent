@@ -396,3 +396,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-085：状态事件绕过合并器，抢在最后的增量之前送达
 **证据。** #99：`Manager.Start` 让 pi 记录经过合并器排队，却直接发出 `status`（`starting`、`ready`、`exited`）和 `extension-ui` 事件。文本增量要等最多 16 ms 的合并周期，而 `exited` 立即发出，于是运行中途崩溃后，渲染进程先收到 `exited`，再收到最后的文本。聊天 store 收到 `text` 事件会设置 `streaming: true`，崩溃的会话因此又显示为生成中。审批请求同样可能出现在它之前的文本前面。
 **规则。** 每个 manager 只有一条有序的投递路径：所有事件都经过 `coalescer.Push`。非记录事件是刷新点：先发出待合并的增量，再原样发出该事件。不要再加第二条直接发出的路径。由 `TestMidStreamExitReportsInOrder` 和 `TestCoalescerFlushesBeforeStatus` 覆盖。
+
+### P-086：启动失败时有时报告 `exited`，有时不报告
+**证据。** #15：`Start` 的失败路径先关闭 pi，再移除会话。`wait()` 在执行退出回调之前就关闭了 `done`，于是 `Start` 的移除和回调的移除相互竞争，启动失败或被取消时，渲染进程大约一半的运行会收到 `exited`。
+**规则。** 先移除会话，再关闭进程，与 `Close` 和 `closeFile` 一致，这样启动失败永远不会报告 `exited`；错误由 `Start` 自己返回。由 `TestStartFailsWhenPiNeverAnswers` 和 `TestAbortDuringStart` 固定。

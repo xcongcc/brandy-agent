@@ -747,3 +747,13 @@ request could likewise appear before the text that preceded it.
 emitted first, then the event as is. Do not add a second, direct emit path.
 `TestMidStreamExitReportsInOrder` and `TestCoalescerFlushesBeforeStatus`
 cover it.
+
+### P-086 — A failed start reported `exited` on some runs and not on others
+**Evidence.** #15: `Start`'s failure paths closed pi first and removed the
+session after. `wait()` closes `done` before it runs the exit callback, so
+`Start`'s removal and the callback's removal raced, and the renderer got
+`exited` for a failed or cancelled start in about half of the runs.
+**Rule.** Remove the session before closing the process, as `Close` and
+`closeFile` do, so a failed start never reports `exited`; `Start` returns
+the error itself. `TestStartFailsWhenPiNeverAnswers` and
+`TestAbortDuringStart` pin it.

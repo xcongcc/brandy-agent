@@ -110,11 +110,10 @@ func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
 	}
 	waitProcessGone(t, p, exitRan)
 	log.settle(t, m)
-	// Start's cleanup and the exit callback both try to remove the session;
-	// whichever wins decides whether exited is reported, so it is optional.
-	statuses := log.statuses(id)
-	if !slices.Equal(statuses, []string{"starting"}) && !slices.Equal(statuses, []string{"starting", "exited"}) {
-		t.Fatalf("statuses = %v, want starting and at most one exited", statuses)
+	// Start returns the failure itself; it removes the session before it
+	// closes pi, so the exit is never reported as exited.
+	if statuses := log.statuses(id); !slices.Equal(statuses, []string{"starting"}) {
+		t.Fatalf("statuses = %v, want only starting", statuses)
 	}
 }
 
@@ -349,15 +348,10 @@ func TestAbortDuringStart(t *testing.T) {
 			if slices.Contains(statuses, "ready") {
 				t.Fatalf("an aborted start reported ready: %v", statuses)
 			}
-			// A user close removes the session first, so its exit is not
-			// reported. After a cancel, Start's cleanup races the exit
-			// callback for the removal (see TestStartFailsWhenPiNeverAnswers).
-			maxExited := 0
-			if tc.name == "cancel" {
-				maxExited = 1
-			}
-			if n := countStatus(statuses, "exited"); n > maxExited {
-				t.Fatalf("statuses = %v, want at most %d exited", statuses, maxExited)
+			// Every abort removes the session before pi exits, so none is
+			// reported as exited.
+			if n := countStatus(statuses, "exited"); n != 0 {
+				t.Fatalf("statuses = %v, want no exited", statuses)
 			}
 		})
 	}

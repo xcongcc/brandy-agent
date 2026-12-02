@@ -130,7 +130,7 @@ go test ./internal/...
 - 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 目前只跑 `internal/auth`（#52）。
 - 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`，从不在 CI 中运行。
 
-`agent` 测试只有一个假 pi：`fakepi_test.go` 以 `pi` 模式重新运行测试二进制，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本规定每条命令的回答、要输出的记录、要写的 stderr、要记录的内容，以及何时退出。没有测试再用 shell 脚本充当 pi，所以 `agent` 测试在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 结束，测试随之失败。
+`agent` 测试只有一个假 pi：`fakepi_test.go` 以 `pi` 模式重新运行测试二进制，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本规定每条命令的回答、要输出的记录、要写的 stderr、要记录的内容，以及何时退出。没有测试再用 shell 脚本充当 pi，所以 `agent` 测试在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
 `shellpath`、`auth`、`piinfo` 和 `agent` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的分离进程在正常退出、取消和关闭应用后都还在，而忽略关闭事件的控制台子进程和登录进程在取消和关闭应用后都已结束。
 

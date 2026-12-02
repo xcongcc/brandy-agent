@@ -162,8 +162,9 @@ func runFakePi() {
 		if err != nil {
 			f.run(prog.OnEOF, fakeCommand{})
 			if prog.IgnoreEOF {
-				// Only the host's kill ends the process.
-				time.Sleep(time.Hour)
+				// Only the host's kill ends the process; the cap keeps a
+				// failed run from leaving it behind for long.
+				time.Sleep(time.Minute)
 			}
 			os.Exit(0)
 		}
@@ -297,7 +298,7 @@ func appendFile(name string, data []byte) {
 // fakePi makes every pi start in this test run the scripted fake pi. It uses
 // t.Setenv, so the test cannot run in parallel; Manager.Start passes the
 // environment on to the child. halt_on_error makes a data race in the child
-// exit 66, which the test then sees as an unexpected exit.
+// exit with code 66.
 func fakePi(t *testing.T, script piScript) func(context.Context) (string, error) {
 	t.Helper()
 	raw, err := json.Marshal(script)
