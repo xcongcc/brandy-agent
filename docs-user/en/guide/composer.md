@@ -23,12 +23,29 @@ brandy shows “Sending…” while pi confirms submission. Pressing Send again 
 
 While pi runs, Enter adds the message to the current run. The hint shows "Enter queues · Esc stops".
 
+## Queued messages
+
+A message sent while pi runs waits in pi's queue. The queue shows above the composer:
+
+- **Queued**: pi reads it at its next step in the current run.
+- **After this run**: pi runs it when the current run ends.
+
+A queued message leaves the list when pi sends it to the model; it then appears in the chat. Hover over or Tab to a long message to read all of it.
+
+**Edit queued messages** moves every queued message back to the composer, before the text you are typing. pi cannot take back a single queued message. Only text comes back: images attached to a queued message, and messages that an extension queued, are dropped.
+
+## Automatic retries
+
+When the model provider returns a temporary error, such as an overloaded server, pi tries again after a short wait. The row above the composer shows the attempt ("Retrying 1 of 3"), the seconds until the next try, and the error. **Stop retrying** cancels the retry; the run then ends without an error message.
+
 ## Stop a run
 
 A running session shows a square stop button.
 
 - Click the stop button to stop the current run.
 - Press Esc to stop. When an inline dialog is open, Esc does not stop the run.
+
+Stop first moves the queued messages back to the composer, so pi does not run them after the stop. The same rules as Edit queued messages apply: only text returns. Stop also cancels a pending retry.
 
 Stop affects only the current session. Other sessions keep running.
 
@@ -39,6 +56,7 @@ Each session keeps its own draft.
 - Switching sessions keeps the draft.
 - Closing brandy keeps the draft in local storage.
 - If pi rejects a submission, its draft and attachments stay in the composer.
+- Deleting a session also deletes its saved draft.
 
 Drafts stay on this computer. They do not enter the pi session file.
 

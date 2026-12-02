@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Server,
   Settings2,
+  RotateCw,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
@@ -38,9 +39,15 @@ import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DialogDockBoundary } from "../components/DialogDock";
 import { EmptyState } from "../components/EmptyState";
-import { DialogBoundary, ErrorBoundary, PanelErrorFallback } from "../components/ErrorBoundary";
+import {
+  DialogBoundary,
+  ErrorBoundary,
+  InlineErrorFallback,
+  PanelErrorFallback,
+} from "../components/ErrorBoundary";
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
+import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
 import { PiConfigDialog } from "../components/PiConfigDialog";
@@ -70,7 +77,7 @@ import { settingsNotices } from "../lib/settings-notices";
 import { foldEntries, liveItem } from "../lib/transcript";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { composerPermission } from "../lib/permission-mode";
-import { useChat } from "../store/chat";
+import { discardDraft, useChat } from "../store/chat";
 import {
   paletteOf,
   type Bootstrap,
@@ -97,6 +104,17 @@ function applyDisplaySettings(settings: Settings) {
 // must not announce settings notices or review pi's configuration again.
 const newSettingsNotices = settingsNotices();
 let piConfigChecked = false;
+
+// Moves focus to the composer with the caret at the end, after queued
+// messages return to it and the queue row disappears.
+function focusComposer() {
+  requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLTextAreaElement>("[data-composer-stage] textarea");
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  });
+}
 
 export function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -1108,6 +1126,21 @@ export function App() {
                 void api.previewApproval(active.appId);
               },
             },
+            {
+              id: "preview-retry",
+              label: "Preview automatic retry",
+              group: "Preview",
+              icon: RotateCw,
+              run: () => {
+                const state = useChat.getState();
+                const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
+                if (!active?.appId) {
+                  toast(t("Open a chat before previewing a retry."));
+                  return;
+                }
+                api.previewRetry(active.appId);
+              },
+            },
           ] satisfies PaletteAction[])
         : []),
     ];
@@ -1419,6 +1452,37 @@ export function App() {
                 />
               </ErrorBoundary>
             ) : null}
+            {active &&
+            (active.queues.steering.length > 0 ||
+              active.queues.followUp.length > 0 ||
+              active.retry) ? (
+              <ErrorBoundary
+                region="queue"
+                resetKeys={[active.queues, active.retry]}
+                fallback={({ reset, repeated }) => (
+                  <div className="mx-auto w-full max-w-chat px-5 pb-1">
+                    <InlineErrorFallback
+                      message={t("Could not show queued messages")}
+                      reset={reset}
+                      repeated={repeated}
+                    />
+                  </div>
+                )}
+              >
+                <QueuedMessages
+                  queues={active.queues}
+                  retry={active.retry}
+                  cancelling={active.retryCancelling}
+                  onEdit={() => {
+                    void useChat
+                      .getState()
+                      .takeQueue(active.key)
+                      .then(() => focusComposer());
+                  }}
+                  onStopRetry={() => void useChat.getState().abortRetry(active.key)}
+                />
+              </ErrorBoundary>
+            ) : null}
             {active && active.dialogs[0] ? (
               <DialogDockBoundary
                 key={active.dialogs[0].id}
@@ -1715,6 +1779,7 @@ export function App() {
               for (const path of targets) {
                 try {
                   await api.deleteSession(path);
+                  discardDraft(path);
                   deleted++;
                 } catch (err) {
                   failed++;
