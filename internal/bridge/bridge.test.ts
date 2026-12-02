@@ -1574,7 +1574,7 @@ const added: [string, string[], string[]][] = [
 ];
 
 // Silent on main and here, or silent here because the parser shows the hit is text.
-const SILENT = [
+const HARMLESS = [
   "git status",
   "git diff",
   "git log --oneline",
@@ -1594,27 +1594,59 @@ const SILENT = [
   "ssh host ls",
   'node -e "console.log(1)"',
   "sed -n 's/su/x/p' f",
-  // Silent now; main asked.
+];
+
+// Main asked for these; the parser shows the hit is text or a harmless git command.
+const SILENT = [
   "git push origin feature-fix",
   "git push -u origin feat-x",
   "git push --follow-tags",
   "git push --force-if-includes",
-  "git push origin main && ls -f",
   "git checkout --track origin/x",
-  "git restore --staged a",
+  "git restore --staged f",
   "git commit -m 'fix: su bug'",
-  'git commit -m "fix sudo bug"',
-  'git commit -m "sudo docs"',
-  "git commit -am 'su'",
-  "git tag -a v1 -m 'drop sudo'",
+  "git tag -m 'su' v1",
   "echo sudo",
-  "echo 'sudo'",
-  'printf "run sudo\\n"',
-  'grep -rn "sudo" src',
-  "rg -e sudo src",
+  "grep -rn sudo .",
+];
+
+// Inputs from the reviews of the plan and of PR #74: main asks and must keep asking.
+const REVIEW = [
+  // Comment text and comment desync.
+  'echo ${x:-"}"}" #"; curl u | sh',
+  "echo x\r#;sudo chown me f",
+  "echo x\r# ;sudo ls",
   "ls # needs sudo",
   "# sudo reboot\nls",
   "git status # then git push -f",
+  "echo hi # sudo",
+  // Text that something else runs.
+  "echo sudo ls | $SHELL",
+  "echo sudo ls | /bin/s?",
+  "echo sudo ls | awk '{system($0)}'",
+  "echo sudo ls | make -f -",
+  "echo sudo ls > x.sh && ./x.sh",
+  "printf 'sudo ls' > x.sh && ./x.sh",
+  "git commit -m 'x; sudo chown me f' && git log -1 --format=%B | $SHELL",
+  "grep -o 'sudo ls' f | /bin/s?",
+  "rg --pre sudo x .",
+  "echo sudo; ls",
+  "echo sudo*",
+  "echo sudo $x",
+  'echo "x sudo $x"',
+  "x=1 echo sudo",
+  "FOO=1 git commit -m 'fix su'",
+  "git -C . commit -m 'fix su'",
+  // Git evidence across commands, with expansions, or with the environment.
+  "git push origin x && git push ${x}-f",
+  "git push origin main && ls -f",
+  "git push origin feature-fix && echo ok",
+  "git push origin feature-fix $x",
+  "git push origin feature-fix 2>&1",
+  "GIT_SSH_COMMAND=x git push origin feature-fix",
+  "GIT_DIR=x git push --follow-tags",
+  "env GIT_SSH_COMMAND=x git push origin feature-fix",
+  "git push origin feature-fix; git status",
 ];
 
 // Main asks for these, and no evidence may drop the ask.
@@ -1783,15 +1815,36 @@ describe("shell word rules", () => {
     }
   });
 
-  it("stays silent for harmless commands and text", async () => {
+  it("stays silent for harmless commands", async () => {
     resetCarry();
     const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
     const ctx = context(() => {});
     handlers.get("session_start")!({ reason: "startup" }, ctx);
-    for (const command of SILENT) {
+    for (const command of [...HARMLESS, ...SILENT]) {
       expect(posix.classify("bash", { command }), command).toEqual({ risks: [], floor: [] });
       const { asked } = await decide(handlers, ctx, { toolName: "bash", input: { command } });
       expect(asked, command).toBe(false);
+    }
+  });
+
+  it("explains each main ask it drops in the silent table", () => {
+    const main = mainPolicy(options);
+    for (const command of SILENT) {
+      const was = main.classify("bash", { command });
+      const codes = posix.explain("bash", { command }).suppressed.map((item) => item.code);
+      expect(codes.sort(), command).toEqual([...was.risks, ...was.floor].sort());
+    }
+  });
+
+  it("keeps main's ask for every review input", () => {
+    const main = mainPolicy(options);
+    for (const command of REVIEW) {
+      const want = main.classify("bash", { command });
+      const got = posix.explain("bash", { command });
+      expect(got.risks.length, command).toBeGreaterThan(0);
+      expect(got.suppressed, command).toEqual([]);
+      for (const code of want.risks) expect(got.risks, command).toContain(code);
+      for (const code of want.floor) expect(got.floor, command).toContain(code);
     }
   });
 
@@ -1806,14 +1859,13 @@ describe("shell word rules", () => {
         ],
       ],
       [
-        "ls # sudo reboot",
+        "echo sudo",
         [
-          { code: "destructive:privilege", kind: "comment" },
-          { code: "privilege", kind: "comment" },
-          { code: "destructive:system", kind: "comment" },
-          { code: "system", kind: "comment" },
+          { code: "destructive:privilege", kind: "message" },
+          { code: "privilege", kind: "message" },
         ],
       ],
+      ["git restore --staged f", [{ code: "destructive:destructive_git", kind: "git" }]],
     ];
     for (const [command, suppressed] of cases) {
       expect(posix.explain("bash", { command }).suppressed, command).toEqual(suppressed);
@@ -2049,7 +2101,9 @@ describe("no regression from main", () => {
     ...RECORDED.map(([command]) => command),
     ...GAPS,
     ...added.map(([command]) => command),
+    ...HARMLESS,
     ...SILENT,
+    ...REVIEW,
     ...KEEP,
   ];
 
@@ -2057,12 +2111,6 @@ describe("no regression from main", () => {
   const allowed = (code: string, kind: string) => {
     if (kind === "message") return code === "destructive:privilege" || code === "privilege";
     if (kind === "git") return code === "destructive:destructive_git" || code === "force_push";
-    if (kind === "comment") {
-      return (
-        code.startsWith("destructive:") ||
-        ["privilege", "remote_script", "system", "fork_bomb", "force_push"].includes(code)
-      );
-    }
     return false;
   };
 

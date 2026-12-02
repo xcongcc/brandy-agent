@@ -120,14 +120,13 @@ Smart 检查以下情况：
 
 读取工作区外的文件不会询问，除非目标是敏感文件。pi 会从工作区外读取技能和文档。
 
-Smart 按单词读取 shell 命令，所以不会被执行的文字不触发提权和 Git 检查：
+Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（没有 `;`、`&&`、`|`、重定向、`$`、反引号、注释、通配符，开头也没有 `NAME=value`），可以确定某些单词不会被执行：
 
-- 提交或标签说明：`git commit -m 'fix: su bug'`；
-- 没有接管道或重定向的 `echo`、`printf` 文字：`echo sudo`；
-- 没有接管道或重定向的 `grep`、`rg` 搜索模式：`grep -rn "sudo" src`；
-- 注释：`ls # needs sudo`。
+- 提交或标签说明：`git commit -m 'fix: su bug'`、`git tag -m 'su' v1`；
+- `echo`、`printf`、`grep`、`rg` 的参数：`echo sudo`、`grep -rn sudo .`；
+- 子命令前没有 Git 选项的 `git push`、`git checkout`、`git restore` 的选项：`git push origin feature-fix`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`。
 
-Git 选项按选项读取，所以 `git push origin feature-fix`、`git push --follow-tags`、`git checkout --track origin/x`、`git restore --staged a` 不询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。同一条命令还会把文字当代码运行时（例如 `| sh`、`xargs`、`eval`、`ssh`），以及在 PowerShell 中，这些例外都不适用。其他检查（例如递归删除）仍然读取引号中的文字：`git commit -m "rm -rf build"` 会询问。
+这些不触发提权和 Git 检查。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。其他检查（例如递归删除）同样读取引号中的文字：`git commit -m "rm -rf build"` 会询问。
 
 Smart 是启发式规则。它不覆盖所有命令。脚本解释器可以绕过命令检查，例如：
 

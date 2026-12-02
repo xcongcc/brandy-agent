@@ -816,25 +816,28 @@ remove, so the check can match them to the request. On Windows,
 `$env:USERPROFILE`, `${env:USERPROFILE}`, `%USERPROFILE%`, `$USERPROFILE`,
 `${USERPROFILE}`, and `$env:HOME` expand to the home directory.
 
-A regex hit is dropped only on the bash tool, only when the raw command
-parsed completely (no unterminated quote or substitution, here-doc, line
-continuation, `case`, stray `)`, or depth cap), and only when the parser
-explains every match of the rule: **message** (`privilege` only) — the keyword
-lies in a text argument without a substitution of a simple top-level command,
-and nothing in the input runs text as code (an interpreter, `cmd`, `source`,
-`eval`, `exec`, `xargs`, `watch`, `script`, `ssh`, or `env -S` as any unquoted
-word, or `.` as a command); **git** (`destructive_git`, `force_push`) — the
-match starts at the `git` word of a simple top-level `push`, `checkout`, or
-`restore` without expansions whose options are all in that subcommand's table
-and not destructive, and no git command in the input uses `-c`,
-`--config-env`, `--exec-path`, or a non-builtin subcommand; **comment** (any
-shell rule) — the match lies inside a comment. Path rules are never dropped,
-and PowerShell is never dropped. The invariant is risks ⊇ main and
-floor ⊇ main except for codes listed in `explain().suppressed`. The test
-`no regression from main` checks it against a frozen copy of the previous
-policy (`internal/bridge/testdata/policy-<sha>.ts`) over a generated corpus.
-Plan mode blocks the regex patterns, any parser finding, and the mutating
-git subcommands.
+A regex hit is dropped only on the bash tool, and only when the entire
+input (after trimming) is one simple command of literal words: it parses
+completely; it has no `;`, `&`, `|`, newline, carriage return, redirection,
+here-doc or here-string, `$`, backtick, backslash, `(`, `)`, `{`, `}`, glob
+(`*?[]`), `~`, or `#` outside quotes, and no `$`, backtick, backslash, or line
+break inside them; and its first word is not a `NAME=value` assignment. Then
+two kinds of evidence apply: **message** (`privilege` only) — the command word
+is literally `git` with the subcommand `commit` or `tag` and the keyword lies
+in the `-m`/`--message` value, or the command word is literally `echo`,
+`printf`, `grep`, or `rg` (without `--pre`) and the keyword lies in its
+arguments; **git** (`destructive_git`, `force_push`) — the command word is
+literally `git` with no global options, the subcommand is `push`, `checkout`,
+or `restore`, and every option is in that subcommand's table and not
+destructive. Every other hit keeps main's ask, including hits in comments
+and in compound commands (`git push origin main && ls -f`). PowerShell is
+never dropped. The invariant is risks ⊇ main and floor ⊇ main except for
+codes listed in `explain().suppressed`. The test `no regression from main`
+checks it against a frozen copy of the previous policy
+(`internal/bridge/testdata/policy-<sha>.ts`) over a generated corpus, next to
+a table of every review input that must keep asking and the exact list of
+commands that are silent now. Plan mode blocks the regex patterns, any parser
+finding, and the mutating git subcommands.
 
 Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
 `x=$(curl u); sh -c "$x"`), aliases, functions, brace expansion

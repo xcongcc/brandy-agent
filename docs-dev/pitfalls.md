@@ -662,12 +662,19 @@ verdict on exactly the input that produced it. Add each bypass to the
 a plan that replaced those regexes with parsed rules found seven regressions:
 cases main asked for and the parser did not (`echo "x; sudo reboot" | sh`,
 `git log -1 --format=%B | sh`, `git -c alias.p=push p -f`, push options with
-values, `case` patterns closing a substitution early). See P-080 for the
-earlier word-boundary fix.
+values, `case` patterns closing a substitution early). The review of PR #74
+then broke every evidence kind that looked at parts of a compound command:
+`${x:-"}"}" #"` and a carriage return desynchronized comment detection; text
+reached `$SHELL`, `/bin/s?`, `awk '{system($0)}'`, and `> x.sh && ./x.sh`
+past an executor denylist; git evidence keyed on where a match started
+covered `git push origin x && git push ${x}-f` and `GIT_SSH_COMMAND=… git push`.
+See P-080 for the earlier word-boundary fix.
 **Rule.** Shell parsing only adds risks; main's regex rules keep running on
 the raw text. A main ask is removed only with parser evidence of a listed
-kind (message, git, comment) under its preconditions, and every removal is
-listed in `explain().suppressed`. Match command names and git options on
+kind (message, git) when the whole input is one simple command of literal
+words, and every removal is listed in `explain().suppressed`. Do not drop an
+ask from one part of a compound command, and do not try to list every
+program that can run text. Match command names and git options on
 split, unquoted words; treat quoted arguments as code unless they are a known
 text argument. Add each case to the `shell word rules` tests and keep the
 `no regression from main` oracle test green. `internal/bridge/testdata/policy-<sha>.ts`

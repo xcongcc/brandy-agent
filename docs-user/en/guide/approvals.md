@@ -120,14 +120,13 @@ Smart checks:
 
 Reads outside the workspace do not ask unless the target is sensitive. pi reads skills and documentation from outside the workspace.
 
-Smart reads a shell command word by word, so text that never runs does not trigger the privilege and Git checks:
+Smart reads a shell command word by word. When the whole command is one plain command, without `;`, `&&`, `|`, redirection, `$`, backticks, comments, globs, or a leading `NAME=value`, some words are known not to run:
 
-- a commit or tag message: `git commit -m 'fix: su bug'`;
-- `echo` or `printf` text that is not piped or redirected: `echo sudo`;
-- a `grep` or `rg` search pattern that is not piped or redirected: `grep -rn "sudo" src`;
-- comments: `ls # needs sudo`.
+- a commit or tag message: `git commit -m 'fix: su bug'`, `git tag -m 'su' v1`;
+- the arguments of `echo`, `printf`, `grep`, and `rg`: `echo sudo`, `grep -rn sudo .`;
+- the options of a `git push`, `git checkout`, or `git restore` without Git options before the subcommand: `git push origin feature-fix`, `git push --follow-tags`, `git push --force-if-includes`, `git checkout --track origin/x`, `git restore --staged f`.
 
-Git options are read as options, so `git push origin feature-fix`, `git push --follow-tags`, `git checkout --track origin/x`, and `git restore --staged a` do not ask. Other quoted arguments are read as commands, so `bash -c 'sudo ls'` and `ssh host "sudo reboot"` ask. These exceptions do not apply when the same command runs text as code, for example with `| sh`, `xargs`, `eval`, or `ssh`, and never to PowerShell. The other checks, such as recursive deletion, still read quoted text: `git commit -m "rm -rf build"` asks.
+These do not trigger the privilege and Git checks. Anything else keeps the plain checks, so `git push origin main && ls -f`, `echo sudo | sh`, and `ls # needs sudo` still ask. Other quoted arguments are read as commands, so `bash -c 'sudo ls'` and `ssh host "sudo reboot"` ask. PowerShell commands always keep the plain checks. The other checks, such as recursive deletion, also read quoted text: `git commit -m "rm -rf build"` asks.
 
 Smart uses heuristics. It does not cover every command. A script interpreter can bypass the command checks, for example:
 

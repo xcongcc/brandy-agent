@@ -8,9 +8,9 @@ Status: implemented
 
 ## Decision
 
-- 失败即安全的并集：main 的正则规则原样在原始命令上运行；解析器（`analyzeShell`）只增加风险代码；正则命中只有在解析器给出三种证据之一（message、git、comment）且满足前提条件时才去掉，并列在 `explain().suppressed` 中。三轮安全审查后定稿，最早「用解析规则替换正则」的方案因七处回归被否决。
+- 失败即安全的并集：main 的正则规则原样在原始命令上运行；解析器（`analyzeShell`）只增加风险代码；正则命中只有在整条输入是一个由字面单词组成的简单命令、且解析器给出两种证据之一（message、git）时才去掉，并列在 `explain().suppressed` 中。最早「用解析规则替换正则」的方案因七处回归被否决；PR #74 第一版的三种证据（含注释）可作用于复合命令的一部分，被审查用 `${…}` 引号、回车、`$SHELL`、通配符、`awk`、`&&` 和 `GIT_*` 环境变量全部攻破，于是收窄为现在的形式。
+- 现在静默的命令只有：`git push origin feature-fix`、`git push -u origin feat-x`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`、`git commit -m 'fix: su bug'`、`git tag -m 'su' v1`、`echo sudo`、`grep -rn sudo .` 这一类单条字面命令；`git push origin main && ls -f` 和注释中的命中照旧询问。
 - `git push --delete`/`-d`/`:ref`/`--prune`、`git checkout -f|-m|--patch`、`git restore <文件>` 只在默认权限下询问，不进自动授权底线；`--mirror` 进底线。
-- 不加引号的 `.` 只在命令位置使 message 证据失效：作为参数时它是当前目录（`grep -rn sudo .`），作为命令时才运行文件。
 - 冻结对照 `internal/bridge/testdata/policy-9fa6481.ts` 只被测试导入，更新方法见 P-081。
 
 ## Consequences

@@ -321,7 +321,7 @@ function isMutatingBash(command: string) {
 // The rules above read the raw command text. The parser below splits a
 // command into simple commands and words, so the policy can add what those
 // regexes miss (`\sudo ls`, `git -C . push -f`, `curl … | python3`) and can
-// show that a regex hit is only text (a commit message, a comment). It never
+// show that a regex hit is only text (a commit message, an echo argument). It never
 // replaces the regexes: it adds risks, and removes a regex hit only with one
 // of the evidence kinds in `createPolicy`. Static analysis has limits:
 // variables, aliases, functions, and `GIT_*` overrides are not resolved.
@@ -375,8 +375,6 @@ type Cmd = {
 
 type Analysis = {
   cmds: Cmd[];
-  /** Comment spans in the raw command. */
-  comments: [number, number][];
   /** False after an unterminated quote or substitution, a here-doc, a line continuation, `case`, a stray `)`, or a depth cap. */
   complete: boolean;
 };
@@ -391,8 +389,6 @@ const SHELL_NAMES = /^(sh|bash|zsh|dash|ksh|fish)$/;
 const INTERPRETER_NAMES =
   /^(sh|bash|zsh|dash|ksh|fish|python[0-9.]*|node|deno|perl|ruby|php|pwsh|powershell)$/;
 const DOWNLOADER_NAMES = /^(curl|wget)$/;
-/** Commands that run text as code; any of them voids message evidence. */
-const RUNNER_NAMES = /^(cmd|source|eval|exec|xargs|watch|script|ssh)$/;
 
 const RESERVED = new Set([
   "{",
@@ -889,7 +885,7 @@ type ParseState = {
   dialect: Dialect;
   depth: number;
   nest: number;
-  /** Raw command text: offsets and comments are recorded. */
+  /** Raw command text: offsets are meaningful. */
   raw: boolean;
   closer: string | null;
   heredocs: { delim: string; strip: boolean }[];
@@ -897,7 +893,7 @@ type ParseState = {
 
 /** Splits a shell command into simple commands, including nested and re-read ones. */
 function analyzeShell(command: string, dialect: Dialect): Analysis {
-  const a: Analysis = { cmds: [], comments: [], complete: true };
+  const a: Analysis = { cmds: [], complete: true };
   let src = command;
   if (dialect === "posix" && /\\\r?\n/.test(src)) {
     // Offsets no longer map to the raw text, so nothing is suppressed.
@@ -1026,7 +1022,6 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
       const end = src.indexOf("#>", s.i + 2);
       const stop = end < 0 ? src.length : end + 2;
       if (end < 0) s.a.complete = false;
-      if (s.raw) s.a.comments.push([s.i, stop]);
       s.i = stop;
     } else if ((c === "<" || c === ">") && !(posix && next === "(")) {
       if (posix && src.startsWith("<<<", s.i)) {
@@ -1049,7 +1044,6 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
     } else if (c === "#" && dialect !== "cmd") {
       const end = src.indexOf("\n", s.i);
       const stop = end < 0 ? src.length : end;
-      if (s.raw) s.a.comments.push([s.i, stop]);
       s.i = stop;
     } else {
       const word = readWord(s);
@@ -1410,55 +1404,60 @@ function isMutatingShell(command: string, dialect: Dialect) {
 type Evidence = {
   /** Spans of text words (kind "message"). */
   text: [number, number][];
-  /** Raw offsets of `git` words whose command is not destructive (kind "git"). */
-  git: Set<number>;
-  comments: [number, number][];
+  /** The input is a harmless git push, checkout, or restore (kind "git"). */
+  git: boolean;
 };
 
 /**
- * Evidence that a regex hit is not a command. Needs a complete parse of the
- * raw text and comes only from simple top-level commands. Message evidence is
- * void when anything in the input runs text as code; git evidence is void
- * when any git command is redirected by `-c`, `--config-env`, `--exec-path`,
- * or a possible alias.
+ * True when the whole command is literal words: no separator, pipe,
+ * redirection, expansion, substitution, grouping, glob, `~`, comment,
+ * backslash, or line break outside quotes, and no `$`, backtick, backslash,
+ * or line break inside them.
+ */
+function literalCommand(command: string) {
+  let quote = "";
+  for (const c of command) {
+    if (c === "\n" || c === "\r") return false;
+    if (quote === "'") {
+      if (c === "'") quote = "";
+    } else if (quote === '"') {
+      if (c === '"') quote = "";
+      else if ("$`\\".includes(c)) return false;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (";&|<>$`(){}*?[]~#\\".includes(c)) return false;
+  }
+  return quote === "";
+}
+
+const TEXT_COMMANDS = new Set(["echo", "printf", "grep", "rg"]);
+
+/**
+ * Evidence that a regex hit is not a command. It exists only when the whole
+ * input is one simple command of literal words with no leading assignment:
+ * `git commit|tag` with the hit in its message, `echo`/`printf`/`grep`/`rg`
+ * with the hit in an argument (message), or a `git push|checkout|restore`
+ * without global options whose options are all known and harmless (git).
  */
 function evidence(a: Analysis, command: string): Evidence | null {
-  if (!a.complete) return null;
-  let runsCode = false;
-  let gitRedirected = false;
-  for (const cmd of a.cmds) {
-    const cands = new Set(cmd.walk.cands);
-    cmd.args.forEach((word, index) => {
-      const candidate = cands.has(index);
-      if (word.quoted && !candidate) return;
-      const name = base(word, cmd.dialect);
-      // `.` runs a file only in command position; as an argument it is the current directory.
-      if (
-        INTERPRETER_NAMES.test(name) ||
-        RUNNER_NAMES.test(name) ||
-        (candidate && name === ".") ||
-        (name === "env" && cmd.args.some((arg) => /^(-S|--split-string)/.test(arg.text)))
-      ) {
-        runsCode = true;
-      }
-      if (candidate && name === "git" && gitVerdict(cmd.args, index).redirected) {
-        gitRedirected = true;
-      }
-    });
+  if (!a.complete || a.cmds.length !== 1 || !literalCommand(command)) return null;
+  const [cmd] = a.cmds;
+  if (cmd.dialect !== "posix" || !cmd.top || cmd.redirected || cmd.walk.open) return null;
+  if (cmd.walk.cands[0] !== 0 || cmd.words.some((word) => word.redirect || word.expand)) {
+    return null;
   }
-  const out: Evidence = { text: [], git: new Set(), comments: a.comments };
-  for (const cmd of a.cmds) {
-    if (!cmd.top || !cmd.walk.simple || cmd.dialect !== "posix") continue;
-    if (!runsCode) for (const word of textWords(cmd)) out.text.push([word.start, word.end]);
-    const at = cmd.walk.cands[0];
-    const word = cmd.args[at];
-    if (
-      !gitRedirected &&
-      command.slice(word.start, word.end) === "git" &&
-      cmd.args.every((arg) => !arg.expand) &&
-      gitVerdict(cmd.args, at).harmless
-    ) {
-      out.git.add(word.start);
+  const [head, sub] = cmd.args;
+  const name = command.slice(head.start, head.end);
+  const out: Evidence = { text: [], git: false };
+  const span = (word: Word): [number, number] => [word.start, word.end];
+  if (TEXT_COMMANDS.has(name)) {
+    // `rg --pre <command>` runs a command on every file.
+    if (name === "rg" && cmd.args.some((word) => word.text.startsWith("--pre"))) return out;
+    out.text = cmd.args.slice(1).map(span);
+  } else if (name === "git" && sub) {
+    const subName = command.slice(sub.start, sub.end);
+    if (subName === "commit" || subName === "tag") out.text = [...textWords(cmd)].map(span);
+    else if (["push", "checkout", "restore"].includes(subName)) {
+      out.git = gitVerdict(cmd.args, 0).harmless;
     }
   }
   return out;
@@ -1493,10 +1492,10 @@ export type Classification = { risks: RiskCode[]; floor: FloorCode[] };
 
 /**
  * Why a regex hit was dropped: a commit message, echo text, or search
- * pattern (`message`, privilege only); a git command the parser reads as not
- * destructive (`git`, destructive_git and force_push only); or a comment.
+ * pattern (`message`, privilege only), or a git command the parser reads as
+ * not destructive (`git`, destructive_git and force_push only).
  */
-export type SuppressKind = "message" | "git" | "comment";
+export type SuppressKind = "message" | "git";
 
 export type Explanation = Classification & {
   suppressed: { code: RiskCode; kind: SuppressKind }[];
@@ -1507,11 +1506,11 @@ const globalCopy = (re: RegExp) =>
 const DANGEROUS_BASH_ALL = DANGEROUS_BASH.map((rule) => globalCopy(rule.re));
 const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
 
-/** Evidence kinds that may explain a hit of each rule id; every rule allows comments. */
+/** Evidence kinds that may explain a hit of each rule id; other rules are never dropped. */
 const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
-  privilege: ["message", "comment"],
-  destructive_git: ["git", "comment"],
-  force_push: ["git", "comment"],
+  privilege: ["message"],
+  destructive_git: ["git"],
+  force_push: ["git"],
 };
 
 function spansOf(re: RegExp, text: string): [number, number][] {
@@ -1536,11 +1535,10 @@ function explainHit(
   kinds: SuppressKind[],
   ev: Evidence,
 ): SuppressKind | undefined {
-  let kind: SuppressKind = "comment";
+  let kind: SuppressKind | undefined;
   for (const span of spans) {
-    if (inside(span, ev.comments)) continue;
     if (kinds.includes("message") && inside(keySpan(command, span), ev.text)) kind = "message";
-    else if (kinds.includes("git") && ev.git.has(span[0])) kind = "git";
+    else if (kinds.includes("git") && ev.git) kind = "git";
     else return undefined;
   }
   return kind;
@@ -1674,7 +1672,7 @@ export function createPolicy(options: {
         ) => {
           const spans = spansOf(re, command);
           if (!spans.length) return;
-          const kinds = EVIDENCE_OF_RULE[id] ?? ["comment"];
+          const kinds = EVIDENCE_OF_RULE[id] ?? [];
           hits.push({
             risk,
             floor: code,
