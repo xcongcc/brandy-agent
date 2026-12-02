@@ -26,6 +26,7 @@ bun run check:web
 | bridge | `bun run test:bridge` | 审批规则、计划模式、路径检查 |
 | Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程 |
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查 |
+| Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |
 
@@ -34,6 +35,7 @@ bun run check:web
 - Go 格式检查。
 - Go build 和 vet。
 - 发布脚本测试。
+- Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
 - 生产前端构建。
 - 用户文档构建。

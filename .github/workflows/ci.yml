@@ -33,6 +33,10 @@ jobs:
           go test ./...
       - name: Release script tests
         run: sh scripts/test-release-verify.sh
+      - name: Bun version pin
+        run: |
+          sh scripts/check-bun-version.sh
+          sh scripts/test-bun-version.sh
 
   cross-build:
     runs-on: ubuntu-latest
@@ -81,7 +85,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run check:web
       - run: bun run test:bridge
@@ -103,7 +107,7 @@ jobs:
         run: go test -count=1 -v ./internal/auth ./internal/shellpath ./internal/piinfo ./internal/agent
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - name: Build ad-hoc macOS apps (arm64 + amd64)
         run: bun run build -platform "darwin/arm64,darwin/amd64"

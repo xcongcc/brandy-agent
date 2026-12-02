@@ -23,6 +23,9 @@ go test ./...
 echo "== release script and license tests"
 sh scripts/test-release-verify.sh
 bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts
+echo "== bun version pin"
+sh scripts/check-bun-version.sh
+sh scripts/test-bun-version.sh
 echo "== vite+ format, lint, and typecheck"
 bun run check:web
 echo "== bridge tests"
