@@ -326,6 +326,7 @@ export const zh = {
   "Neutral grays with a quiet ink accent.": "中性灰，近黑强调。",
   "The palette applies in both light and dark mode.": "色板同时适用于浅色与深色模式。",
   "1 widget": "1 个扩展组件",
+  "Extension status": "扩展状态",
   "{count} widgets": "{count} 个扩展组件",
   "Palette: Amber": "色板：暖砂",
   "Palette: Graphite": "色板：石墨",

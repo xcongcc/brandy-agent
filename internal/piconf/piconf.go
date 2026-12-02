@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -329,7 +330,7 @@ func withModelsLock(dir string, fn func(path string) error) error {
 }
 
 func saveProvider(path string, in ProviderInput, models []ProviderModel) error {
-	root, _, err := readModels(path)
+	root, data, err := readModels(path)
 	if err != nil {
 		return err
 	}
@@ -411,7 +412,7 @@ func saveProvider(path string, in ProviderInput, models []ProviderModel) error {
 	}
 	providers[in.ID] = entry
 	root["providers"] = providers
-	return writeObject(path, root)
+	return writeModels(path, data, root)
 }
 
 // RemoveProvider deletes a provider from models.json.
@@ -425,7 +426,7 @@ func (s *Service) RemoveProvider(id string) error {
 		return err
 	}
 	return withModelsLock(dir, func(path string) error {
-		root, _, err := readModels(path)
+		root, data, err := readModels(path)
 		if err != nil {
 			return err
 		}
@@ -438,8 +439,7 @@ func (s *Service) RemoveProvider(id string) error {
 			return errors.New("models.json has an unexpected providers shape; edit it by hand")
 		}
 		delete(providers, id)
-		root["providers"] = providers
-		return writeObject(path, root)
+		return writeModels(path, data, root)
 	})
 }
 
@@ -607,12 +607,9 @@ func defaultsFrom(root map[string]any) Defaults {
 }
 
 func providersFrom(path string, warnings []string) ([]Provider, []string) {
-	root, jsonc, warn := readModels(path)
+	root, _, warn := readModels(path)
 	if warn != nil {
 		warnings = append(warnings, fmt.Sprintf("models.json: %v", warn))
-	}
-	if jsonc {
-		warnings = append(warnings, "models.json uses comments or trailing commas; saving from brandy writes plain JSON.")
 	}
 	raw, _ := root["providers"].(map[string]any)
 	out := make([]Provider, 0, len(raw))
@@ -1331,23 +1328,65 @@ func stringList(value any) []string {
 	return out
 }
 
-// readModels accepts the comments and trailing commas that pi's model loader
-// accepts. Saving rewrites plain JSON, so the caller warns when the input used
-// them.
-func readModels(path string) (map[string]any, bool, error) {
-	data, exists, err := jsonx.ReadFile(path, 4<<20)
+// readModels reads models.json with brandy's pi-compatible reader: `//` line
+// comments and trailing commas are accepted, as pi's model loader accepts
+// them. It also returns the file's bytes, which writeModels edits in place.
+// A missing, empty, or whitespace-only file is an empty object.
+func readModels(path string) (map[string]any, []byte, error) {
+	data, _, err := jsonx.ReadFile(path, 4<<20)
 	if err != nil {
-		return map[string]any{}, false, fmt.Errorf("read %s: %w", filepath.Base(path), err)
+		return map[string]any{}, nil, fmt.Errorf("read %s: %w", filepath.Base(path), err)
 	}
-	if !exists {
-		return map[string]any{}, false, nil
-	}
-	clean, changed := jsonx.StripJSONC(data)
-	root, err := parseObject(clean)
+	root, err := decodeModels(data)
 	if err != nil {
-		return map[string]any{}, changed, fmt.Errorf("parse %s: %w", filepath.Base(path), err)
+		return map[string]any{}, data, fmt.Errorf("parse %s: %w", filepath.Base(path), err)
 	}
-	return root, changed, nil
+	return root, data, nil
+}
+
+func decodeModels(data []byte) (map[string]any, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return map[string]any{}, nil
+	}
+	clean, _ := jsonx.StripJSONC(data)
+	return parseObject(clean)
+}
+
+// writeModels saves root, the edited view of data, by editing data in place
+// (ADR-027): comments, trailing commas, key order, and layout outside the
+// changed values stay as written. The result must read back as root through
+// the same reader, or nothing is written. No change means no write.
+func writeModels(path string, data []byte, root map[string]any) error {
+	old, err := decodeModels(data)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", filepath.Base(path), err)
+	}
+	next, err := normaliseObject(root)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", filepath.Base(path), err)
+	}
+	ops := jsonx.Patch(old, next)
+	if len(ops) == 0 {
+		return nil
+	}
+	out, err := jsonx.ApplyPatch(data, ops)
+	if err != nil {
+		return fmt.Errorf("edit %s: %w; edit it by hand", filepath.Base(path), err)
+	}
+	if got, err := decodeModels(out); err != nil || !reflect.DeepEqual(got, next) {
+		return fmt.Errorf("edit %s: the edited file does not read back as intended; edit it by hand", filepath.Base(path))
+	}
+	return writeConfigBytes(path, out)
+}
+
+// normaliseObject gives root the types a decode produces, so numbers are
+// json.Number and compare by text with the file's numbers.
+func normaliseObject(root map[string]any) (map[string]any, error) {
+	data, err := json.Marshal(root)
+	if err != nil {
+		return nil, err
+	}
+	return parseObject(data)
 }
 
 // readObject reads a JSON object. A missing file is an empty object.
@@ -1409,21 +1448,26 @@ func parseObject(data []byte) (map[string]any, error) {
 	return root, nil
 }
 
-// writeObject replaces a pi configuration file. Dotfile setups often symlink
-// the config into a repository, so the target is replaced, not the link, and
-// the link keeps working even when it dangles. settings.json keeps its mode;
-// models.json holds API keys and is always private.
+// writeObject replaces settings.json with root as plain JSON. pi's
+// settings.json has no comments to keep.
 func writeObject(path string, root map[string]any) error {
+	data, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", filepath.Base(path), err)
+	}
+	return writeConfigBytes(path, append(data, '\n'))
+}
+
+// writeConfigBytes replaces a pi configuration file. Dotfile setups often
+// symlink the config into a repository, so the target is replaced, not the
+// link, and the link keeps working even when it dangles. settings.json keeps
+// its mode; models.json holds API keys and is always private.
+func writeConfigBytes(path string, data []byte) error {
 	private := filepath.Base(path) != "settings.json"
 	path = atomicfile.Resolve(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
-	data, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode %s: %w", filepath.Base(path), err)
-	}
-	data = append(data, '\n')
 	mode := fs.FileMode(0o600)
 	if !private {
 		mode = atomicfile.PermOf(path, 0o644)
