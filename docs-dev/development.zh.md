@@ -91,7 +91,7 @@ Dependabot（`.github/dependabot.yml`）提交更新 PR：
 
 发布不满七天的版本会跳过（`cooldown`）。提交标题是 `build(deps): …`、`build(deps-dev): …` 和 `ci(deps): …`。
 
-核对改动和链接指向的上游发布说明，等待 `CI` 和 `Security` 通过。涉及 UI 库（Streamdown、KaTeX、Mermaid、Base UI、Tailwind、xterm、React）的 Bun 分组还需要做 [`AGENTS.md`](../AGENTS.md) 中的 UI 检查。Go 模块分组需要运行 `bun run check`；`golang.org/x/sys` 或 `purego` 有变化时还要启动一次桌面应用。分组中的某个更新出问题时，评论 `@dependabot ignore <dependency> <version>`，或另开普通 PR 修复。只有更新改变了用户可见行为时才写 CHANGELOG。
+核对改动和链接指向的上游发布说明，等待 `CI` 和 `Security` 通过。涉及 UI 库（Streamdown、KaTeX、Mermaid、Base UI、Tailwind、xterm、React）的 Bun 分组还需要做 [`AGENTS.md`](../AGENTS.md) 中的 UI 检查。Go 模块分组需要运行 `bun run check`；`golang.org/x/sys` 或 `purego` 有变化时还要启动一次桌面应用。链接进应用的 Go 模块版本变化后，`package-macos` 作业和发版构建会报 `unreviewed Go module`，直到更新 `scripts/release-licenses.ts` 中 `reviewedGoModules` 的对应条目。对照两个版本的许可证文件，更新条目，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。Dependabot 无法完成这些步骤，因此在普通 PR 中做同样的更新，并关闭 Dependabot 的 PR。分组中的某个更新出问题时，评论 `@dependabot ignore <dependency> <version>`，或另开普通 PR 修复。只有更新改变了用户可见行为时才写 CHANGELOG。
 
 #### 合并 Bun 更新前重新生成锁文件
 
