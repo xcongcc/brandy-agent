@@ -4,7 +4,15 @@ import type {
   Info as TrustInfo,
   Snapshot as PiConfigSnapshot,
 } from "../mygo";
-import type { Bootstrap, Diagnostics, PiStatus, Preferences, Settings } from "./types";
+import {
+  UI_SIZE_MAX,
+  UI_SIZE_MIN,
+  type Bootstrap,
+  type Diagnostics,
+  type PiStatus,
+  type Preferences,
+  type Settings,
+} from "./types";
 
 const now = Date.now();
 const pi: PiStatus = {
@@ -178,9 +186,12 @@ const loginSupported = !(platform === "windows" && query.get("login") === "unsup
 // `?lang=zh` previews the Chinese UI.
 if (query.get("lang") === "zh") settings.language = "zh";
 
-// `?ui=N` starts at interface size N (11 to 22), like a saved setting.
+// `?ui=N` starts at interface size N (`UI_SIZE_MIN` to `UI_SIZE_MAX`), like a
+// saved setting.
 const uiParam = Number(query.get("ui"));
-if (Number.isInteger(uiParam) && uiParam >= 11 && uiParam <= 22) settings.uiFontSize = uiParam;
+if (Number.isInteger(uiParam) && uiParam >= UI_SIZE_MIN && uiParam <= UI_SIZE_MAX) {
+  settings.uiFontSize = uiParam;
+}
 
 // `?settings=damaged` previews a settings file brandy kept as a backup at
 // startup; `?settings=unreadable` previews one it cannot read.

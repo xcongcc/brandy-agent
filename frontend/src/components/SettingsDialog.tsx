@@ -8,7 +8,16 @@ import { cn } from "../lib/cn";
 import { platformName } from "../lib/format";
 import { t as tr } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
-import type { Bootstrap, Diagnostics, Palette, Theme } from "../lib/types";
+import {
+  CODE_FONT_MAX,
+  CODE_FONT_MIN,
+  UI_SIZE_MAX,
+  UI_SIZE_MIN,
+  type Bootstrap,
+  type Diagnostics,
+  type Palette,
+  type Theme,
+} from "../lib/types";
 import { Button } from "./ui/button";
 import { DialogHeader, DialogOverlay, DialogSurface } from "./ui/dialog-shell";
 import { TextInput } from "./ui/field";
@@ -18,8 +27,10 @@ import { PiConfigPanel, type PiConfigSection } from "./PiConfigDialog";
 import { SectionLabel } from "./ui/section-label";
 import { Select } from "./ui/select";
 
-const CODE_FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-const UI_SIZES = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+const sizesFrom = (min: number, max: number) =>
+  Array.from({ length: max - min + 1 }, (_, i) => min + i);
+const CODE_FONT_SIZES = sizesFrom(CODE_FONT_MIN, CODE_FONT_MAX);
+const UI_SIZES = sizesFrom(UI_SIZE_MIN, UI_SIZE_MAX);
 
 type SettingsSection = {
   id: string;
