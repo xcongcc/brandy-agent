@@ -146,6 +146,36 @@ build_release() {
   exec go tool mygo build -skip-build-command "$@"
 }
 
+# api <gh api arguments>: `gh api`, except right after upload created the
+# draft. GitHub can answer 404 for a release created moments ago, so then a
+# 404 is retried after 1, 2, 4, and 8 seconds (5 attempts, 15 s in all).
+# Any other failure, and a 404 for a draft that already existed, fails at
+# once. gh reports the status as "HTTP 404" on stderr and exits 1; stderr is
+# matched because --include would mix headers into the --jq and --paginate
+# output that callers parse.
+new_draft=0
+api() {
+  [ "$new_draft" -eq 1 ] || {
+    gh api "$@"
+    return
+  }
+  api_tmp=$(mktemp -d) || return 1
+  for delay in 1 2 4 8 -; do
+    if gh api "$@" >"$api_tmp/out" 2>"$api_tmp/err"; then
+      cat "$api_tmp/out"
+      rm -rf "$api_tmp"
+      return 0
+    fi
+    if [ "$delay" = - ] || ! grep -q 'HTTP 404' "$api_tmp/err"; then
+      cat "$api_tmp/err" >&2
+      rm -rf "$api_tmp"
+      return 1
+    fi
+    echo "release: new draft not visible yet (HTTP 404); retrying in ${delay}s" >&2
+    sleep "$delay"
+  done
+}
+
 need() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
 }
@@ -167,9 +197,18 @@ upload_release() {
   rel_id=$(release_id "$tag") || fail "could not check existing releases"
   if [ -z "$rel_id" ]; then
     gh release create "$tag" --repo "$repo" --verify-tag --draft --title "$tag" --notes ''
-    rel_id=$(release_id "$tag") || fail "could not resolve the new draft"
+    new_draft=1
+    # The releases list can answer before it includes the new draft; wait
+    # on the same schedule as api instead of building a URL from no ID.
+    for delay in 1 2 4 8 -; do
+      rel_id=$(release_id "$tag") || fail "could not resolve the new draft"
+      [ -z "$rel_id" ] && [ "$delay" != - ] || break
+      echo "release: new draft not listed yet; retrying in ${delay}s" >&2
+      sleep "$delay"
+    done
+    [ -n "$rel_id" ] || fail "could not resolve the new draft"
   fi
-  existing=$(gh api --paginate "repos/$repo/releases/$rel_id/assets?per_page=100" \
+  existing=$(api --paginate "repos/$repo/releases/$rel_id/assets?per_page=100" \
     --jq '.[] | "\(.name) \(.digest // "-")"') || fail "could not inspect draft assets"
   require_draft "$rel_id" "$tag"
   for file in "$output"/*; do
@@ -264,7 +303,7 @@ tag_run_id() {
 # Drafts are not always discoverable by tag; the releases list still returns
 # them while the tag association is being finalized.
 release_id() {
-  ids=$(gh api --paginate "repos/$repo/releases?per_page=100" \
+  ids=$(api --paginate "repos/$repo/releases?per_page=100" \
     --jq ".[] | select(.tag_name == \"$1\") | .id") || return 1
   case "$ids" in
     ''|*[!0-9]*) [ -z "$ids" ] || fail "multiple or invalid release IDs for $1" ;;
@@ -284,7 +323,7 @@ require_current_tag() {
 
 require_draft() {
   case "$1" in ''|*[!0-9]*) fail "no valid draft ID for $2" ;; esac
-  state=$(gh api "repos/$repo/releases/$1" --jq '"\(.tag_name) \(.draft)"') ||
+  state=$(api "repos/$repo/releases/$1" --jq '"\(.tag_name) \(.draft)"') ||
     fail "could not verify draft $2"
   [ "$state" = "$2 true" ] || fail "refusing to change a published or replaced release"
 }
