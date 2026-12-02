@@ -235,6 +235,9 @@ describe("approval settings", () => {
         boot.settings.permissions.disabled = !on;
         render(boot);
         await click(button("Approvals"));
+        expect(document.body.textContent).toContain(
+          "Changes apply to sessions started afterwards.",
+        );
         await click(checkbox("Use brandy approvals"));
         await settle();
         expect(mocks.api.setPreferences.mock.calls, `${policy} ${on}`).toEqual([
@@ -253,6 +256,7 @@ describe("approval settings", () => {
     render(withPolicy("smart"));
     await click(button(t("Approvals")));
     expect(button("默认权限").getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.textContent).toContain("更改只对之后新开的会话生效。");
     await click(button("完全权限"));
     expect(document.body.textContent).toContain("新会话将以完全权限启动。");
   });

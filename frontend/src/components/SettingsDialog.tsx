@@ -752,7 +752,8 @@ export function SettingsDialog({
                                 )
                               : tr(
                                   "Destructive shell commands, sensitive files, and edits outside the project ask first.",
-                                )}
+                                )}{" "}
+                            {tr("Changes apply to sessions started afterwards.")}
                           </span>
                         </span>
                       </CheckboxField>
