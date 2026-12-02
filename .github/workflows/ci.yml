@@ -28,11 +28,11 @@ jobs:
         run: test -z "$(gofmt -l $(git ls-files '*.go'))"
       - name: Check go.mod and go.sum are tidy
         run: go mod tidy -diff
-      - name: Go build, vet, and test
+      - name: Go build, vet, and test (fixtures, race)
         run: |
           go build ./...
           go vet ./...
-          go test ./...
+          go test -race ./...
       - name: Release script tests
         run: sh scripts/test-release-verify.sh
       - name: Bun version pin
@@ -58,7 +58,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Cross-compile ${{ matrix.target }}
+      - name: Cross-compile ${{ matrix.target }} (build only)
         run: |
           export GOOS="${TARGET%/*}"
           export GOARCH="${TARGET#*/}"
@@ -107,8 +107,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Go login shell, PTY, and pi probe tests on macOS
-        run: go test -count=1 -v ./internal/auth ./internal/shellpath ./internal/piinfo ./internal/agent
+      - name: Go login shell, PTY, and pi probe tests on macOS (fixtures, race)
+        run: go test -race -count=1 -v ./internal/auth ./internal/shellpath ./internal/piinfo ./internal/agent
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json

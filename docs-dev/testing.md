@@ -36,6 +36,7 @@ bun run check:web
 
 - Go format check.
 - Go build and vet.
+- Go tests under the race detector (`go test -race`, which needs a C compiler).
 - Release script, release helper, and workflow tests.
 - Bun version pin check and its test.
 - Vite+ format, lint, and type checks.
@@ -121,7 +122,15 @@ Coverage:
 - `settings`: `autoTitle` loads as on from a file older than version 6 and keeps a saved value from version 6, a stored `ask` policy loads as `smart`, defaults, damaged file backup (at startup and while running; a refused change or failed write leaves the damaged file in place), unreadable file refusal and recovery, two stores on one file, concurrent saves, migration, validation, snapshot isolation.
 - `trust`: resource detection, ancestor `.agents/skills`, user global skill exclusion, pi trust record, `GitAllowed` for folders without resources, pi ancestors, and changed resources, unchanged pi-resource fields for folders without resources, and worktree trust inheritance.
 - `workspace`: repository discovery without git (`.git` directory and file, `commondir`, bare, nested, decoy and invalid levels, HEAD forms, non-searchable `objects`), checked against repositories git creates.
-- `agent`: the bridge environment (`BRANDY_AGENT_GUARD` gate, `BRANDY_AGENT_PERMISSION_MODE` from the request or the settings default, and `BRANDY_AGENT_AUTO_TITLE` from the setting), a mode refused for a resumed session or an unknown value, delta coalescing, record read limit, process I/O (response and diagnostics before exit, exit with a descendant holding the pipes, stalled and queued writes, a stderr flood with an over-long line that must not stall pi, and a mid-stream crash whose last text arrives before `exited`), and one ordered event path (pending deltas flushed before a status or extension UI event).
+- `agent`: the bridge environment (`BRANDY_AGENT_GUARD` gate, `BRANDY_AGENT_PERMISSION_MODE` from the request or the settings default, and `BRANDY_AGENT_AUTO_TITLE` from the setting), a mode refused for a resumed session or an unknown value, delta coalescing, record read limit, process I/O (response and diagnostics before exit, exit with a descendant holding the pipes, stalled and queued writes, a stderr flood with an over-long line that must not stall pi, and a mid-stream crash whose last text arrives before `exited`), one ordered event path (pending deltas flushed before a status or extension UI event), and the session lifecycle through `Manager`: a pi that never answers `get_state`, a call deadline followed by a late response with a stale id, a hung pi that ignores stdin EOF and is killed after the close grace period, an exit while a call is pending, malformed records and responses, an oversized record, reopening a session file after an exit and after a close, aborting a start (cancel, `Close`, `CloseByFile`, shutdown), cancelling a pending call, aborting and closing while streaming, and shutdown with sessions in every phase. Each lifecycle test ends by checking that the process was reaped, both readers returned, the exit callback ran, and no write goroutine still holds the write slot.
+
+Go tests that start processes fall into three classes, kept apart:
+
+- Cross-compile: the `cross-build` CI job builds six targets with `CGO_ENABLED=0` and runs nothing.
+- Fixture execution: Go tests in which the test binary plays pi or the login shell. They run under `-race` on Linux (gate and CI) and macOS (CI). On Windows, CI runs only `internal/auth` for now (#52).
+- Real pi: the integration tests below. They need `BRANDY_AGENT_INTEGRATION=1` and never run in CI.
+
+The `agent` tests have one fake pi: `fakepi_test.go` re-runs the test binary in mode `pi`, and a JSON script in `BRANDY_AGENT_TEST_PI_SCRIPT` says what to answer, emit, write to stderr, or record for each command, and when to exit. No test uses a shell script as pi, so the `agent` tests also build and run on Windows. The child inherits `GORACE=halt_on_error=1`, so a race in it fails the test with exit code 66.
 
 The `shellpath`, `auth`, `piinfo`, and `agent` process tests re-run their Go test binaries as login shell or pi fixtures. They exercise real process starts without relying on the host's login scripts or pi installation. For the model list, version, and login shell probes on macOS and Linux, the fixture passes the actual stdout descriptor to a separate process. The test checks the probe result before releasing and reaping that process. The PTY test waits for output and exit events and includes cleanup while the child is waiting for input. On Windows it also runs through a `pi.cmd` wrapper in a directory whose name contains a space, and a process-tree test checks that a detached stand-in for the browser survives a normal exit, Cancel, and shutdown, while a console-attached child and a login process that both ignore the close event are gone after Cancel and shutdown.
 
@@ -260,16 +269,16 @@ Recorded measurements:
 
 `.github/workflows/ci.yml` runs:
 
-- Go format, module tidiness, build, vet, and tests.
-- Six cross-compile targets.
+- Go format, module tidiness, build, vet, and tests under `-race`.
+- Six cross-compile targets (build only).
 - Frontend format, lint, type checks, bridge tests, Vitest, release helper and workflow tests, and build.
 - Documentation build.
 - Windows Go tests for `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown).
-- macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, and `internal/agent`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi, and the agent tests use a temporary shell script as pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
+- macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, and `internal/agent` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
 
 `.github/workflows/security.yml` runs govulncheck (symbol level, GOOS linux, darwin, and windows) and `bun audit` on PRs that change dependencies, on `main`, and weekly. It blocks; acknowledgements are in `scripts/audit-allow.txt`. See [Dependencies](development.md#dependencies).
 
-`.github/workflows/release.yml` runs the release flow. It first runs all of `ci.yml` on the tagged commit and builds nothing until that passes; see [Release workflow](release.md#release-workflow). It does not publish a draft.
+`.github/workflows/release.yml` runs the release flow. It first runs all of `ci.yml` on the tagged commit, race detector included, and builds nothing until that passes; see [Release workflow](release.md#release-workflow). It does not publish a draft.
 
 ## Known gaps
 

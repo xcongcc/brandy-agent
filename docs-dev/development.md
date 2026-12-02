@@ -5,6 +5,7 @@
 ## Environment
 
 - Go 1.27.4 or newer.
+- A C compiler (Xcode Command Line Tools on macOS, gcc or clang on Linux). The gate runs `go test -race`, which needs cgo; without a compiler the gate fails.
 - Bun 1.4.5 (`packageManager` in `package.json`).
 - A working pi for real session tests.
 - macOS is the main development and runtime validation platform.
