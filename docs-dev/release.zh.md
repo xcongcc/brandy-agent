@@ -22,6 +22,19 @@ BRANDY_AGENT_VERSION=$(cat VERSION) ./scripts/release.sh build
 
 通过 `BRANDY_AGENT_UPDATE_GITHUB` 选择本项目的 GitHub 发布仓库，或用 `BRANDY_AGENT_UPDATE_URL` 指定单独维护的更新源。GitHub 工作流只使用当前仓库。不得复用其他产品的更新源或密钥。配置生产环境前，用临时密钥和测试源验证签名更新。macOS 的应用签名和公证与更新签名是两回事。更新下载完整归档，不使用增量包。
 
+## 候选版本
+
+`0.1.0-rc.2` 这样的候选版本只用来生成草稿，测试正式版本的安装包。它不在变更日志中单独成节，也不发布。版本号只能是 `X.Y.Z` 或 `X.Y.Z-<预发布标识>`，发布脚本拒绝构建元数据（`+...`）。
+
+1. 在 `main` 的中英变更日志中写好正式版本的段落（`## 0.1.0`）。
+2. 推送标签（`git tag v0.1.0-rc.2 && git push origin v0.1.0-rc.2`）。Release 工作流为它构建并核验草稿；用 `./scripts/release.sh verify 0.1.0-rc.2` 检查。
+3. 需要下一个候选版本时，先修好 `main`，再推送下一个编号。不要移动或复用候选标签。
+4. 正式发布时在 `main` 上显式指定版本：`BRANDY_AGENT_VERSION=0.1.0 ./scripts/release.sh publish`。`publish` 拒绝候选版本。候选标签不算发布，建议版本和变更日志范围都忽略它们，但仍应显式指定版本。
+
+候选版本的更新说明由 `scripts/release.sh build` 处理。mygo 把与版本号完全一致的变更日志段落签入每份更新清单，因此遇到带 `-` 后缀的版本时，脚本把基础版本的段落写到 `.cache/release-notes/CHANGELOG.md`，标题换成候选版本，再通过 `BRANDY_AGENT_UPDATE_CHANGELOG` 交给 `mygo.config.ts`。`CHANGELOG.md` 没有基础版本段落时，构建停止。正式版本直接使用 `CHANGELOG.md`。
+
+mygo 用包管理器的版本格式命名 Linux 安装包（`brandy-agent_0.1.0~rc.2_amd64.deb`、`brandy-agent-0.1.0~rc.2-1.x86_64.rpm`）。发布暂存步骤把它们复制成下载表链接的 SemVer 文件名。Windows 文件版本资源只保留数字部分（`0.1.0.0`），版本字符串保留完整的候选版本号。
+
 ## 获得授权后发布
 
 1. 确认维护者的 SSH 身份。将 `BRANDY_AGENT_RELEASE_ACTOR` 设为预期的 GitHub CLI 登录名，将 `BRANDY_AGENT_RELEASE_REPO` 设为 `OWNER/brandy-agent`。脚本核对实际登录名，并要求 Git `origin` 的拉取和推送地址都指向预期仓库。

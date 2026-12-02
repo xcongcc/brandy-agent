@@ -103,6 +103,34 @@ export function assets(
   ];
 }
 
+// The Debian version mygo gives a package: a prerelease sorts before its
+// release with "~" (0.1.0-rc.2 is 0.1.0~rc.2).
+export function debVersion(version: string): string {
+  let v = version.replace(/^v/, "");
+  const dash = v.indexOf("-");
+  if (dash >= 0) v = `${v.slice(0, dash)}~${v.slice(dash + 1).replaceAll("-", ".")}`;
+  return v.replaceAll("+", "~");
+}
+
+// The rpm version mygo gives a package: 0.1.0-rc.2 is 0.1.0~rc.2.
+export function rpmVersion(version: string): string {
+  const [rest, build] = version.replace(/^v/, "").split(/\+(.*)/s);
+  const dash = rest.indexOf("-");
+  let v = dash < 0 ? rest : `${rest.slice(0, dash)}~${rest.slice(dash + 1)}`;
+  if (build) v += `+${build}`;
+  v = v.replace(/[^A-Za-z0-9._+~^]+/g, "_");
+  return v === "" ? "0" : v;
+}
+
+// The file mygo writes for a release asset. The Linux packages carry the
+// package manager's version in their names; the release keeps the SemVer
+// name its download table links to, which has no "~".
+export function builtName(name: string, version: string): string {
+  if (name.endsWith(".deb")) return name.replace(`_${version}_`, `_${debVersion(version)}_`);
+  if (name.endsWith(".rpm")) return name.replace(`-${version}-1.`, `-${rpmVersion(version)}-1.`);
+  return name;
+}
+
 function digest(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
@@ -134,7 +162,7 @@ function stage(
     const dir = join(build, target);
     const required = assets(platform, version, arch);
     for (const name of required) {
-      const file = join(dir, name);
+      const file = join(dir, builtName(name, version));
       if (name.startsWith("update-")) {
         const manifest = JSON.parse(readFileSync(file, "utf8"));
         const archive = `brandy-agent-${version}-${target}.tar.gz`;
