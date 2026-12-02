@@ -57,6 +57,7 @@ Current coverage:
 - `components/ToolCard.test.ts`: the Auto-approved badge, outside the header button, in English and Chinese.
 - `components/ExtensionStatusRail.test.ts`: statuses as a labelled list (only when there are statuses), pills as Tab stops before the widgets toggle with the source and full text as their name and in the shared tooltip, no `title`, the toggle's `aria-expanded`/`aria-controls`, Chinese label.
 - `components/ui/focus-ring.test.ts`: shared controls (including the Thinking trigger, a button BubbleContent, and the attachment chip and its remove button) keep the global outline; no class string removes the outline, even behind a variant, and draws its own `focus-visible:outline-*` or `focus-visible:ring-*`, and none draws a translucent focus ring (`ring-*/NN`).
+- `components/ui/dialog-inputs.test.ts`: parses components with the TypeScript compiler API and rejects a native text-like `<input>` or a `<textarea>` in any file that renders a Dialog. `MCPDialog.test.ts`, `PiConfigDialog.test.ts`, and `ModelPickerDialog.test.ts` check that dialog fields have names distinct from their example placeholders, in English and Chinese.
 - `lib/i18n.test.ts`: translation fallback and interpolation.
 - `lib/i18n-coverage.test.ts`: source guards for the message table (no unused entry, matching placeholders, no hand-written language branch, no English literal in accessible names, `alt`, `title`, or placeholders).
 - `lib/paths.test.ts`: `pathName` on Windows paths (drive, UNC, and `\\?\` roots, both separators) and POSIX paths, and a guard against splitting paths on `/` by hand.
@@ -74,7 +75,7 @@ When you add a test:
 
 `components/RightPanel.test.ts` mounts the right panel with a mocked IPC boundary. It checks that a project switch closes a pending revert confirmation without reverting, hides the previous project's rows while the next one loads or fails, ignores late responses, and keeps the selected tab. It also checks that the Files tab lists the first 300 files with a note, finds and opens a file beyond them through search, ignores results for an older query, and reports failed, empty, and capped searches. The Reveal tests check the button label, the joined path from the preview and the diff dialog, and the error toast when Reveal fails.
 
-`components/Composer.test.ts` mounts the composer in jsdom and checks that IME confirmation Enter neither submits nor selects a suggestion. The test dispatches synthetic events; verify native input methods in the desktop window.
+`components/Composer.test.ts` mounts the composer in jsdom and checks that IME confirmation Enter neither submits nor selects a suggestion. `CommandPalette.test.ts` and `PiConfigDialog.test.ts` (path fields) check the same for dialog fields, and `lib/ime.test.ts` covers both IME signals. The tests dispatch synthetic events; verify native input methods in the desktop window.
 
 ## bridge tests
 

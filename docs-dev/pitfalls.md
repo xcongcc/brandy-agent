@@ -136,7 +136,8 @@ anchor when prepending history; never force-scroll while reading.
 ### P-021 — IME and send shortcuts
 **Rule.** Leave IME confirmation Enter to the input method, before handling app
 suggestions or submission. Some WebViews report `keyCode === 229` even when
-`isComposing` has cleared. Test confirmation and the next ordinary Enter with
+`isComposing` has cleared. Every Enter handler on a text field checks
+`isImeEnter` from `lib/ime.ts`. Test confirmation and the next ordinary Enter with
 Chinese and Japanese input in the desktop app.
 
 ## Desktop shell

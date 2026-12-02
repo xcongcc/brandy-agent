@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { localeTag, t } from "../lib/i18n";
+import { isImeEnter } from "../lib/ime";
 import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 
@@ -385,13 +386,7 @@ export function Composer({
             onFocus={() => setFocused(true)}
             onBlur={() => setTimeout(() => setFocused(false), 120)}
             onKeyDown={(e) => {
-              // Some WebViews end composition before the confirming keydown but still report IME keyCode 229.
-              if (
-                e.key === "Enter" &&
-                (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
-              ) {
-                return;
-              }
+              if (e.key === "Enter" && isImeEnter(e)) return;
               if (suggestions.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();

@@ -51,6 +51,16 @@ const controls: Array<[string, () => ReactElement, string]> = [
     "[role=checkbox]",
   ],
   ["TextInput", () => createElement(TextInput, { "aria-label": "Name" }), "input"],
+  [
+    "TextInput as a borderless search row",
+    () =>
+      createElement(TextInput, {
+        "aria-label": "Search",
+        className:
+          "h-9 min-w-0 flex-1 rounded-sm border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2 text-label",
+      }),
+    "input",
+  ],
   ["Textarea", () => createElement(Textarea, { "aria-label": "Notes" }), "textarea"],
   [
     "Select trigger",

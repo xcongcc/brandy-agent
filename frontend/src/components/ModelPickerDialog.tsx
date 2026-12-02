@@ -1,6 +1,7 @@
 import * as Dialog from "@/components/ui/dialog-compat";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
+import { TextInput } from "@/components/ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Check, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -73,12 +74,13 @@ export function ModelPickerDialog({
 
           <div className="flex items-center gap-2 border-b border-border px-3">
             <Search size={13} className="text-faint" />
-            <input
+            <TextInput
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("Search models…")}
-              className="h-9 min-w-0 flex-1 bg-transparent text-label outline-none placeholder:text-faint"
+              aria-label={t("Search models…")}
+              className="h-9 min-w-0 flex-1 rounded-sm border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2 text-label"
             />
             <Tooltip>
               <TooltipTrigger

@@ -5,6 +5,7 @@ import { Field, TextInput } from "@/components/ui/field";
 import { useEffect, useId, useState } from "react";
 
 import { t } from "../lib/i18n";
+import { isImeEnter } from "../lib/ime";
 
 export function RenameDialog({
   open,
@@ -59,7 +60,7 @@ export function RenameDialog({
                 placeholder={placeholder}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void save();
+                  if (e.key === "Enter" && !isImeEnter(e)) void save();
                 }}
               />
             </Field>

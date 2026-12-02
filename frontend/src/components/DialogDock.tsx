@@ -2,6 +2,7 @@ import { ArrowRight, CircleAlert, HelpCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Textarea, TextInput } from "@/components/ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import {
@@ -13,6 +14,7 @@ import {
   type ApprovalRequest,
 } from "../lib/approval";
 import { crashCheck } from "../lib/crash-switch";
+import { isImeEnter } from "../lib/ime";
 import { t } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
@@ -172,14 +174,15 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
               </div>
               {!approval ? (
                 <div className="mt-2 flex gap-2">
-                  <input
+                  <TextInput
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.nativeEvent.isComposing) submitText();
+                      if (e.key === "Enter" && !isImeEnter(e)) submitText();
                     }}
                     placeholder={t("Or type your own answer…")}
-                    className="h-8 min-w-0 flex-1 rounded-md border border-control bg-canvas px-2.5 text-label outline-none placeholder:text-faint focus:border-brand"
+                    aria-label={t("Your answer")}
+                    className="min-w-0 flex-1 text-label"
                   />
                   <button
                     type="button"
@@ -194,11 +197,11 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
             </div>
           ) : (
             <div>
-              <textarea
+              <Textarea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeEnter(e)) {
                     e.preventDefault();
                     submitText();
                   }
@@ -206,7 +209,10 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
                 placeholder={dialog.placeholder ?? ""}
                 rows={dialog.method === "editor" ? 6 : 3}
                 autoFocus
-                className="w-full resize-y rounded-md border border-control bg-canvas px-2.5 py-2 text-label leading-5 outline-none placeholder:text-faint focus:border-brand"
+                aria-label={
+                  dialog.title || (dialog.method === "editor" ? t("Edit text") : t("Input needed"))
+                }
+                className="resize-y text-label"
               />
               <div className="mt-2 flex items-center justify-end gap-2">
                 <span className="mr-auto text-micro text-faint">
