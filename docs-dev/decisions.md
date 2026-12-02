@@ -899,3 +899,62 @@ sensitive edits instead); a separate judge model setting (deferred until
 cost complaints); cut long commands before judging (a hidden tail could
 carry the risk); treat the floor as advice to the model (prompt injection
 could bypass it).
+
+---
+
+## ADR-027 — Edit models.json in place with hujson
+
+**Context.** pi reads `//` comments and trailing commas in `models.json`
+(its loader in `dist/utils/json.js`; block comments are not accepted).
+brandy's writer decoded the file and wrote it back with
+`json.MarshalIndent`, so adding, editing, or removing a provider dropped
+every comment, sorted the keys, and reformatted the file. The only signal
+was an English warning in the dialog (#40). The owner decided that brandy
+must keep the comments rather than ask before discarding them.
+
+**Decision.** `models.json` writes edit the original bytes. Under
+`models.json.lock`, brandy reads the file once. brandy's pi-compatible reader
+(`jsonx.StripJSONC` + `parseObject`, which mirrors pi's loader) decides
+whether the file is valid and gives the old value. The existing
+`saveProvider`/`RemoveProvider` code computes the new value, which is
+normalised through `json.Marshal` so numbers compare by text.
+`jsonx.Patch` turns the difference into RFC 6902 ops (new object keys are
+appended; arrays of objects with unique `id`s are matched by id, so a
+reorder is a move and a rename is a removal plus an addition), and
+`jsonx.ApplyPatch` applies them one at a time with
+`github.com/tailscale/hujson`. After each op it rewrites only whitespace:
+the indentation in front of an inserted or moved value (copied from a
+sibling), the space after a new member's colon, the closing line of the
+parent, and the trailing-comma state the parent had. hujson joins a removed
+or moved value's leftover comments to the next comment block and drops the
+blank lines between them; brandy puts those blank lines back, so a later op
+cannot take a blank-line-separated section comment for a neighbour's. A file
+that uses CRLF throughout keeps CRLF, including in inserted values. It never writes,
+moves, or drops comment bytes itself. hujson decides comment ownership:
+the comment block directly above a value (no blank line in between) and a
+comment on the same line after it travel with the value. brandy never
+calls hujson's `Format`, `Standardize`, or `Minimize`. The patched bytes
+must decode to the new value with the same reader, or nothing is written.
+No ops means no write. A missing, empty, or whitespace-only file starts as
+`{}`. `settings.json` keeps the plain-JSON writer: pi writes it as plain
+JSON.
+
+**Consequences.** Comments, trailing commas, key order, indentation, and
+untouched number text survive add, edit, and remove. Removing a provider or
+model removes its own comments; a section comment directly above the first
+provider is removed with it unless a blank line separates them. Renaming a
+model drops the old model's comments, as it already dropped its unknown
+fields. A file the reader rejects, or an edit hujson cannot apply, is left
+alone and the raw error is shown (`parse models.json: …`, `edit models.json:
+…; edit it by hand`). An empty `models.json` is no longer a read error. The
+app links one more Go module (BSD-3-Clause, listed in
+`reviewedGoModules`). When pi changes its loader, re-check
+`jsonx.StripJSONC` against it.
+
+**Alternatives.** Ask before writing plain JSON (rejected by the owner: it
+still loses the comments); write plain JSON and keep a backup (a second copy
+of the configuration); format the whole file with `hujson.Format`
+(rewrites the user's layout with tabs and aligned values); a hand-written
+JSONC editor (more code than the patch layer on top of hujson); match
+renamed models by position (a comment about the old id would stay on a
+different model).

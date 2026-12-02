@@ -118,9 +118,23 @@ brandy never reads it back, and the field stays blank on the next edit. `$NAME`
 uses an environment variable when pi starts. Advanced fields such as `compat`,
 `headers`, `cost`, and `modelOverrides` stay editable in `models.json`.
 
-pi accepts `//` comments and trailing commas in `models.json`. brandy reads them.
-When you save from brandy, the file becomes plain JSON and the comments are
-removed. The dialog shows a warning when this will happen.
+pi accepts `//` comments and trailing commas in `models.json`. brandy edits
+the file in place, so comments, trailing commas, key order, and indentation
+stay as you wrote them. Only the values you changed are rewritten:
+
+- A new provider is added after the last one, and a new model after the
+  provider's last model.
+- Removing a provider or a model also removes its comments: the comment block
+  directly above it and a comment on the same line after it. A comment
+  directly above a provider, with no blank line in between, counts as that
+  provider's. To keep a section comment, put a blank line after it.
+- Renaming a model removes the old model and adds a new one, so the old
+  model's comments go with it.
+- An empty `models.json` counts as an empty file.
+
+If brandy cannot read the file the way pi does (for example, a `/* */` block
+comment or a syntax error), it does not change the file and shows the error.
+Fix the file by hand, then save again.
 
 ## Model picker
 

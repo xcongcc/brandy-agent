@@ -183,7 +183,9 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 用户级配置的指纹控制确认提示。其中 MCP 部分只来自个人 `mcp.json`（`userMcp`）：增加、修改或切换项目覆盖不改变指纹，修改被项目覆盖的个人服务器会改变指纹。启动时的「空配置」判断使用同一份个人列表。
 - 项目 `.pi/settings.json` 打开前必须不存在或是普通文件；FIFO 或设备文件作为警告报告，不会阻塞。
 - `Models` 运行 `pi --list-models`，解析提供商和模型列，供默认模型选择器使用。
-- `SetDefaults`、`SaveProvider`、`RemoveProvider`、`AddPath`、`RemovePath`、`AddPackage` 和 `RemovePackage` 原子写入 pi 的 `settings.json` 或 `models.json`。每次修改持有该文件的锁（pi 也使用的 `settings.json.lock`，或 `models.json.lock`），两次保存不会丢失其中一次的修改；未知字段、旧版 `skills` 对象字段和模型字段会保留。brandy 不编辑的数字保持原文；键顺序和格式会被重写。顶层对象后还有多余数据的文件不会被重写。
+- `SetDefaults`、`SaveProvider`、`RemoveProvider`、`AddPath`、`RemovePath`、`AddPackage` 和 `RemovePackage` 原子写入 pi 的 `settings.json` 或 `models.json`。每次修改持有该文件的锁（pi 也使用的 `settings.json.lock`，或 `models.json.lock`），两次保存不会丢失其中一次的修改；未知字段、旧版 `skills` 对象字段和模型字段会保留。顶层对象后还有多余数据的文件不会被重写。
+- `settings.json` 重写为纯 JSON：brandy 不编辑的数字保持原文；键顺序和格式会被重写。
+- `models.json` 在原文件上修改（ADR-027）。持锁期间，brandy 只读取一次字节，用自己的 pi 兼容读取器（`jsonx.StripJSONC` + `parseObject`：接受 `//` 注释和尾随逗号，不接受块注释）解码。`jsonx.Patch` 比较解码结果和修改后的值（模型按 `id` 匹配），`jsonx.ApplyPatch` 通过 `github.com/tailscale/hujson` 把这些操作应用到文件上，只重写插入、移动或删除的值周围的空白。改动的值之外，注释、尾随逗号、键顺序和数字原文都保持不变。结果必须用同一个读取器解码回修改后的值，否则不写入；没有改动就不写入。读取器拒绝的文件不会被写入（`parse models.json: …`），hujson 无法应用的修改返回 `edit models.json: …; edit it by hand`。缺失、为空或只含空白的 `models.json` 按 `{}` 读取。
 - 用户 `settings.json` 中的路径若正好指向一行已列出的资源（`SKILL.md` 指向其技能文件夹），会以 `userRef` 挂到该行上，移除按钮据此删除声明，资源仍会列出。精确声明会接管该行从已声明文件夹继承的 `userRef`。没有自己行的声明文件夹会得到一行文件夹行；若 pi 已列出其中的资源，该行与它们一样为已加载。`stillDiscovered` 表示移除该 `userRef` 后资源仍会加载，确认框也会这样说明。项目声明不设置 `userRef`。
 - `Inspect` 只返回 `apiKeySet` 和 `apiKeyEnv`；已保存的密钥不会发送到页面。保存的密钥写入 `models.json`，下次编辑时输入框为空。
 - 只写入包声明，不安装包。pi 在会话启动时安装。
