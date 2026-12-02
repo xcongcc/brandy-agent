@@ -29,6 +29,7 @@ import { DiffDialog } from "./DiffDialog";
 import { FilePreviewDialog } from "./FilePreviewDialog";
 import { crashCheck } from "../lib/crash-switch";
 import { Button } from "./ui/button";
+import { TextInput } from "./ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type Tab = "changes" | "files" | "plan" | "agents";
@@ -277,12 +278,12 @@ function ProjectPanel({
       {tab === "files" ? (
         <div className="flex items-center gap-2 border-b border-border/60 px-3">
           <Search size={12} className="text-faint" />
-          <input
+          <TextInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("Filter files…")}
             aria-label={t("Filter files…")}
-            className="h-8 min-w-0 flex-1 bg-transparent text-label outline-none placeholder:text-faint"
+            className="h-8 min-w-0 flex-1 rounded-sm border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2 text-label"
           />
         </div>
       ) : null}

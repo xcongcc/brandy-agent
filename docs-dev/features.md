@@ -50,6 +50,8 @@ pi emits token deltas as `message_update` events. The Go coalescer merges them i
 
 The frontend store keeps a `live` assistant object. `text` and `thinking` events update live blocks. `message_end` appends a full entry and clears the live object.
 
+The session state and its event transitions live in `store/session-reducer.ts` (`reduceEvent`, `reduceExit`), which has no IPC, toast, or storage imports. `applyEvent` in `store/chat.ts` routes events to it and adds the side effects: stats refreshes and extension UI requests. When pi exits, `reduceExit` also drops the queue and the retry, since the process can no longer run them.
+
 Edge cases:
 
 - A non-delta event flushes pending text first.
@@ -57,7 +59,7 @@ Edge cases:
 - Deltas with the same content index and type merge.
 - The full message in `message_end` replaces the live blocks.
 
-Tests: `internal/agent/coalesce_test.go`, `frontend/src/lib/transcript.test.ts`, `frontend/src/store/chat.test.ts`.
+Tests: `internal/agent/coalesce_test.go`, `frontend/src/lib/transcript.test.ts`, `frontend/src/store/chat.test.ts`, `frontend/src/store/session-reducer.test.ts`.
 
 ## Transcript
 
@@ -117,9 +119,13 @@ Native selects and checkboxes are not used. `Checkbox` wraps Base UI Checkbox an
 - Images up to 10 MB and text files up to 512 KB become attachments.
 - The send key comes from `settings.sendOnEnter`.
 - Chat prompts default to `streamingBehavior: "steer"`. pi starts or queues the prompt based on its current state.
+- `QueuedMessages.tsx` shows pi's queue (`queue_update`) and automatic retry (`auto_retry_start`/`auto_retry_end`) above the composer. Edit queued messages calls `Agent.ClearQueue` (`clear_queue`), which removes every queued steering and follow-up message and returns only their text; the store puts it before the current draft. pi has no per-message removal. Queued images and extension custom messages queued with `deliverAs` are dropped, because `clear_queue` clears pi's whole agent queue but returns only user text.
+- Stop follows pi's documented Esc behavior: while the session is streaming it always sends `clear_queue` first (the local queue can lag a prompt pi has just queued), restores the returned text, then sends `abort` even if `clear_queue` failed. Without it, `abort` lets pi run the remaining queued messages.
+- Stop retrying calls `Agent.AbortRetry` (`abort_retry`). pi cancels only the wait before an attempt, so the button shows only during the countdown and the store sends nothing once the wait is over. The store marks the session (`retryCancelling`; Stop sets it during the wait and during a running attempt, because pi's abort ends both with "Retry cancelled"); pi's closing `auto_retry_end` hides its error only when it is "Retry cancelled", and the next `auto_retry_start` clears the mark, so a later real failure is still shown. While pi retries, the retry row shows the model error instead of the banner; an unrelated earlier error stays in the banner. The countdown counts down to `auto_retry_start.delayMs` after the event.
+- Deleting session files removes their stored drafts (`discardDraft`), so a later file at the same path starts empty.
 - Clicking the context percentage opens a panel with the exact used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and a Compact context action. `sessions.Read` reconstructs the current system prompt from system-message patches and the latest compaction snapshot; category values use pi's character-based estimate and are labeled as estimates.
 
-Tests: `frontend/src/store/chat.test.ts`, `internal/files/files_test.go`, `internal/sessions/sessions_test.go`.
+Tests: `frontend/src/store/chat.test.ts`, `frontend/src/store/session-reducer.test.ts`, `frontend/src/components/QueuedMessages.test.ts`, `internal/agent/manager_test.go`, `internal/files/files_test.go`, `internal/sessions/sessions_test.go`.
 
 ## Trust
 

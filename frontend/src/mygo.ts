@@ -338,6 +338,15 @@ export interface ProviderModel {
   reasoning: boolean;
 }
 
+/**
+ * QueuedMessages is the text pi removed from its queues. pi does not return
+ * queued images or extension custom messages.
+ */
+export interface QueuedMessages {
+  steering: string[];
+  followUp: string[];
+}
+
 export interface Recent {
   path: string;
   lastOpened: string;
@@ -641,6 +650,16 @@ export const Desktop = {
 export const Agent = {
   /** Abort stops the current operation. */
   abort: bind<[string], void>("Agent.Abort", (id: string) => [id]),
+  /**
+   * AbortRetry cancels a pending automatic retry. pi then reports the end of
+   * the retry with "Retry cancelled".
+   */
+  abortRetry: bind<[string], void>("Agent.AbortRetry", (id: string) => [id]),
+  /**
+   * ClearQueue removes every queued steering and follow-up message and returns
+   * their text. pi has no command that removes a single queued message.
+   */
+  clearQueue: bind<[string], QueuedMessages>("Agent.ClearQueue", (id: string) => [id]),
   /** Clone duplicates the active branch into a new session. */
   clone: bind<[string], SessionInfo>("Agent.Clone", (id: string) => [id]),
   /** Close stops one session. */

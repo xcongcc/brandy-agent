@@ -58,6 +58,7 @@ bun run check:web
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
 - `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮、按钮形式的 BubbleContent、附件条及其移除按钮）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`，也没有半透明焦点阴影（`ring-*/NN`）。
+- `components/ui/dialog-inputs.test.ts`：用 TypeScript 编译器 API 解析组件，在 `ui/field.tsx` 和 `Composer.tsx` 之外的组件中拒绝原生文本类 `<input>` 和 `<textarea>`。`MCPDialog.test.ts`、`PiConfigDialog.test.ts`、`ModelPickerDialog.test.ts` 检查对话框字段都有名称，且与示例占位符不同（中英文）。
 - `lib/i18n.test.ts`：翻译回退和插值。
 - `lib/i18n-coverage.test.ts`：字典的源码守卫（没有未使用的条目、占位符一致、没有手写语言分支、可访问名称、`alt`、`title` 和占位提示中没有英文字面量）。
 - `lib/paths.test.ts`：`pathName` 处理 Windows 路径（盘符根、UNC 根、`\\?\` 根、两种分隔符）和 POSIX 路径；另有守卫禁止手写按 `/` 切分路径。
@@ -75,7 +76,7 @@ bun run check:web
 
 `components/RightPanel.test.ts` 在模拟的 IPC 边界上挂载右侧面板，验证切换项目会关闭待确认的还原且不执行还原，下一个项目加载中或加载失败时不显示上一个项目的行，迟到的响应被忽略，当前标签保持不变。还验证「文件」标签列出前 300 个文件并给出提示，能通过搜索找到并打开第 300 个之后的文件，忽略旧查询的结果，并能显示搜索失败、无结果和结果被截断的提示。「显示」相关测试验证按钮文字、预览和 diff 对话框拼接出的路径，以及失败时的错误提示。
 
-`components/Composer.test.ts` 在 jsdom 中挂载聊天输入框，验证输入法确认用的 Enter 不发送消息、不选中建议。测试派发的是合成事件；原生输入法行为须在桌面窗口验证。
+`components/Composer.test.ts` 在 jsdom 中挂载聊天输入框，验证输入法确认用的 Enter 不发送消息、不选中建议。`CommandPalette.test.ts` 和 `PiConfigDialog.test.ts`（路径输入）对对话框字段做同样的检查，`lib/ime.test.ts` 覆盖两种输入法信号。测试派发的是合成事件；原生输入法行为须在桌面窗口验证。
 
 ## bridge 测试
 
