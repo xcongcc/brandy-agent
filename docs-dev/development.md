@@ -5,7 +5,7 @@
 ## Environment
 
 - Go 1.27.4 or newer.
-- Bun 1.4.5.
+- Bun 1.4.5 (`packageManager` in `package.json`).
 - A working pi for real session tests.
 - macOS is the main development and runtime validation platform.
 
@@ -60,11 +60,12 @@ The full gate `scripts/check.sh` needs Go, bun, and `jq` (the release script tes
 2. Go module tidiness (`go mod tidy -diff`).
 3. Go build, vet, and test. `go.mod` ignores `node_modules`, where npm packages can ship Go code.
 4. Release script tests (`scripts/test-release-verify.sh`).
-5. Vite+ format, lint, and type checks.
-6. bridge Bun tests.
-7. Frontend Vitest.
-8. Production frontend build.
-9. User documentation build in English and Chinese.
+5. Bun version pin (`scripts/check-bun-version.sh` and its test, `scripts/test-bun-version.sh`).
+6. Vite+ format, lint, and type checks.
+7. bridge Bun tests.
+8. Frontend Vitest.
+9. Production frontend build.
+10. User documentation build in English and Chinese.
 
 Before a commit:
 
@@ -98,7 +99,7 @@ Review the diff and the linked upstream release notes. Wait for `CI` and `Securi
 Dependabot may generate `bun.lock` with a different Bun version from CI. That can change unrelated entries, such as removing `libc` metadata from native Linux packages. For a Bun update that changes `package.json`:
 
 1. Ask Dependabot to rebase with `@dependabot rebase`. Fetch the updated branch and confirm it is based on the current `origin/main`.
-2. On the update branch, keep the proposed `package.json` changes. Restore only `bun.lock` from `origin/main`, then run `bun install --lockfile-only` with the [Bun version pinned in CI](../.github/workflows/ci.yml).
+2. On the update branch, keep the proposed `package.json` changes. Restore only `bun.lock` from `origin/main`, then run `bun install --lockfile-only` with the [pinned Bun version](../package.json) (`packageManager`).
 3. Compare `package.json` and `bun.lock` against `origin/main`. Confirm the proposed versions and their required transitive updates are present, and that unrelated entries and platform metadata are unchanged.
 4. If regeneration changed the lockfile, push only the lockfile correction as the last commit on the Dependabot branch. Wait for checks on that commit before merging.
 
@@ -111,7 +112,7 @@ A Bun update that changes only `bun.lock` (a transitive update) cannot be regene
 Dependabot does not cover these:
 
 - **Go toolchain**: the `go` directive in `go.mod`. CI and the release build read it. Raise it when the security scan reports a standard library advisory.
-- **Bun**: `bun-version` in `.github/workflows/*.yml`, the version in this page, and `@types/bun`.
+- **Bun**: `packageManager` in `package.json`. The workflows read it through `bun-version-file`; `scripts/check-bun-version.sh` checks that the workflows and the Bun version in the README, the install guide, and this page follow it. `@types/bun` is a type dependency that Dependabot updates separately.
 - **mygo**: the Go module `github.com/egoist/mygo` and the npm packages `mygo-cli` and `mygo-runtime` are released together, and Dependabot ignores all three. Upgrade them in one change, run `bun run generate`, and check the desktop window.
 - **govulncheck**: the scanner version in `scripts/audit.sh`. The vulnerability database is fetched on every run.
 

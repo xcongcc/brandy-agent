@@ -23,7 +23,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - Web only: `bun run dev:web` (mock data; not a real pi test).
 - User docs: `bun run docs:dev`.
 - Format: `bun run format`.
-- Full gate: `bun run check` (= `scripts/check.sh`: gofmt, go mod tidy, Go build/vet/test, release script tests, Vite+ format/lint/typecheck, bridge tests, Vitest, frontend build, docs build).
+- Full gate: `bun run check` (= `scripts/check.sh`: gofmt, go mod tidy, Go build/vet/test, release script tests, Bun version pin, Vite+ format/lint/typecheck, bridge tests, Vitest, frontend build, docs build).
 - Focused checks: `bun run check:web`, `bun run test`, `bun run test:bridge`, `go test ./internal/... .`.
 - UI changes: after every UI edit, verify the changed surface without being asked. First run `bun run dev:web` and operate the surface with the `ego-browser` skill (screenshots plus DOM checks). Then run the real desktop window with `bun run dev` and inspect the same surface. `bun run dev:web` is a layout preview; it does not test the shipped mygo window. Do not report a UI change until both checks are done; if a surface cannot be reached in the desktop window, say which check is missing.
 - Vulnerability scan: `bun run audit` (`scripts/audit.sh`: govulncheck for linux/darwin/windows, `bun audit`; needs network). CI runs it in `security.yml` on PRs that change dependencies, on main, and weekly; it blocks. Acknowledge an advisory that cannot be fixed only in `scripts/audit-allow.txt`, with a tracking issue.
