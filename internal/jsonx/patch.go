@@ -1,0 +1,578 @@
+package jsonx
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/tailscale/hujson"
+)
+
+// Op is one JSON Patch (RFC 6902) operation. Ops apply in order; array
+// indices in Path and From refer to the array after the previous ops.
+type Op struct {
+	Op    string
+	Path  string
+	From  string
+	Value any
+}
+
+// Patch returns the operations that turn old into new. Both are decoded JSON
+// (map[string]any, []any, string, bool, nil, json.Number). A new object key is
+// added after the existing ones. Arrays whose elements are all objects with
+// a unique string id are matched by id, so a kept element keeps its position
+// in the file and an order change becomes a move. Equal values yield no ops.
+func Patch(old, new any) []Op {
+	var ops []Op
+	diff("", old, new, &ops)
+	return ops
+}
+
+func diff(path string, a, b any, ops *[]Op) {
+	switch av := a.(type) {
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok {
+			*ops = append(*ops, Op{Op: "replace", Path: path, Value: b})
+			return
+		}
+		for _, k := range sortedKeys(av) {
+			if _, keep := bv[k]; !keep {
+				*ops = append(*ops, Op{Op: "remove", Path: path + "/" + escapePointer(k)})
+			}
+		}
+		for _, k := range sortedKeys(av) {
+			if next, keep := bv[k]; keep {
+				diff(path+"/"+escapePointer(k), av[k], next, ops)
+			}
+		}
+		for _, k := range sortedKeys(bv) {
+			if _, had := av[k]; !had {
+				*ops = append(*ops, Op{Op: "add", Path: path + "/" + escapePointer(k), Value: bv[k]})
+			}
+		}
+	case []any:
+		bv, ok := b.([]any)
+		if !ok {
+			*ops = append(*ops, Op{Op: "replace", Path: path, Value: b})
+			return
+		}
+		oldIDs, oldKeyed := elementIDs(av)
+		newIDs, newKeyed := elementIDs(bv)
+		if oldKeyed && newKeyed {
+			diffByID(path, av, bv, oldIDs, newIDs, ops)
+			return
+		}
+		common := min(len(av), len(bv))
+		for i := range common {
+			diff(path+"/"+strconv.Itoa(i), av[i], bv[i], ops)
+		}
+		for i := len(av) - 1; i >= common; i-- {
+			*ops = append(*ops, Op{Op: "remove", Path: path + "/" + strconv.Itoa(i)})
+		}
+		for i := common; i < len(bv); i++ {
+			*ops = append(*ops, Op{Op: "add", Path: path + "/" + strconv.Itoa(i), Value: bv[i]})
+		}
+	default:
+		if !scalarEqual(a, b) {
+			*ops = append(*ops, Op{Op: "replace", Path: path, Value: b})
+		}
+	}
+}
+
+// diffByID matches elements by id: removed ids go first (highest index
+// first), then each target position is filled by a move or an add.
+func diffByID(path string, a, b []any, oldIDs, newIDs []string, ops *[]Op) {
+	wanted := make(map[string]int, len(newIDs))
+	for i, id := range newIDs {
+		wanted[id] = i
+	}
+	byID := make(map[string]any, len(oldIDs))
+	cur := make([]string, 0, len(oldIDs))
+	for i, id := range oldIDs {
+		byID[id] = a[i]
+		cur = append(cur, id)
+	}
+	for i := len(cur) - 1; i >= 0; i-- {
+		if _, keep := wanted[cur[i]]; !keep {
+			*ops = append(*ops, Op{Op: "remove", Path: path + "/" + strconv.Itoa(i)})
+			cur = append(cur[:i], cur[i+1:]...)
+		}
+	}
+	for i, id := range newIDs {
+		at := path + "/" + strconv.Itoa(i)
+		old, had := byID[id]
+		if !had {
+			*ops = append(*ops, Op{Op: "add", Path: at, Value: b[i]})
+			cur = append(cur[:i], append([]string{id}, cur[i:]...)...)
+			continue
+		}
+		if j := indexOf(cur, id); j != i {
+			*ops = append(*ops, Op{Op: "move", From: path + "/" + strconv.Itoa(j), Path: at})
+			cur = append(cur[:j], cur[j+1:]...)
+			cur = append(cur[:i], append([]string{id}, cur[i:]...)...)
+		}
+		diff(at, old, b[i], ops)
+	}
+}
+
+// elementIDs returns the ids when every element is an object with a unique,
+// non-empty string id.
+func elementIDs(list []any) ([]string, bool) {
+	ids := make([]string, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, item := range list {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		id, ok := obj["id"].(string)
+		if !ok || id == "" || seen[id] {
+			return nil, false
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids, true
+}
+
+func scalarEqual(a, b any) bool {
+	switch av := a.(type) {
+	case json.Number:
+		bv, ok := b.(json.Number)
+		return ok && av == bv
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	case nil:
+		return b == nil
+	}
+	return false
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func indexOf(list []string, s string) int {
+	for i, v := range list {
+		if v == s {
+			return i
+		}
+	}
+	return -1
+}
+
+// escapePointer escapes one JSON Pointer segment (RFC 6901).
+func escapePointer(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
+}
+
+// ApplyPatch applies ops to a JSONC document and returns the new bytes. Only
+// the edited values and the whitespace around them change; every comment
+// that is not inside or attached to a removed or replaced value stays as
+// written, and so do trailing commas. hujson decides which comments belong
+// to a value: the block directly above it (no blank line in between) and a
+// comment on the same line after it. An inserted value is laid out like its
+// siblings. Empty or whitespace-only data starts from "{}\n".
+func ApplyPatch(data []byte, ops []Op) ([]byte, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		data = []byte("{}\n")
+	}
+	tree, err := hujson.Parse(bytes.Clone(data))
+	if err != nil {
+		return nil, err
+	}
+	unit := indentUnit(tree)
+	for _, op := range ops {
+		if err := applyOp(&tree, op, unit); err != nil {
+			return nil, err
+		}
+	}
+	return tree.Pack(), nil
+}
+
+// container is the parent of the value an op changes.
+type container struct {
+	obj   *hujson.Object
+	arr   *hujson.Array
+	depth int
+}
+
+func (c container) len() int {
+	if c.obj != nil {
+		return len(c.obj.Members)
+	}
+	return len(c.arr.Elements)
+}
+
+// before is the extra after the opening brace or the preceding comma.
+func (c container) before(i int) *hujson.Extra {
+	if c.obj != nil {
+		return &c.obj.Members[i].Name.BeforeExtra
+	}
+	return &c.arr.Elements[i].BeforeExtra
+}
+
+func (c container) value(i int) *hujson.Value {
+	if c.obj != nil {
+		return &c.obj.Members[i].Value
+	}
+	return &c.arr.Elements[i]
+}
+
+// closing is the extra before the closing brace or bracket.
+func (c container) closing() *hujson.Extra {
+	if c.obj != nil {
+		return &c.obj.AfterExtra
+	}
+	return &c.arr.AfterExtra
+}
+
+// trailingComma follows hujson: the last value has a non-nil AfterExtra.
+func (c container) trailingComma() bool {
+	n := c.len()
+	return n > 0 && c.value(n-1).AfterExtra != nil
+}
+
+func (c container) setTrailingComma(on bool) {
+	n := c.len()
+	if n == 0 {
+		return
+	}
+	last := c.value(n - 1)
+	switch {
+	case on && last.AfterExtra == nil:
+		last.AfterExtra = hujson.Extra{}
+	case !on && last.AfterExtra != nil:
+		*c.closing() = append(bytes.Clone(last.AfterExtra), *c.closing()...)
+		last.AfterExtra = nil
+	}
+}
+
+func findContainer(tree *hujson.Value, pointer string) (container, error) {
+	v := tree.Find(pointer)
+	if v == nil {
+		return container{}, fmt.Errorf("%s not found", pointer)
+	}
+	depth := strings.Count(pointer, "/")
+	switch c := v.Value.(type) {
+	case *hujson.Object:
+		return container{obj: c, depth: depth}, nil
+	case *hujson.Array:
+		return container{arr: c, depth: depth}, nil
+	}
+	return container{}, fmt.Errorf("%s is not an object or array", pointer)
+}
+
+// layout is how a container places its children.
+type layout struct {
+	multiline bool
+	indent    string // children's indentation when multiline
+	close     string // closing line's indentation when multiline
+	colon     string // whitespace after a member name's colon
+}
+
+// childLayout copies the layout of a sibling of position i: the child before
+// it, else the child at or after it, never skip. A container with no other
+// children gets the default layout.
+func childLayout(c container, i, skip int, unit string) layout {
+	l := layout{
+		multiline: true,
+		indent:    strings.Repeat(unit, c.depth+1),
+		close:     strings.Repeat(unit, c.depth),
+		colon:     " ",
+	}
+	for _, k := range []int{i - 1, i, i + 1} {
+		if k < 0 || k >= c.len() || k == skip {
+			continue
+		}
+		extra := *c.before(k)
+		if nl := bytes.LastIndexByte(extra, '\n'); nl >= 0 {
+			l.indent = string(extra[nl+1:])
+		} else {
+			l.multiline = false
+		}
+		if c.obj != nil && !hasComment(c.obj.Members[k].Value.BeforeExtra) {
+			l.colon = string(c.obj.Members[k].Value.BeforeExtra)
+		}
+		break
+	}
+	return l
+}
+
+func applyOp(tree *hujson.Value, op Op, unit string) error {
+	parentPtr, _ := splitPointer(op.Path)
+	c, err := findContainer(tree, parentPtr)
+	if err != nil {
+		return err
+	}
+	hadComma := c.trailingComma()
+	wasEmpty := c.len() == 0
+	closeExtra := *c.closing()
+	closeLine, closeMultiline := lastLine(closeExtra)
+
+	idx, err := targetIndex(c, op)
+	if err != nil {
+		return err
+	}
+	skip, from := -1, -1
+	switch op.Op {
+	case "remove":
+		skip = idx
+	case "move":
+		if from, err = strconv.Atoi(op.From[strings.LastIndexByte(op.From, '/')+1:]); err != nil {
+			return fmt.Errorf("invalid array index in %s", op.From)
+		}
+		skip = from
+	}
+	l := childLayout(c, idx, skip, unit)
+
+	patch := map[string]any{"op": op.Op, "path": op.Path}
+	if op.From != "" {
+		patch["from"] = op.From
+	}
+	var valueText []byte
+	if op.Op == "add" || op.Op == "replace" {
+		prefix := l.indent
+		if op.Op == "replace" {
+			prefix = lineIndent(c, idx, l)
+		}
+		if valueText, err = marshalValue(op.Value, prefix, unit, l.multiline); err != nil {
+			return err
+		}
+	}
+	raw, err := marshalPatch(patch, valueText)
+	if err != nil {
+		return err
+	}
+	if err := tree.Patch(raw); err != nil {
+		return err
+	}
+
+	if c, err = findContainer(tree, parentPtr); err != nil {
+		return err
+	}
+	switch op.Op {
+	case "add", "move":
+		fixBefore(c.before(idx), l, idx == 0)
+		if idx+1 < c.len() {
+			fixBefore(c.before(idx+1), l, false)
+		}
+		if from > idx && from+1 < c.len() {
+			// The child that followed the moved one at its old place.
+			fixBefore(c.before(from+1), l, false)
+		}
+		if c.obj != nil && op.Op == "add" {
+			c.obj.Members[idx].Value.BeforeExtra = hujson.Extra(l.colon)
+		}
+	case "remove":
+		if idx < c.len() {
+			fixBefore(c.before(idx), l, idx == 0)
+		}
+	}
+	c.setTrailingComma(hadComma)
+	switch {
+	case c.len() == 0 && !hasComment(*c.closing()):
+		*c.closing() = hujson.Extra{}
+	case wasEmpty:
+		setTail(c.closing(), true, l.close, "")
+	case closeMultiline:
+		setTail(c.closing(), true, closeLine, "")
+	default:
+		setTail(c.closing(), false, "", string(closeExtra[commentEnd(closeExtra):]))
+	}
+	return nil
+}
+
+// targetIndex is the index the op changes in its parent container.
+func targetIndex(c container, op Op) (int, error) {
+	_, last := splitPointer(op.Path)
+	if c.arr != nil {
+		if last == "-" {
+			return c.len(), nil
+		}
+		i, err := strconv.Atoi(last)
+		if err != nil || i < 0 || i > c.len() {
+			return 0, fmt.Errorf("invalid array index in %s", op.Path)
+		}
+		return i, nil
+	}
+	name := strings.ReplaceAll(strings.ReplaceAll(last, "~1", "/"), "~0", "~")
+	for i, m := range c.obj.Members {
+		if lit, ok := m.Name.Value.(hujson.Literal); ok && lit.String() == name {
+			return i, nil
+		}
+	}
+	if op.Op == "add" {
+		return c.len(), nil
+	}
+	return 0, fmt.Errorf("%s not found", op.Path)
+}
+
+// lineIndent is the indentation of the line that holds child i.
+func lineIndent(c container, i int, l layout) string {
+	extra := *c.before(i)
+	if nl := bytes.LastIndexByte(extra, '\n'); nl >= 0 {
+		return string(extra[nl+1:])
+	}
+	return l.indent
+}
+
+// fixBefore rewrites the whitespace after the last comment in front of a
+// child so the child starts where its siblings do. Comments are not touched.
+// A blank line already there is kept.
+func fixBefore(extra *hujson.Extra, l layout, first bool) {
+	inline := " "
+	if first {
+		inline = ""
+	}
+	setTail(extra, l.multiline, l.indent, inline)
+}
+
+// setTail replaces the whitespace after the last comment in extra. Multiline,
+// the result ends with a newline and then indent; an existing tail that
+// already does so is left alone, so blank lines survive. Otherwise the tail
+// becomes inline.
+func setTail(extra *hujson.Extra, multiline bool, indent, inline string) {
+	end := commentEnd(*extra)
+	head, tail := (*extra)[:end], (*extra)[end:]
+	var next []byte
+	if multiline {
+		if line, ok := lastLine(*extra); ok && line == indent {
+			return
+		}
+		next = append(bytes.Clone(head), lineBreak(head, tail)...)
+		next = append(next, indent...)
+	} else {
+		if string(tail) == inline {
+			return
+		}
+		next = append(bytes.Clone(head), inline...)
+	}
+	*extra = next
+}
+
+// lineBreak keeps the newline that a line comment already ends with, or the
+// newlines of the old tail (so a blank line stays), or adds one.
+func lineBreak(head, tail []byte) []byte {
+	if n := bytes.Count(tail, []byte("\n")); n > 0 {
+		return bytes.Repeat([]byte("\n"), n)
+	}
+	if bytes.HasSuffix(head, []byte("\n")) {
+		return nil
+	}
+	return []byte("\n")
+}
+
+// lastLine returns the text after the last newline in extra. Because a line
+// comment ends with its newline, that text is whitespace.
+func lastLine(extra []byte) (string, bool) {
+	nl := bytes.LastIndexByte(extra, '\n')
+	if nl < 0 {
+		return "", false
+	}
+	return string(extra[nl+1:]), true
+}
+
+// commentEnd is the offset just past the last comment in extra (0 if none).
+func commentEnd(extra []byte) int {
+	end, n := 0, 0
+	for n < len(extra) {
+		switch extra[n] {
+		case ' ', '\t', '\r', '\n':
+			n++
+		case '/':
+			if n+1 < len(extra) && extra[n+1] == '/' {
+				i := bytes.IndexByte(extra[n:], '\n')
+				if i < 0 {
+					return len(extra)
+				}
+				n += i + 1
+			} else if n+1 < len(extra) && extra[n+1] == '*' {
+				i := bytes.Index(extra[n+2:], []byte("*/"))
+				if i < 0 {
+					return len(extra)
+				}
+				n += i + 4
+			} else {
+				return len(extra)
+			}
+			end = n
+		default:
+			return len(extra)
+		}
+	}
+	return end
+}
+
+func hasComment(extra []byte) bool {
+	return commentEnd(extra) > 0
+}
+
+// indentUnit is the indentation of the root object's first member on its
+// own line, or two spaces.
+func indentUnit(tree hujson.Value) string {
+	if obj, ok := tree.Value.(*hujson.Object); ok {
+		for _, m := range obj.Members {
+			if line, ok := lastLine(m.Name.BeforeExtra); ok && line != "" {
+				return line
+			}
+		}
+	}
+	return "  "
+}
+
+func splitPointer(p string) (parent, last string) {
+	i := strings.LastIndexByte(p, '/')
+	if i < 0 {
+		return "", p
+	}
+	return p[:i], p[i+1:]
+}
+
+// marshalValue encodes an inserted value: indented below prefix when its
+// parent is multiline, compact otherwise. HTML characters are not escaped.
+func marshalValue(v any, prefix, unit string, multiline bool) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if multiline {
+		enc.SetIndent(prefix, unit)
+	}
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// marshalPatch builds a one-op patch. The value is spliced in as text so its
+// whitespace reaches the document; hujson keeps whitespace inside a value.
+func marshalPatch(op map[string]any, value []byte) ([]byte, error) {
+	head, err := json.Marshal(op)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return append(append([]byte("["), head...), ']'), nil
+	}
+	if len(head) < 2 || head[len(head)-1] != '}' {
+		return nil, errors.New("unexpected patch encoding")
+	}
+	out := append([]byte("["), head[:len(head)-1]...)
+	out = append(out, `,"value":`...)
+	out = append(out, value...)
+	return append(out, "}]"...), nil
+}

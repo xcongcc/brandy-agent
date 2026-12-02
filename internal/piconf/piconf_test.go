@@ -433,35 +433,6 @@ func TestSaveProviderCreateRejectsExisting(t *testing.T) {
 	}
 }
 
-func TestReadModelsAcceptsJSONCAndWarns(t *testing.T) {
-	agent := setupAgent(t)
-	writeFile(t, filepath.Join(agent, "models.json"), `{
-  "providers": {
-    "lab": {
-      "baseUrl": "https://lab.example/v1", // endpoint
-      "models": [{"id": "fast"},],
-    },
-  },
-}`)
-	snap, err := New(nil, nil).Inspect("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snap.Providers) != 1 || len(snap.Providers[0].Models) != 1 {
-		t.Fatalf("providers: %+v", snap.Providers)
-	}
-	if !strings.Contains(strings.Join(snap.Warnings, "\n"), "plain JSON") {
-		t.Fatalf("JSONC warning missing: %v", snap.Warnings)
-	}
-	if err := New(nil, nil).SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1"}); err != nil {
-		t.Fatal(err)
-	}
-	root, _, err := readObjectStrict(filepath.Join(agent, "models.json"))
-	if err != nil || root["providers"] == nil {
-		t.Fatalf("saved file must be plain JSON: %v %v", root, err)
-	}
-}
-
 func TestLegacySkillsObjectSurvivesPathEdits(t *testing.T) {
 	agent := setupAgent(t)
 	path := filepath.Join(agent, "settings.json")
@@ -1185,5 +1156,339 @@ func TestConcurrentProviderSavesKeepAll(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".lock"); !os.IsNotExist(err) {
 		t.Fatalf("the lock must be released: %v", err)
+	}
+}
+
+// commentedModels is the shared JSONC fixture for the models.json edit tests.
+// "// local providers" sits directly above "first", so hujson treats it as
+// that provider's comment; the section comment is separated by blank lines.
+const commentedModels = `{
+  // brandy test fixture
+  "providers": {
+    // local providers
+    "first": {
+      "baseUrl": "http://127.0.0.1:1/v1",
+      "models": [{"id": "one"}]
+    },
+    // keep endpoint
+    "keep": {
+      "baseUrl": "https://keep.example/v1",
+      "headers": {"X-Team": "a"},
+      "cost": 1e3,
+      "models": [{"id": "k1"}],
+    },
+
+    // section: remote providers
+
+    // lab provider
+    "lab": {
+      "baseUrl": "https://lab.example/v1", // endpoint
+      "models": [
+        // fast model
+        {"id": "fast", "name": "Fast"},
+        {"id": "slow"}, // slow note
+      ],
+    },
+  },
+}
+`
+
+// editModels writes fixture (unless it is missingFile), runs edit, and
+// returns the resulting models.json.
+func editModels(t *testing.T, fixture string, edit func(*Service) error) string {
+	t.Helper()
+	agent := setupAgent(t)
+	path := filepath.Join(agent, "models.json")
+	if fixture != missingFile {
+		writeFile(t, path, fixture)
+	}
+	if err := edit(New(nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+const missingFile = "\x00missing"
+
+// replaced returns s with old replaced once by new, failing when old is not
+// in s, so a golden built from the fixture cannot silently match it.
+func replaced(t *testing.T, s, old, new string) string {
+	t.Helper()
+	if strings.Count(s, old) != 1 {
+		t.Fatalf("golden anchor %q must occur once", old)
+	}
+	return strings.Replace(s, old, new, 1)
+}
+
+func assertGolden(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("models.json:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func labModels(models ...ProviderModel) func(*Service) error {
+	return func(s *Service) error {
+		return s.SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1", Models: models})
+	}
+}
+
+func TestModelsAddAppends(t *testing.T) {
+	t.Run("provider", func(t *testing.T) {
+		got := editModels(t, commentedModels, func(s *Service) error {
+			return s.SaveProvider(ProviderInput{
+				ID: "new", Create: true, BaseURL: "https://new.example/v1",
+				Models: []ProviderModel{{ID: "m1", Reasoning: true}},
+			})
+		})
+		want := replaced(t, commentedModels, `        {"id": "slow"}, // slow note
+      ],
+    },
+`, `        {"id": "slow"}, // slow note
+      ],
+    },
+    "new": {
+      "baseUrl": "https://new.example/v1",
+      "models": [
+        {
+          "id": "m1",
+          "reasoning": true
+        }
+      ]
+    },
+`)
+		assertGolden(t, got, want)
+	})
+	t.Run("model after a trailing comment", func(t *testing.T) {
+		got := editModels(t, commentedModels, labModels(
+			ProviderModel{ID: "fast", Name: "Fast"}, ProviderModel{ID: "slow"}, ProviderModel{ID: "mid", ContextWindow: 8000},
+		))
+		want := replaced(t, commentedModels, `        {"id": "slow"}, // slow note
+`, `        {"id": "slow"}, // slow note
+        {
+          "contextWindow": 8000,
+          "id": "mid"
+        },
+`)
+		assertGolden(t, got, want)
+	})
+}
+
+func TestModelsAddIntoEmpty(t *testing.T) {
+	want := `{
+  "providers": {
+    "new": {
+      "baseUrl": "https://new.example/v1",
+      "models": [
+        {
+          "id": "m1"
+        }
+      ]
+    }
+  }
+}
+`
+	for name, fixture := range map[string]string{"object": "{}\n", "missing": missingFile, "empty": "", "blank": " \n\n"} {
+		t.Run(name, func(t *testing.T) {
+			got := editModels(t, fixture, func(s *Service) error {
+				return s.SaveProvider(ProviderInput{
+					ID: "new", Create: true, BaseURL: "https://new.example/v1",
+					Models: []ProviderModel{{ID: "m1"}},
+				})
+			})
+			assertGolden(t, got, want)
+		})
+	}
+}
+
+func TestModelsMoveKeepsComments(t *testing.T) {
+	// The last model moves to the front: each comment follows its model, and
+	// the array keeps its trailing comma.
+	got := editModels(t, commentedModels, labModels(ProviderModel{ID: "slow"}, ProviderModel{ID: "fast", Name: "Fast"}))
+	want := replaced(t, commentedModels, `        // fast model
+        {"id": "fast", "name": "Fast"},
+        {"id": "slow"}, // slow note
+`, `        {"id": "slow"}, // slow note
+        // fast model
+        {"id": "fast", "name": "Fast"},
+`)
+	assertGolden(t, got, want)
+}
+
+func TestModelsEditKeepsComments(t *testing.T) {
+	t.Run("values", func(t *testing.T) {
+		got := editModels(t, commentedModels, func(s *Service) error {
+			return s.SaveProvider(ProviderInput{
+				ID: "lab", BaseURL: "https://lab2.example/v1",
+				Models: []ProviderModel{{ID: "fast", Name: "Faster"}, {ID: "slow"}},
+			})
+		})
+		want := replaced(t, commentedModels, `"https://lab.example/v1"`, `"https://lab2.example/v1"`)
+		want = replaced(t, want, `"name": "Fast"`, `"name": "Faster"`)
+		assertGolden(t, got, want)
+	})
+	t.Run("drop the last model", func(t *testing.T) {
+		// Its trailing comment goes with it; the comma style stays.
+		got := editModels(t, commentedModels, labModels(ProviderModel{ID: "fast", Name: "Fast"}))
+		want := replaced(t, commentedModels, `        {"id": "slow"}, // slow note
+`, "")
+		assertGolden(t, got, want)
+	})
+}
+
+func TestModelsRenameModelDropsItsComment(t *testing.T) {
+	// A renamed model is a removal plus an addition, as its unknown fields
+	// are: the comment written about the old id goes with it.
+	got := editModels(t, commentedModels, labModels(ProviderModel{ID: "quick", Name: "Fast"}, ProviderModel{ID: "slow"}))
+	want := replaced(t, commentedModels, `        // fast model
+        {"id": "fast", "name": "Fast"},
+`, `        {
+          "id": "quick",
+          "name": "Fast"
+        },
+`)
+	assertGolden(t, got, want)
+}
+
+func TestModelsRemoveLastKeepsTrailingComma(t *testing.T) {
+	// "keep" becomes last and keeps its comma, the closing brace keeps its
+	// line, and the blank-line-separated section comment stays.
+	got := editModels(t, commentedModels, func(s *Service) error { return s.RemoveProvider("lab") })
+	want := replaced(t, commentedModels, `    // lab provider
+    "lab": {
+      "baseUrl": "https://lab.example/v1", // endpoint
+      "models": [
+        // fast model
+        {"id": "fast", "name": "Fast"},
+        {"id": "slow"}, // slow note
+      ],
+    },
+`, "")
+	assertGolden(t, got, want)
+}
+
+func TestModelsRemoveFirstTakesAttachedComment(t *testing.T) {
+	got := editModels(t, commentedModels, func(s *Service) error { return s.RemoveProvider("first") })
+	want := replaced(t, commentedModels, `    // local providers
+    "first": {
+      "baseUrl": "http://127.0.0.1:1/v1",
+      "models": [{"id": "one"}]
+    },
+`, "")
+	assertGolden(t, got, want)
+}
+
+func TestModelsPlainJSONEditIsMinimal(t *testing.T) {
+	plain := `{
+  "providers": {
+    "lab": {
+      "models": [
+        {
+          "id": "fast",
+          "contextWindow": 128000
+        }
+      ],
+      "baseUrl": "https://lab.example/v1",
+      "api": "openai-completions"
+    }
+  }
+}
+`
+	got := editModels(t, plain, func(s *Service) error {
+		return s.SaveProvider(ProviderInput{
+			ID: "lab", API: "openai-completions", BaseURL: "https://lab2.example/v1",
+			Models: []ProviderModel{{ID: "fast", ContextWindow: 128000}},
+		})
+	})
+	assertGolden(t, got, replaced(t, plain, "lab.example", "lab2.example"))
+}
+
+func TestModelsNumbersNormalised(t *testing.T) {
+	// The saved int and bool equal the file's values, so they are not
+	// rewritten, and an untouched 1e3 keeps its text.
+	fixture := `{
+  "providers": {
+    "keep": {"baseUrl": "https://keep.example/v1", "cost": 1e3, "models": [{"id": "k1"}]},
+    "lab": {
+      "baseUrl": "https://lab.example/v1",
+      "models": [{"id": "fast", "contextWindow": 128000, "maxTokens": 4096, "reasoning": true}]
+    }
+  }
+}
+`
+	got := editModels(t, fixture, func(s *Service) error {
+		return s.SaveProvider(ProviderInput{
+			ID: "lab", BaseURL: "https://lab2.example/v1",
+			Models: []ProviderModel{{ID: "fast", ContextWindow: 128000, MaxTokens: 4096, Reasoning: true}},
+		})
+	})
+	assertGolden(t, got, replaced(t, fixture, "lab.example", "lab2.example"))
+}
+
+func TestModelsInvalidJSONCIsNotWritten(t *testing.T) {
+	for name, fixture := range map[string]string{
+		"block comment": "{\n  /* pi does not accept this */\n  \"providers\": {\"lab\": {\"baseUrl\": \"https://lab.example/v1\"}}\n}\n",
+		"truncated":     "{\n  \"providers\": {\"lab\": {\"baseUrl\": ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent := setupAgent(t)
+			path := filepath.Join(agent, "models.json")
+			writeFile(t, path, fixture)
+			svc := New(nil, nil)
+			if err := svc.SaveProvider(ProviderInput{
+				ID: "new", Create: true, BaseURL: "https://new.example/v1", Models: []ProviderModel{{ID: "m1"}},
+			}); err == nil {
+				t.Fatal("save must fail")
+			}
+			if err := svc.RemoveProvider("lab"); err == nil {
+				t.Fatal("remove must fail")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != fixture {
+				t.Fatalf("file changed: %q", data)
+			}
+		})
+	}
+}
+
+func TestInspectHasNoJSONCWarning(t *testing.T) {
+	agent := setupAgent(t)
+	writeFile(t, filepath.Join(agent, "models.json"), commentedModels)
+	snap, err := New(nil, nil).Inspect("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Providers) != 3 {
+		t.Fatalf("providers: %+v", snap.Providers)
+	}
+	if strings.Contains(strings.Join(snap.Warnings, "\n"), "models.json") {
+		t.Fatalf("unexpected models.json warning: %v", snap.Warnings)
+	}
+}
+
+func TestModelsEditThatDoesNotReadBackIsNotWritten(t *testing.T) {
+	// The reader keeps the last of two duplicate keys and hujson edits the
+	// first, so the read-back check must refuse the write.
+	agent := setupAgent(t)
+	path := filepath.Join(agent, "models.json")
+	fixture := `{"providers": {"lab": {"baseUrl": "https://a.example"}, "lab": {"baseUrl": "https://b.example"}}}`
+	writeFile(t, path, fixture)
+	err := New(nil, nil).SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://c.example"})
+	if err == nil || !strings.Contains(err.Error(), "edit models.json") {
+		t.Fatalf("err = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != fixture {
+		t.Fatalf("file changed: %s", data)
 	}
 }
