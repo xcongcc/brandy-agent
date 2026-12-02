@@ -6,6 +6,7 @@ import { setPlatform } from "../lib/platform";
 import type { PermissionPolicy } from "../lib/types";
 import { COMPOSER_HINT_BELOW, COMPOSER_TOOLS_BELOW, Composer } from "./Composer";
 import type { PermissionOff } from "../lib/permission-mode";
+import { pressWithMouse } from "../lib/test-press";
 
 vi.mock("../lib/api", () => ({
   api: { searchFiles: async () => [{ path: "package.json", name: "package.json" }] },
@@ -261,21 +262,21 @@ describe("Composer width stages", () => {
 describe("Composer permission chip", () => {
   const chip = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>("[data-permission-mode]");
-  const menuItem = (name: string) =>
-    [...document.body.querySelectorAll<HTMLElement>('[data-slot="menu-item"]')].find((el) =>
-      el.textContent?.startsWith(name),
-    )!;
-  const dialogButton = (name: string) =>
-    [...document.body.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find(
-      (el) => el.textContent?.trim() === name,
-    )!;
-  const open = async (el: HTMLElement) => {
-    await act(async () => {
-      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
-      el.click();
-    });
+  const menuItem = (name: string) => {
+    const item = [...document.body.querySelectorAll<HTMLElement>('[data-slot="menu-item"]')].find(
+      (el) => el.textContent?.startsWith(name),
+    );
+    if (!item) throw new Error(`no menu item "${name}"`);
+    return item;
   };
+  const dialogButton = (name: string) => {
+    const button = [
+      ...document.body.querySelectorAll<HTMLButtonElement>("[role=dialog] button"),
+    ].find((el) => el.textContent?.trim() === name);
+    if (!button) throw new Error(`no dialog button "${name}"`);
+    return button;
+  };
+  const open = pressWithMouse;
   afterEach(() => {
     document.body.innerHTML = "";
   });

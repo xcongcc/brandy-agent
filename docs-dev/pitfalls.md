@@ -697,3 +697,16 @@ it pi waits.
 global `error` and `unhandledrejection` listeners only record. A region's
 fallback keeps the actions pi or the user depend on (the approval dock's
 fallback keeps Cancel request; a dialog's fallback still closes).
+
+### P-083 — A test press that skips `pointerdown` opens a Base UI menu twice
+**Evidence.** Base UI menus and selects open one animation frame after a mouse
+`mousedown` and ignore the `click` that ends the press; the ignore depends on
+the `pointerdown` that a browser sends first. A test helper that dispatched
+only `mousedown`, `mouseup`, and `click` opened the menu at once from the
+click and left the frame pending. On a slow CI runner the frame ran after the
+next step had closed the menu and reopened it, so the following press toggled
+it closed and the menu item lookup failed (PR #79, `Composer.test.ts`).
+**Rule.** Press Base UI triggers in tests with `pressWithMouse` from
+`frontend/src/lib/test-press.ts`. It sends the browser's event order and
+waits inside `act` for the frame the trigger opens on, so no state change is
+left for a later step.
