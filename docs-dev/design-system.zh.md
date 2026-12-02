@@ -98,7 +98,7 @@
 - 单选按钮暴露 `aria-pressed`。
 - 全局焦点：2 px `--focus-ring` 外框，偏移 2 px。不要移除。
 - 可聚焦控件不加 `outline-none` 或 `outline-hidden`。在 Tailwind v4 中它们会设置 `outline-style: none`，`focus-visible:outline-2` 无法恢复（[P-075](pitfalls.zh.md)）。只有以其他方式显示焦点的元素才使用它们：以 `data-highlighted` 高亮的弹出项，或由边框、容器显示焦点的输入框。文本控件和下拉选择的触发按钮用 `focus-visible:outline-offset-1` 收紧偏移。
-- 组件不用 `focus-visible:ring-*` 自绘焦点指示。50% 透明度的 `ring-ring/50` 在八种色板与明暗组合中有七种对画布和表面只有 2.0–3.0:1，低于 3:1 下限；全局焦点框在所有组合下都在 4.3:1 以上。`focus-ring.test.ts` 拒绝去除外框（包括 `[button,a]:` 这类变体前缀之后的去除）并加上 `focus-visible:outline-*` 或 `focus-visible:ring-*` 的类名字符串。
+- 组件不用 `focus-visible:ring-*` 或半透明的 `focus:`/`focus-within:` 阴影（如 `focus-within:ring-ring/50`）自绘焦点指示；容器内的控件获得焦点时，由该控件的焦点框表示。50% 透明度的 `ring-ring/50` 在八种色板与明暗组合中有七种对画布和表面只有 2.0–3.0:1，低于 3:1 下限；全局焦点框在所有组合下都在 4.3:1 以上。`focus-ring.test.ts` 拒绝去除外框（包括 `[button,a]:` 这类变体前缀之后的去除）并加上 `focus-visible:outline-*` 或 `focus-visible:ring-*` 的类名字符串，以及任何带透明度（`ring-*/NN`）的 `focus:`、`focus-within:`、`focus-visible:` 阴影。
 - 通知视口（`components/ui/toast.tsx`，`tabIndex=-1`）保留 `outline-none`。F6 只是经过它把焦点带到通知：通知堆叠随之展开，再按 Tab 进入某条通知，通知显示全局焦点框。给这条固定定位的空白区域画框没有意义。
 - 控件，或工具提示里有自身未显示信息的元素（「已自动授权」标记、扩展状态），才进入 Tab 顺序。装饰性或已完整显示的文字不进入。
 - 优先使用带文字的控件；纯图标按钮必须有 `aria-label` 和共享工具提示。

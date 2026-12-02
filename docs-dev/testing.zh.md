@@ -56,7 +56,7 @@ bun run check:web
 - `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
-- `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮和按钮形式的 BubbleContent）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`。
+- `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮、按钮形式的 BubbleContent、附件条及其移除按钮）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`，也没有半透明焦点阴影（`ring-*/NN`）。
 - `lib/i18n.test.ts`：翻译回退和插值。
 - `lib/i18n-coverage.test.ts`：字典的源码守卫（没有未使用的条目、占位符一致、没有手写语言分支、可访问名称、`alt`、`title` 和占位提示中没有英文字面量）。
 - `lib/paths.test.ts`：`pathName` 处理 Windows 路径（盘符根、UNC 根、`\\?\` 根、两种分隔符）和 POSIX 路径；另有守卫禁止手写按 `/` 切分路径。
