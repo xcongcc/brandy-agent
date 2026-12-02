@@ -216,6 +216,15 @@ The bridge registers only `brandy-agent-*` names. Do not register a common tool 
 
 Use `t()` for user-visible text. Add the Chinese key in `frontend/src/lib/i18n.ts`. Do not call `t()` at module scope. Call it during render.
 
+- `t()` takes a `MessageKey`, the English strings that have a Chinese entry. A string without one is a type error, so `bun run check:web` reports a missing translation.
+- A value from pi or Go (a thinking level, a resource source, a session entry type) reaches `t()` through a table from the value to its key. A value the table does not know is shown as is and is not passed to `t()`.
+- An error that the page creates carries its key, as `AvatarError` in `lib/companion-avatar.ts` does; the page shows `t(err.key)`. Go errors are shown as they are.
+- Accessible names, `alt` text, and placeholders go through `t()` too. Put a count or name in a placeholder (`t("Remove {name}", { name })`) instead of joining strings.
+- Format dates and numbers with `localeTag()` from `i18n.ts`, not the browser locale, and do not branch on `getLocale()` for copy.
+- `lib/i18n-coverage.test.ts` fails on an entry that the sources never use, on placeholders that differ between the English and Chinese strings, on a hand-written language branch, and on an English literal in `aria-label`, `alt`, `title`, `label`, `description`, or `placeholder`.
+
+Show the name of a project or file with `pathName()` from `frontend/src/lib/paths.ts`, never by splitting on `/`. On Windows it splits on `\` and `/` and keeps a drive or UNC root whole (`C:\`, `\\server\share`); elsewhere only `/` separates. Go does not send project names; the page derives them from the path.
+
 ## Debug
 
 ### Browser UI

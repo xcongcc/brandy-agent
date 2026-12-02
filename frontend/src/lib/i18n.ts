@@ -1,6 +1,6 @@
 export type Locale = "en" | "zh";
 
-const zh: Record<string, string> = {
+export const zh = {
   "New chat": "新对话",
   Companions: "伙伴",
   "New companion": "新建伙伴",
@@ -152,7 +152,6 @@ const zh: Record<string, string> = {
   "TUI widgets are off by default because they are designed for a terminal, not this layout.":
     "TUI 组件默认关闭，因为它们是为终端设计的，不适合此布局。",
   Providers: "提供商",
-  "MCP servers…": "MCP 服务器…",
   "Choose a provider": "选择提供商",
   "Loading providers…": "正在加载提供商…",
   "No providers found.": "未找到提供商。",
@@ -247,13 +246,9 @@ const zh: Record<string, string> = {
     "本会话中较早时 AI 已判断放行过相同的调用。",
   "Approved by the AI check ({model}).": "由 AI 判断放行（{model}）。",
   "Use brandy approvals": "使用 brandy 审批",
-  "Another guard is present (cc-safety-net); built-in approvals stay off unless enabled.":
-    "检测到另一个防护（cc-safety-net）；除非启用，否则内置审批保持关闭。",
   "Close settings": "关闭设置",
   "Support report copied": "支持报告已复制",
   "Could not access the clipboard": "无法访问剪贴板",
-  "Desktop notifications are not available in this build": "此构建不支持桌面通知",
-  "Remove worktree?": "移除工作树？",
   "This deletes the entry from mcp.json. It does not uninstall the server package.":
     "这会从 mcp.json 中删除条目，不会卸载服务器包。",
   Session: "会话",
@@ -275,6 +270,8 @@ const zh: Record<string, string> = {
   "Check pi installation": "检查 pi 安装",
   "Open pi documentation": "打开 pi 文档",
   "Preview trust dialog": "预览信任对话框",
+  "Preview changed trust dialog": "预览变更后的信任对话框",
+  "Preview approval dock": "预览审批面板",
   "{count} changed": "{count} 项更改",
   "{count} files": "{count} 个文件",
   "{done}/{total} steps": "{done}/{total} 步",
@@ -293,7 +290,6 @@ const zh: Record<string, string> = {
   "Plan mode: read-only until you approve": "计划模式：在你批准前只读",
   Planning: "计划中",
   "Enter queues · Esc stops": "Enter 排队 · Esc 停止",
-  "Context used": "已用上下文",
   "Stop run": "停止运行",
   Stop: "停止",
   Send: "发送",
@@ -337,8 +333,6 @@ const zh: Record<string, string> = {
   "Palette: Ink": "色板：纸墨",
   "Worktree created": "工作树已创建",
   "Remove {branch}?": "移除 {branch}？",
-  "The worktree directory is removed. Its branch and commits remain in the repository.":
-    "工作树目录会被移除，其分支和提交仍保留在仓库中。",
   "Remove {name}?": "移除 {name}？",
   "Enable {name}": "启用 {name}",
   "Remove {name}": "移除 {name}",
@@ -402,11 +396,8 @@ const zh: Record<string, string> = {
     "运行 pi 自己的登录流程。brandy 不会保存或记录凭据。",
   "Close login": "关闭登录",
   Provider: "提供商",
-  "anthropic, openai, google, openrouter…": "anthropic、openai、google、openrouter…",
   "Account sign-in": "账户登录",
   "API key": "API 密钥",
-  "Account sign-in opens the provider's browser flow. API key mode asks for the key in the terminal. Use pi's provider docs if you are unsure of the provider id.":
-    "账户登录会打开提供商的浏览器流程。API 密钥模式会在终端中询问密钥。不确定提供商 ID 时可查阅 pi 文档。",
   "Provider docs": "提供商文档",
   "Start sign-in": "开始登录",
   "Provider connected": "提供商已连接",
@@ -493,6 +484,7 @@ const zh: Record<string, string> = {
   "Ask pi to inspect, change, or explain this project.": "让 pi 检查、修改或解释此项目。",
   "Context compacted": "上下文已压缩",
   "{count}k tokens summarized": "已总结 {count}k token",
+  "{count}k tokens": "{count}k token",
   "Branch summary": "分支总结",
   "Earlier branch": "较早的分支",
   "Fork from here": "从这里分叉",
@@ -566,7 +558,6 @@ const zh: Record<string, string> = {
   "Binary file": "二进制文件",
   Reveal: "显示",
   "Hide sidebar": "隐藏侧边栏",
-  "Locate pi first": "先定位 pi",
   "Session name": "会话名称",
   off: "关闭",
   low: "低",
@@ -723,7 +714,23 @@ const zh: Record<string, string> = {
   "Clear search": "清除搜索",
   "No settings match": "没有匹配的设置",
   Delete: "删除",
-};
+  "just now": "刚刚",
+  "Close notification": "关闭通知",
+  "Auto-approved: {reason}": "已自动授权：{reason}",
+  "Tool result": "工具结果图片",
+  "Assistant image": "助手图片",
+  "1 question": "1 个问题",
+  "{count} questions": "{count} 个问题",
+  "Open a chat before previewing an approval.": "请先打开一个对话，再预览审批。",
+  "{name} is larger than 10 MB": "{name} 超过 10 MB",
+  "{name} is larger than 512 KB": "{name} 超过 512 KB",
+  "{name} looks binary": "{name} 看起来是二进制文件",
+  "[thinking] {text}": "[思考] {text}",
+  "[tool call]": "[工具调用]",
+} satisfies Record<string, string>;
+
+/** An English source string that has a Chinese entry. `t` takes only these. */
+export type MessageKey = keyof typeof zh;
 
 let locale: Locale = "en";
 const listeners = new Set<() => void>();
@@ -745,8 +752,13 @@ export function subscribeLocale(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function t(source: string, vars?: Record<string, string | number>): string {
-  const template = locale === "zh" ? (zh[source] ?? source) : source;
+/** The BCP 47 tag for `Intl` and `toLocale*String` in the app language. */
+export function localeTag(): "en" | "zh-CN" {
+  return locale === "zh" ? "zh-CN" : "en";
+}
+
+export function t(source: MessageKey, vars?: Record<string, string | number>): string {
+  const template: string = locale === "zh" ? (zh[source] ?? source) : source;
   if (!vars) return template;
   return template.replace(/\{(\w+)\}/g, (match, key: string) =>
     key in vars ? String(vars[key]) : match,

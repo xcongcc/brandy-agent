@@ -1,12 +1,13 @@
-import { ArrowUpRight, Bug, FileSearch, GitPullRequest } from "lucide-react";
+import { ArrowUpRight, Bug, FileSearch, GitPullRequest, type LucideIcon } from "lucide-react";
 
 import { cn } from "../lib/cn";
-import { t } from "../lib/i18n";
+import { t, type MessageKey } from "../lib/i18n";
+import { pathName } from "../lib/paths";
 import type { Workspace } from "../lib/types";
 import { useWidthStage } from "../lib/use-width-stage";
 import { BrandMark } from "./BrandMark";
 
-const starters = [
+const starters: { icon: LucideIcon; label: MessageKey; prompt: MessageKey }[] = [
   {
     icon: FileSearch,
     label: "Explain this codebase",
@@ -59,7 +60,7 @@ export function EmptyState({
             workspace && "uppercase",
           )}
         >
-          {workspace ? workspace.name : "brandy"}
+          {workspace ? pathName(workspace.path) : "brandy"}
         </div>
       </div>
       <h1 className="max-w-[560px] text-balance text-display font-semibold tracking-tight">

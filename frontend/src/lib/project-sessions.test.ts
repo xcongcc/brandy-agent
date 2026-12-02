@@ -10,8 +10,8 @@ const listSessions = vi.hoisted(() => vi.fn());
 vi.mock("./api", () => ({ api: { listSessions } }));
 
 const recents: Workspace[] = [
-  { path: "/a", name: "a", lastOpened: "2026-01-01T00:00:00Z" },
-  { path: "/b", name: "b", lastOpened: "2026-01-01T00:00:00Z" },
+  { path: "/a", lastOpened: "2026-01-01T00:00:00Z" },
+  { path: "/b", lastOpened: "2026-01-01T00:00:00Z" },
 ];
 
 function summary(path: string): Summary {

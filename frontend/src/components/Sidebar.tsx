@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import { relativeTime } from "../lib/format";
+import { pathName, workspaceAt } from "../lib/paths";
 import { pruneSelection } from "../lib/session-selection";
 import { t } from "../lib/i18n";
 import { sessionTitle, summaryTitle } from "../lib/session-title";
@@ -86,11 +87,7 @@ export function Sidebar({
     for (const session of openSessions) {
       if (!session.cwd || known.has(session.cwd)) continue;
       known.add(session.cwd);
-      list.push({
-        path: session.cwd,
-        name: session.cwd.split("/").pop() ?? session.cwd,
-        lastOpened: new Date().toISOString(),
-      });
+      list.push(workspaceAt(session.cwd));
     }
     if (selected && !known.has(selected.path)) list.unshift(selected);
     return list;
@@ -174,7 +171,9 @@ export function Sidebar({
   const visibleNodes = useMemo(() => {
     if (!term) return nodes;
     return nodes.flatMap((node) => {
-      const projectMatch = `${node.project.name} ${node.project.path}`.toLowerCase().includes(term);
+      const projectMatch = `${pathName(node.project.path)} ${node.project.path}`
+        .toLowerCase()
+        .includes(term);
       const chats = projectMatch
         ? node.chats
         : node.chats.filter((chat) => chat.title.toLowerCase().includes(term));
@@ -429,7 +428,9 @@ export function Sidebar({
                       }}
                       className="min-w-0 flex-1 justify-start gap-2 border-0 bg-transparent px-0 pr-2 text-left text-inherit hover:bg-transparent hover:text-inherit"
                     >
-                      <span className="min-w-0 truncate text-body font-medium">{project.name}</span>
+                      <span className="min-w-0 truncate text-body font-medium">
+                        {pathName(project.path)}
+                      </span>
                     </Button>
                   </div>
                   {isOpen ? (

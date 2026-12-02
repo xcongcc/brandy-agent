@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
+import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 import type { Model } from "../mygo";
 import type { ChatSession } from "../store/chat";
@@ -174,7 +175,7 @@ export function ModelPickerDialog({
                         : "border-border text-subtle hover:bg-surface-2 hover:text-fg",
                     )}
                   >
-                    {t(level)}
+                    {thinkingLevelLabel(level)}
                   </button>
                 ))}
               </div>

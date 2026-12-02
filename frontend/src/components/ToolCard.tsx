@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ApprovalBadge } from "../lib/approval";
 import { cn } from "../lib/cn";
-import { t } from "../lib/i18n";
+import { t, type MessageKey } from "../lib/i18n";
 import { parseAnswers, parseQuestions, type Question } from "../lib/questions";
 import type { AssistantBlock, ToolBlock, ToolResultView } from "../lib/transcript";
 import { toolTarget } from "../lib/transcript";
@@ -38,6 +38,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   const details = result?.details as { diff?: string; patch?: string } | undefined;
   const diff = details?.diff || details?.patch || "";
   const target = toolTarget(tool.name, tool.args);
+  const label = labelFor(tool.name);
   const Icon = iconFor(tool.name);
   const hasBody = Boolean(output || diff || result?.images.length || Object.keys(tool.args).length);
   const longOutput = output.length > 900 || output.split("\n").length > 12;
@@ -59,7 +60,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
           </span>
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <span className="shrink-0 whitespace-nowrap text-label font-medium">
-              {t(labelFor(tool.name))}
+              {label ? t(label) : tool.name}
             </span>
             {target ? (
               <span className="min-w-0 truncate font-mono text-micro text-subtle">{target}</span>
@@ -117,7 +118,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
                 <img
                   key={i}
                   src={`data:${img.mimeType};base64,${img.data}`}
-                  alt="Tool result"
+                  alt={t("Tool result")}
                   className="max-h-[260px] w-full rounded-md border border-border object-contain"
                 />
               ))}
@@ -247,7 +248,8 @@ function iconFor(name: string) {
   }
 }
 
-function labelFor(name: string) {
+/** The label key of a built-in tool; other tools show their own name. */
+function labelFor(name: string): MessageKey | undefined {
   switch (name) {
     case "bash":
       return "Shell";
@@ -270,7 +272,7 @@ function labelFor(name: string) {
     case "subagent":
       return "Subagent";
     default:
-      return name;
+      return undefined;
   }
 }
 
@@ -282,7 +284,11 @@ function AutoApprovedBadge({ approval }: { approval: ApprovalBadge }) {
     <Tooltip>
       <TooltipTrigger
         data-auto-approved
-        aria-label={`${t("Auto-approved")}: ${approval.reason}`}
+        aria-label={
+          approval.reason
+            ? t("Auto-approved: {reason}", { reason: approval.reason })
+            : t("Auto-approved")
+        }
         className="mr-2 flex h-5 min-w-0 max-w-[45%] shrink items-center gap-1 rounded-md border border-border bg-canvas px-1.5 text-micro text-subtle focus-visible:outline-offset-1"
       >
         <ShieldHalf aria-hidden="true" size={10} className="shrink-0" />

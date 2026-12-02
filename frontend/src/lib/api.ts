@@ -40,6 +40,7 @@ import {
   type Workspace,
   type Worktree,
 } from "../mygo";
+import { pathName } from "./paths";
 
 /** True when the page is running inside the mygo shell. */
 export const insideShell = isMyGo();
@@ -494,7 +495,7 @@ export const api = {
     if (!insideShell) {
       return browserFiles()
         .slice(0, limit)
-        .map((path) => ({ path, name: path.split("/").pop() ?? path }));
+        .map((path) => ({ path, name: pathName(path) }));
     }
     return Files.list(workspace, limit);
   },
@@ -515,7 +516,7 @@ export const api = {
       return browserFiles()
         .filter((f) => !query || f.toLowerCase().includes(query.toLowerCase()))
         .slice(0, limit)
-        .map((path) => ({ path, name: path.split("/").pop() ?? path }));
+        .map((path) => ({ path, name: pathName(path) }));
     }
     return Files.search(workspace, query, limit);
   },

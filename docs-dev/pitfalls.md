@@ -388,7 +388,7 @@ with the same name.
 **Rule.** Canonicalize workspace paths before comparison and persistence:
 `filepath.Abs`, then `filepath.EvalSymlinks`, then `os.Stat`. Deduplicate
 existing recents by canonical path on bootstrap and when adding/removing a
-project. Keep display names from the canonical basename.
+project. The page shows the last segment of the canonical path (`pathName`).
 
 ### P-057 — `git worktree list` returns canonical paths
 **Symptom.** A worktree created under `/var/...` appeared in

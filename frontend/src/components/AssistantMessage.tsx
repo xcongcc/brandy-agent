@@ -77,7 +77,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
               <img
                 key={i}
                 src={`data:${block.image.mimeType};base64,${block.image.data}`}
-                alt="Assistant image"
+                alt={t("Assistant image")}
                 className="my-2 max-h-[360px] rounded-lg border border-border object-contain"
               />
             );
@@ -108,7 +108,9 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
                 ) : null}
                 <span className="flex items-center gap-1">
                   <Hash size={10} />
-                  {Math.round((item.usage.totalTokens ?? 0) / 1000)}k tokens
+                  {t("{count}k tokens", {
+                    count: Math.round((item.usage.totalTokens ?? 0) / 1000),
+                  })}
                 </span>
                 <span className="flex items-center gap-1">
                   <CircleDollarSign size={10} />${(item.usage.cost?.total ?? 0).toFixed(3)}

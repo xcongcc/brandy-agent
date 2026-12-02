@@ -303,20 +303,31 @@ export function mockBootstrap(): Bootstrap {
   const recents = [
     {
       path: "/Users/you/Projects/atlas",
-      name: "atlas",
       lastOpened: new Date(now - 1000 * 60 * 18).toISOString(),
     },
     {
       path: "/Users/you/Projects/relay",
-      name: "relay",
       lastOpened: new Date(now - 1000 * 60 * 60 * 26).toISOString(),
     },
     {
       path: "/Users/you/Projects/notes",
-      name: "notes",
       lastOpened: new Date(now - 1000 * 60 * 60 * 50).toISOString(),
     },
   ];
+  // Windows project paths, to preview how their names are shown.
+  if (platform === "windows") {
+    recents.push(
+      {
+        path: "C:\\Users\\you\\Projects\\harbor",
+        lastOpened: new Date(now - 1000 * 60 * 60 * 74).toISOString(),
+      },
+      {
+        path: "\\\\nas\\team\\ledger\\",
+        lastOpened: new Date(now - 1000 * 60 * 60 * 98).toISOString(),
+      },
+      { path: "D:\\", lastOpened: new Date(now - 1000 * 60 * 60 * 122).toISOString() },
+    );
+  }
   return {
     appName: "brandy",
     appVersion: "0.1.0-dev",

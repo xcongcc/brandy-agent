@@ -8,21 +8,22 @@ import { Kbd } from "@/components/ui/kbd";
 import { SectionLabel } from "@/components/ui/section-label";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
-import { t } from "../lib/i18n";
+import { t, type MessageKey } from "../lib/i18n";
 import { summaryTitle } from "../lib/session-title";
 import type { SearchHit, Summary } from "../mygo";
 
 export type PaletteAction = {
   id: string;
-  label: string;
-  group: string;
+  group: MessageKey;
   icon?: LucideIcon;
   shortcut?: string;
   detail?: string;
-  /** false: the label is user content (a session title) and is shown as is. */
-  translate?: false;
   run: () => void;
-};
+} & (
+  | { label: MessageKey; translate?: undefined }
+  /** false: the label is user content (a session title) and is shown as is. */
+  | { label: string; translate: false }
+);
 
 function shownLabel(action: PaletteAction): string {
   return action.translate === false ? action.label : t(action.label);

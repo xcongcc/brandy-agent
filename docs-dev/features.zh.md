@@ -245,9 +245,11 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 - 代码区域使用 `--code-font-size`；body 使用 `--ui-scale`。
 - 设置对话框有「通用」和「pi 配置」两个标签。pi 配置标签渲染 `PiConfigPanel`；启动检查用 `PiConfigDialog` 渲染同一个面板。
 
-前端字典在 `frontend/src/lib/i18n.ts`。`t()` 在渲染时调用。缺失键回退到英文源文本。
+前端字典在 `frontend/src/lib/i18n.ts`。`t()` 在渲染时调用，参数类型是 `MessageKey`，没有中文条目的字符串无法通过类型检查。来自 pi 或 Go 的值经映射表得到键；表里没有的值原样显示。
 
-测试：`internal/settings/settings_test.go`、`frontend/src/lib/i18n.test.ts`。
+项目名是项目路径的最后一段，由 `frontend/src/lib/paths.ts` 的 `pathName()` 得出；Go 只发送路径。
+
+测试：`internal/settings/settings_test.go`、`frontend/src/lib/i18n.test.ts`、`frontend/src/lib/i18n-coverage.test.ts`、`frontend/src/lib/paths.test.ts`、`frontend/src/lib/format.test.ts`。
 
 ## 更新与发布
 

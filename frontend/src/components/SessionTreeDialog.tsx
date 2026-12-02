@@ -5,7 +5,7 @@ import { GitBranch, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api } from "../lib/api";
-import { t } from "../lib/i18n";
+import { t, type MessageKey } from "../lib/i18n";
 import { cn } from "../lib/cn";
 import type { Entry } from "../mygo";
 
@@ -178,11 +178,7 @@ function TreeNode({
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="text-micro font-medium uppercase tracking-label text-faint">
-              {t(
-                entry.type === "message"
-                  ? (entry.role ?? "message")
-                  : entry.type.replaceAll("_", " "),
-              )}
+              {entryLabel(entry)}
             </span>
             {active ? <span className="text-micro text-brand-ink">{t("current")}</span> : null}
             {busy === entry.id ? <Loader2 size={10} className="animate-spin" /> : null}
@@ -204,19 +200,42 @@ function TreeNode({
   );
 }
 
+// Labels for pi's session entry types and message roles. A type or role
+// brandy does not know is shown as pi wrote it.
+const entryLabels: Record<string, MessageKey> = {
+  message: "message",
+  user: "user",
+  assistant: "assistant",
+  compaction: "compaction",
+  branch_summary: "branch summary",
+  model_change: "model change",
+  thinking_level_change: "thinking level change",
+  session_info: "session info",
+  custom: "custom",
+  label: "label",
+};
+
+function entryLabel(entry: Entry): string {
+  const kind = entry.type === "message" ? (entry.role ?? "message") : entry.type;
+  const key = entryLabels[kind];
+  return key ? t(key) : kind;
+}
+
 function entryTitle(entry: Entry): string {
   if (entry.summary) return entry.summary;
   const msg = entry.message as { role?: string; content?: unknown } | undefined;
-  if (!msg) return entry.type;
+  if (!msg) return entryLabel(entry);
   if (typeof msg.content === "string") return msg.content.slice(0, 160);
   if (Array.isArray(msg.content)) {
     const parts: string[] = [];
     for (const block of msg.content as Array<{ type?: string; text?: string; thinking?: string }>) {
       if (block.type === "text" && block.text) parts.push(block.text);
-      if (block.type === "thinking" && block.thinking) parts.push(`[thinking] ${block.thinking}`);
-      if (block.type === "toolCall") parts.push("[tool call]");
+      if (block.type === "thinking" && block.thinking) {
+        parts.push(t("[thinking] {text}", { text: block.thinking }));
+      }
+      if (block.type === "toolCall") parts.push(t("[tool call]"));
     }
-    return parts.join(" ").slice(0, 160) || entry.type;
+    return parts.join(" ").slice(0, 160) || entryLabel(entry);
   }
-  return entry.type;
+  return entryLabel(entry);
 }

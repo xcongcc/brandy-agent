@@ -1,4 +1,5 @@
 import type { Entry } from "../mygo";
+import { t } from "./i18n";
 import { APPROVAL_ENTRY, approvalBadgeOf, type ApprovalBadge } from "./approval";
 import {
   normalizeUsage,
@@ -371,7 +372,8 @@ export function toolTarget(name: string, args: Record<string, unknown>): string 
       return str("action");
     case "ask_user_question": {
       const questions = Array.isArray(args.questions) ? args.questions.length : 0;
-      return questions ? `${questions} question${questions === 1 ? "" : "s"}` : "";
+      if (!questions) return "";
+      return questions === 1 ? t("1 question") : t("{count} questions", { count: questions });
     }
     case "subagent":
       return str("description") || str("agent") || "";

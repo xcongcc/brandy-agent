@@ -23,7 +23,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
-import { t } from "../lib/i18n";
+import { t, type MessageKey } from "../lib/i18n";
+import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 import { useWidthStage } from "../lib/use-width-stage";
 import type {
@@ -609,7 +610,7 @@ export function PiConfigPanel({
                       value={thinking}
                       options={THINKING_LEVELS.map((level) => ({
                         value: level,
-                        label: level ? t(level) : t("Automatic"),
+                        label: level ? thinkingLevelLabel(level) : t("Automatic"),
                       }))}
                       onValueChange={setThinking}
                       ariaLabel={t("Thinking level")}
@@ -1329,10 +1330,19 @@ function ResourceList({
   );
 }
 
+const sourceLabels: Record<string, MessageKey> = {
+  user: "user",
+  project: "project",
+  agents: "agents",
+  configured: "configured",
+};
+
+/** Where pi found a resource; a source brandy does not know is shown as is. */
 function SourceBadge({ source }: { source: string }) {
+  const label = sourceLabels[source];
   return (
     <span className="rounded bg-surface-3 px-1 py-0.5 text-micro text-subtle">
-      {t(source === "agents" ? "agents" : source)}
+      {label ? t(label) : source}
     </span>
   );
 }

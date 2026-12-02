@@ -47,7 +47,7 @@ describe("SessionActions", () => {
 
     await act(async () => trigger.click());
     const rename = [...document.querySelectorAll('[data-slot="menu-item"]')].find((item) =>
-      item.textContent?.includes(t("Rename")),
+      item.textContent?.includes(t("Rename session…")),
     ) as HTMLElement | undefined;
     expect(rename).toBeDefined();
     await act(async () => rename!.click());

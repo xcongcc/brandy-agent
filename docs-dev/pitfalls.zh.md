@@ -253,7 +253,7 @@ skills，以及 guard/status 扩展。注册我们自己的版本会遮蔽它们
 **现象。** 打开 `/tmp/brandy-agent-p0` 新增一个项目，再打开它真实的 pi
 会话（记录的是 `/private/tmp/brandy-agent-p0`），又新增一个同名项目。
 **规则。** 比较和持久化前先规范化工作区路径：`filepath.Abs`，再
-`filepath.EvalSymlinks`，再 `os.Stat`。bootstrap 时以及添加或删除项目时，按规范路径去重已有最近项目。显示名用规范路径的 basename。
+`filepath.EvalSymlinks`，再 `os.Stat`。bootstrap 时以及添加或删除项目时，按规范路径去重已有最近项目。页面显示规范路径的最后一段（`pathName`）。
 
 ### P-057：`git worktree list` 返回规范路径
 **现象。** 在 `/var/...` 下创建的 worktree，在 `git worktree list` 里显示为

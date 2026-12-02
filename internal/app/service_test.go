@@ -8,6 +8,7 @@ import (
 
 	"brandy-agent/internal/auth"
 	"brandy-agent/internal/settings"
+	"brandy-agent/internal/workspace"
 )
 
 func TestRecentsDeduplicatesSymlinkedPaths(t *testing.T) {
@@ -28,8 +29,8 @@ func TestRecentsDeduplicatesSymlinkedPaths(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("recents returned %d entries for one workspace: %#v", len(got), got)
 	}
-	if got[0].Name != "real" {
-		t.Fatalf("recent name = %q, want real", got[0].Name)
+	if want := workspace.Canonical(target); got[0].Path != want {
+		t.Fatalf("recent path = %q, want %q", got[0].Path, want)
 	}
 }
 
