@@ -186,6 +186,10 @@ export const ADDED: [string, string[], string[]][] = [
   ["echo x >&/etc/f", ["outside_command"], ["outside_write"]],
   // A descriptor copy is not a write.
   ["cat /etc/x 2>&1", ["outside_command"], []],
+  // A text command behind a runner keeps its quoted words read as code.
+  ['find . -exec grep "sudo ls" {} +', ["destructive:privilege"], ["privilege"]],
+  ['ionice echo "sudo ls"', ["destructive:privilege"], ["privilege"]],
+  ['find . -exec "sudo" ls {} +', ["destructive:privilege"], ["privilege"]],
 ];
 
 // Silent on main and here, or silent here because the parser shows the hit is text.
@@ -523,9 +527,37 @@ export const PLAN_BLOCKS = [
   "\\touch f",
   "/usr/bin/touch f",
   'find . | xargs "rm"',
-  // Other quoted arguments are read as commands.
+  // A program that runs a command from its arguments supplies the file
+  // command's arguments.
+  'find . -exec "rm" {} +',
+  'find . -execdir "rm" {} +',
+  'find . -ok "rm" {} \\;',
+  'find . -okdir "rm" {} \\;',
+  "find . -exec 'rm' {} +",
+  'find . -exec "rm" -f {} +',
+  'find . -name x -exec sudo "rm" {} +',
+  'fd -x "rm"',
+  'parallel "rm" ::: f',
+  'parallel -j 4 "rm" ::: f',
+  'ionice "rm" f',
+  'ionice -c 3 "rm" f',
+  'chrt 10 "rm" f',
+  'taskset 1 "rm" f',
+  'flock f "rm" x',
+  "flock f -c rm\\ x",
+  'setsid "rm" f',
+  'unbuffer "rm" f',
+  'systemd-run --user "rm" f',
+  'runuser -u bob "rm" f',
+  'watch -n 1 "rm" f',
+  'nsenter -t 1 "rm" f',
+  'busybox "rm" f',
+  // Other quoted arguments are read as commands. These two are accepted
+  // false blocks (fail-safe): the quoted text is a search term.
   'rg -t ts "touch f" src',
   'git log -S "touch f"',
+  'git log -S "touch x"',
+  'rg -t ts "a>|b" src',
   "git stash drop",
   "git stash pop",
 ];

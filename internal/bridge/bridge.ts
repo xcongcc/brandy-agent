@@ -441,6 +441,13 @@ type WrapperSpec = {
   assignments?: boolean;
   /** Positional words before the command: `timeout 5`. */
   positional?: number;
+  /** Options anywhere whose value is a shell command string: `flock f -c "…"`. */
+  commandStrings?: string[];
+  /**
+   * Options anywhere that start a command running up to `;` or `+`
+   * (`find . -exec rm {} +`); the program itself is not a prefix wrapper.
+   */
+  commandOptions?: string[];
 };
 
 const WRAPPERS: Record<string, WrapperSpec> = {
@@ -539,6 +546,108 @@ const WRAPPERS: Record<string, WrapperSpec> = {
   },
 };
 
+/**
+ * Programs that run a command from their arguments, read like `WRAPPERS`.
+ * Quoted words of a text command behind one are still read as code
+ * (`find . -exec grep "sudo" {} +`), so adding a runner never drops an ask.
+ * An option the table does not know makes every later word a candidate.
+ */
+const RUNNERS: Record<string, WrapperSpec> = {
+  find: { commandOptions: ["-exec", "-execdir", "-ok", "-okdir"] },
+  fd: { commandOptions: ["-x", "--exec", "-X", "--exec-batch"] },
+  parallel: {
+    flags: "0kquv",
+    values: "jaIdS",
+    longFlags: ["--keep-order", "--quote", "--verbose", "--null", "--ungroup", "--line-buffer"],
+    longValues: ["--jobs", "--arg-file", "--delimiter", "--sshlogin", "--joblog", "--timeout"],
+  },
+  ionice: {
+    flags: "t",
+    values: "cnpPu",
+    longFlags: ["--ignore"],
+    longValues: ["--class", "--classdata", "--pid", "--pgid", "--uid"],
+  },
+  chrt: {
+    flags: "abdfiomrRvp",
+    values: "TPD",
+    longFlags: ["--all-tasks", "--batch", "--deadline", "--fifo", "--idle", "--other"],
+    longValues: ["--sched-runtime", "--sched-period", "--sched-deadline"],
+    positional: 1,
+  },
+  taskset: { flags: "acp", longFlags: ["--all-tasks", "--cpu-list", "--pid"], positional: 1 },
+  flock: {
+    flags: "sexunoF",
+    values: "wE",
+    longFlags: ["--shared", "--exclusive", "--unlock", "--nonblock", "--close", "--no-fork"],
+    longValues: ["--timeout", "--wait", "--conflict-exit-code"],
+    positional: 1,
+    commandStrings: ["-c", "--command"],
+  },
+  setsid: { flags: "cfw", longFlags: ["--ctty", "--fork", "--wait"] },
+  unbuffer: { flags: "p" },
+  caffeinate: { flags: "dimsu", values: "tw" },
+  "systemd-run": {
+    flags: "tPGqdS",
+    values: "upMHE",
+    longFlags: [
+      "--user",
+      "--system",
+      "--scope",
+      "--wait",
+      "--pty",
+      "--pipe",
+      "--quiet",
+      "--collect",
+      "--no-block",
+      "--remain-after-exit",
+      "--same-dir",
+      "--shell",
+      "--no-ask-password",
+    ],
+    longValues: [
+      "--unit",
+      "--property",
+      "--machine",
+      "--host",
+      "--setenv",
+      "--uid",
+      "--gid",
+      "--nice",
+      "--working-directory",
+      "--slice",
+      "--description",
+    ],
+  },
+  runuser: {
+    flags: "lmp",
+    values: "ugGsw",
+    longFlags: ["--login", "--preserve-environment"],
+    longValues: ["--user", "--group", "--supp-group", "--shell", "--whitelist-environment"],
+    commandStrings: ["-c", "--command"],
+  },
+  watch: {
+    flags: "bcdegtxpw",
+    values: "nq",
+    longFlags: ["--beep", "--color", "--differences", "--errexit", "--chgexit", "--exec"],
+    longValues: ["--interval", "--equexit"],
+  },
+  nsenter: { flags: "muinpUCTFZa", values: "tSG", longValues: ["--target"] },
+  unshare: { flags: "muinpUCTfrc", values: "SGRw", longFlags: ["--fork", "--map-root-user"] },
+  chroot: { longFlags: ["--skip-chdir"], longValues: ["--userspec", "--groups"], positional: 1 },
+  busybox: {},
+  fakeroot: { values: "lsi" },
+  strace: { flags: "fFcCqrtTvVwxyzZkD", values: "oeEpPsSuIXaUb" },
+  ltrace: { flags: "fCSirtTcbhV", values: "oeEpsuIlnwx" },
+};
+
+/** The `WRAPPERS` or `RUNNERS` entry of a program name. */
+const wrapperSpec = (name: string) =>
+  Object.hasOwn(WRAPPERS, name)
+    ? WRAPPERS[name]
+    : Object.hasOwn(RUNNERS, name)
+      ? RUNNERS[name]
+      : undefined;
+
 /** A program name's last path segment; on Windows lower-case without `.exe`. */
 function baseName(name: string, dialect: Dialect) {
   const cut = Math.max(name.lastIndexOf("/"), dialect === "posix" ? -1 : name.lastIndexOf("\\"));
@@ -552,15 +661,16 @@ function base(word: Word, dialect: Dialect) {
 }
 
 /**
- * Finds the words that name commands. Assignments, reserved words, and
- * wrappers such as `sudo -u bob` or `timeout -s KILL 5` are skipped; a
- * wrapper option the table does not know makes every later word a candidate.
- * `splits` collects `env -S` strings, which run as commands.
+ * Finds the words that name commands, starting at word `from`. Assignments,
+ * reserved words, and wrappers such as `sudo -u bob` or `timeout -s KILL 5`
+ * are skipped; a wrapper option the table does not know makes every later
+ * word a candidate. `splits` collects `env -S` strings and other command
+ * strings (`flock f -c "…"`), which run as commands.
  */
-function walk(words: Word[], dialect: Dialect, splits: string[]): Walk {
+function walk(words: Word[], dialect: Dialect, splits: string[], from = 0): Walk {
   const cands: number[] = [];
   let simple = true;
-  let k = 0;
+  let k = from;
   const openFrom = (from: number): Walk => {
     for (let i = from; i < words.length; i++) cands.push(i);
     return { cands, open: true, simple: false };
@@ -583,9 +693,29 @@ function walk(words: Word[], dialect: Dialect, splits: string[]): Walk {
     if (dialect === "posix" && literal && OPENERS.has(word.text)) return openFrom(k + 1);
     cands.push(k);
     const name = base(word, dialect);
-    const spec = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined;
+    const spec = wrapperSpec(name);
     if (!spec) break;
     simple = false;
+    for (let j = k + 1; j < words.length; j++) {
+      const text = words[j].text;
+      for (const opt of spec.commandStrings ?? []) {
+        if (text === opt && words[j + 1]) splits.push(words[j + 1].text);
+        else if (text.startsWith(`${opt}=`)) splits.push(text.slice(opt.length + 1));
+      }
+    }
+    if (spec.commandOptions) {
+      let open = false;
+      for (let j = k + 1; j < words.length; j++) {
+        if (!spec.commandOptions.includes(words[j].text)) continue;
+        let end = j + 1;
+        while (end < words.length && words[end].text !== ";" && words[end].text !== "+") end++;
+        const inner = walk(words.slice(0, end), dialect, splits, j + 1);
+        cands.push(...inner.cands);
+        open ||= inner.open;
+        j = end;
+      }
+      return { cands, open, simple: false };
+    }
     k++;
     while (k < words.length) {
       const text = words[k].text;
@@ -928,6 +1058,7 @@ function textWords(cmd: Cmd): Set<Word> {
   const { args, walk: w } = cmd;
   if (cmd.dialect !== "posix" || w.open || !w.cands.length) return out;
   const at = w.cands[w.cands.length - 1];
+  if (w.cands.slice(0, -1).some((i) => Object.hasOwn(RUNNERS, base(args[i], "posix")))) return out;
   const name = base(args[at], "posix");
   const rest = args.slice(at + 1);
   const plainOutput = cmd.last && !cmd.redirected;

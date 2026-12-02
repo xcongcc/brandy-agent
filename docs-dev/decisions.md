@@ -809,7 +809,13 @@ pipe stage without redirection. Command words are found by skipping
 assignments, reserved words, and wrappers (`env`, `command`, `exec`, `nohup`,
 `time`, `nice`, `timeout`, `stdbuf`, `xargs`, `sudo`, `doas`, `pkexec`, `run0`)
 with their options; an unknown wrapper option, `case`, `function`, `coproc`,
-or `select` makes every later word a candidate. The parser only adds codes:
+or `select` makes every later word a candidate. Runners that take a command
+from their arguments are read the same way from a table (`find` and `fd`
+from `-exec`/`-execdir`/`-ok`/`-okdir`/`-x`/`-X`, `parallel`, `ionice`,
+`chrt`, `taskset`, `flock` with its `-c` string, `setsid`, `unbuffer`,
+`caffeinate`, `systemd-run`, `runuser`, `watch`, `nsenter`, `unshare`,
+`chroot`, `busybox`, `fakeroot`, `strace`, `ltrace`); the quoted words of a
+text command behind a runner stay code, so a runner never drops an ask. The parser only adds codes:
 the `privilege`, `remote_script`, and `force_push` rows above, and Default-only
 `destructive:destructive_git` for `reset --hard`, `clean -f`, remote deletes
 (`--delete`, `--prune`, short `d`, `:ref`), `checkout` with `--`, `-f`, `-m`, a
