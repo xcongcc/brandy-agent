@@ -5,11 +5,13 @@ import { setLocale } from "../lib/i18n";
 import { composerPermission } from "../lib/permission-mode";
 import { sessionTitle } from "../lib/session-title";
 import { toast } from "../lib/toast";
-import { useChat } from "./chat";
+import { discardDraft, useChat } from "./chat";
 
 const mocks = vi.hoisted(() => ({
   prompt: vi.fn(),
   abortSession: vi.fn(),
+  clearQueue: vi.fn(),
+  abortRetry: vi.fn(),
   closeSession: vi.fn(),
   getModels: vi.fn(),
   getThinkingLevels: vi.fn(),
@@ -58,6 +60,8 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.closeSession.mockResolvedValue(undefined);
   mocks.abortSession.mockResolvedValue(undefined);
+  mocks.clearQueue.mockResolvedValue({ steering: [], followUp: [] });
+  mocks.abortRetry.mockResolvedValue(undefined);
   mocks.getModels.mockResolvedValue([]);
   mocks.getThinkingLevels.mockResolvedValue([]);
   mocks.getCommands.mockResolvedValue({ commands: [] });
@@ -1417,5 +1421,199 @@ describe("session titles", () => {
 
     expect(useChat.getState().sessions["title-fork"]?.name).toBe("");
     expect(title("title-fork")).toBe("First ask");
+  });
+});
+
+describe("queued messages and retries", () => {
+  async function streaming(id: string) {
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({ sessionId: id, kind: "event", raw: { type: "agent_start" } });
+  }
+  const event = (sessionId: string, raw: Record<string, unknown>): Event => ({
+    sessionId,
+    kind: "event",
+    raw,
+  });
+
+  it("moves every queued message before the current draft", async () => {
+    await streaming("take-queue");
+    useChat
+      .getState()
+      .applyEvent(
+        event("take-queue", { type: "queue_update", steering: ["steer1"], followUp: ["follow1"] }),
+      );
+    useChat.getState().setDraft("take-queue", "current draft");
+    mocks.clearQueue.mockResolvedValueOnce({ steering: ["steer1"], followUp: ["follow1"] });
+    await useChat.getState().takeQueue("take-queue");
+    expect(mocks.clearQueue).toHaveBeenCalledExactlyOnceWith("take-queue");
+    const s = useChat.getState().sessions["take-queue"]!;
+    expect(s.draft).toBe("steer1\n\nfollow1\n\ncurrent draft");
+    expect(s.queues).toEqual({ steering: [], followUp: [] });
+    expect(localStorage.getItem("brandy-agent:draft:/sessions/take-queue.jsonl")).toBe(
+      "steer1\n\nfollow1\n\ncurrent draft",
+    );
+    expect(mocks.abortSession).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledWith("Queued messages moved to the composer");
+  });
+
+  it("takes the queue back before it aborts, even when the local queue looks empty", async () => {
+    await streaming("stop-queue");
+    // pi queued a prompt whose queue_update has not arrived yet.
+    mocks.clearQueue.mockResolvedValueOnce({ steering: ["late"], followUp: [] });
+    await useChat.getState().stop("stop-queue");
+    expect(mocks.clearQueue).toHaveBeenCalledWith("stop-queue");
+    expect(mocks.abortSession).toHaveBeenCalledWith("stop-queue");
+    expect(mocks.clearQueue.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.abortSession.mock.invocationCallOrder[0]!,
+    );
+    expect(useChat.getState().sessions["stop-queue"]?.draft).toBe("late");
+  });
+
+  it("still aborts when pi cannot return the queue", async () => {
+    await streaming("stop-fails");
+    mocks.clearQueue.mockRejectedValueOnce(new Error("timed out"));
+    await useChat.getState().stop("stop-fails");
+    expect(mocks.abortSession).toHaveBeenCalledWith("stop-fails");
+    expect(toast.error).toHaveBeenCalledWith("Could not move queued messages to the composer", {
+      description: "timed out",
+    });
+  });
+
+  it("only aborts when pi is not streaming", async () => {
+    mocks.startSession.mockResolvedValueOnce(info("stop-idle"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    await useChat.getState().stop("stop-idle");
+    expect(mocks.clearQueue).not.toHaveBeenCalled();
+    expect(mocks.abortSession).toHaveBeenCalledWith("stop-idle");
+  });
+
+  it("stops a retry without showing Retry cancelled as an error", async () => {
+    await streaming("retry-stop");
+    useChat.getState().applyEvent(
+      event("retry-stop", {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 2000,
+        errorMessage: "529",
+      }),
+    );
+    await useChat.getState().abortRetry("retry-stop");
+    expect(mocks.abortRetry).toHaveBeenCalledExactlyOnceWith("retry-stop");
+    expect(useChat.getState().sessions["retry-stop"]?.retryCancelling).toBe(true);
+    useChat.getState().applyEvent(
+      event("retry-stop", {
+        type: "auto_retry_end",
+        success: false,
+        finalError: "Retry cancelled",
+      }),
+    );
+    expect(useChat.getState().sessions["retry-stop"]).toMatchObject({
+      retry: undefined,
+      error: undefined,
+    });
+  });
+
+  it("shows Retry cancelled when the user did not cancel, and keeps retrying state if the cancel fails", async () => {
+    await streaming("retry-fail");
+    const start = event("retry-fail", {
+      type: "auto_retry_start",
+      attempt: 1,
+      maxAttempts: 3,
+      delayMs: 2000,
+    });
+    useChat.getState().applyEvent(start);
+    mocks.abortRetry.mockRejectedValueOnce(new Error("no session"));
+    await useChat.getState().abortRetry("retry-fail");
+    expect(useChat.getState().sessions["retry-fail"]?.retryCancelling).toBeUndefined();
+    expect(toast.error).toHaveBeenCalledWith("no session");
+    useChat.getState().applyEvent(
+      event("retry-fail", {
+        type: "auto_retry_end",
+        success: false,
+        finalError: "Retry cancelled",
+      }),
+    );
+    expect(useChat.getState().sessions["retry-fail"]?.error).toBe("Retry cancelled");
+  });
+
+  it("does not send Stop retrying once the attempt is running", async () => {
+    await streaming("retry-late");
+    useChat
+      .getState()
+      .applyEvent(
+        event("retry-late", { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 0 }),
+      );
+    await useChat.getState().abortRetry("retry-late");
+    expect(mocks.abortRetry).not.toHaveBeenCalled();
+    expect(useChat.getState().sessions["retry-late"]?.retryCancelling).toBeUndefined();
+  });
+
+  it("shows no error when Stop ends a running retry attempt", async () => {
+    await streaming("retry-run-stop");
+    useChat.getState().applyEvent(
+      event("retry-run-stop", {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 0,
+      }),
+    );
+    await useChat.getState().stop("retry-run-stop");
+    expect(mocks.abortSession).toHaveBeenCalledWith("retry-run-stop");
+    expect(useChat.getState().sessions["retry-run-stop"]?.retryCancelling).toBe(true);
+    useChat.getState().applyEvent(
+      event("retry-run-stop", {
+        type: "auto_retry_end",
+        success: false,
+        finalError: "Retry cancelled",
+      }),
+    );
+    expect(useChat.getState().sessions["retry-run-stop"]).toMatchObject({
+      retry: undefined,
+      error: undefined,
+    });
+  });
+
+  it("drops the queue and the retry when pi exits", async () => {
+    await streaming("exit-queue");
+    useChat
+      .getState()
+      .applyEvent(event("exit-queue", { type: "queue_update", steering: ["a"], followUp: [] }));
+    useChat
+      .getState()
+      .applyEvent(
+        event("exit-queue", { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1 }),
+      );
+    useChat.getState().applyEvent({ sessionId: "exit-queue", kind: "status", status: "exited" });
+    expect(useChat.getState().sessions["exit-queue"]).toMatchObject({
+      status: "exited",
+      queues: { steering: [], followUp: [] },
+      retry: undefined,
+    });
+  });
+
+  it("ignores queue and retry events after the session closed", async () => {
+    await streaming("late-queue");
+    await useChat.getState().close("late-queue");
+    useChat
+      .getState()
+      .applyEvent(event("late-queue", { type: "queue_update", steering: ["a"], followUp: [] }));
+    useChat
+      .getState()
+      .applyEvent(
+        event("late-queue", { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1 }),
+      );
+    expect(useChat.getState().sessions["late-queue"]).toBeUndefined();
+    expect(useChat.getState().orphan["late-queue"]).toBeUndefined();
+  });
+
+  it("removes the stored draft of a deleted session file", () => {
+    localStorage.setItem("brandy-agent:draft:/sessions/gone.jsonl", "unsent");
+    localStorage.setItem("brandy-agent:draft:/sessions/kept.jsonl", "keep");
+    discardDraft("/sessions/gone.jsonl");
+    expect(localStorage.getItem("brandy-agent:draft:/sessions/gone.jsonl")).toBeNull();
+    expect(localStorage.getItem("brandy-agent:draft:/sessions/kept.jsonl")).toBe("keep");
   });
 });

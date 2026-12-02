@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -297,5 +298,93 @@ func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
 		if _, err := m.Start(t.Context(), StartRequest{Cwd: t.TempDir(), PermissionMode: mode}); err == nil || !strings.Contains(err.Error(), "unknown permission mode") {
 			t.Fatalf("mode %q: got %v", mode, err)
 		}
+	}
+}
+
+// Answers get_state, returns two queued texts for clear_queue, and records
+// every command it receives in the project directory.
+const queuePi = `#!/bin/sh
+n=0
+while IFS= read -r input; do
+  n=$((n+1))
+  printf '%s\n' "$input" >> commands
+  case "$input" in
+    *'"type":"clear_queue"'*)
+      printf '{"type":"response","id":"brandy-agent-%d","command":"clear_queue","success":true,"data":{"steering":["Change direction"],"followUp":["Summarize when finished"]}}\n' "$n" ;;
+    *'"type":"abort_retry"'*)
+      printf '{"type":"response","id":"brandy-agent-%d","command":"abort_retry","success":true}\n' "$n" ;;
+    *)
+      printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"q"}}\n' "$n" ;;
+  esac
+done
+`
+
+func TestClearQueueReturnsQueuedTextAndAbortRetrySendsItsCommand(t *testing.T) {
+	exe := writeFakePi(t, queuePi)
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	queued, err := m.ClearQueue(t.Context(), info.ID)
+	if err != nil {
+		t.Fatalf("ClearQueue: %v", err)
+	}
+	if !slices.Equal(queued.Steering, []string{"Change direction"}) ||
+		!slices.Equal(queued.FollowUp, []string{"Summarize when finished"}) {
+		t.Fatalf("ClearQueue = %+v", queued)
+	}
+	if err := m.AbortRetry(t.Context(), info.ID); err != nil {
+		t.Fatalf("AbortRetry: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, "commands"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[1], `"type":"clear_queue"`) ||
+		!strings.Contains(lines[2], `"type":"abort_retry"`) {
+		t.Fatalf("pi received %q", lines)
+	}
+	if _, err := m.ClearQueue(t.Context(), "missing"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("ClearQueue on an unknown session = %v, want ErrNoSession", err)
+	}
+}
+
+// Answers clear_queue without data, as when nothing is queued in a pi that
+// omits empty fields.
+const emptyQueuePi = `#!/bin/sh
+n=0
+while IFS= read -r input; do
+  n=$((n+1))
+  case "$input" in
+    *'"type":"clear_queue"'*)
+      printf '{"type":"response","id":"brandy-agent-%d","command":"clear_queue","success":true}\n' "$n" ;;
+    *)
+      printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"q"}}\n' "$n" ;;
+  esac
+done
+`
+
+func TestClearQueueReturnsEmptyListsWithoutData(t *testing.T) {
+	exe := writeFakePi(t, emptyQueuePi)
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	queued, err := m.ClearQueue(t.Context(), info.ID)
+	if err != nil {
+		t.Fatalf("ClearQueue: %v", err)
+	}
+	if queued.Steering == nil || queued.FollowUp == nil || len(queued.Steering)+len(queued.FollowUp) != 0 {
+		t.Fatalf("ClearQueue = %#v; want two empty lists", queued)
 	}
 }

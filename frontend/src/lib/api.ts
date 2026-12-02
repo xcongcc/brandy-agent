@@ -28,6 +28,7 @@ import {
   type PiStatus,
   type Preferences,
   type PromptRequest,
+  type QueuedMessages,
   type ProviderInput,
   type SearchHit,
   type Snapshot as PiConfigSnapshot,
@@ -331,10 +332,67 @@ export const api = {
       if (!MOCK) return;
       clearInterval(mockStream);
       mockStream = undefined;
+      mockEndRetry(id, false);
+      // Like pi, an abort continues with messages still queued.
+      const queued = mockTakeQueue(id);
+      if (queued.steering.length + queued.followUp.length > 0) {
+        mockEmit({ sessionId: id, kind: "event", raw: { type: "queue_update", ...queued } });
+        mockRun(id, [...queued.steering, ...queued.followUp], mockEmit);
+        return;
+      }
       mockEmit({ sessionId: id, kind: "event", raw: { type: "agent_settled", aborted: true } });
       return;
     }
     await Agent.abort(id);
+  },
+  async clearQueue(id: string): Promise<QueuedMessages> {
+    if (!insideShell) {
+      if (!MOCK) return { steering: [], followUp: [] };
+      const queued = mockTakeQueue(id);
+      mockEmit({
+        sessionId: id,
+        kind: "event",
+        raw: { type: "queue_update", steering: [], followUp: [] },
+      });
+      return queued;
+    }
+    return Agent.clearQueue(id);
+  },
+  async abortRetry(id: string): Promise<void> {
+    if (!insideShell) {
+      if (MOCK && mockEndRetry(id, false)) {
+        mockEmit({ sessionId: id, kind: "event", raw: { type: "agent_settled", aborted: false } });
+      }
+      return;
+    }
+    await Agent.abortRetry(id);
+  },
+  /** Browser preview only: a model error that pi retries after a delay. */
+  previewRetry(sessionId: string): void {
+    if (insideShell || !MOCK) return;
+    if (mockStream) clearInterval(mockStream);
+    mockStream = undefined;
+    mockEndRetry(sessionId, false);
+    const delayMs = 30_000;
+    mockEmit({ sessionId, kind: "event", raw: { type: "agent_start" } });
+    mockEmit({
+      sessionId,
+      kind: "event",
+      raw: {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs,
+        errorMessage: "529 overloaded_error: Overloaded",
+      },
+    });
+    mockRetry.set(
+      sessionId,
+      setTimeout(() => {
+        mockEndRetry(sessionId, true);
+        mockRun(sessionId, [], mockEmit);
+      }, delayMs),
+    );
   },
   async respondUI(sessionId: string, resp: UIResponse): Promise<void> {
     if (!insideShell) return;
@@ -622,6 +680,32 @@ function browserFiles(): string[] {
 }
 
 let mockStream: ReturnType<typeof setInterval> | undefined;
+let mockStreamSession: string | undefined;
+const mockQueues = new Map<string, QueuedMessages>();
+const mockRetry = new Map<string, ReturnType<typeof setTimeout>>();
+
+function mockTakeQueue(sessionId: string): QueuedMessages {
+  const queued = mockQueues.get(sessionId) ?? { steering: [], followUp: [] };
+  mockQueues.delete(sessionId);
+  return queued;
+}
+
+// Ends a pending mock retry the way pi does; returns whether one was pending.
+function mockEndRetry(sessionId: string, success: boolean): boolean {
+  const timer = mockRetry.get(sessionId);
+  if (timer === undefined) return false;
+  clearTimeout(timer);
+  mockRetry.delete(sessionId);
+  mockEmit({
+    sessionId,
+    kind: "event",
+    raw: success
+      ? { type: "auto_retry_end", success: true, attempt: 1 }
+      : { type: "auto_retry_end", success: false, attempt: 1, finalError: "Retry cancelled" },
+  });
+  return true;
+}
+
 function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {
   if (req.message === "/brandy-agent-plan on" || req.message === "/brandy-agent-plan off") {
     emit({
@@ -637,18 +721,41 @@ function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { dispositio
     });
     return { disposition: "handled" };
   }
+  const busy =
+    (mockStream !== undefined && mockStreamSession === req.sessionId) ||
+    mockRetry.has(req.sessionId);
+  if (busy && req.behavior) {
+    // pi queues a message sent while it streams and runs it after this turn.
+    const queued = mockQueues.get(req.sessionId) ?? { steering: [], followUp: [] };
+    const next =
+      req.behavior === "followUp"
+        ? { ...queued, followUp: [...queued.followUp, req.message] }
+        : { ...queued, steering: [...queued.steering, req.message] };
+    mockQueues.set(req.sessionId, next);
+    emit({ sessionId: req.sessionId, kind: "event", raw: { type: "queue_update", ...next } });
+    return { disposition: "queued" };
+  }
+  emit({ sessionId: req.sessionId, kind: "event", raw: { type: "agent_start" } });
+  mockRun(req.sessionId, [req.message], emit);
+  return { disposition: "started" };
+}
+
+// Streams one canned reply after the given user messages. A queue left at
+// the end runs as the next turn, before the run settles.
+function mockRun(sessionId: string, messages: string[], emit: (ev: Event) => void) {
   if (mockStream) clearInterval(mockStream);
-  const sessionId = req.sessionId;
+  mockStreamSession = sessionId;
   const stamp = Date.now();
-  emit({ sessionId, kind: "event", raw: { type: "agent_start" } });
-  emit({
-    sessionId,
-    kind: "event",
-    raw: {
-      type: "message_end",
-      message: { role: "user", content: req.message, timestamp: stamp },
-    },
-  });
+  messages.forEach((message, index) =>
+    emit({
+      sessionId,
+      kind: "event",
+      raw: {
+        type: "message_end",
+        message: { role: "user", content: message, timestamp: stamp + index },
+      },
+    }),
+  );
   const text =
     "Here is the shape of the change I would make.\n\n```go\nfunc invalidateRename(oldPath, newPath string) {\n    cache.Delete(oldPath)\n    cache.Delete(newPath)\n}\n```\n\n```mermaid\nflowchart LR\n  A[Watcher] --> B[Cache]\n  B --> C{Rename?}\n  C -->|yes| D[Invalidate old + new]\n  C -->|no| E[Keep entry]\n```\n\n| Path | Cache result |\n| --- | --- |\n| old | invalidated |\n| new | reloaded |\n\nThe old path alone was not enough: the next read reused the stale entry under the new path. The lookup is $O(1)$ either way.";
   let i = 0;
@@ -686,7 +793,7 @@ function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { dispositio
             model: "claude-sonnet-4-5",
             provider: "anthropic",
             stopReason: "stop",
-            timestamp: stamp + 1,
+            timestamp: stamp + messages.length,
             usage: {
               input: 100,
               output: 80,
@@ -698,6 +805,16 @@ function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { dispositio
           },
         },
       });
+      const queued = mockTakeQueue(sessionId);
+      if (queued.steering.length + queued.followUp.length > 0) {
+        emit({
+          sessionId,
+          kind: "event",
+          raw: { type: "queue_update", steering: [], followUp: [] },
+        });
+        mockRun(sessionId, [...queued.steering, ...queued.followUp], emit);
+        return;
+      }
       emit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
       // The bridge titles a new session after its first exchange.
       void loadMock().then((mock) => {
@@ -706,5 +823,4 @@ function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { dispositio
       });
     }
   }, 24);
-  return { disposition: "started" };
 }

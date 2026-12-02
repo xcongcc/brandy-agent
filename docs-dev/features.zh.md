@@ -50,6 +50,8 @@ pi 把 token 增量作为 `message_update` 事件发送。Go coalescer 按会话
 
 前端 store 保存 `live` 助手对象。`text` 和 `thinking` 事件更新实时块。`message_end` 追加完整条目，并清空实时对象。
 
+会话状态及其事件转换放在 `store/session-reducer.ts`（`reduceEvent`、`reduceExit`），不引入 IPC、toast 或存储。`store/chat.ts` 的 `applyEvent` 把事件交给它，并补上副作用：刷新统计、处理扩展 UI 请求。pi 退出时，`reduceExit` 同时清掉队列和重试，因为进程已无法再执行它们。
+
 边界：
 
 - 非增量事件先 flush 待处理文本。
@@ -57,7 +59,7 @@ pi 把 token 增量作为 `message_update` 事件发送。Go coalescer 按会话
 - 内容索引和类型相同的增量合并。
 - `message_end` 的完整消息替换实时块。
 
-测试：`internal/agent/coalesce_test.go`、`frontend/src/lib/transcript.test.ts`、`frontend/src/store/chat.test.ts`。
+测试：`internal/agent/coalesce_test.go`、`frontend/src/lib/transcript.test.ts`、`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`。
 
 ## 会话记录
 
@@ -114,9 +116,13 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 图片最大 10 MB，文本文件最大 512 KB，作为附件。
 - 发送键来自 `settings.sendOnEnter`。
 - 会话的 `prompt` 默认使用 `streamingBehavior: "steer"`。pi 根据实际状态开始运行或排队。
+- `QueuedMessages.tsx` 在输入框上方显示 pi 的队列（`queue_update`）和自动重试（`auto_retry_start`/`auto_retry_end`）。「编辑排队消息」调用 `Agent.ClearQueue`（`clear_queue`），一次移除全部排队的 steering 与 follow-up 消息，只返回文字；store 把它放在当前草稿之前。pi 不能单独移除某一条。排队消息的图片以及扩展用 `deliverAs` 加入队列的自定义消息会被丢弃，因为 `clear_queue` 清空 pi 的整个 agent 队列，却只返回用户文字。
+- 停止遵循 pi 文档中的 Esc 行为：会话流式输出期间总是先发 `clear_queue`（本地队列可能落后于 pi 刚排队的 prompt），恢复返回的文字，再发 `abort`；`clear_queue` 失败也照样发 `abort`。不先清队列时，`abort` 之后 pi 会继续运行剩余的排队消息。
+- 「停止重试」调用 `Agent.AbortRetry`（`abort_retry`）。pi 只能取消下一次尝试之前的等待，所以按钮只在倒计时期间显示，等待结束后 store 也不再发送。store 给会话打上标记（`retryCancelling`；等待期间和尝试进行中点停止都会打上，因为 pi 的 abort 在这两种情况下都以「Retry cancelled」结束重试）；pi 结束重试时只有错误为「Retry cancelled」才隐藏，下一次 `auto_retry_start` 会清除标记，之后真实的失败仍会显示。重试期间，模型错误显示在重试行里，不再显示横幅；与重试无关的先前错误仍留在横幅中。倒计时以收到 `auto_retry_start` 的时刻加 `delayMs` 为终点。
+- 删除会话文件时一并删除它保存的草稿（`discardDraft`），之后同一路径出现的新文件从空草稿开始。
 - 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。
 
-测试：`frontend/src/store/chat.test.ts`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`。
+测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`。
 
 ## 项目信任
 

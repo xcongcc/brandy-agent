@@ -16,7 +16,7 @@ import (
 // The renderer can call every exported method of a bound type. This is the
 // complete "Agent" binding; anything else must stay unexported.
 var boundAgentMethods = []string{
-	"Abort", "Clone", "Close", "Compact", "Fork", "GetCommands", "GetEntries", "GetModels", "GetStats",
+	"Abort", "AbortRetry", "ClearQueue", "Clone", "Close", "Compact", "Fork", "GetCommands", "GetEntries", "GetModels", "GetStats",
 	"GetThinkingLevels", "GetTree", "NavigateTree", "Prompt", "RespondUI",
 	"SetAutoCompaction", "SetModel", "SetName", "SetThinking",
 	"Start",

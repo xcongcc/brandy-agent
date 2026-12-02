@@ -141,6 +141,7 @@ Icons:
 ## Status and notifications
 
 - Extension statuses appear above the composer. brandy caps them at six and strips ANSI. They form a list labelled Extension status. Each long status is truncated; the pill is a Tab stop whose tooltip shows the source extension and the full text, and its accessible name is "source: full text". Status changes are not announced, because extension statuses change often.
+- Queued messages and pi's automatic retry share one region above the composer, below the extension statuses. The queue is a list labelled Queued messages; each row has a Queued or After this run pill and the text truncated to one line, as a Tab stop whose tooltip shows the full text. One Edit queued messages button takes all of them back, because pi cannot remove one; focus then moves to the composer. The retry row announces only "Retrying n of m" (`role="status"`); the countdown and the error beside it are not live, so the countdown is not read every second. Stop retrying shows only during the countdown, because pi cannot cancel an attempt that is running, and is disabled while the cancel is pending. A render error shows the inline fallback, and the composer keeps working.
 - Widgets are off by default. When they are on, the widgets toggle reports `aria-expanded` and points to the open panel.
 - Background task completion appears as a compact transcript notice with its status and error.
 - Background completion sends a system notification only when brandy is not in the foreground.
@@ -166,7 +167,7 @@ On Windows and Linux the app shows `Ctrl` for `⌘` and `Shift` for `⇧` (`lib/
 - `⌘N`, `⌘O`, `⌘W`, `⌘,`.
 - `⌘B` sidebar, `⌘⇧G` right panel.
 - `⌘⇧T` session tree, `⌘⇧C` compact, `⌘⇧M` model.
-- `Esc` stops a run when no dialog is open.
+- `Esc` stops a run when no dialog is open, after moving the queued messages back to the composer.
 
 The full list is in the [keyboard shortcuts guide](../docs-user/en/guide/shortcuts.md).
 
