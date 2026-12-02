@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 )
 
@@ -25,11 +26,11 @@ func writeSessionFile(t *testing.T, cwd string) string {
 // The first fake pi never answers get_state, so its Start stays pending
 // until a second Start stops it. The second records "overlap" if it starts
 // before the first has exited.
-var singleWriterPi = piScript{Sequence: []piProgram{
-	{Rules: []piRule{on("get_state", noReply())}, OnEOF: []piStep{marker("first-exited")}},
+var singleWriterPi = pitest.Script{Sequence: []pitest.Program{
+	{Rules: []pitest.Rule{pitest.On("get_state", pitest.NoReply())}, OnEOF: []pitest.Step{pitest.Marker("first-exited")}},
 	{
-		Startup: []piStep{markIfMissing("first-exited", "overlap")},
-		Rules:   []piRule{on("get_state", reply(`{"sessionId":"second"}`))},
+		Startup: []pitest.Step{pitest.MarkIfMissing("first-exited", "overlap")},
+		Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{"sessionId":"second"}`))},
 	},
 }}
 
@@ -80,10 +81,10 @@ func TestStartStopsEarlierProcessOnSameFile(t *testing.T) {
 
 // Answers get_state, then refuses fork and clone the way pi does for an
 // unknown entry id.
-var rejectingPi = piProgram{Rules: []piRule{
-	on("fork", reject("Invalid entry ID for forking")),
-	on("clone", reject("Invalid entry ID for forking")),
-	on("get_state", reply(`{"sessionId":"kept"}`)),
+var rejectingPi = pitest.Program{Rules: []pitest.Rule{
+	pitest.On("fork", pitest.Reject("Invalid entry ID for forking")),
+	pitest.On("clone", pitest.Reject("Invalid entry ID for forking")),
+	pitest.On("get_state", pitest.Reply(`{"sessionId":"kept"}`)),
 }}
 
 func TestForkAndCloneReportRejectionWithoutDroppingSession(t *testing.T) {
@@ -115,10 +116,10 @@ func TestForkAndCloneReportRejectionWithoutDroppingSession(t *testing.T) {
 
 // Reports a name on the first get_state and none after a fork, as pi does
 // when the forked path has no rename.
-var renamedThenForkedPi = piProgram{Rules: []piRule{
-	on("fork", reply(`{}`)),
-	onNth("get_state", 1, reply(`{"sessionId":"named","sessionName":"Old name"}`)),
-	on("get_state", reply(`{"sessionId":"forked"}`)),
+var renamedThenForkedPi = pitest.Program{Rules: []pitest.Rule{
+	pitest.On("fork", pitest.Reply(`{}`)),
+	pitest.OnNth("get_state", 1, pitest.Reply(`{"sessionId":"named","sessionName":"Old name"}`)),
+	pitest.On("get_state", pitest.Reply(`{"sessionId":"forked"}`)),
 }}
 
 func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
@@ -145,9 +146,9 @@ func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
 
 // Records the bridge environment in the project directory (pi's working
 // directory), then answers get_state.
-var envRecordingPi = piProgram{
-	Startup: []piStep{{Env: "env"}},
-	Rules:   []piRule{on("get_state", reply(`{"sessionId":"s"}`))},
+var envRecordingPi = pitest.Program{
+	Startup: []pitest.Step{{Env: "env"}},
+	Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{"sessionId":"s"}`))},
 }
 
 // recordedEnv reads the variables envRecordingPi recorded in cwd.
@@ -273,12 +274,12 @@ func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
 
 // Answers get_state, returns two queued texts for clear_queue, and records
 // every command it receives in the project directory.
-var queuePi = piProgram{
+var queuePi = pitest.Program{
 	Record: "commands",
-	Rules: []piRule{
-		on("clear_queue", reply(`{"steering":["Change direction"],"followUp":["Summarize when finished"]}`)),
-		on("abort_retry", piStep{Respond: &piReply{}}),
-		on("get_state", reply(`{"sessionId":"q"}`)),
+	Rules: []pitest.Rule{
+		pitest.On("clear_queue", pitest.Reply(`{"steering":["Change direction"],"followUp":["Summarize when finished"]}`)),
+		pitest.On("abort_retry", pitest.Step{Respond: &pitest.Answer{}}),
+		pitest.On("get_state", pitest.Reply(`{"sessionId":"q"}`)),
 	},
 }
 
@@ -320,9 +321,9 @@ func TestClearQueueReturnsQueuedTextAndAbortRetrySendsItsCommand(t *testing.T) {
 
 // Answers clear_queue without data, as when nothing is queued in a pi that
 // omits empty fields.
-var emptyQueuePi = piProgram{Rules: []piRule{
-	on("clear_queue", piStep{Respond: &piReply{}}),
-	on("get_state", reply(`{"sessionId":"q"}`)),
+var emptyQueuePi = pitest.Program{Rules: []pitest.Rule{
+	pitest.On("clear_queue", pitest.Step{Respond: &pitest.Answer{}}),
+	pitest.On("get_state", pitest.Reply(`{"sessionId":"q"}`)),
 }}
 
 func TestClearQueueReturnsEmptyListsWithoutData(t *testing.T) {

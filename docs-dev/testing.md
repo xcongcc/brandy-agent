@@ -127,12 +127,12 @@ Coverage:
 Go tests that start processes fall into three classes, kept apart:
 
 - Cross-compile: the `cross-build` CI job builds six targets with `CGO_ENABLED=0` and runs nothing.
-- Fixture execution: Go tests in which the test binary plays pi or the login shell. They run under `-race` on Linux (gate and CI) and macOS (CI). On Windows, CI runs only `internal/auth` for now (#52).
+- Fixture execution: Go tests in which the test binary plays pi or the login shell. They run under `-race` on Linux (gate and CI) and macOS (CI). On Windows, CI runs `internal/auth` and `internal/app`; #12 tracks the rest.
 - Real pi: the integration tests below. They need `BRANDY_AGENT_INTEGRATION=1` and never run in CI.
 
-The `agent` tests have one fake pi: `fakepi_test.go` re-runs the test binary in mode `pi`, and a JSON script in `BRANDY_AGENT_TEST_PI_SCRIPT` says what to answer, emit, write to stderr, or record for each command, and when to exit. No test uses a shell script as pi, so the `agent` tests also build and run on Windows. The child inherits `GORACE=halt_on_error=1`, so a race in it makes the child exit with code 66.
+The `agent` and `app` tests share one fake pi, `internal/pitest` (imported only by tests). `pitest.RunChild` in `TestMain` re-runs the test binary as pi, and a JSON script in `BRANDY_AGENT_TEST_PI_SCRIPT` says, per session, start, or executable path, what to answer, emit, write to stderr, or record, which version to print for `--version`, and when to exit. The `app` tests copy the test binary to one path per fake installation (`pi.exe` on Windows) and give each path its own version and launch log. No Go test uses a shell script as pi, so both packages build and run on Windows. The child inherits `GORACE=halt_on_error=1`, so a race in it makes the child exit with code 66.
 
-The `shellpath`, `auth`, `piinfo`, and `agent` process tests re-run their Go test binaries as login shell or pi fixtures. They exercise real process starts without relying on the host's login scripts or pi installation. For the model list, version, and login shell probes on macOS and Linux, the fixture passes the actual stdout descriptor to a separate process. The test checks the probe result before releasing and reaping that process. The PTY test waits for output and exit events and includes cleanup while the child is waiting for input. On Windows it also runs through a `pi.cmd` wrapper in a directory whose name contains a space, and a process-tree test checks that a detached stand-in for the browser survives a normal exit, Cancel, and shutdown, while a console-attached child and a login process that both ignore the close event are gone after Cancel and shutdown.
+The `shellpath`, `auth`, `piinfo`, `agent`, and `app` process tests re-run their Go test binaries as login shell or pi fixtures. They exercise real process starts without relying on the host's login scripts or pi installation. For the model list, version, and login shell probes on macOS and Linux, the fixture passes the actual stdout descriptor to a separate process. The test checks the probe result before releasing and reaping that process. The PTY test waits for output and exit events and includes cleanup while the child is waiting for input. On Windows it also runs through a `pi.cmd` wrapper in a directory whose name contains a space, and a process-tree test checks that a detached stand-in for the browser survives a normal exit, Cancel, and shutdown, while a console-attached child and a login process that both ignore the close event are gone after Cancel and shutdown.
 
 Git tests need `git` on the machine. They skip when Git is missing.
 
@@ -274,8 +274,8 @@ Recorded measurements:
 - Six cross-compile targets (build only).
 - Frontend format, lint, type checks, bridge tests, Vitest, release helper and workflow tests, and build.
 - Documentation build.
-- Windows Go tests for `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown).
-- macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, and `internal/agent` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
+- Windows Go tests for `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown) and `internal/app` (pi resolution with the fake pi).
+- macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, `internal/agent`, and `internal/app` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
 
 `.github/workflows/security.yml` runs govulncheck (symbol level, GOOS linux, darwin, and windows) and `bun audit` on PRs that change dependencies, on `main`, and weekly. It blocks; acknowledgements are in `scripts/audit-allow.txt`. See [Dependencies](development.md#dependencies).
 

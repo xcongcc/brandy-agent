@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/trust"
 )
@@ -42,10 +43,10 @@ func TestBoundAgentSurfaceIsAllowlisted(t *testing.T) {
 
 // argsRecordingPi records its arguments in argsFile and answers get_state.
 // It never loads project resources.
-func argsRecordingPi(argsFile string) piProgram {
-	return piProgram{
-		Startup: []piStep{{Args: argsFile}},
-		Rules:   []piRule{on("get_state", reply(`{"sessionId":"$BRANDY_AGENT_SESSION_ID"}`))},
+func argsRecordingPi(argsFile string) pitest.Program {
+	return pitest.Program{
+		Startup: []pitest.Step{{Args: argsFile}},
+		Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{"sessionId":"$BRANDY_AGENT_SESSION_ID"}`))},
 	}
 }
 
