@@ -23,6 +23,8 @@ Sign-in terminal output and credentials are not part of diagnostics. A reported 
 
 pi sends your conversation to the provider of the session's model. With **Generate session titles** on, brandy sends one more request after the first reply in a new chat: the first message and the reply text, up to 1,500 characters each. That usage is billed by your provider and is not shown in the session's usage. See [Generated titles](/guide/sessions#generated-titles).
 
+In Auto permission mode, each tool call that the built-in checks flag, and that is not one of the calls that always ask, sends one more request to the session's model: the tool name, the command or the extension tool's input (up to 2 KB), the reasons it was flagged, the workspace path, the operating system, and your latest message (up to 1 KB). File contents are not sent. The usage is billed by your provider and is not shown in the session's usage. brandy saves the model's reason for each automatic approval in the session file as an entry that is not sent back to the model. See [Auto](/guide/approvals#auto).
+
 ## Settings file
 
 If the app settings file is malformed, brandy saves its bytes next to it as `settings.json.corrupt-<time>`. At startup it uses defaults; during an open session it keeps the current settings in memory. If the file cannot be read, brandy does not overwrite it. See [Settings](/guide/settings) for reset and restore steps.

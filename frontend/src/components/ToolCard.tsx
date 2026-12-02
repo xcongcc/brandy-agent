@@ -9,12 +9,15 @@ import {
   HelpCircle,
   Pencil,
   Search,
+  ShieldHalf,
   SquareTerminal,
   Wrench,
 } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { ApprovalBadge } from "../lib/approval";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
 import { parseAnswers, parseQuestions, type Question } from "../lib/questions";
@@ -42,37 +45,40 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   return (
     <div className="my-1.5 overflow-hidden rounded-lg border border-border/80 bg-surface/70">
       {/* The card clips its overflow, so the full-width header draws its focus ring inside. */}
-      <button
-        type="button"
-        onClick={() => hasBody && setOpen((v) => !v)}
-        className={cn(
-          "flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors focus-visible:-outline-offset-2",
-          hasBody && "hover:bg-surface-2/60",
-        )}
-      >
-        <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-subtle">
-          <Icon size={11} />
-        </span>
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="shrink-0 whitespace-nowrap text-label font-medium">
-            {t(labelFor(tool.name))}
-          </span>
-          {target ? (
-            <span className="min-w-0 truncate font-mono text-micro text-subtle">{target}</span>
-          ) : null}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5 text-micro text-faint">
-          {running ? (
-            <span className="size-2.5 animate-spin rounded-full border border-border-strong border-t-brand" />
-          ) : failed ? (
-            <CircleAlert size={12} className="text-danger" />
-          ) : (
-            <Check size={12} className="text-success" />
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={() => hasBody && setOpen((v) => !v)}
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors focus-visible:-outline-offset-2",
+            hasBody && "hover:bg-surface-2/60",
           )}
-          {result?.durationMs != null ? <span>{result.durationMs}ms</span> : null}
-          {hasBody ? open ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
-        </span>
-      </button>
+        >
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-subtle">
+            <Icon size={11} />
+          </span>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="shrink-0 whitespace-nowrap text-label font-medium">
+              {t(labelFor(tool.name))}
+            </span>
+            {target ? (
+              <span className="min-w-0 truncate font-mono text-micro text-subtle">{target}</span>
+            ) : null}
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5 text-micro text-faint">
+            {running ? (
+              <span className="size-2.5 animate-spin rounded-full border border-border-strong border-t-brand" />
+            ) : failed ? (
+              <CircleAlert size={12} className="text-danger" />
+            ) : (
+              <Check size={12} className="text-success" />
+            )}
+            {result?.durationMs != null ? <span>{result.durationMs}ms</span> : null}
+            {hasBody ? open ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+          </span>
+        </button>
+        {tool.approval ? <AutoApprovedBadge approval={tool.approval} /> : null}
+      </div>
 
       {open ? (
         <div className="border-t border-border/70 px-2.5 py-2">
@@ -269,3 +275,31 @@ function labelFor(name: string) {
 }
 
 export type { AssistantBlock, ToolResultView };
+
+/** Marks a call the AI check approved in Auto mode; the reason is model output. */
+function AutoApprovedBadge({ approval }: { approval: ApprovalBadge }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        data-auto-approved
+        aria-label={`${t("Auto-approved")}: ${approval.reason}`}
+        className="mr-2 flex h-5 min-w-0 max-w-[45%] shrink items-center gap-1 rounded-md border border-border bg-canvas px-1.5 text-micro text-subtle focus-visible:outline-offset-1"
+      >
+        <ShieldHalf aria-hidden="true" size={10} className="shrink-0" />
+        <span className="shrink-0">{t("Auto-approved")}</span>
+        {approval.reason ? (
+          <span className="min-w-0 truncate text-faint">· {approval.reason}</span>
+        ) : null}
+      </TooltipTrigger>
+      <TooltipContent>
+        <span className="block font-medium">{t("Auto-approved")}</span>
+        {approval.reason ? <span className="block">{approval.reason}</span> : null}
+        <span className="mt-1 block text-faint">
+          {approval.cached
+            ? t("The AI check approved the same call earlier in this session.")
+            : t("Approved by the AI check ({model}).", { model: approval.model })}
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}

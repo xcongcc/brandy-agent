@@ -698,7 +698,7 @@ export function SettingsDialog({
                             variant="outline"
                             aria-pressed={boot.settings.permissions.policy === value}
                             onClick={() => {
-                              if (value === "smart") void savePref({ policy: value });
+                              if (value !== "allow") void savePref({ policy: value });
                               else if (boot.settings.permissions.policy !== value)
                                 setConfirmFull(true);
                             }}

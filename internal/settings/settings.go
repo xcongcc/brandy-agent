@@ -54,13 +54,16 @@ type PermissionPolicy string
 const (
 	// PolicySmart ("Default") asks only for risky or out-of-workspace actions.
 	PolicySmart PermissionPolicy = "smart"
+	// PolicyAuto ("Auto") lets an AI check approve low-risk calls that
+	// Default would ask about; the rest still ask.
+	PolicyAuto PermissionPolicy = "auto"
 	// PolicyAllow ("Full access") shows no built-in approvals.
 	PolicyAllow PermissionPolicy = "allow"
 )
 
 // Valid reports whether p is a known permission mode.
 func (p PermissionPolicy) Valid() bool {
-	return p == PolicySmart || p == PolicyAllow
+	return p == PolicySmart || p == PolicyAuto || p == PolicyAllow
 }
 
 // Recent is a project the user opened before.

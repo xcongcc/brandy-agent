@@ -314,6 +314,21 @@ func TestUpdateRoundTripAndValidation(t *testing.T) {
 	}
 }
 
+func TestAutoPolicyLoadsFromFile(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"version":6,"permissions":{"policy":"auto","disabled":false,"force":false}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Snapshot().Permissions.Policy; got != PolicyAuto {
+		t.Fatalf("a stored \"auto\" policy loaded as %q, want %q", got, PolicyAuto)
+	}
+}
+
 func TestAskPolicyLoadsAsSmart(t *testing.T) {
 	dir := t.TempDir()
 	raw := `{"version":5,"permissions":{"policy":"ask","disabled":false,"force":false}}`

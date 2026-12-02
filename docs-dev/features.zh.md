@@ -138,9 +138,10 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 
 `internal/bridge/bridge.ts` 在 pi 进程内运行。
 
-- `tool_call` 处理程序检查开关、会话的权限模式和工具输入。顺序：先执行计划模式的拦截；开关关闭或模式为完全权限（`allow`）时直接放行；然后检查会话授权；最后执行 Smart 检查。
-- 开关（`BRANDY_AGENT_GUARD=on|off`）在进程启动时由「使用 brandy 审批」和防护检测决定（`app.GuardGate`）。模式（`smart` 即默认权限，`allow` 即完全权限）属于会话：`session_start` 时桥接从 `getEntries()` 恢复最后一条 `brandy-agent-permissions` 自定义条目，因此会话树导航不改变模式；没有条目时使用 `BRANDY_AGENT_PERMISSION_MODE`，即启动时设置中的默认值（新对话可由 `StartRequest.PermissionMode` 指定）。没有条目时，桥接在第一次 `before_agent_start` 时追加一条，因此打开会话不会写入会话文件。`/brandy-agent-permissions <mode>` 命令立即切换（运行中也一样），追加一条条目，并重新发布 `brandy-agent:guard`；无效值或开关关闭时不做任何改变。分叉和克隆在同一个 pi 进程中进行：桥接把最近的会话文件和模式记在一个 `Symbol.for` 全局变量上，`session_start` 的 `reason` 为 `"fork"` 且 `previousSessionFile` 匹配时，把该模式追加到新会话。状态 `brandy-agent:guard` 的值是模式，开关关闭时不设置；输入框的权限按钮读取它，状态栏不显示它。
-- Smart 检查破坏性 shell、敏感文件、shell 命令和编辑/写入中的工作区外路径，以及修改类工具。
+- `tool_call` 处理程序检查开关、会话的权限模式和工具输入。顺序：先执行计划模式的拦截；开关关闭或模式为完全权限（`allow`）时直接放行；然后检查会话授权；再执行 Smart 检查（`classify`）；自动授权下最后检查底线并做 AI 判断（ADR-026，见[架构](architecture.zh.md#审批和计划模式)）。
+- 开关（`BRANDY_AGENT_GUARD=on|off`）在进程启动时由「使用 brandy 审批」和防护检测决定（`app.GuardGate`）。模式（`smart` 即默认权限，`auto` 即自动授权，`allow` 即完全权限）属于会话：`session_start` 时桥接从 `getEntries()` 恢复最后一条 `brandy-agent-permissions` 自定义条目，因此会话树导航不改变模式；没有条目时使用 `BRANDY_AGENT_PERMISSION_MODE`，即启动时设置中的默认值（新对话可由 `StartRequest.PermissionMode` 指定）。没有条目时，桥接在第一次 `before_agent_start` 时追加一条，因此打开会话不会写入会话文件。`/brandy-agent-permissions <mode>` 命令立即切换（运行中也一样），追加一条条目，并重新发布 `brandy-agent:guard`；无效值或开关关闭时不做任何改变。分叉和克隆在同一个 pi 进程中进行：桥接把最近的会话文件和模式记在一个 `Symbol.for` 全局变量上，`session_start` 的 `reason` 为 `"fork"` 且 `previousSessionFile` 匹配时，把该模式追加到新会话。状态 `brandy-agent:guard` 的值是模式，开关关闭时不设置；输入框的权限按钮读取它，状态栏不显示它。
+- Smart 检查破坏性 shell、敏感文件、shell 命令和编辑/写入中的工作区外路径，以及修改类工具。shell 路径片段包括盘符、UNC 和反斜杠相对路径；在 Windows 上按 Windows 路径规则比较。
+- 审批对话框的 select 标题为 `brandy-agent:approval` 加一行 JSON，含风险代码、底线代码和 AI 判断说明；由 `frontend/src/lib/approval.ts` 解析和翻译。AI 放行的调用会有一条 `brandy-agent-approval` 条目，在工具卡片上显示为「已自动授权」标记。
 - 对 `read`、`grep`、`find`、`ls`，Smart 只用 `path` 参数检查敏感文件和 `~/.ssh`、`~/.aws`、`~/.gnupg`，以及 `PI_CODING_AGENT_DIR` 中的 `auth.json`、`models.json`、`mcp.json` 这三个确切路径；并检查最后一段指向敏感文件名的 `grep` `glob`：字面量段按路径判断，模式需匹配某个敏感样例名且不匹配 `a.ts`、`a.json`、`README.md`。`grep` 的搜索根是 agent 目录或其上级时询问，除非 glob 不可能匹配这三个 agent 文件。`grep` 的搜索根是 `~/.ssh`、`~/.aws` 或 `~/.gnupg` 的上级时询问，除非 glob 的目录部分排除了该目录。macOS 和 Windows 上路径比较不区分大小写。工作区外的读取不询问，因为 pi 从那里加载技能和文档。
 - 路径按 pi 工具的规则规范化：去掉开头的 `@`，把 `file://` URL 转成路径。
 - `internal/guard` 只在 `settings.json` 的 `packages` 列出已知 guard 时报告（npm 按不带版本的包名；Git URL 和本地路径按最后一段；排除 `extensions: []`）。测试：`internal/guard/guard_test.go`。

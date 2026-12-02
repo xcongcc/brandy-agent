@@ -51,22 +51,59 @@ Each session has a permission mode:
 | Mode | Behavior |
 |---|---|
 | Default | Ask when the Smart checks below flag a call: destructive commands, sensitive files, and shell commands, edits, or writes outside the workspace |
+| Auto | Calls Smart does not flag run. For a flagged call, an AI check with the session's model decides whether it runs or asks you. Some calls always ask; see [Auto](#auto) |
 | Full access | Do not show built-in approvals |
 
 ### Choose a mode
 
-The shield button next to Plan in the composer shows the mode of the current session. In Default it is a bare shield; point at it to see the mode name. In Full access it also reads Full access. Click it and choose Default or Full access.
+The shield button next to Plan in the composer shows the mode of the current session. In Default and Auto it is a bare shield (half filled in Auto); point at it to see the mode name. In Full access it also reads Full access. Click it and choose Default, Auto, or Full access.
 
 - The change applies to the session's next tool call, also during a run. An approval dialog that is already open keeps its question, and your answer decides that call.
 - brandy saves the mode in the session file. The session keeps it after a restart, and a fork or clone of the session starts with it.
-- Choosing Full access asks for confirmation every time. Cancel keeps the current mode.
+- Choosing Full access asks for confirmation every time. Cancel keeps the current mode. Default and Auto apply at once.
 - On an empty composer, the choice applies to the chat that your first message starts.
 
-Settings → Approvals → Default for new sessions sets the mode that new sessions start with. Choosing Full access there also asks for confirmation. Changing the default never changes an existing session. A session without a saved mode uses the default from when it was opened and saves it with its next message.
+Settings → Approvals → Default for new sessions sets the mode that new sessions start with: Default, Auto, or Full access. Choosing Full access there also asks for confirmation. Changing the default never changes an existing session. A session without a saved mode uses the default from when it was opened and saves it with its next message.
 
 When built-in approvals are off (see [Other guard extensions](#other-guard-extensions)), the button is a crossed-out shield; point at it to see Approvals off or Other guard. It cannot be changed.
 
-Full access does not change plan mode or project trust. It is not a sandbox: tools run with your account's permissions.
+Full access and Auto do not change plan mode or project trust. Neither is a sandbox: tools run with your account's permissions.
+
+### Auto
+
+In Auto, a call that Smart does not flag runs, as in Default. For a call that Smart flags, brandy asks the session's current model whether the call is low-risk and fits your request. The model can only let the call run or leave it to you; it never denies a call.
+
+- **Runs:** the model answered "allow" at low risk. The tool card shows an **Auto-approved** badge with the model's reason; point at it for the full text. The reason is the model's own words and is not translated. The same call (same tool and the same command, or for an extension tool the same input) later in the session runs without a new check and gets the same badge.
+- **Asks you:** the model answered "ask", or "allow" at medium or high risk. The approval dialog shows its risk and reason.
+- **Asks you with a note:** the check could not decide. The dialog says why: the check timed out (after 8 seconds), no model is selected, the command is too long to check (over 2 KB), the provider returned an error, or the answer was cut off, empty, or not in the expected format. brandy does not retry and stays in Auto.
+- **Stops:** when you stop the run while the check is running, the call is cancelled without a dialog.
+
+These calls always ask you in Auto, without the AI check:
+
+| Always asks | Examples |
+|---|---|
+| Elevated privileges | `sudo`, `doas`, `su`, PowerShell `Start-Process -Verb RunAs` |
+| Downloaded scripts | `curl … \| sh`, `sh -c "$(curl …)"`, `bash <(curl …)`, PowerShell `iex (irm …)` |
+| System and disk commands | `mkfs`, `shutdown`, `reboot`, `dd if=` |
+| Fork bombs | `:(){ :\|:& };:` |
+| Force pushes | `git push --force`, `--force-with-lease`, `-f`, `git push origin +main` |
+| Credentials and secrets | Any sensitive file or credential folder in a command, edit, read, or search |
+| Changes outside the project | Edits and writes outside the workspace, shell commands that change files with a path outside it, and any PowerShell command with a path outside it |
+
+So the AI check only sees flagged shell commands and extension tools; edits and file contents never reach it.
+
+What brandy sends for each check, as data in one extra request to the session's model:
+
+- the tool name and the command, or the extension tool's input as JSON (up to 2 KB; longer calls ask you instead);
+- the reasons Smart flagged the call;
+- the workspace path and the operating system;
+- the text of your latest message, up to 1 KB (a longer message is cut and marked `[truncated]`).
+
+File contents, earlier messages, images, and tool results are not sent. The request goes to the provider of the session's model, which already receives your conversation. Your provider bills it, and its usage is not shown in the session's usage. Expect a short delay on each flagged call.
+
+Switching modes while an approval dialog is open does not close it: your answer still decides that call, and the new mode applies from the next call. A check that is already running finishes under the mode it started in. Each switch forgets earlier AI approvals, so a session switched back to Auto checks again. Allow for this session from the dialog is your decision and survives switches.
+
+Auto is a convenience, not a security boundary. A model can be wrong or misled by text in the command, which is why the calls above always ask.
 
 ### What Smart checks
 
@@ -98,7 +135,8 @@ The dialog shows:
 
 - The tool name.
 - The command or file path.
-- The reason for the approval.
+- Every reason Smart flagged the call.
+- In Auto: why the call always asks, or what the AI check said.
 - Three options.
 
 Options:

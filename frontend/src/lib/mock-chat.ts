@@ -117,6 +117,54 @@ export function mockTranscript(path: string): Transcript {
       } satisfies AgentMessage,
     },
     {
+      id: "a2b",
+      type: "message",
+      role: "assistant",
+      message: {
+        role: "assistant",
+        provider: "anthropic",
+        model: "claude-sonnet-4-5",
+        content: [
+          { type: "text", text: "Installing the test helper before running the suite." },
+          {
+            type: "toolCall",
+            id: "call_3",
+            name: "bash",
+            arguments: { command: "bun add -d @types/watcher" },
+          },
+        ],
+        stopReason: "toolUse",
+        timestamp: now - 1000 * 60 * 10,
+      } satisfies AgentMessage,
+    },
+    // Auto mode: the AI check approved call_3; the badge reads this entry.
+    {
+      id: "ap3",
+      type: "custom",
+      customType: "brandy-agent-approval",
+      data: {
+        toolCallId: "call_3",
+        tool: "bash",
+        risk: "low",
+        reason: "Adds a dev dependency in the project, as the user asked for a regression test.",
+        model: "anthropic/claude-sonnet-4-5",
+        cached: false,
+      },
+    },
+    {
+      id: "r3",
+      type: "message",
+      role: "toolResult",
+      message: {
+        role: "toolResult",
+        toolCallId: "call_3",
+        toolName: "bash",
+        content: [{ type: "text", text: "installed @types/watcher@1.0.0" }],
+        isError: false,
+        durationMs: 812,
+      } satisfies AgentMessage,
+    },
+    {
       id: "a3",
       type: "message",
       role: "assistant",

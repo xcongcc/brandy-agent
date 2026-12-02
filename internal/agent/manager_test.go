@@ -206,6 +206,8 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 	}{
 		{"default mode from settings", "on", "smart", "", "gate=on\nmode=smart\n"},
 		{"full access default", "on", "allow", "", "gate=on\nmode=allow\n"},
+		{"auto default", "on", "auto", "", "gate=on\nmode=auto\n"},
+		{"requested auto wins over the default", "on", "allow", "auto", "gate=on\nmode=auto\n"},
 		{"requested mode wins over the default", "on", "smart", "allow", "gate=on\nmode=allow\n"},
 		{"gate off still carries the mode", "off", "allow", "", "gate=off\nmode=allow\n"},
 		{"unknown gate is off", "smart", "smart", "", "gate=off\nmode=smart\n"},
@@ -291,7 +293,7 @@ func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
 	if _, err := m.Start(t.Context(), StartRequest{Path: "existing.jsonl", PermissionMode: "allow"}); err == nil || !strings.Contains(err.Error(), "new session") {
 		t.Fatalf("a resumed session must keep its own mode, got %v", err)
 	}
-	for _, mode := range []string{"ask", "auto", "off", "Allow"} {
+	for _, mode := range []string{"ask", "Auto", "off", "Allow"} {
 		if _, err := m.Start(t.Context(), StartRequest{Cwd: t.TempDir(), PermissionMode: mode}); err == nil || !strings.Contains(err.Error(), "unknown permission mode") {
 			t.Fatalf("mode %q: got %v", mode, err)
 		}

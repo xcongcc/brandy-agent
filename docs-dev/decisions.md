@@ -214,8 +214,9 @@ our toggle controls it. We never disable the other extension.
 extension (this machine has `cc-safety-net`). Asking twice is bad UX; asking
 never is unsafe.
 
-**Decision.** Each session has a permission mode: Default (`smart`) or Full
-access (`allow`, no built-in approvals). Settings hold only the mode new
+**Decision.** Each session has a permission mode: Default (`smart`), Auto
+(`auto`, an AI check may approve flagged calls; ADR-026), or Full access
+(`allow`, no built-in approvals). Settings hold only the mode new
 sessions start with; a session saves its own mode in its file and keeps it
 across restarts, forks, and clones (#50). Ask all was removed; a stored `ask`
 loads as `smart`. Use brandy approvals and guard detection form a separate
@@ -225,7 +226,7 @@ time. Smart auto-allows edits/writes inside the workspace and read-only tools un
 their path or `grep` glob targets a sensitive file or credential directory;
 asks for destructive/out-of-workspace/privileged bash, out-of-workspace
 edits/writes, sensitive paths, and unknown risky tools. Reads outside the
-workspace do not ask, because pi loads skills and docs from there. Requests stay pending until answered (no auto-deny). Grants can be
+workspace do not ask, because pi loads skills and docs from there. Requests stay pending until answered (no auto-deny; the Auto check only allows or asks). Grants can be
 once or for the session. Detect known guard extensions and offer to disable our
 guard for that setup. The policy is enforced by `brandy-agent-bridge` in pi, not by the
 renderer.
@@ -748,3 +749,92 @@ generating titles on `agent_end` or `turn_end` (not final: pi may still
 retry, compact, or continue); backfilling resumed sessions (spends tokens on
 history the user did not just write); cutting long titles (a cut title reads
 worse than the first message).
+
+---
+
+## ADR-026 — AI-assisted approvals in the bridge
+
+**Context.** #50 asks for a mode between Default and Full access: an AI
+decides whether a flagged tool call may run, and risky, unclear, or
+unchecked calls still go to the user. pi has no permission modes; the
+bridge owns approvals (ADR-008, ADR-010) and is the only place that can make
+a model call (ADR-025).
+
+**Decision.** Auto (`auto`) is a third per-session mode. The order in
+`tool_call` is: plan-mode block; gate off or Full access runs; a user grant
+runs; `classify(name, input)` returns no risk code and the call runs; in
+Auto, a floor code asks the user without a check, a cached AI allow runs,
+otherwise the AI check decides; without a UI the call is blocked; otherwise
+the approval dialog. `classify` is the one policy entry (#24 part 1). It
+scans every rule and every path token. A path token starts after whitespace,
+`;`, `|`, `&`, `(`, `<`, `>`, or a backtick, so `cat<~/x` and `echo x>>/etc/hosts`
+count. Backslash and drive-letter tokens are paths only on Windows, where they
+are checked with `path.win32` (`C:\…`, `\\server\…`, backslash-relative); in a
+POSIX shell `\n` and `x\.env` are escapes.
+
+The floor, which Auto never leaves to the check:
+
+| Code | Applies to | Rule |
+|---|---|---|
+| `privilege` | shell | `sudo`/`doas`/`su` as a word, also after `;`, `&`, `\|`, `(`, a backtick, or `$(`; PowerShell `-Verb RunAs`, `runas` |
+| `remote_script` | shell | `curl`/`wget … \| sh`, a shell running `$(curl …)`, `<(curl …)`, or a backtick download; PowerShell `iex`/`Invoke-Expression` with `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
+| `system` | shell | `mkfs`, `shutdown`, `reboot`, `halt`, `poweroff`, `dd if=` |
+| `fork_bomb` | shell | `:(){ … }` |
+| `force_push` | shell | `git push` with `--force`, `--force-with-lease`, `-f` in a short-option group, or a `+` refspec, ending at a space, separator, `)`, backtick, quote, or the end |
+| `credential` | all | a sensitive path, glob, agent-secret or credential-directory search |
+| `outside_write` | edit/write/multi_edit | path outside the workspace |
+| `outside_write` | bash | a mutating command with a path outside the workspace |
+| `outside_write` | powershell | any path outside the workspace |
+
+"Shell" is bash and PowerShell; the Default rules already apply to both. A
+flagged edit is always on the floor, so the check sees only shell commands
+and extension tools, never edit or file content.
+
+The check goes through `callModelOnce` with the session's model, 512 output
+tokens, and an 8 s timeout linked to `ctx.signal`. Its input is one JSON
+object fenced as data: the tool, the command or the tool input as JSON (at
+most 2 KB; a longer call asks with `too_long` and is never judged cut), the
+risk codes, the workspace, the OS, and the last user message (context: cut
+to 1 KB on a character boundary and marked `[truncated]`). The reply must be
+exactly `{"decision":"allow"|"ask","risk":"low"|"medium"|"high","reason":"…"}`
+with a reason of at most 160 characters; only `allow` at `low` runs the call.
+The check never denies. A timeout, provider error, `length`, empty or
+malformed reply, or no model asks with a note; nothing retries and the mode
+stays. A stopped run (`ctx.signal`) returns `Cancelled.` without a dialog.
+
+AI allows are keyed on the tool and the exact field the check saw (the
+command of a shell tool, the whole input as JSON otherwise), not on the grant
+key, so an allow never covers a call that differs in a field the grant key
+leaves out. They are kept in a map separate from user grants, in
+memory only, and cleared on every mode change and session start; calls with the
+same judged field share one check in flight; a call too long to judge never
+hits the cache, and a check that finishes after a mode
+change is not cached. Each AI-approved call, cached or not, appends a
+`brandy-agent-approval` custom entry (`toolCallId`, `tool`, `risk`, `reason`,
+`model`, `cached`), which stays out of the model context and becomes a badge
+on the tool card. A mode switch while a dialog is open leaves the dialog in
+place: its answer decides that call, and the new mode applies from the next
+call.
+
+The approval dialog carries a structured request (#24 part 2): the select
+title is `brandy-agent:approval` and one line of JSON with the tool, target,
+risk and floor codes, and the check's note. The frontend translates codes
+and shows the model's reason as data. The option-text match in `DialogDock`
+is removed: the bridge ships with the app and is version-checked, so an
+unmarked select is always an ordinary question.
+
+**Consequences.** Flagged calls in Auto wait 0.5–3 s for the check and cost
+one small request on the user's provider, not shown in session usage; the
+user guide and data page list what is sent. The check is a usability layer,
+not a boundary: a prompt-injected model can only approve calls off the
+floor, and Default's heuristics still decide what reaches it. A user's last
+message over 1 KB is judged from its first 1 KB. Reasoning models that
+ignore `minimal` may fail with `length` and ask every time.
+
+**Alternatives.** Judge every call, including silent ones (cost and latency
+for no gain); let the check deny (contradicts ADR-010's no auto-deny); judge
+edits with their content (sends file content; the floor covers outside and
+sensitive edits instead); a separate judge model setting (deferred until
+cost complaints); cut long commands before judging (a hidden tail could
+carry the risk); treat the floor as advice to the model (prompt injection
+could bypass it).

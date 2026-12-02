@@ -450,7 +450,7 @@ identities at the same directory.
 **Symptom.** Smart approvals called `rule.re.test(...)` and `rule.label` on an
 array of `RegExp` values. The array is executable JavaScript, so this only
 failed when a risky bash command reached the guard.
-**Rule.** Keep the regular expression and the human label in one object, and
+**Rule.** Keep the regular expression and its risk id in one object, and
 derive mutating-command regexes with `.map((rule) => rule.re)`. Type-check the
 bridge with Vite+; the Go test that only greps bridge text cannot catch this.
 
@@ -639,3 +639,16 @@ closed row showed the first user message.
 title in one helper with the list's rule (name, else the first user message in
 file order, else the localized "New chat"), and take pi's reported name as
 authoritative, also when it is empty.
+
+### P-080 — Shell rules anchored on whitespace missed compound commands
+**Evidence.** The privilege rule started at `(^|\s)`, force push ended at
+`(?=\s|$)`, and command path tokens started only after whitespace. So
+`rm -rf a;sudo ls`, `$(sudo ls)`, `git push -f;`, `cat<~/.ssh/id_rsa`, and
+`echo x>>/etc/hosts` passed both Default and the Auto floor. The same review
+found AI allows keyed by the grant key (tool and path or command) while the
+check judged the whole input, so an allow covered calls it never saw.
+**Rule.** A shell word starts after whitespace, `;`, `&`, `|`, `(`, `<`, `>`,
+a backtick, or `$(`, and ends at the same characters, `)`, or a quote. Treat
+backslash and drive-letter tokens as paths only on Windows. Key any cached
+verdict on exactly the input that produced it. Add each bypass to the
+`approval policy` table test.

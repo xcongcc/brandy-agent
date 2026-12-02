@@ -1,4 +1,5 @@
 import type { Entry } from "../mygo";
+import { APPROVAL_ENTRY, approvalBadgeOf, type ApprovalBadge } from "./approval";
 import {
   normalizeUsage,
   type AgentMessage,
@@ -36,6 +37,8 @@ export type ToolBlock = {
   args: Record<string, unknown>;
   result?: ToolResultView;
   run?: ToolRunView;
+  /** Set when the AI check approved this call in Auto mode. */
+  approval?: ApprovalBadge;
 };
 
 export type AssistantBlock =
@@ -149,6 +152,7 @@ function assistantBlocks(
   content: ContentBlock[],
   results: Map<string, ToolResultView>,
   runs: Record<string, ToolRunView>,
+  approvals: Map<string, ApprovalBadge>,
 ): AssistantBlock[] {
   const out: AssistantBlock[] = [];
   for (const block of content) {
@@ -164,6 +168,7 @@ function assistantBlocks(
         args: block.arguments ?? {},
         result: results.get(block.id),
         run: runs[block.id],
+        approval: approvals.get(block.id),
       });
     }
   }
@@ -174,6 +179,8 @@ function assistantBlocks(
 export type FoldedEntries = {
   items: ChatItem[];
   results: Map<string, ToolResultView>;
+  /** Auto approvals by tool call id. */
+  approvals: Map<string, ApprovalBadge>;
 };
 
 /**
@@ -185,8 +192,14 @@ export function foldEntries(
   runs: Record<string, ToolRunView> = {},
 ): FoldedEntries {
   const results = new Map<string, ToolResultView>();
+  const approvals = new Map<string, ApprovalBadge>();
   const paired = new Set<string>();
   for (const entry of entries) {
+    if (entry.type === "custom" && entry.customType === APPROVAL_ENTRY) {
+      const badge = approvalBadgeOf(entry.data);
+      if (badge) approvals.set(badge.toolCallId, badge);
+      continue;
+    }
     if (entry.type !== "message" || !entry.message) continue;
     const msg = entry.message as AgentMessage;
     if (msg.role === "toolResult") {
@@ -215,7 +228,7 @@ export function foldEntries(
             timestamp: entry.timestamp,
           });
         } else if (msg.role === "assistant") {
-          const blocks = assistantBlocks(msg.content, results, runs);
+          const blocks = assistantBlocks(msg.content, results, runs, approvals);
           if (blocks.length > 0) {
             items.push({
               kind: "assistant",
@@ -243,6 +256,7 @@ export function foldEntries(
                   name: view.name,
                   args: {},
                   result: view,
+                  approval: approvals.get(view.id),
                 },
               });
             }
@@ -291,7 +305,7 @@ export function foldEntries(
     }
   }
 
-  return { items, results };
+  return { items, results, approvals };
 }
 
 /** The streaming assistant row, with tool results and runs from the folded history. */
@@ -299,6 +313,7 @@ export function liveItem(
   live: LiveAssistant | null,
   results: Map<string, ToolResultView>,
   runs: Record<string, ToolRunView> = {},
+  approvals: Map<string, ApprovalBadge> = new Map(),
 ): ChatItem | null {
   if (live && live.blocks.length > 0) {
     const blocks: AssistantBlock[] = live.blocks
@@ -309,6 +324,7 @@ export function liveItem(
             ...block,
             result: results.get(block.id) ?? block.result,
             run: runs[block.id] ?? block.run,
+            approval: approvals.get(block.id) ?? block.approval,
           };
         }
         return block;
@@ -331,8 +347,8 @@ export function buildTranscript(
   live: LiveAssistant | null,
   runs: Record<string, ToolRunView> = {},
 ): ChatItem[] {
-  const { items, results } = foldEntries(entries, runs);
-  const tail = liveItem(live, results, runs);
+  const { items, results, approvals } = foldEntries(entries, runs);
+  const tail = liveItem(live, results, runs, approvals);
   return tail ? [...items, tail] : items;
 }
 
