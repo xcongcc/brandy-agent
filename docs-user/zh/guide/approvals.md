@@ -188,7 +188,7 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 - 把 pi 的活动工具限制为只读工具。
 - 阻止编辑和写入文件。
 - 阻止常见的修改类 shell 命令，例如 `git push`（包括 `git -C <dir> push`）、`git stash`、`git rm`、`mv`、`cp`，包括出现在其他命令中（`echo $(touch f)`）或写成 `/bin/mv` 的情况；阻止写入文件的输出重定向，以及 Smart 标记为破坏性的所有命令。`rg --pre` 会被阻止。
-- 允许命中只在文字中的搜索或 `echo`，例如 `grep -rn "rm -rf" src`、`echo "rm -rf x"`。带重定向（`grep x src > out`、`echo x >| f`）或位于复合命令中时会被阻止。
+- 允许按 Smart 的文字读取方式（见 [Smart 检查什么](#smart-检查什么)）命中只在文字中的 `grep`、`rg`、`echo` 或 `printf` 命令，例如 `grep -rn "rm -rf" src`、`echo "rm -rf x"`，以及带引号的搜索词只是一个文件命令名的搜索，例如 `git log -S "rm"`、`find . -name "cp"`。其他带引号的参数按命令读取，所以 `git log -S "touch f"` 会被阻止。带重定向（`grep x src > out`、`echo x >| f`）或位于复合命令中时会被阻止。
 - 让模型先输出计划。
 
 关闭计划模式后，pi 恢复原来的工具集合。

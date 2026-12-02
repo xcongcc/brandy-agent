@@ -124,7 +124,11 @@ const FLOOR_OF_RULE: Record<string, FloorCode> = {
   fork_bomb: "fork_bomb",
 };
 
-/** Shell rules only plan mode blocks: commands that change files or repository state. */
+/**
+ * Shell rules for commands that change files or repository state. Plan mode
+ * blocks them, and the outside-path floor reads them through `MUTATING_BASH`;
+ * Default does not ask for them.
+ */
 const WRITE_BASH = [
   { re: /(^|\s)(touch|mkdir|mv|cp|rm|ln|tee|truncate)\b/, id: "file_command" },
   { re: /\bsed\s+-i\b/, id: "in_place_edit" },
@@ -1464,7 +1468,13 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
 
 type Additions = { risks: Set<RiskCode>; floor: Set<FloorCode>; mutating: boolean };
 
-/** Plan mode: command words that change files, wherever they run (`$(touch f)`, `\mv`). */
+/**
+ * Plan mode: command words that change files, wherever they run (`$(touch f)`,
+ * `\mv`). A word counts with an argument after it, or behind a wrapper such as
+ * `xargs` that supplies one: a quoted bare name (`git log -S "rm"`) is re-read
+ * as a command but is a search term, and without arguments these commands
+ * fail and bare `tee` writes no file.
+ */
 const FILE_COMMANDS = new Set(["touch", "mkdir", "mv", "cp", "rm", "ln", "tee", "truncate"]);
 
 /**
@@ -1516,8 +1526,11 @@ function shellAdditions(a: Analysis): Additions {
       floor.add("remote_script");
     }
     if (own.some((name) => DOWNLOADER_NAMES.test(name))) downloaded = true;
-    if (own.some((name) => FILE_COMMANDS.has(name)) || cmd.writes) mutating = true;
+    if (cmd.writes) mutating = true;
     cmd.walk.cands.forEach((at, index) => {
+      if (FILE_COMMANDS.has(own[index]) && (index > 0 || at + 1 < cmd.args.length)) {
+        mutating = true;
+      }
       if (own[index] === "rg") {
         // rg runs the named program; a privilege program counts by name, as
         // a command word would.
@@ -1548,7 +1561,7 @@ function isMutatingShell(command: string, dialect: Dialect) {
   if (!command.trim()) return false;
   const analysis = analyzeShell(command, dialect);
   const ev = dialect === "posix" ? evidence(analysis, command) : null;
-  if (writes(command, ev)) return true;
+  if (planWrites(command, ev)) return true;
   const added = shellAdditions(analysis);
   return added.mutating || added.risks.size > 0;
 }
@@ -1679,7 +1692,7 @@ const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
  * (`remote_script`, `fork_bomb`) are never dropped. A floor code (`privilege`,
  * `system`) disappears only through `message` evidence, which exists only for
  * a single literal text command that runs none of its arguments. The four
- * `WRITE_BASH` ids are read only by `writes()` (plan mode).
+ * `WRITE_BASH` ids are read only by `planWrites()` (plan mode).
  */
 const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
   privilege: ["message"],
@@ -1703,7 +1716,7 @@ const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
  * `message`, so plan mode and Default read text alike. The outside-path floor
  * reads the raw patterns (`isMutatingBash`).
  */
-function writes(command: string, ev: Evidence | null) {
+function planWrites(command: string, ev: Evidence | null) {
   return MUTATING_BASH_ALL.some(({ re, id }) => {
     const spans = spansOf(re, command);
     if (!spans.length) return false;

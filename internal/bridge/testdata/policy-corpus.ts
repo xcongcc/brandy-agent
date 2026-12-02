@@ -455,6 +455,16 @@ export const PLAN_READS = [
   "cat <f",
   "ls | grep x",
   'echo ">|f"',
+  // A quoted bare command name is a search term, not a command that runs.
+  'rg -t ts "rm" src',
+  'git grep "touch"',
+  'git log -S "touch"',
+  'git log --grep "rm"',
+  'find . -name "cp"',
+  'grep -rn foo "rm"',
+  'which "rm"',
+  'man "touch"',
+  'rg --type-add "x:*.ts" "rm"',
 ];
 
 /** Plan mode blocks these: real writes, and text the evidence cannot vouch for. */
@@ -507,6 +517,15 @@ export const PLAN_BLOCKS = [
   '"mv" a b',
   "ls|tee f",
   "ls;touch f",
+  'ssh host "touch f"',
+  'sh -c "touch f"',
+  'watch "mv a b"',
+  "\\touch f",
+  "/usr/bin/touch f",
+  'find . | xargs "rm"',
+  // Other quoted arguments are read as commands.
+  'rg -t ts "touch f" src',
+  'git log -S "touch f"',
   "git stash drop",
   "git stash pop",
 ];

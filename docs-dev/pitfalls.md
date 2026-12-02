@@ -706,7 +706,7 @@ split, unquoted words; treat quoted arguments as code unless they are a known
 text argument. Check a text command's own options before treating its
 arguments as text. Never compare a git long option with `===` in a denylist:
 match destructive options by prefix and keep allowlists exact. Plan mode
-uses `writes()` with the policy's message evidence; the outside-path floor
+uses `planWrites()` with the policy's message evidence; the outside-path floor
 keeps the raw patterns. An option that runs a program needs its own ask, not
 only a lack of evidence. Read redirections from the parser's operators, not
 a regex. Add each case to the `shell word rules` tests and keep the

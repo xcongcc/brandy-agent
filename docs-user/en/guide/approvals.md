@@ -188,7 +188,7 @@ Plan mode:
 - Limits pi to read-only tools.
 - Blocks file edits and writes.
 - Blocks common mutating shell commands, for example `git push` (also `git -C <dir> push`), `git stash`, `git rm`, `mv`, and `cp`, also inside another command (`echo $(touch f)`) or written as `/bin/mv`, output redirections to a file, and every command that Smart flags as destructive. `rg --pre` is blocked.
-- Runs a search or `echo` whose match is only in its text, such as `grep -rn "rm -rf" src` or `echo "rm -rf x"`. With a redirection (`grep x src > out`, `echo x >| f`) or in a compound command it is blocked.
+- Runs a `grep`, `rg`, `echo`, or `printf` command whose match is only in its text as Smart reads it (see [What Smart checks](#what-smart-checks)), such as `grep -rn "rm -rf" src` or `echo "rm -rf x"`, and a search whose quoted term is only the name of a file command, such as `git log -S "rm"` or `find . -name "cp"`. Other quoted arguments are read as commands, so `git log -S "touch f"` is blocked. With a redirection (`grep x src > out`, `echo x >| f`) or in a compound command it is blocked.
 - Makes the model write a plan first.
 
 After you turn plan mode off, pi restores the original tool set.

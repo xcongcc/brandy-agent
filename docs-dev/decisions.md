@@ -882,7 +882,9 @@ commands that are silent now. Plan mode uses the same evidence: a pattern of
 own kinds, so `destructive_git`, `remote_script`, and `fork_bomb` hits in text
 still block); so do any parser finding, a command word that changes files
 anywhere in the command (`touch`, `mkdir`, `mv`, `cp`, `rm`, `ln`, `tee`,
-`truncate`, also in `$(touch f)` or as `\mv`), an output redirection to a
+`truncate`, also in `$(touch f)` or as `\mv`) with an argument after it or
+behind a wrapper such as `xargs` (a quoted bare name, as in
+`git log -S "rm"`, is a search term), an output redirection to a
 file, the mutating git subcommands, and `git branch` with `-d`/`-D`, `-f`,
 `-m`/`-M`, `-c`/`-C`, or their long options and abbreviations. So plan mode
 blocks everything Default flags as destructive. Plan mode and the
