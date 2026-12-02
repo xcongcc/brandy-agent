@@ -77,7 +77,9 @@ pi 把 token 增量作为 `message_update` 事件发送。Go coalescer 按会话
 
 Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK 和 Mermaid 插件。代码字号来自 CSS 变量。
 
-测试：`frontend/src/lib/transcript.test.ts`。
+在对话中查找基于数据而不是 DOM：虚拟列表只渲染一个窗口内的行。`lib/transcript-search.ts` 规定每行参与查找的文本（用户文本；助手回答的 Markdown 原文和错误信息，回答折叠进思考行时除外；分支摘要；扩展消息），不区分大小写匹配。思考、折叠的前置文本、工具调用和压缩摘要默认折叠，不参与查找。`TranscriptFind.tsx` 按行 id 记住当前结果，流式更新时保持不变。跳转经过 `bindTranscriptViewport().reveal()`，它先退出跟随模式再写入滚动位置：`virtualizer.scrollToIndex` 把未渲染的行带入视图，再把行内第一处结果滚动到可见位置：`revealInScrollers` 滚动行内包含它的每个滚动框（限高的代码块或表格、长行），`scrollToOffset` 滚动会话区。每次按键只计算一次结果；每行转为小写的文本按行对象缓存在 `WeakMap` 中：文本增量只重新处理正在输出的那一行；工具更新或新条目会重新处理所有行。已渲染行（`[data-find-text]` 元素内）中的结果用覆盖文本节点的 DOM `Range` 定位，用 CSS Custom Highlight API 绘制（`CSS.highlights`，`::highlight(transcript-find)` 和 `transcript-find-current`，颜色为 `--find-match` 和 `--find-current`），不修改已渲染的消息。没有该 API 的引擎（17.2 之前的 Safari 和 WKWebView、较旧的 WebKitGTK）只用当前行底色标出结果。行挂载或流式输出时，`MutationObserver` 每个动画帧最多重绘一次高亮：WebKit 18.2 不绘制在每个流式增量中同步替换的高亮。`⌘F` 与 WebView 没有冲突：mygo 的编辑菜单没有「查找」项，WKWebView 和 WebKitGTK 没有内置查找栏，WebView2 只在开启开发者工具时处理 `Ctrl+F` 等浏览器按键。
+
+测试：`frontend/src/lib/transcript.test.ts`、`frontend/src/lib/transcript-search.test.ts`、`frontend/src/lib/transcript-viewport.test.ts`、`frontend/src/components/SessionTranscript.test.ts`、`frontend/src/app/App.remount.test.ts`。
 
 ## 工具卡片
 
