@@ -13,7 +13,7 @@ brandy 是一款桌面编程助手。你可以按项目整理对话，边聊边�
 
 ## 开始使用
 
-目前没有已发布的安装包。要从源码运行，请安装 [Go](https://go.dev/dl/) 1.27.4 或更高版本、[Bun](https://bun.sh/) 1.4.5 和 [pi](https://pi.dev) `>= 1.6 < 2`。brandy 使用你本机安装的 pi，不捆绑它。各平台的要求见[安装与第一次运行](docs-user/zh/guide/install.md)。
+从 [GitHub Releases](https://github.com/xcongcc/brandy-agent/releases/latest) 下载 brandy；各系统的安装步骤，包括如何打开未签名的安装包，见[安装与第一次运行](docs-user/zh/guide/install.md)。也可以从源码运行，需要安装 [Go](https://go.dev/dl/) 1.27.4 或更高版本、[Bun](https://bun.sh/) 1.4.5 和 [pi](https://pi.dev) `>= 1.6 < 2`。brandy 使用你本机安装的 pi，不捆绑它。各平台的要求见同一篇指南。
 
 ```sh
 bun install
