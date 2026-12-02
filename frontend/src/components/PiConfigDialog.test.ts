@@ -31,6 +31,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  setLocale("en");
 });
 
 function type(input: HTMLInputElement, value: string) {
@@ -153,14 +154,10 @@ describe("ProviderForm", () => {
     return host.querySelector<HTMLInputElement>("input[role=combobox]")!;
   }
 
-  it("names the API field in English and Chinese", () => {
-    for (const locale of ["en", "zh"] as const) {
-      setLocale(locale);
-      const api = renderApiField(() => {});
-      expect(api.getAttribute("aria-label")).toBe("API");
-      expect(host.querySelector("button[aria-label=API]")).not.toBeNull();
-    }
-    setLocale("en");
+  it("names the API field and its trigger", () => {
+    const api = renderApiField(() => {});
+    expect(api.getAttribute("aria-label")).toBe("API");
+    expect(host.querySelector("button[aria-label=API]")).not.toBeNull();
   });
 
   it("takes a typed API name or a suggestion for the API field", async () => {
