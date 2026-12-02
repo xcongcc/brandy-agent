@@ -4,6 +4,14 @@ import type { Event, SessionInfo } from "../mygo";
 import { setLocale } from "../lib/i18n";
 import { composerPermission } from "../lib/permission-mode";
 import { sessionTitle } from "../lib/session-title";
+import {
+  chatSession,
+  countingEntries,
+  longHistory,
+  toolEnd,
+  toolStart,
+  toolUpdate,
+} from "../lib/test-transcript";
 import { toast } from "../lib/toast";
 import { discardDraft, useChat } from "./chat";
 
@@ -1615,5 +1623,26 @@ describe("queued messages and retries", () => {
     discardDraft("/sessions/gone.jsonl");
     expect(localStorage.getItem("brandy-agent:draft:/sessions/gone.jsonl")).toBeNull();
     expect(localStorage.getItem("brandy-agent:draft:/sessions/kept.jsonl")).toBe("keep");
+  });
+});
+
+describe("streamed events on a long history", () => {
+  // Reads of settled entries while streaming text, thinking, and a tool run.
+  // The work per event must not grow with the history.
+  function readsFor(turns: number) {
+    const { entries, reads } = countingEntries(longHistory(turns));
+    useChat.setState({ sessions: { s: chatSession({ key: "s", appId: "s", entries }) } });
+    const apply = (ev: Event) => useChat.getState().applyEvent(ev);
+    apply({ sessionId: "s", kind: "thinking", contentIndex: 0, delta: "Considering" });
+    apply({ sessionId: "s", kind: "text", contentIndex: 1, delta: "Running it" });
+    for (const raw of [toolStart("live"), toolUpdate("live", "partial"), toolEnd("live", "done")]) {
+      apply({ sessionId: "s", kind: "event", raw });
+    }
+    expect(useChat.getState().sessions.s?.runs.live).toMatchObject({ running: false });
+    return reads();
+  }
+
+  it("reads as many entries on 2,000 turns as on 50", () => {
+    expect(readsFor(2000)).toBe(readsFor(50));
   });
 });

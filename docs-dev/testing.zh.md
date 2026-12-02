@@ -49,10 +49,10 @@ bun run check:web
 
 现有测试覆盖：
 
-- `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。
+- `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。流式的文本和思考增量以及 `tool_execution_start`/`update`/`end` 在 2,000 轮历史上读取的已结束条目数与 50 轮历史相同。
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
 - `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。
-- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，以及中文计数和标签。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。
+- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。
 - `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
@@ -243,16 +243,22 @@ bun run dev:web
 
 性能预算见 ADR-013。记录受测构建的测量结果。
 
-修改以下路径时重新测量：
+自动检查统计工作量（调用次数、条目读取次数、挂载行数、读取字节数），不计时。它们在常规的 Go 和 Vitest 测试中运行。CI 不对 ADR-013 预算计时：计时结果仍是交付机器上的手工记录。
 
-- 会话首屏读取。
-- 会话列表扫描。
-- 命令面板搜索。
-- 流式文本更新。
-- 长会话中的流式工具输出（`lib/transcript-folder.test.ts` 中的读取次数和行数检查覆盖）。
-- 长时间会话的内存和滚动。
+修改以下路径时重新测量。表中列出守护各路径的工作量检查。
 
-预算不是自动测试。手工测量时记录：
+| 路径 | 自动工作量检查 |
+| --- | --- |
+| 会话首屏读取 | 显示读取最多读 `maxBytes + 1` 字节（`internal/sessions` 中的 `TestReadBudgetBoundsOversizedLineAndFork`、`TestReadBudgetExactSize`）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
+| 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。 |
+| 命令面板搜索 | `Search` 通过 `readAt(…, maxSearchBytes)` 读取每个会话（`internal/sessions/sessions.go`），因此上面的读取预算测试限定了每个会话读取的字节数。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配，它不统计字节。 |
+| 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。 |
+| 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
+| 在对话中查找 | 每行文本只折叠一次（`lib/transcript-search.test.ts`，「findInTranscript cache」）。在 2,000 行上每次按键调用一次 `findInTranscript`（`components/SessionTranscript.test.ts`）。 |
+| 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）。 |
+| 切换已缓存的会话 | 无。切换时对目标会话的条目折叠一次。 |
+
+手工测量时记录：
 
 - 数据集大小。
 - 机器和系统。

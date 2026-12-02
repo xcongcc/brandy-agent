@@ -34,6 +34,21 @@ vi.mock("../lib/format", async (importOriginal) => {
   };
 });
 
+// Counts searches; the wrapper runs the real search, so find tests keep
+// their behavior.
+const searches = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("../lib/transcript-search", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../lib/transcript-search")>();
+  return {
+    ...real,
+    findInTranscript: (...args: Parameters<typeof real.findInTranscript>) => {
+      searches.count++;
+      return real.findInTranscript(...args);
+    },
+  };
+});
+
 let root: Root | null = null;
 
 beforeEach(() => {
@@ -323,6 +338,18 @@ describe("find in chat", () => {
     expect(bubble.innerHTML).toBe(before);
   });
 
+  it("searches once per keystroke on a long transcript", async () => {
+    const items = transcript(2000, { 5: "answer", 1500: "another answer" });
+    await renderTranscript(items, 0);
+    await renderTranscript(items, 1);
+    searches.count = 0;
+    await type("a");
+    await type("an");
+    await type("ans");
+    expect(status()).toBe("1 of 2");
+    expect(searches.count).toBe(3);
+  });
+
   it("shows the counter and controls in Chinese", async () => {
     setLocale("zh");
     const items = transcript(5, { 1: "缓存失效", 3: "缓存命中" });
@@ -407,5 +434,39 @@ describe("transcript rows", () => {
     expect(renders.assistant.get("a1")).toBe(2);
     // The user row renders again, so its footer time uses the new language.
     expect(renders.time.count).toBe(2);
+  });
+});
+
+describe("long transcript", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
+
+  // Mirrors the overscan passed to useVirtualizer in SessionTranscript.
+  const OVERSCAN = 8;
+  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+
+  async function mountedRows(count: number) {
+    const items: ChatItem[] = Array.from({ length: count }, (_, i) => ({
+      kind: "assistant",
+      id: `a${i}`,
+      blocks: [{ kind: "text", text: `Answer ${i}` }],
+    }));
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(SessionTranscript, { session, items })));
+    const mounted = document.querySelectorAll("[data-index]").length;
+    await act(async () => root!.unmount());
+    root = null;
+    container.remove();
+    return mounted;
+  }
+
+  it("mounts the same bounded window for 200 and 2,000 rows", async () => {
+    const small = await mountedRows(200);
+    const large = await mountedRows(2000);
+    expect(large).toBe(small);
+    expect(large).toBeGreaterThan(0);
+    expect(large).toBeLessThanOrEqual(Math.ceil(VIEW / ROW) + 2 * OVERSCAN);
   });
 });
