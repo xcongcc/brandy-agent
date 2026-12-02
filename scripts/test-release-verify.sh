@@ -308,7 +308,12 @@ case "$*" in
   *) printf 'unexpected gh command: %s\n' "$*" >&2; exit 23 ;;
 esac
 EOF
-chmod +x "$tmp/target-bin/gh"
+cat >"$tmp/target-bin/bun" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'unexpected Bun invocation before target validation' >&2
+exit 23
+EOF
+chmod +x "$tmp/target-bin/gh" "$tmp/target-bin/bun"
 git init -q --bare --initial-branch=fixture "$tmp/target.git"
 git --git-dir="$tmp/target.git" remote add origin git@github.com:example/brandy-agent.git
 
@@ -318,7 +323,8 @@ expect_target_failure() {
     BRANDY_AGENT_RELEASE_ACTOR=maintainer BRANDY_AGENT_RELEASE_REPO=example/brandy-agent \
     TEST_ACTUAL_ACTOR="$actor" TEST_ACTUAL_REPO="$response_repo" \
     sh "$root/scripts/release.sh" publish "$v" >"$tmp/target.log" 2>&1 ||
-    ! grep -Fq "$message" "$tmp/target.log"; then
+    ! grep -Fq "$message" "$tmp/target.log" ||
+    grep -Fq 'unexpected Bun invocation before target validation' "$tmp/target.log"; then
     echo "not ok   $name" >&2
     cat "$tmp/target.log" >&2
     failures=$((failures + 1))
