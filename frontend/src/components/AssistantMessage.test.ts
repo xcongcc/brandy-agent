@@ -168,6 +168,22 @@ describe("AssistantMessage copy", () => {
     expect(copyButton(container)!.hasAttribute("title")).toBe(false);
   });
 
+  it("puts the always visible time first, before the hidden Copy and usage", async () => {
+    const container = await render(
+      answer({
+        timestamp: "2026-12-02T09:30:00Z",
+        model: "m",
+        usage: { totalTokens: 2000, cost: { total: 0.01 } } as AssistantItem["usage"],
+      }),
+    );
+    const footer = container.querySelector("[data-slot=message-footer]")!;
+    const first = footer.firstElementChild!;
+    expect(first.tagName).toBe("TIME");
+    for (const later of [...footer.children].slice(1)) {
+      expect(later.className).toContain("opacity-0");
+    }
+  });
+
   it("shows an error toast when the clipboard refuses", async () => {
     stubClipboard(async () => {
       throw new Error("denied");

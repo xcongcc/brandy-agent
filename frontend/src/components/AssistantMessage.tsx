@@ -139,6 +139,9 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
         ) : null}
         {canCopy || time || item.usage ? (
           <MessageFooter className="mt-1 gap-2 text-micro tabular-nums text-faint">
+            {/* The time stays visible, so it comes first: Copy and the usage details
+                are hidden until hover or focus but keep their width. */}
+            {time ? <time dateTime={item.timestamp}>{time}</time> : null}
             {canCopy ? (
               <span className="flex items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
                 <Button
@@ -151,7 +154,6 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
                 </Button>
               </span>
             ) : null}
-            {time ? <time dateTime={item.timestamp}>{time}</time> : null}
             {item.usage ? (
               <span className="flex items-center gap-2 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
                 {item.model ? (
