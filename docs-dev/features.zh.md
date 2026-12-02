@@ -84,7 +84,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - `tool_execution_start`、`tool_execution_update` 和 `tool_execution_end` 事件生成 `runs` 记录。
 - 会话记录中的工具结果消息带有最终结果。
 
-`ToolCard` 显示工具名、目标、状态、耗时、输出、diff 或 patch、图片和参数。卡片默认折叠，不显示输出预览；展开后查看结果。长输出限制为固定高度，并提供「展开全部」/「收起」控制。`ask_user_question` 调用显示为问题卡片，并标出已选答案；多个问题一次显示一个，可用上一个和下一个按钮翻页。
+`ToolCard` 显示工具名、目标、状态、耗时、输出、diff 或 patch、图片和参数。卡片默认折叠，不显示输出预览；展开后查看结果。长输出（超过 900 个字符或 12 行）限制为 12rem，并提供「展开全部」/「收起」控制；「展开全部」把上限提高到会话区可见高度的 70%（不低于 12rem），更长的输出在卡片内滚动。`ask_user_question` 调用显示为问题卡片，并标出已选答案；多个问题一次显示一个，可用上一个和下一个按钮翻页。
 
 工具目标来自常见参数：`command`、`path`、`pattern`、`questions` 和 `description`。
 

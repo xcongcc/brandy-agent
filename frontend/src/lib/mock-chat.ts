@@ -7,6 +7,19 @@ const now = Date.now();
 const FIRST_PROMPT =
   "The cache invalidation is wrong when a file is renamed. Can you find the cause and fix it?";
 
+const INSTALL_LOG = [
+  "bun add v1.4.5",
+  "Resolving dependencies",
+  ...Array.from(
+    { length: 480 },
+    (_, i) => `  resolved @atlas/fixture-${String(i).padStart(3, "0")}@1.0.${i % 10}`,
+  ),
+  "",
+  "installed @types/watcher@1.0.0",
+  "",
+  "482 packages installed [812.00ms]",
+].join("\n");
+
 export function mockTranscript(path: string): Transcript {
   const entries: Entry[] = [
     {
@@ -159,7 +172,8 @@ export function mockTranscript(path: string): Transcript {
         role: "toolResult",
         toolCallId: "call_3",
         toolName: "bash",
-        content: [{ type: "text", text: "installed @types/watcher@1.0.0" }],
+        // Long enough for Show all and its transcript-height cap (docs-dev/testing.md).
+        content: [{ type: "text", text: INSTALL_LOG }],
         isError: false,
         durationMs: 812,
       } satisfies AgentMessage,

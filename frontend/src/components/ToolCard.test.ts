@@ -50,3 +50,31 @@ describe("ToolCard Auto badge", () => {
     await zh.unmount();
   });
 });
+
+describe("ToolCard long output", () => {
+  it("caps Show all by the transcript height, not the window", async () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
+    const view = await render({
+      ...tool,
+      result: { id: "c1", name: "bash", text: lines, images: [], isError: false },
+    });
+    const click = (label: string) =>
+      act(async () => {
+        const button = [...view.container.querySelectorAll("button")].find(
+          (b) => b.textContent?.trim() === label,
+        );
+        expect(button, label).toBeDefined();
+        button!.click();
+      });
+    const pre = () => view.container.querySelector("pre");
+    await act(async () => view.container.querySelector("button")!.click());
+    expect(pre()!.className).toContain("max-h-48");
+    await click("Show all");
+    expect(pre()!.className).toContain("var(--transcript-height)");
+    expect(pre()!.className).toContain("12rem");
+    expect(pre()!.className).not.toMatch(/\d+[dsl]?v[hw]\b/);
+    await click("Show less");
+    expect(pre()!.className).toContain("max-h-48");
+    await view.unmount();
+  });
+});

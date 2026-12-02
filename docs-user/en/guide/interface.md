@@ -44,7 +44,8 @@ The transcript shows the current session.
 - Tool calls appear as single-line cards. Output stays hidden until you click a
   card title. The expanded card shows arguments, output, diffs, and images. Long
   output starts with a fixed height and a Show all button; use Show less to
-  collapse it.
+  collapse it. Show all expands the output to at most about 70% of the
+  conversation area; longer output scrolls inside the card.
 - A question card with several questions shows one at a time. Use the previous
   and next buttons to move between them.
 - Each message shows its local time. Hover an assistant message to see its model,

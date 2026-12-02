@@ -105,6 +105,7 @@
 - 面板是否停靠取决于 App 根元素缩放后的 CSS px 宽度，通过 `data-layout-stage` 暴露（`lib/panel-layout.ts`）。900 px 及以下时，侧栏变为带遮罩的浮层，选择项目、会话或设置后自动关闭。1100 px 及以下时，右侧面板变为带遮罩的 sheet。两个浮层都相对 App 根元素定位，宽度用 `%` 而不是 `vw`。
 - 对话框宽度使用 `calc(100% - 48px)`，任何界面缩放下都不会超出窗口。
 - 缩放界面内与尺寸相关的布局，通过 `useWidthStage`（`lib/use-width-stage.ts`）读取元素自身的 `clientWidth`：面板停靠、顶栏、输入框工具栏，以及起始卡片和 pi 配置表单的网格。界面字号会缩放页面；媒体查询不考虑这一缩放，WebKit 的容器查询按未缩放的宽度计算（[P-076](pitfalls.zh.md)）。不要使用视口断点、Tailwind 的响应式或容器变体，或带宽度条件的 `matchMedia`；`use-width-stage.test.ts` 中的测试会拒绝它们。`pointer-fine:` 和 `prefers-*` 查询描述的是设备而不是尺寸，可以使用。
+- 依赖窗口的高度读取元素的 `clientHeight`，不使用视口单位。会话记录滚动区把可见高度发布为 `--transcript-height`（`lib/transcript-viewport.ts`，只在变化时写入，界面字号变化时重新测量）；展开的工具输出以 `max(12rem, 它的 70%)` 为上限。同一个测试拒绝视口单位（`vh`、`vw`、`dvh` 等）和 Tailwind 的 `h-screen`/`*-dvh` 尺寸。
 
 ## 验证
 

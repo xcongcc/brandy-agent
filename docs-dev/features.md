@@ -89,7 +89,7 @@ Tool data comes from two sources:
 - `tool_execution_start`, `tool_execution_update`, and `tool_execution_end` events create a `runs` record.
 - Tool result messages in the transcript carry the final result.
 
-`ToolCard` shows the tool name, target, status, duration, output, diff or patch, images, and arguments. Cards start collapsed and show no output preview; expand one to see the result. Long output is clamped to a fixed height with a Show all / Show less control. A tool call with `ask_user_question` becomes a question card with the selected answers; multiple questions show one at a time with previous and next controls.
+`ToolCard` shows the tool name, target, status, duration, output, diff or patch, images, and arguments. Cards start collapsed and show no output preview; expand one to see the result. Long output (more than 900 characters or 12 lines) is clamped to 12rem with a Show all / Show less control; Show all raises the cap to 70% of the transcript's visible height (never below 12rem), and longer output scrolls inside the card. A tool call with `ask_user_question` becomes a question card with the selected answers; multiple questions show one at a time with previous and next controls.
 
 The tool target comes from common argument shapes: `command`, `path`, `pattern`, `questions`, and `description`.
 
