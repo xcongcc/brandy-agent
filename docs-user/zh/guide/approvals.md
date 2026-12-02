@@ -130,7 +130,7 @@ Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（�
 - `echo`、`printf`、`grep`、`rg` 的参数：`echo sudo`、`grep -rn shutdown src`、`echo "run npm install first"`。`printf -v` 以及带 `--pre`、`--pre-glob` 或 `--hostname-bin` 的 `rg` 除外，它们可以执行收到的内容；
 - 子命令前没有 Git 选项的 `git push`、`git restore` 的选项，以及用 `--track`、`-t`、`-b`、`-B`、`--orphan` 或 `--detach` 切换分支的 `git checkout` 的选项：`git push origin feature-fix`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`。其他带选项的 `git checkout`（例如 `git checkout --quiet .`）可能覆盖文件，仍然询问。
 
-这些单词不触发提权、递归删除、系统与磁盘、递归改权限、软件包和 Git 检查：`git commit -m "rm -rf build"` 不询问，而 `echo x; rm -rf build` 会询问。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。
+这些单词不触发提权、递归删除、系统与磁盘、递归改权限、软件包和 Git 检查：`git commit -m "rm -rf build"` 不询问，而 `echo x; rm -rf build` 会询问。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。在 Windows 上，bash 工具（Git Bash）和 PowerShell 中的命令名不区分大小写，带不带 `.exe`、`.cmd`、`.bat` 都算，所以 `git.exe push --force` 和 `RM.EXE -rf x` 与 `git push --force`、`rm -rf x` 一样会询问。
 
 Smart 是启发式规则。它不覆盖所有命令。脚本解释器可以绕过命令检查，例如：
 
@@ -188,6 +188,23 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 - 把 pi 的活动工具限制为只读工具。
 - 阻止编辑和写入文件。
 - 阻止常见的修改类 shell 命令，例如 `git push`（包括 `git -C <dir> push`）、`git stash`、`git rm`、`mv`、`cp`，包括出现在其他命令中（`echo $(touch f)`）或写成 `/bin/mv` 的情况；阻止写入文件的输出重定向，以及 Smart 标记为破坏性的所有命令。`rg --pre` 会被阻止。
+- 阻止选项或子命令会写文件或运行代码的命令：
+  - `sed -i`（也包括 `--in-place`），或带 `w`、`e` 的 `sed` 脚本；
+  - `dd of=`、除 `-t`/`tf` 外的 `tar`、除 `-l` 外的 `unzip`、`zip`、除 `-t` 外的 `cpio`、除 `--dry-run`/`--list-only` 外的 `rsync`、除 `--dry-run` 外的 `patch`；
+  - `curl -o <文件>`，以及除 `-O -` 和 `--spider` 外的 `wget`；
+  - `sort -o`、`shuf -o`、`uniq <输入> <输出>`、除 `-c`/`-t`/`-l` 外的压缩程序（`gzip`、`xz`、`zstd`、`bzip2`）、`split`、`csplit`、`mktemp`；
+  - `chmod`、`chown`、`install`、`rmdir`、`unlink`、`shred`、`mkfifo`、`find -delete`、`strace -o`、`time -o`；
+  - 不只是检查的格式化和修复工具：`gofmt -w`、`go fmt`、`prettier --write`、`eslint --fix`（以及 `eslint -o <文件>`）、`stylelint --fix`、`black`（`--check`/`--diff` 除外）、`ruff check --fix`、`ruff format`（`--check` 除外）、`rustfmt`、`cargo fmt`（`--check` 除外）、`clang-format -i`、`biome … --write`、`deno fmt` 和 `bun fmt`（`--check` 除外）；
+  - 读取和运行脚本之外的包管理命令：`npm i`、`npm exec`、`npx`、`pnpm add`、不带参数的 `yarn`、`yarn add`/`dedupe`/`pack`/`version`/`link`/`publish`/`npm publish`/`import`/`patch`/`create`/`cache clean`/`global add`/`constraints --fix`/`dlx`/`exec`、`bun add`/`exec`/`publish`/`patch`/`upgrade`/`unlink`/`repl`/`x`/`dedupe`/`prune`、`bun build --outdir`/`--outfile`；
+  - 工具链变更：`pip install`、`python -m venv`/`pip`/`ensurepip`/`compileall`、`go get`、`go mod tidy`、`go install`、`cargo add`/`install`/`fix`/`update`、`uv add`/`sync`/`lock`/`pip install`、`uvx`、`poetry add`/`install`/`lock`；
+  - 通过包管理器运行的格式化或修复工具：`yarn prettier --write .`、`yarn run eslint --fix .`、`bun run prettier --write .`、`npx prettier --write .`；
+  - 子命令前带有 brandy 不认识的选项的包管理命令，因为这个选项可能把子命令当作自己的值（`npm --foo test`）；`npm -w docs install`、`pnpm --dir d install`、`go -C d mod tidy` 这类已知选项照常读取；
+  - 会写入的 Git 命令：`init`、`clone`、`config <键> <值>`、`branch <名称>`、`worktree add`、`remote add`、写入本地分支的 `fetch`、`bundle create`、`gc`、`hash-object -w`、`write-tree`、`filter-branch`、`fast-import`、`lfs pull`/`install`/`track` 等、`rerere` 等；
+  - `script <文件>`；
+  - 通过命令行或 stdin 交给解释器的代码：`python3 -c`、`node -e`、`perl -e`、`pwsh -Command`、`cat x.py | python3`。
+
+  仍然允许：`sed -n`、`tar -t`、`unzip -l`、`gzip -c`、不带 `-o` 的 `sort`、`git config --get`、`git branch`、`git fetch`、`git tag -l`、`git stash list`/`show`、`git apply --check`/`--stat`、`npm ls`/`view`、`yarn prettier --check .`，以及与之前一样的脚本运行命令：`npm test`/`npm run`、`yarn <脚本>`/`yarn run`、`pnpm <脚本>`/`pnpm run`、`bun <脚本或文件>`/`bun run`/`bun test`、`go test`/`run`/`vet`/`build`、`cargo build`/`test`/`run`/`check`/`clippy`、`uv run`、`poetry run`、`make`。它们仍可能写文件，见[计划模式的边界](#计划模式的边界)。
+- 在 Windows 上按 Smart 的方式读取命令名：`git.exe push`、`TOUCH f`、`sed.exe -i` 会被阻止。
 - 允许按 Smart 的文字读取方式（见 [Smart 检查什么](#smart-检查什么)）命中只在文字中的 `grep`、`rg`、`echo` 或 `printf` 命令，例如 `grep -rn "rm -rf" src`、`echo "rm -rf x"`，以及带引号的搜索词只是一个文件命令名的搜索，例如 `git log -S "rm"`、`find . -name "cp"`。其他带引号的参数按命令读取，所以 `git log -S "touch f"` 会被阻止。带重定向（`grep x src > out`、`echo x >| f`）或位于复合命令中时会被阻止。
 - 让模型先输出计划。
 
@@ -199,7 +216,14 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 
 计划模式是工作流保护，不是安全边界。
 
-命令检查基于规则。解释器命令和未知扩展工具可能不受限制。例如 `python3 -c` 可以写文件。
+命令检查基于规则，未知扩展工具可能不受限制。计划模式拦截的是无意的修改，不是有意绕过它的命令。以下情况仍会运行：
+
+- **编码或间接的代码：** 由 shell 解码的文字（`printf '\x74ouch f' | (sh)`）；读取 `/dev/stdin` 或进程替换的解释器（`python3 /dev/stdin <<<'…'`、`bash <(echo 'touch f')`）；从管道接收输入的 `xargs sh -c '…' {}`。
+- **通过配置或选项运行的程序：** `git -c core.fsmonitor='touch f' status`、`git fetch --upload-pack='touch f' origin`、`git grep -O'sh -c "touch f"' x`、Git 别名（`git co`）；`rsync -e 'sh -c …'`、`--rsh`、`--rsync-path`；`~/.curlrc`、`~/.wgetrc`。
+- **传输和附带文件：** `curl -T file u` 上传（`-T`、`file:` 地址）；`curl --ssl-sessions f`、`curl -w '%output{f}'`；`wget -b`（写入 `wget-log`）、`wget --hsts-file f`。
+- **按路径运行的脚本和工具：** `python3 x.py`、`npm test`、`npm run build`、`make`、`go test`、`go build`、`cargo build`，以及会先同步环境（写入 `uv.lock` 和 `.venv`）的 `uv run`。`eslint --cache` 会写入 `.eslintcache`。计划模式只阻止通过命令行或 stdin 给出的代码。
+- **写文件的 PowerShell cmdlet，** 例如 `Set-Content` 和 `Remove-Item`。
+- **不在表中的其他程序，** 例如 `git pack-objects`，以及由 `RIPGREP_CONFIG_PATH` 这类配置重定向的输出。
 
 需要严格只读时，使用只读文件系统、容器或受限账户。
 

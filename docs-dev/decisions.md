@@ -844,7 +844,14 @@ abbreviation of an allowed option counts as unknown. Deletes stay off the floor
 because they name what they remove, so the check can match them to the
 request. On Windows,
 `$env:USERPROFILE`, `${env:USERPROFILE}`, `%USERPROFILE%`, `$USERPROFILE`,
-`${USERPROFILE}`, and `$env:HOME` expand to the home directory.
+`${USERPROFILE}`, and `$env:HOME` expand to the home directory. On Windows
+the bash tool (Git Bash) finds programs as PowerShell does: case-insensitive,
+with `.exe`, `.com`, `.cmd`, or `.bat` dropped, and `\` in a quoted path is a
+separator. The regex rules also read the command with its top-level command
+words spelled that way (`RM.EXE -rf x`, `"C:\…\rm.exe" -rf x`, also
+`npm.cmd install` in PowerShell), and text arguments keep exact names: a
+command whose command words fold differently has no text arguments.
+`winpty` is a wrapper.
 
 A regex hit is dropped only on the bash tool, and only when the entire
 input (after trimming) is one simple command of literal words: it parses
@@ -892,7 +899,37 @@ anywhere in the command (`touch`, `mkdir`, `mv`, `cp`, `rm`, `ln`, `tee`,
 behind a wrapper such as `xargs` (a quoted bare name, as in
 `git log -S "rm"`, is a search term), an output redirection to a
 file, the mutating git subcommands, and `git branch` with `-d`/`-D`, `-f`,
-`-m`/`-M`, `-c`/`-C`, or their long options and abbreviations. So plan mode
+`-m`/`-M`, `-c`/`-C`, or their long options and abbreviations. Plan mode also
+blocks programs whose options or subcommands write files or run code given on
+the command line, from a per-program table (`WRITERS`, rows of the same
+`WrapperSpec` type as `WRAPPERS` and `RUNNERS`): `sed -i`/`--in-place` or a
+script with `w`/`e`; `dd of=`, `tar` except list and compare, `unzip` except
+list/test/print, `zip`, `cpio` except `-t`, `rsync` except list and dry runs,
+`patch` except `--dry-run`; `curl` output files, `wget` except `--spider` and
+`-O -`; `sort -o`, `shuf -o`, `uniq <in> <out>`, compressors except
+`-c`/`-t`/`-l`, `split`, `csplit`, `mktemp`; `strace`/`ltrace`/`time -o`,
+`find -delete`/`-fprint*`; `chmod`/`chown`/`chgrp`/`install`/`mkfifo`/`mknod`/
+`shred`/`unlink`/`rmdir`; formatters and fixers unless they only check
+(`gofmt -w`, `prettier --write`, `eslint --fix`, `black`, `ruff format`,
+`rustfmt`, `cargo fmt`, `clang-format -i`, `biome … --write`, `deno fmt`,
+`bun fmt`); package and toolchain changes by allowlists of read subcommands
+(npm takes abbreviations; `yarn <script>`, `pnpm <script>`, and `bun <file>`
+run a script, as on main, unless the name has a write row:
+`yarn prettier --write .` blocks; an option before the subcommand that a row
+does not list blocks, because it may take the subcommand as its value), `pip install`, `python -m venv`, `go get`, `cargo add`, `uv sync`,
+`uvx`, `poetry add`; the git subcommands that write (`init`, `clone`, `config`
+with a value, `worktree add`, `branch <name>`, `fetch` into a local ref, `gc`,
+`--output`, `hash-object -w`, object plumbing, `filter-branch`, `lfs` other
+than its listings, `rerere` other than `status`/`diff`, …; `tag -l`,
+`stash list`/`show`, and `apply --check`/`--stat` alone run, as plan mode
+reads the whole input as one such git command); `script <file>`; and interpreters given code with `-c`/`-e`/`-r`, `-Command`,
+or on stdin (`python3 -c`, `node -e`, `perl -e`, `cat x | python3`). A write
+option of a program that takes abbreviations matches by prefix, and an option
+that allows matches exactly. A quoted bare name re-read from a plain command's
+argument is a search term (`find . -name "node"`). A program named by path
+(`python3 x.py`, `npm test`, `go build`, `make`) still runs. Default, Auto,
+and the floor do not read this table. The policy gives plan mode the host's
+platform (`planBlocks`), so Windows names fold there too. So plan mode
 blocks everything Default flags as destructive. Plan mode and the
 outside-path floor read text differently on purpose. Plan mode asks whether
 the workspace changes, and message evidence explains a hit inside a text
@@ -906,7 +943,20 @@ Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
 `--exec-path`, `GIT_*` overrides, `curl u > x && bash x`,
 `powershell -EncodedCommand`, ANSI-C escapes (`$'\x73udo'`), or code quoted
 more than eight levels deep; main did not ask for these either. An
-unresolved `$x` never asks on its own.
+unresolved `$x` never asks on its own. Interpreters run code that static rules
+cannot read; plan mode blocks inline and stdin code, not scripts by path. Plan
+mode catches accidental changes, not a command written to get around it:
+encoded or indirect code (`printf '\x74ouch f' | (sh)`,
+`python3 /dev/stdin <<<'…'`, `bash <(echo 'touch f')`, `xargs sh -c '…' {}`),
+programs run through configuration or options (`git -c core.fsmonitor=…`,
+`git fetch --upload-pack=…`, `git grep -O…`, git aliases,
+`rsync -e`/`--rsh`/`--rsync-path`, `~/.curlrc`, `~/.wgetrc`), transfers and
+side files (`curl -T`, `curl --ssl-sessions`, `curl -w '%output{f}'`,
+`wget -b`, `wget --hsts-file`), scripts and tools named by path (`make`,
+`go build`, `cargo build`, `uv run`, which syncs first), `eslint --cache`, and
+PowerShell cmdlets that write (`Set-Content`, `Remove-Item`), programs not in
+the table (`git pack-objects`), and output redirected by configuration
+(`RIPGREP_CONFIG_PATH`) all still run.
 
 The check goes through `callModelOnce` with the session's model, 512 output
 tokens, and an 8 s timeout linked to `ctx.signal`. Its input is one JSON
