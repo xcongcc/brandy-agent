@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "../lib/i18n";
+import { pressWithMouse } from "../lib/test-press";
 import { SessionActions } from "./SessionActions";
 
 let host: HTMLDivElement;
@@ -45,7 +46,7 @@ describe("SessionActions", () => {
     expect(trigger.tagName).toBe("BUTTON");
     expect(trigger.hasAttribute("title")).toBe(false);
 
-    await act(async () => trigger.click());
+    await pressWithMouse(trigger);
     const rename = [...document.querySelectorAll('[data-slot="menu-item"]')].find((item) =>
       item.textContent?.includes(t("Rename session…")),
     ) as HTMLElement | undefined;
