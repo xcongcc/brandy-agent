@@ -756,6 +756,11 @@ export const WRITER_BLOCKS = [
   "git stash push",
   "git apply x.diff",
   "git apply --stat --apply x.diff",
+  "git tag -l --del x",
+  "git apply --stat --app p",
+  "git apply --check --appl p",
+  "git apply --stat --build-fake=f p",
+  "git apply --numstat --build-fake-anc f p",
   // Accepted false blocks: an option spelled in a script argument or a
   // search term (fail-safe).
   'find . -name "-delete"',

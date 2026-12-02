@@ -1138,7 +1138,9 @@ const TAG_READS = new Set([
  * Plan mode: forms of `GIT_MUTATING` subcommands that only read: `tag` in list
  * mode, `stash list`/`show` (git reads the stash subcommand from the first
  * argument), and `apply` with `--check`, `--stat`, `--numstat`, or
- * `--summary` and without `--apply` or `--build-fake-ancestor`.
+ * `--summary` and without `--apply` or `--build-fake-ancestor` (or their
+ * abbreviations). `tag` accepts only the exact long options in `TAG_READS`, so
+ * an abbreviation (`--del`) or any other option writes.
  */
 function gitPlanReads(sub: string, args: string[]) {
   if (sub === "stash") return args[0] === "list" || args[0] === "show";
@@ -1146,7 +1148,8 @@ function gitPlanReads(sub: string, args: string[]) {
     const names = args.map(longName);
     return (
       names.some((name) => ["--check", "--stat", "--numstat", "--summary"].includes(name)) &&
-      !names.some((name) => name === "--apply" || name === "--build-fake-ancestor")
+      // git takes abbreviations (`--app`, `--build-fake=f`), so match by prefix.
+      !names.some((name) => abbrev(name, "--apply") || abbrev(name, "--build-fake-ancestor"))
     );
   }
   if (sub !== "tag") return false;
