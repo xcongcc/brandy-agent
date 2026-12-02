@@ -412,7 +412,13 @@ esac
 case "$*" in
   *'/git/ref/tags/'*) echo 'commit verified-commit' ;;
   *'/releases?per_page=100'*)
-    if [ "$TEST_EXISTING" = 1 ] || [ -f "$TEST_STATE/created" ]; then echo 42; fi ;;
+    if [ "$TEST_EXISTING" = 1 ]; then
+      echo 42
+    elif [ -f "$TEST_STATE/created" ]; then
+      n=$(($(cat "$TEST_STATE/lists") + 1))
+      echo "$n" >"$TEST_STATE/lists"
+      [ "$n" -le "${TEST_LIST_MISSES:-0}" ] || echo 42
+    fi ;;
   *'/releases/42/assets?per_page=100'*)
     n=$(($(cat "$TEST_STATE/assets" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$TEST_STATE/assets"
@@ -433,8 +439,10 @@ expect_new_draft() {
   state=$tmp/new-draft-$name
   mkdir -p "$state"
   : >"$state/sleeps"
+  echo 0 >"$state/assets"
+  echo 0 >"$state/lists"
   status=0
-  PATH="$tmp/new-draft-bin:$PATH" TEST_STATE="$state" TEST_EXISTING="$existing" \
+  PATH="$tmp/new-draft-bin:$PATH" TEST_STATE="$state" TEST_EXISTING="$existing" TEST_LIST_MISSES="${list_misses:-0}" \
     TEST_FAILURES="$failed" TEST_ERROR="$error" \
     GITHUB_REPOSITORY=example/brandy-agent GITHUB_ACTIONS=true GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$tag" \
     GITHUB_SHA=verified-commit BRANDY_AGENT_VERSION="$v" \
@@ -464,6 +472,10 @@ expect_new_draft 404-persists 0 9 'Not Found (HTTP 404)' fail 5 '1 2 4 8 ' \
   'could not inspect draft assets'
 expect_new_draft 500 0 1 'Server Error (HTTP 500)' fail 1 '' 'could not inspect draft assets'
 expect_new_draft existing-404 1 1 'Not Found (HTTP 404)' fail 1 '' 'could not inspect draft assets'
+# The releases list answers 200 before it includes the new draft.
+list_misses=1 expect_new_draft list-empty-then-visible 0 0 '' pass 1 '1 '
+list_misses=9 expect_new_draft list-stays-empty 0 0 '' fail 0 '1 2 4 8 ' \
+  'could not resolve the new draft'
 
 if sh "$root/scripts/release.sh" publish "$v-rc.1" </dev/null >"$tmp/publish-rc.log" 2>&1 ||
   ! grep -Fq "$v-rc.1 is a release candidate" "$tmp/publish-rc.log"; then

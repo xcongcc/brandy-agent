@@ -159,7 +159,7 @@ api() {
     gh api "$@"
     return
   }
-  api_tmp=$(mktemp -d)
+  api_tmp=$(mktemp -d) || return 1
   for delay in 1 2 4 8 -; do
     if gh api "$@" >"$api_tmp/out" 2>"$api_tmp/err"; then
       cat "$api_tmp/out"
@@ -198,7 +198,15 @@ upload_release() {
   if [ -z "$rel_id" ]; then
     gh release create "$tag" --repo "$repo" --verify-tag --draft --title "$tag" --notes ''
     new_draft=1
-    rel_id=$(release_id "$tag") || fail "could not resolve the new draft"
+    # The releases list can answer before it includes the new draft; wait
+    # on the same schedule as api instead of building a URL from no ID.
+    for delay in 1 2 4 8 -; do
+      rel_id=$(release_id "$tag") || fail "could not resolve the new draft"
+      [ -z "$rel_id" ] && [ "$delay" != - ] || break
+      echo "release: new draft not listed yet; retrying in ${delay}s" >&2
+      sleep "$delay"
+    done
+    [ -n "$rel_id" ] || fail "could not resolve the new draft"
   fi
   existing=$(api --paginate "repos/$repo/releases/$rel_id/assets?per_page=100" \
     --jq '.[] | "\(.name) \(.digest // "-")"') || fail "could not inspect draft assets"
