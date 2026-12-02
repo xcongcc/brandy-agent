@@ -748,7 +748,20 @@ emitted first, then the event as is. Do not add a second, direct emit path.
 `TestMidStreamExitReportsInOrder` and `TestCoalescerFlushesBeforeStatus`
 cover it.
 
-### P-086 — A failed start reported `exited` on some runs and not on others
+### P-086 — `SetLocale` without `SetLanguages` leaves the app in English
+**Evidence.** brandy called `mygo.App.SetLocale("zh-Hans")` but never
+`SetLanguages` and registers no mygo catalog, so mygo took the app to be
+written in English only and `App.Locale()` stayed `en`. The updater window and
+the page's `mygo-runtime` `locale()` were English even with Chinese selected.
+Separately, `App.tsx` applied the saved language in an effect after `setBoot`,
+so the splash and the first boot render were painted in English.
+**Rule.** Declare the page's languages with `mygo.App.SetLanguages` before the
+first `SetLocale`. Apply the language before the first render: `renderRoot`
+reads the shell's `locale()`, and `load()` calls `setLocale` before `setBoot`,
+never in an effect. An older brandy reads the `system` language as invalid
+and, on its next save, writes `en`, so a downgrade loses the System choice.
+
+### P-087 — A failed start reported `exited` on some runs and not on others
 **Evidence.** #15: `Start`'s failure paths closed pi first and removed the
 session after. `wait()` closes `done` before it runs the exit callback, so
 `Start`'s removal and the callback's removal raced, and the renderer got

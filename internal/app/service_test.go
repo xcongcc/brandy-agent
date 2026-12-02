@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"brandy-agent/internal/auth"
@@ -37,6 +38,7 @@ func TestRecentsDeduplicatesSymlinkedPaths(t *testing.T) {
 func TestBootstrapReportsLoginSupport(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	stubLanguage(t, nil)
 	store, err := settings.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +54,7 @@ func TestBootstrapReportsLoginSupport(t *testing.T) {
 func TestBootstrapReportsSettingsRecovery(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	stubLanguage(t, nil)
 	open := func() *Service {
 		store, _ := settings.Open(dir)
 		pi := NewPiResolver(store)
@@ -89,6 +92,7 @@ func TestBootstrapReportsSettingsRecovery(t *testing.T) {
 func TestSetPreferencesFontSizeBounds(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	stubLanguage(t, nil)
 	store, err := settings.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +122,7 @@ func TestSetPreferencesFontSizeBounds(t *testing.T) {
 func TestSetPreferencesPermissionPolicy(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	stubLanguage(t, nil)
 	store, err := settings.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +163,7 @@ func TestSetPreferencesPermissionPolicy(t *testing.T) {
 func TestSetPreferencesAutoTitle(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	stubLanguage(t, nil)
 	store, err := settings.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -186,5 +192,77 @@ func TestSetPreferencesAutoTitle(t *testing.T) {
 	}
 	if !store.Snapshot().AutoTitle {
 		t.Fatal("SetPreferences did not turn auto titles on")
+	}
+}
+
+func newLanguageTestService(t *testing.T, preferred []string) (*Service, *settings.Store, *[]string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	set := stubLanguage(t, preferred)
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := NewPiResolver(store)
+	pi.started = true // Keep pi discovery out of this test.
+	return New(store, dir, nil, pi), store, set
+}
+
+func TestSetPreferencesLanguage(t *testing.T) {
+	s, store, set := newLanguageTestService(t, []string{"zh-Hant-TW"})
+	lang := func(l string) *string { return &l }
+
+	if err := s.SetPreferences(Preferences{Language: lang("en")}); err != nil {
+		t.Fatalf("en: %v", err)
+	}
+	if err := s.SetPreferences(Preferences{Language: lang("system")}); err != nil {
+		t.Fatalf("system: %v", err)
+	}
+	if got := store.Snapshot().Language; got != settings.LanguageSystem {
+		t.Fatalf("system saved as %q", got)
+	}
+	if !slices.Equal(*set, []string{"en", "zh-Hans"}) {
+		t.Fatalf("SetLocale calls = %q, want [en zh-Hans]", *set)
+	}
+	for _, bad := range []string{"fr", "zh-Hans", "System", ""} {
+		if err := s.SetPreferences(Preferences{Language: lang(bad)}); err == nil {
+			t.Fatalf("language %q was accepted", bad)
+		}
+	}
+	if got := store.Snapshot().Language; got != settings.LanguageSystem {
+		t.Fatalf("a rejected language changed the setting to %q", got)
+	}
+	if len(*set) != 2 {
+		t.Fatalf("a rejected language applied a locale: %q", *set)
+	}
+}
+
+func TestSetPreferencesOtherFieldsKeepTheLanguage(t *testing.T) {
+	s, _, set := newLanguageTestService(t, []string{"en-US"})
+	reads := 0
+	preferredLanguages = func() []string { reads++; return []string{"zh-Hans"} }
+	flag := func(v bool) *bool { return &v }
+	if err := s.SetPreferences(Preferences{ShowWidgets: flag(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*set) != 0 || reads != 0 {
+		t.Fatalf("saving another preference resolved the language again: SetLocale %q, %d OS reads", *set, reads)
+	}
+}
+
+func TestBootstrapReportsLanguages(t *testing.T) {
+	s, _, _ := newLanguageTestService(t, []string{"fr-FR", "zh-Hans-CN"})
+	ApplyLanguage(settings.LanguageEnglish)
+	boot := s.Bootstrap()
+	if boot.Settings.Language != settings.LanguageSystem {
+		t.Fatalf("settings.language = %q, want the stored preference system", boot.Settings.Language)
+	}
+	if boot.Language != "en" || boot.SystemLanguage != "zh" {
+		t.Fatalf("language = %q, systemLanguage = %q, want en and zh", boot.Language, boot.SystemLanguage)
+	}
+	ApplyLanguage(settings.LanguageSystem)
+	if boot := s.Bootstrap(); boot.Language != "zh" {
+		t.Fatalf("language after System = %q, want zh", boot.Language)
 	}
 }

@@ -4,6 +4,7 @@ import type {
   Info as TrustInfo,
   Snapshot as PiConfigSnapshot,
 } from "../mygo";
+import { localeOf, type Locale } from "./i18n";
 import {
   UI_SIZE_MAX,
   UI_SIZE_MIN,
@@ -42,12 +43,26 @@ let settings: Settings = {
   codeFontSize: 13,
   uiFontSize: 14,
   sendOnEnter: true,
-  language: "en",
+  language: "system",
 };
+
+/** What System resolves to in the preview: the browser's languages, as the shell reads the OS's. */
+function mockSystemLanguage(): Locale {
+  return localeOf(globalThis.navigator?.languages ?? []);
+}
+
+/** The language the preview shows: an explicit choice, else the browser's languages. */
+export function mockLanguage(): Locale {
+  return settings.language === "zh" || settings.language === "en"
+    ? settings.language
+    : mockSystemLanguage();
+}
 
 /** Applies a Preferences patch so the browser preview reflects its own UI. */
 export function setMockPreferences(p: Preferences): void {
-  if (p.language) settings.language = p.language === "zh" ? "zh" : "en";
+  if (p.language === "system" || p.language === "en" || p.language === "zh") {
+    settings.language = p.language;
+  }
   if (typeof p.showWidgets === "boolean") settings.showWidgets = p.showWidgets;
   if (typeof p.notifications === "boolean") settings.notifications = p.notifications;
   if (typeof p.autoTitle === "boolean") settings.autoTitle = p.autoTitle;
@@ -78,7 +93,7 @@ export function mockNamed(id: string): void {
 /** The canned title for the first settled run of an eligible session, once. */
 export function mockTakeTitle(id: string): string | undefined {
   if (!mockTitleEligible.delete(id)) return undefined;
-  return settings.language === "zh" ? "修复重命名时的缓存" : "Fix cache on rename";
+  return mockLanguage() === "zh" ? "修复重命名时的缓存" : "Fix cache on rename";
 }
 
 /**
@@ -229,8 +244,10 @@ const platform =
   platformParam === "windows" || platformParam === "linux" ? platformParam : "darwin";
 const loginSupported = !(platform === "windows" && query.get("login") === "unsupported");
 
-// `?lang=zh` previews the Chinese UI.
-if (query.get("lang") === "zh") settings.language = "zh";
+// `?lang=zh` or `?lang=en` previews that language as an explicit choice;
+// otherwise the preview follows the browser's languages, as System does.
+const langParam = query.get("lang");
+if (langParam === "zh" || langParam === "en") settings.language = langParam;
 
 // `?ui=N` starts at interface size N (`UI_SIZE_MIN` to `UI_SIZE_MAX`), like a
 // saved setting.
@@ -335,6 +352,8 @@ export function mockBootstrap(): Bootstrap {
     arch: "arm64",
     dataDir: "/Users/you/.brandy-agent",
     settings: { ...settings, permissions: { ...settings.permissions }, recents: [] },
+    language: mockLanguage(),
+    systemLanguage: mockSystemLanguage(),
     recents,
     pi,
     guard: {

@@ -1,3 +1,5 @@
+import { isMyGo, locale as shellLocale } from "mygo-runtime";
+
 export type Locale = "en" | "zh";
 
 export const zh = {
@@ -768,6 +770,7 @@ export const zh = {
     "重试会保留草稿，打开的对话继续运行。",
   "After a reload, brandy reopens the last chat from its history.":
     "重新载入后，brandy 会从历史记录重新打开上次的对话。",
+  "System ({language})": "跟随系统（{language}）",
 } satisfies Record<string, string>;
 
 /** An English source string that has a Chinese entry. `t` takes only these. */
@@ -791,6 +794,33 @@ export function setLocale(tag: string): void {
 export function subscribeLocale(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/**
+ * The app language for BCP 47 tags, most preferred first: the first English
+ * or Chinese tag decides, and every Chinese script and region gives "zh"
+ * (brandy has Simplified Chinese only). Neither gives "en". Matches
+ * `SystemLanguage` in `internal/app/language.go`.
+ */
+export function localeOf(tags: readonly string[]): Locale {
+  for (const tag of tags) {
+    const primary = tag
+      .trim()
+      .split(/[-_.@]/)[0]
+      ?.toLowerCase();
+    if (primary === "zh") return "zh";
+    if (primary === "en") return "en";
+  }
+  return "en";
+}
+
+/**
+ * Applies the language the mygo shell shows (`App.Locale`), which the page
+ * has from document start, so the first paint is already in it. Outside the
+ * shell it does nothing.
+ */
+export function initShellLocale(): void {
+  if (isMyGo()) setLocale(localeOf([shellLocale()]));
 }
 
 /** The BCP 47 tag for `Intl` and `toLocale*String` in the app language. */

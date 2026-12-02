@@ -341,23 +341,26 @@ Windows/Linux get a follow-up hardening pass.
 
 ---
 
-## ADR-015 — English default, Chinese UI available
+## ADR-015 — English and Chinese UI, following the OS by default
 
 **Context.** The product is open source and aims beyond one user; the requester
 writes Chinese. Claude Code/Codex are English-first.
 
-**Decision.** Ship English as the default and a Chinese locale (`zh`) selected
-in Settings. Keep the main shell/dialog strings in `lib/i18n.ts`, keyed by the
+**Decision.** Ship English and a Chinese locale (`zh`). A new profile follows
+the operating system: the first OS language brandy supports decides; Chinese
+(any script or region) gives `zh`, otherwise English. Settings offers System,
+English, and 中文; an explicit choice wins. Existing profiles keep the
+language they showed before System existed. Keep the main shell/dialog strings in `lib/i18n.ts`, keyed by the
 English source text, with a `t()` lookup and `{name}` placeholders. The root
 subscribes to locale changes so non-React memoization does not freeze copy.
-Native shell/updater language follows the same setting via
-`mygo.App.SetLocale`. The display name is `brandy`. Build identity is separate
+Native shell/updater language follows the same resolved language via
+`mygo.App.SetLanguages("en", "zh-Hans")` and `mygo.App.SetLocale`. The display name is `brandy`. Build identity is separate
 from display text; see [Build and release](release.md) for the package name,
 app identifier, and version source.
 
 **Consequences.** Chinese users get a translated shell, settings, onboarding,
 MCP/worktree managers, and extension dialogs. Tool output, server names, model
-names, and code remain as the tool produced them. Native macOS menu labels stay
+names, and code remain as the tool produced them. Native menu labels stay
 English. The dictionary is additive; new English copy falls back safely.
 
 **Alternatives.** Chinese-first (narrower); English-only hardcoded strings (makes

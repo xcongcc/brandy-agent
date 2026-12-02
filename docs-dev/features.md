@@ -254,6 +254,12 @@ Tests: `internal/sessions/sessions_test.go`.
 - `merge` fills missing values and migrates old files.
 - Version 2 adds `sendOnEnter`; a version 1 file keeps Enter as the send key.
 - `SetPreferences` validates ranges and language values.
+- `language` is `system` (the default), `en`, or `zh`. Version 7 adds `system`. Older files wrote `language` whether or not the user chose it, so `merge` keeps what they showed: `zh` stays `zh`; `en`, a missing value, or an invalid value becomes `en`. Only a new profile (no `settings.json`) or a user who picks System follows the operating system. In a version 7 file an invalid or missing value loads as `system`.
+- macOS limit: mygo's `SetLocale` saves the tag into the app's own `AppleLanguages` defaults, which AppKit and WKWebView read only at launch, and `SetLanguages` does nothing on macOS. In System mode, after the OS switches from Chinese to English, the first launch still shows AppKit and WebKit's own strings (context menus, spellcheck, file dialogs) in the old language while the page and the updater follow the new one; the next launch catches up. When the user never ordered languages in System Settings, mygo falls back to `NSLocale.preferredLanguages`, which includes brandy's saved tag, so System keeps its previous result.
+- An older brandy reads `system` as invalid and shows English. If it then saves any setting, it writes `en` with version 7, so the System choice is lost and the newer app keeps `en` as an explicit choice.
+- `internal/app/language.go` resolves System: it walks `mygo.App.PreferredLanguages()` (macOS System Settings order, Windows display languages, Linux `LANGUAGE` then `LC_ALL`/`LC_MESSAGES`/`LANG`) and the first English or Chinese tag decides. Every Chinese tag, Traditional included, gives Simplified Chinese; a list with neither gives English. Region and time zone are not read.
+- `main.go` calls `mygo.App.SetLanguages("en", "zh-Hans")`, then `ApplyLanguage`, before `Run`. `ApplyLanguage` passes an explicit tag to `SetLocale`, so the native shell, the updater window, and the page's `mygo-runtime` `locale()` show the same language. It runs at launch and when the user saves a language, not on other saves; an OS language change applies at the next launch.
+- `Bootstrap` sends `language` (the language shown) and `systemLanguage` (what System resolves to, for the Settings label); `settings.language` stays the stored preference. `renderRoot` applies the shell's `locale()` before the first render, so the splash is already in the right language, and `load()` applies `language` before `setBoot`.
 - `App.tsx` applies `--code-font-size` and `--ui-scale` before paint.
 - Code surfaces use `--code-font-size`; the body uses `--ui-scale`.
 - The Settings dialog has General and Pi configuration tabs. The Pi tab renders `PiConfigPanel`; the launch review renders the same panel in `PiConfigDialog`.
@@ -262,7 +268,7 @@ The frontend dictionary is in `frontend/src/lib/i18n.ts`. `t()` is called during
 
 Project names are the last segment of the project path, from `pathName()` in `frontend/src/lib/paths.ts`; Go sends only the path.
 
-Tests: `internal/settings/settings_test.go`, `frontend/src/lib/i18n.test.ts`, `frontend/src/lib/i18n-coverage.test.ts`, `frontend/src/lib/paths.test.ts`, `frontend/src/lib/format.test.ts`.
+Tests: `internal/settings/settings_test.go`, `internal/app/language_test.go`, `internal/app/service_test.go`, `frontend/src/app/App.locale.test.ts`, `frontend/src/lib/i18n.test.ts`, `frontend/src/lib/i18n-coverage.test.ts`, `frontend/src/lib/paths.test.ts`, `frontend/src/lib/format.test.ts`.
 
 ## Updates and release
 
