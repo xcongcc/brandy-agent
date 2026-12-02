@@ -58,8 +58,8 @@ export function findQuery(query: string): string {
   return foldCase(query.trim());
 }
 
-// A settled row keeps its object identity across updates, so its folded text
-// is computed once; only the streaming row, a new object per delta, is folded again.
+// Folded text is cached by row object. Text deltas re-fold only the live row;
+// a tool update or a new entry rebuilds the rows, so every row is folded again.
 const folded = new WeakMap<ChatItem, string>();
 
 function foldedText(item: ChatItem): string {
