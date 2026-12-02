@@ -157,6 +157,7 @@ An extension can set status text.
 
 - The status appears above the composer.
 - brandy shows up to 6 status entries.
+- Long statuses are shortened. Hover over a status, or move to it with Tab, to see its extension and the full text.
 - ANSI color codes are removed.
 - Widgets are off by default. You can turn them on in Settings.
 

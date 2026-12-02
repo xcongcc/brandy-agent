@@ -98,6 +98,9 @@ Product-specific surfaces (tool cards, diff, approval dock, extension rail, chan
 - Single-choice buttons expose `aria-pressed`.
 - Global focus: 2 px `--focus-ring` outline with a 2 px offset. Do not remove it.
 - Focusable controls do not add `outline-none` or `outline-hidden`. In Tailwind v4 they set `outline-style: none`, and `focus-visible:outline-2` does not restore it ([P-075](pitfalls.md)). Use them only where focus shows another way: popup items with `data-highlighted`, or inputs whose border or container shows focus. Text controls and the select trigger tighten the offset with `focus-visible:outline-offset-1`.
+- No component draws its own focus indicator with `focus-visible:ring-*`, or a translucent `focus:`/`focus-within:` ring such as `focus-within:ring-ring/50`; a container whose control has focus relies on that control's ring. A 50% `ring-ring/50` measured 2.0–3.0:1 against canvas and surfaces in seven of the eight palette and mode combinations, below the 3:1 floor; the global ring measures 4.3:1 or more everywhere. `focus-ring.test.ts` rejects a class string that removes the outline, including behind a variant such as `[button,a]:`, and adds a `focus-visible:outline-*` or `focus-visible:ring-*`, and any `focus:`, `focus-within:`, or `focus-visible:` ring with an alpha (`ring-*/NN`).
+- The toast viewport (`components/ui/toast.tsx`, `tabIndex=-1`) keeps `outline-none`. F6 moves focus there only on the way to the toasts: the stack expands to show it, and Tab moves on to a toast, which shows the global ring. A ring around the fixed strip would mark nothing.
+- An element is a Tab stop when it is a control, or when a tooltip holds information it does not show (the Auto-approved badge, extension status pills). Decorative or fully visible text is not.
 - Prefer real text over icon-only controls; icon-only buttons need `aria-label` and a shared tooltip.
 
 ## Responsive behavior
