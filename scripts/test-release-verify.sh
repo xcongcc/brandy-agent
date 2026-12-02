@@ -389,6 +389,82 @@ expect_upload_failure invalid 'changed after package verification'
 expect_upload_failure moved 'no longer points to the verified commit'
 expect_upload_failure existing 'refusing to change a published or replaced release'
 
+# A draft created moments ago can answer 404. Upload retries only that, only
+# for a draft it just created, and fails at once on any other error.
+mkdir -p "$tmp/new-draft-bin"
+cat >"$tmp/new-draft-bin/bun" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = 'scripts/release-bundles.ts assemble' ] || exit 21
+mkdir -p "$4" && printf 'asset\n' >"$4/asset.bin"
+EOF
+cat >"$tmp/new-draft-bin/sleep" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >>"$TEST_STATE/sleeps"
+EOF
+cat >"$tmp/new-draft-bin/gh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$TEST_STATE/calls"
+case "$1 ${2:-}" in
+  'release create') : >"$TEST_STATE/created"; exit 0 ;;
+  'api '*) ;;
+  *) exit 23 ;;
+esac
+case "$*" in
+  *'/git/ref/tags/'*) echo 'commit verified-commit' ;;
+  *'/releases?per_page=100'*)
+    if [ "$TEST_EXISTING" = 1 ] || [ -f "$TEST_STATE/created" ]; then echo 42; fi ;;
+  *'/releases/42/assets?per_page=100'*)
+    n=$(($(cat "$TEST_STATE/assets" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$TEST_STATE/assets"
+    if [ "$n" -le "$TEST_FAILURES" ]; then
+      echo "gh: $TEST_ERROR" >&2
+      exit 1
+    fi ;;
+  *'/releases/42 --jq'*) printf '%s true\n' "$GITHUB_REF_NAME" ;;
+  *'-X POST'*'https://uploads.github.com/repos/example/brandy-agent/releases/42/assets') : ;;
+  *) exit 23 ;;
+esac
+EOF
+chmod +x "$tmp/new-draft-bin/bun" "$tmp/new-draft-bin/sleep" "$tmp/new-draft-bin/gh"
+
+# expect_new_draft <name> <existing> <failures> <error> <want> <asset reads> <sleeps> [message]
+expect_new_draft() {
+  name=$1 existing=$2 failed=$3 error=$4 want=$5 reads=$6 sleeps=$7 message=${8:-}
+  state=$tmp/new-draft-$name
+  mkdir -p "$state"
+  : >"$state/sleeps"
+  status=0
+  PATH="$tmp/new-draft-bin:$PATH" TEST_STATE="$state" TEST_EXISTING="$existing" \
+    TEST_FAILURES="$failed" TEST_ERROR="$error" \
+    GITHUB_REPOSITORY=example/brandy-agent GITHUB_ACTIONS=true GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$tag" \
+    GITHUB_SHA=verified-commit BRANDY_AGENT_VERSION="$v" \
+    sh "$tmp/upload/scripts/release.sh" upload parts >"$state/log" 2>&1 || status=$?
+  ok=1
+  if [ "$want" = pass ]; then
+    [ "$status" -eq 0 ] || ok=0
+    [ "$(grep -c -- '-X POST' "$state/calls")" -eq 1 ] || ok=0
+  else
+    [ "$status" -ne 0 ] || ok=0
+    grep -Fq "$message" "$state/log" || ok=0
+    ! grep -q -- '-X POST' "$state/calls" || ok=0
+  fi
+  [ "$(cat "$state/assets")" = "$reads" ] || ok=0
+  [ "$(tr '\n' ' ' <"$state/sleeps")" = "$sleeps" ] || ok=0
+  if [ "$ok" -eq 1 ]; then
+    echo "ok   upload-new-draft-$name"
+  else
+    echo "not ok   upload-new-draft-$name (exit $status)" >&2
+    cat "$state/log" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+expect_new_draft 404-then-visible 0 2 'Not Found (HTTP 404)' pass 3 '1 2 '
+expect_new_draft 404-persists 0 9 'Not Found (HTTP 404)' fail 5 '1 2 4 8 ' \
+  'could not inspect draft assets'
+expect_new_draft 500 0 1 'Server Error (HTTP 500)' fail 1 '' 'could not inspect draft assets'
+expect_new_draft existing-404 1 1 'Not Found (HTTP 404)' fail 1 '' 'could not inspect draft assets'
+
 if sh "$root/scripts/release.sh" publish "$v-rc.1" </dev/null >"$tmp/publish-rc.log" 2>&1 ||
   ! grep -Fq "$v-rc.1 is a release candidate" "$tmp/publish-rc.log"; then
   echo 'not ok   publish refuses a release candidate' >&2
