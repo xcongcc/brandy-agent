@@ -50,7 +50,11 @@ export function frontendNotice(dependency: Dependency): string {
   if (!identifier || !permittedFrontend.has(identifier) || !text?.trim()) {
     throw new Error(`missing or unapproved license for ${key} (${identifier ?? "unknown"})`);
   }
-  const extra = key === "es-toolkit@1.53.2" ? `\n\n${read("node_modules/es-toolkit/NOTICE")}` : "";
+  // es-toolkit ships a NOTICE that the license metadata omits; another version needs a new review.
+  if (dependency.name === "es-toolkit" && key !== "es-toolkit@1.53.2")
+    throw new Error(`missing or unapproved license for ${key} (NOTICE not reviewed)`);
+  const extra =
+    dependency.name === "es-toolkit" ? `\n\n${read("node_modules/es-toolkit/NOTICE")}` : "";
   return `## ${key} (${identifier})\n\n${text.trim()}${extra}`;
 }
 

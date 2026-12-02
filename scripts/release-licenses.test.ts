@@ -37,3 +37,14 @@ test("includes the published text for reviewed package exceptions", () => {
     "missing or unapproved",
   );
 });
+
+test("rejects an es-toolkit version whose NOTICE has not been reviewed", () => {
+  expect(() =>
+    frontendNotice({
+      name: "es-toolkit",
+      version: "1.54.0",
+      identifier: "MIT",
+      text: "MIT License",
+    }),
+  ).toThrow("missing or unapproved license for es-toolkit@1.54.0");
+});
