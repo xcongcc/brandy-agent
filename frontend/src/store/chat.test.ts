@@ -787,6 +787,32 @@ describe("chat store", () => {
     });
   });
 
+  it("does not rename a session that has no pi process yet", async () => {
+    const path = "/sessions/starting.jsonl";
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValueOnce(start.promise);
+    const opening = useChat.getState().openSummary({ path, title: "Saved", cwd: "/work" });
+    const key = `path:${path}`;
+    expect(useChat.getState().sessions[key]?.appId).toBeFalsy();
+
+    await expect(useChat.getState().rename(key, "New name")).resolves.toBe(false);
+    expect(mocks.setName).not.toHaveBeenCalled();
+    expect(useChat.getState().sessions[key]?.name).toBe("Saved");
+
+    start.reject(new Error("stopped"));
+    await opening;
+  });
+
+  it("renames a live session and reports it", async () => {
+    mocks.startSession.mockResolvedValue(info("rename-1"));
+    mocks.setName.mockResolvedValue(undefined);
+    await useChat.getState().startNew({ cwd: "/work" });
+
+    await expect(useChat.getState().rename("rename-1", "  New name ")).resolves.toBe(true);
+    expect(mocks.setName).toHaveBeenCalledExactlyOnceWith("rename-1", "New name");
+    expect(useChat.getState().sessions["rename-1"]?.name).toBe("New name");
+  });
+
   it("dismisses a dialog without answering it", async () => {
     mocks.startSession.mockResolvedValue(info("dialog-1"));
     await useChat.getState().startNew({ cwd: "/work" });

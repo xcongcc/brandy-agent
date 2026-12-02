@@ -56,18 +56,18 @@ export function frontendNotice(dependency: Dependency): string {
 
 const css = [
   ["tailwindcss", "4.3.5", "LICENSE"],
-  ["shadcn", "4.23.0", "LICENSE.md"],
+  ["shadcn", "4.23.1", "LICENSE.md"],
   ["tw-animate-css", "1.4.0", "LICENSE"],
 ] as const;
 
 const reviewedGoModules = new Set([
   "github.com/charmbracelet/x/conpty@v0.2.0",
   "github.com/creack/pty@v1.1.24",
-  "github.com/ebitengine/purego@v0.11.1",
+  "github.com/ebitengine/purego@v0.11.3",
   "github.com/egoist/mygo@v0.10.0",
-  "golang.org/x/net@v0.59.0",
-  "golang.org/x/sys@v0.48.0",
-  "golang.org/x/text@v0.43.0",
+  "golang.org/x/net@v0.62.0",
+  "golang.org/x/sys@v0.50.0",
+  "golang.org/x/text@v0.44.0",
 ]);
 
 function go(args: string[], env = process.env): string {

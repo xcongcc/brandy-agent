@@ -442,6 +442,7 @@ const zh: Record<string, string> = {
   "Open Settings to locate a supported pi.": "打开设置以定位受支持的 pi。",
   "Open a project first": "请先打开项目",
   "No live session to compact": "没有可压缩的活动会话",
+  "No live session to rename": "没有可重命名的活动会话",
   "Compaction failed": "压缩失败",
   "Branch cloned": "分支已克隆",
   "Moved to that point in the session": "已移动到会话中的该位置",

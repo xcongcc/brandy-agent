@@ -99,7 +99,8 @@ type Store = {
   fork: (key: string, entryId: string) => Promise<boolean>;
   clone: (key: string) => Promise<boolean>;
   navigateTree: (key: string, entryId: string, summarize: boolean) => Promise<void>;
-  rename: (key: string, name: string) => Promise<void>;
+  /** Resolves false without a live pi process; nothing is renamed then. */
+  rename: (key: string, name: string) => Promise<boolean>;
   refreshModels: (key: string) => Promise<void>;
   chooseModel: (key: string, model: Model) => Promise<void>;
   chooseThinking: (key: string, level: string) => Promise<void>;
@@ -600,13 +601,14 @@ export const useChat = create<Store>((set, get) => ({
 
   async rename(key, name) {
     const s = get().sessions[key];
-    if (!s?.appId || !name.trim()) return;
+    if (!s?.appId || !name.trim()) return false;
     await api.setName(s.appId, name.trim());
     set((state) => {
       const cur = state.sessions[key];
       if (!cur) return state;
       return { sessions: { ...state.sessions, [key]: { ...cur, name: name.trim() } } };
     });
+    return true;
   },
 
   async respondDialog(key, dialogId, response) {

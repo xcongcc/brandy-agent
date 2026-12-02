@@ -22,8 +22,25 @@ import (
 	"brandy-agent/internal/settings"
 )
 
-// maxIndexBytes bounds the prefix scanned for a session title and companion marker.
+// maxIndexBytes bounds the prefix scanned for the header, the first user
+// message, and the companion marker. The title is not bounded by it: pi
+// appends renames at the end, so a session_info record after the prefix is
+// found by latestSessionInfo.
 const maxIndexBytes = 4 << 20
+
+// titleScanBlockBytes is the read size of the backward title scan.
+const titleScanBlockBytes = 64 << 10
+
+// maxTitleLineBytes bounds a line the backward title scan parses. A
+// session_info record is small; a longer line that contains the token is a
+// message or tool payload that only mentions it.
+const maxTitleLineBytes = 1 << 20
+
+var sessionInfoToken = []byte(`"session_info"`)
+
+// sessionInfoFilter is the token's tail. bytes.Index finds it several times
+// faster than the whole token in quote-dense JSON, so it rejects blocks first.
+var sessionInfoFilter = []byte(`_info"`)
 
 // maxTranscriptBytes bounds a single display read.
 const maxTranscriptBytes = 128 << 20
@@ -176,8 +193,12 @@ func List(cwd string, limit int) ([]Summary, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	type candidate struct {
+		sum  Summary
+		info os.FileInfo
+	}
 	seen := map[string]bool{}
-	var all []Summary
+	var all []candidate
 	for _, dir := range SessionDirs(abs) {
 		if base := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); base != "" && !insideRoot(base, dir) {
 			continue
@@ -199,18 +220,41 @@ func List(cwd string, limit int) ([]Summary, error) {
 			if err != nil {
 				continue
 			}
-			sum, err := scanFileCached(path, abs, info)
+			sum, err := scanFileCached(path, abs, info, false)
 			if err != nil || sum.ID == "" {
 				continue
 			}
-			all = append(all, sum)
+			all = append(all, candidate{sum, info})
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
+	// The order comes from the file time, so only the rows kept need the
+	// title, which can read the whole tail of a large file.
+	sort.SliceStable(all, func(i, j int) bool { return all[i].sum.UpdatedAt.After(all[j].sum.UpdatedAt) })
 	if len(all) > limit {
 		all = all[:limit]
 	}
-	return all, nil
+	out := make([]Summary, 0, len(all))
+	for _, c := range all {
+		sum, err := scanFileCached(c.sum.Path, abs, c.info, true)
+		if err != nil {
+			continue
+		}
+		out = append(out, sum)
+	}
+	return out, nil
+}
+
+// titleRunes bounds a list title.
+const titleRunes = 90
+
+// prefixScan is what the index prefix yields. The cache keeps it, so its
+// texts are already cut to titleRunes.
+type prefixScan struct {
+	sum       Summary // Title is not set.
+	name      string  // The latest session_info name in the prefix.
+	firstUser string
+	size      int64
+	tailFrom  int64 // Start of the unread tail, or -1 when there is none.
 }
 
 func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
@@ -219,16 +263,29 @@ func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
 		return Summary{}, err
 	}
 	defer f.Close()
+	scan, err := scanPrefix(f, path, cwd, info)
+	if err != nil {
+		return Summary{}, err
+	}
+	return scan.titled(f)
+}
+
+func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, error) {
 	sum := Summary{Path: path, UpdatedAt: info.ModTime()}
 	prefix := io.LimitedReader{R: f, N: maxIndexBytes}
 	reader := bufio.NewReaderSize(&prefix, 64*1024)
 	var header sessionHeader
 	var firstUser string
 	var latestName string
+	// consumed ends the last line the prefix finished, so it is a line start.
+	var consumed int64
 	for {
 		line, err := reader.ReadBytes('\n')
 		if err != nil && prefix.N == 0 {
 			break // Budget exhausted before a line delimiter.
+		}
+		if err == nil {
+			consumed += int64(len(line))
 		}
 		if len(line) > 0 {
 			trimmed := bytes.TrimSpace(line)
@@ -236,10 +293,10 @@ func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
 				if header.Type == "" {
 					if json.Unmarshal(trimmed, &header) == nil {
 						if header.Type != "session" {
-							return Summary{}, errors.New("not a session file")
+							return prefixScan{}, errors.New("not a session file")
 						}
 						if !samePath(header.Cwd, cwd) {
-							return Summary{}, errors.New("different workspace")
+							return prefixScan{}, errors.New("different workspace")
 						}
 						sum.ID = header.ID
 						sum.Cwd = header.Cwd
@@ -280,17 +337,170 @@ func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
 		}
 	}
 	if sum.ID == "" {
-		return Summary{}, errors.New("no session header")
+		return prefixScan{}, errors.New("no session header")
 	}
-	sum.Title = latestName
+	scan := prefixScan{sum: sum, name: oneLine(latestName, titleRunes), firstUser: oneLine(firstUser, titleRunes), size: info.Size(), tailFrom: -1}
+	if prefix.N == 0 && consumed < info.Size() {
+		scan.tailFrom = consumed
+	}
+	return scan, nil
+}
+
+// titled returns the summary with its title: the latest session_info name in
+// the whole file, else the first user message.
+func (s prefixScan) titled(r io.ReaderAt) (Summary, error) {
+	name := s.name
+	if s.tailFrom >= 0 {
+		tail, err := latestSessionInfo(r, s.tailFrom, s.size)
+		if err != nil {
+			return Summary{}, err
+		}
+		if tail.found {
+			name = tail.name
+		}
+	}
+	sum := s.sum
+	sum.Title = name
 	if sum.Title == "" {
-		sum.Title = firstUser
+		sum.Title = s.firstUser
 	}
 	if sum.Title == "" {
 		sum.Title = "Untitled session"
 	}
-	sum.Title = oneLine(sum.Title, 90)
+	sum.Title = oneLine(sum.Title, titleRunes)
 	return sum, nil
+}
+
+type tailTitle struct {
+	name   string
+	found  bool
+	parsed int // lines unmarshalled; the cost test reads it
+}
+
+// latestSessionInfo returns the name of the last complete session_info line
+// in [from, size), as pi's getSessionName does; an empty name is a clear.
+// from must be a line start. It reads 64 KiB blocks backwards and splits
+// lines only around a token in a block that contains it. A final line without
+// '\n' is an append in progress and is skipped.
+func latestSessionInfo(r io.ReaderAt, from, size int64) (tailTitle, error) {
+	var res tailTitle
+	overlap := int64(len(sessionInfoToken) - 1)
+	buf := make([]byte, titleScanBlockBytes+overlap)
+	var scratch []byte
+	hi := size // Only tokens that start before hi are left to check.
+	for hi > from {
+		lo := max(from, hi-titleScanBlockBytes)
+		end := min(hi+overlap, size)
+		block := buf[:end-lo]
+		if err := readFullAt(r, block, lo); err != nil {
+			return res, err
+		}
+		next := lo
+		if bytes.Contains(block, sessionInfoFilter) && bytes.Contains(block, sessionInfoToken) {
+			if scratch == nil {
+				scratch = make([]byte, titleScanBlockBytes)
+			}
+			limit := len(block)
+			for {
+				i := bytes.LastIndex(block[:limit], sessionInfoToken)
+				if i < 0 {
+					break
+				}
+				skip, err := sessionInfoLine(r, lo+int64(i), from, size, scratch, &res)
+				if err != nil || res.found {
+					return res, err
+				}
+				if skip <= lo {
+					next = skip
+					break
+				}
+				limit = int(skip - lo)
+			}
+		}
+		hi = next
+	}
+	return res, nil
+}
+
+// sessionInfoLine evaluates the line around the token at p. It returns the
+// offset below which the scan continues.
+func sessionInfoLine(r io.ReaderAt, p, from, size int64, scratch []byte, res *tailTitle) (int64, error) {
+	low := max(from, p-maxTitleLineBytes)
+	nl, err := lastNewline(r, low, p, scratch)
+	if err != nil {
+		return 0, err
+	}
+	start := nl + 1
+	if nl < 0 {
+		if low > from {
+			return low, nil // Longer than maxTitleLineBytes.
+		}
+		start = from
+	}
+	end, err := firstNewline(r, p+int64(len(sessionInfoToken)), min(size, start+maxTitleLineBytes), scratch)
+	if err != nil {
+		return 0, err
+	}
+	if end < 0 {
+		return start, nil // Unterminated, or longer than maxTitleLineBytes.
+	}
+	line := make([]byte, end-start)
+	if err := readFullAt(r, line, start); err != nil {
+		return 0, err
+	}
+	res.parsed++
+	var entry struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(line), &entry) == nil && entry.Type == "session_info" {
+		res.name = strings.TrimSpace(entry.Name)
+		res.found = true
+	}
+	return start, nil
+}
+
+// lastNewline returns the offset of the last '\n' in [low, high), or -1.
+func lastNewline(r io.ReaderAt, low, high int64, scratch []byte) (int64, error) {
+	for high > low {
+		lo := max(low, high-int64(len(scratch)))
+		chunk := scratch[:high-lo]
+		if err := readFullAt(r, chunk, lo); err != nil {
+			return 0, err
+		}
+		if i := bytes.LastIndexByte(chunk, '\n'); i >= 0 {
+			return lo + int64(i), nil
+		}
+		high = lo
+	}
+	return -1, nil
+}
+
+// firstNewline returns the offset of the first '\n' in [low, high), or -1.
+func firstNewline(r io.ReaderAt, low, high int64, scratch []byte) (int64, error) {
+	for low < high {
+		hi := min(high, low+int64(len(scratch)))
+		chunk := scratch[:hi-low]
+		if err := readFullAt(r, chunk, low); err != nil {
+			return 0, err
+		}
+		if i := bytes.IndexByte(chunk, '\n'); i >= 0 {
+			return low + int64(i), nil
+		}
+		low = hi
+	}
+	return -1, nil
+}
+
+func readFullAt(r io.ReaderAt, p []byte, off int64) error {
+	n, err := r.ReadAt(p, off)
+	if n == len(p) {
+		return nil
+	}
+	if err == nil || err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 // The bridge uses the latest matching record, even when its data is invalid.
@@ -317,9 +527,11 @@ func companionMarker(line []byte) (id string, matched bool) {
 }
 
 type summaryCacheEntry struct {
-	mod  time.Time
-	size int64
-	sum  Summary
+	mod    time.Time
+	size   int64
+	scan   prefixScan
+	sum    Summary
+	titled bool // sum.Title is final.
 }
 
 const summaryCacheLimit = 4096
@@ -331,25 +543,44 @@ var summaryCache = struct {
 	entries map[string]summaryCacheEntry
 }{entries: map[string]summaryCacheEntry{}}
 
-func scanFileCached(path, cwd string, info os.FileInfo) (Summary, error) {
+// scanFileCached returns the summary of path. Without withTitle it may skip
+// the tail scan and leave Title empty; List sorts and limits on that before
+// it asks for the titles of the rows it keeps.
+func scanFileCached(path, cwd string, info os.FileInfo, withTitle bool) (Summary, error) {
 	key := path + "\x00" + cwd
 	summaryCache.Lock()
 	entry, ok := summaryCache.entries[key]
 	summaryCache.Unlock()
-	if ok && entry.mod.Equal(info.ModTime()) && entry.size == info.Size() {
+	fresh := ok && entry.mod.Equal(info.ModTime()) && entry.size == info.Size()
+	if fresh && (entry.titled || !withTitle) {
 		return entry.sum, nil
 	}
-	sum, err := scanFile(path, cwd, info)
+	f, err := os.Open(path)
 	if err != nil {
 		return Summary{}, err
+	}
+	defer f.Close()
+	if !fresh {
+		scan, err := scanPrefix(f, path, cwd, info)
+		if err != nil {
+			return Summary{}, err
+		}
+		entry = summaryCacheEntry{mod: info.ModTime(), size: info.Size(), scan: scan, sum: scan.sum}
+	}
+	if withTitle || entry.scan.tailFrom < 0 {
+		sum, err := entry.scan.titled(f)
+		if err != nil {
+			return Summary{}, err
+		}
+		entry.sum, entry.titled = sum, true
 	}
 	summaryCache.Lock()
 	if len(summaryCache.entries) >= summaryCacheLimit {
 		clear(summaryCache.entries)
 	}
-	summaryCache.entries[key] = summaryCacheEntry{mod: info.ModTime(), size: info.Size(), sum: sum}
+	summaryCache.entries[key] = entry
 	summaryCache.Unlock()
-	return sum, nil
+	return entry.sum, nil
 }
 
 // SearchHit is one session whose active branch contains the query.
@@ -840,7 +1071,7 @@ func ReadSummary(path string) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	return scanFileCached(path, readCwd(path), info)
+	return scanFileCached(path, readCwd(path), info, true)
 }
 
 func readCwd(path string) string {

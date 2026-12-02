@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeSession(t *testing.T, dir, name string, lines []map[string]any, cwd string) string {
@@ -577,5 +578,214 @@ func TestSearchMatchesOnlyTitleOfTruncatedSession(t *testing.T) {
 	}
 	if len(hits) != 1 || hits[0].ID != "big-1" || hits[0].Role != "" {
 		t.Fatalf("title hits = %+v", hits)
+	}
+}
+
+// bigSession writes a session whose "old title" rename sits in the index
+// prefix and whose filler pushes the end of the file past it.
+func bigSession(t *testing.T) (cwd, dir, path string) {
+	t.Helper()
+	base := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", base)
+	cwd = t.TempDir()
+	dir = filepath.Join(base, EncodeWorkspace(cwd))
+	path = writeSession(t, dir, "big.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "big-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		msg("a", "", "user", "first prompt"),
+		{"type": "session_info", "id": "b", "parentId": "a", "name": "old title"},
+		msg("c", "b", "assistant", strings.Repeat("x", maxIndexBytes)),
+	}, cwd)
+	return cwd, dir, path
+}
+
+func appendText(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(text)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("append: %v; close: %v", err, closeErr)
+	}
+}
+
+func listTitle(t *testing.T, cwd string) string {
+	t.Helper()
+	list, err := List(cwd, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list = %+v", list)
+	}
+	return list[0].Title
+}
+
+func TestListTitleUsesRenameBeyondIndexPrefix(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":"new title"}`+"\n")
+	if got := listTitle(t, cwd); got != "new title" {
+		t.Fatalf("list title = %q", got)
+	}
+	sum, err := ReadSummary(path)
+	if err != nil || sum.Title != "new title" {
+		t.Fatalf("summary title = %q, %v", sum.Title, err)
+	}
+}
+
+func TestListTitleHonoursClearBeyondIndexPrefix(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":""}`+"\n")
+	appendText(t, path, `{"type":"message","id":"e","parentId":"d","message":{"role":"assistant","content":"mentions \"session_info\" in text"}}`+"\n")
+	if got := listTitle(t, cwd); got != "first prompt" {
+		t.Fatalf("list title = %q, want the first user message", got)
+	}
+}
+
+// Regression guard: a record pi is still appending is never parsed.
+func TestListTitleIgnoresUnterminatedTailRecord(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":"half written"}`)
+	if got := listTitle(t, cwd); got != "old title" {
+		t.Fatalf("list title = %q", got)
+	}
+}
+
+func TestListTitleRefreshesAfterTailAppend(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	if got := listTitle(t, cwd); got != "old title" {
+		t.Fatalf("list title = %q", got)
+	}
+	appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":"renamed later"}`+"\n")
+	if got := listTitle(t, cwd); got != "renamed later" {
+		t.Fatalf("cached list title = %q", got)
+	}
+}
+
+func TestSearchMatchesRenameBeyondIndexPrefix(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":"quarterly zebra report"}`+"\n")
+	hits, err := Search(cwd, "zebra", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].ID != "big-1" || hits[0].Title != "quarterly zebra report" {
+		t.Fatalf("hits = %+v", hits)
+	}
+}
+
+func TestListTitleReadsRecordCrossingIndexLimit(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", base)
+	cwd := t.TempDir()
+	dir := filepath.Join(base, EncodeWorkspace(cwd))
+	path := writeSession(t, dir, "cross.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "cross-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		msg("a", "", "user", "first prompt"),
+		{"type": "session_info", "id": "b", "parentId": "a", "name": "old title"},
+	}, cwd)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A filler message ends just before the prefix limit, so the record
+	// starts before the limit and ends after it.
+	record := `{"type":"session_info","id":"d","parentId":"c","name":"new title"}`
+	empty := len(jsonl(t, msg("c", "b", "assistant", "")))
+	filler := jsonl(t, msg("c", "b", "assistant", strings.Repeat("x", maxIndexBytes-int(info.Size())-empty-len(record)/2)))
+	if start := int(info.Size()) + len(filler); start >= maxIndexBytes || start+len(record) <= maxIndexBytes {
+		t.Fatalf("record spans [%d, %d), limit %d", start, start+len(record), maxIndexBytes)
+	}
+	appendText(t, path, string(filler)+record+"\n")
+	appendText(t, path, `{"type":"message","id":"e","parentId":"d","message":{"role":"assistant","content":"done"}}`+"\n")
+	if got := listTitle(t, cwd); got != "new title" {
+		t.Fatalf("list title = %q", got)
+	}
+}
+
+func TestListReadsTailsOnlyForKeptRows(t *testing.T) {
+	cwd, dir, newer := bigSession(t)
+	appendText(t, newer, `{"type":"session_info","id":"d","parentId":"c","name":"newer title"}`+"\n")
+	data, err := os.ReadFile(newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := filepath.Join(dir, "older.jsonl")
+	data = bytes.Replace(data, []byte(`"id":"big-1"`), []byte(`"id":"big-2"`), 1)
+	data = bytes.Replace(data, []byte("newer title"), []byte("older title"), 1)
+	if err := os.WriteFile(older, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(older, past, past); err != nil {
+		t.Fatal(err)
+	}
+	titled := func(path string) bool {
+		summaryCache.Lock()
+		defer summaryCache.Unlock()
+		return summaryCache.entries[path+"\x00"+cwd].titled
+	}
+
+	list, err := List(cwd, 1)
+	if err != nil || len(list) != 1 || list[0].Title != "newer title" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if !titled(newer) || titled(older) {
+		t.Fatalf("tail scans: kept row %v, dropped row %v", titled(newer), titled(older))
+	}
+	list, err = List(cwd, 2)
+	if err != nil || len(list) != 2 || list[1].Title != "older title" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}
+
+// patternReaderAt serves size bytes of identical newline-terminated lines
+// without storing them, and counts the bytes read.
+type patternReaderAt struct {
+	size int64
+	line []byte
+	n    int64
+}
+
+func (p *patternReaderAt) ReadAt(b []byte, off int64) (int, error) {
+	if off >= p.size {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(b)), p.size-off))
+	for i := 0; i < n; {
+		i += copy(b[i:n], p.line[(off+int64(i))%int64(len(p.line)):])
+	}
+	p.n += int64(n)
+	if n < len(b) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestTailScanParsesOnlyBlocksWithToken(t *testing.T) {
+	// Quote-dense JSON that mentions session_info only in escaped text.
+	line := []byte(`{"type":"message","message":{"content":"\"session_info\" \"key\": \"value\"`)
+	line = append(line, bytes.Repeat([]byte(`\"x\" `), 4096/6)...)
+	line = append(line, "\"}}\n"...)
+	r := &patternReaderAt{size: 64 << 20, line: line}
+	from := int64(maxIndexBytes)
+	tail, err := latestSessionInfo(r, from, r.size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tail.found || tail.parsed != 0 {
+		t.Fatalf("tail = %+v, want no record and no parsed lines", tail)
+	}
+	if r.n > r.size-from+titleScanBlockBytes {
+		t.Fatalf("read %d bytes for a %d byte tail", r.n, r.size-from)
+	}
+
+	// The same lines followed by a rename: only the record line is parsed.
+	data := append(bytes.Repeat(line, 4*titleScanBlockBytes/len(line)), `{"type":"session_info","id":"r","name":"late title"}`+"\n"...)
+	tail, err = latestSessionInfo(bytes.NewReader(data), 0, int64(len(data)))
+	if err != nil || !tail.found || tail.name != "late title" || tail.parsed != 1 {
+		t.Fatalf("tail = %+v, %v", tail, err)
 	}
 }

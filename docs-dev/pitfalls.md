@@ -617,3 +617,14 @@ not read. Keep the bytes as a copy: moving the damaged file away before its
 replacement is written leaves the path empty after a refused change, a failed
 write, or a crash, and the next launch seeds settings from the legacy file. Save app settings only through `Store.Update`, which reads the file
 again under `settings.json.lock` before every write.
+
+### P-078 — A rename after the summary prefix never reached the session list
+**Evidence.** After a rename, the session list and the command palette search
+kept the old title for sessions larger than 4 MB. pi appends every
+`session_info` record at the end of the file, and the summary scan read only
+the first 4 MB, so it kept the last name inside the prefix or the first user
+message. The transcript read and pi's `getSessionName` saw the new name.
+**Rule.** The title is the latest `session_info` record in the whole file, as
+pi reads it; an empty name clears it. A prefix limit applies only to data that
+is written once at the start of the file, such as the header and the first
+user message.

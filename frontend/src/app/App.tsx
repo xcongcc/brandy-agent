@@ -732,7 +732,10 @@ export function App() {
       const key = useChat.getState().activeKey;
       if (!key) return;
       try {
-        await useChat.getState().rename(key, name);
+        if (!(await useChat.getState().rename(key, name))) {
+          toast(t("No live session to rename"));
+          return;
+        }
         toast.success(t("Session renamed"));
         void refreshProjectSessions();
       } catch (err) {
