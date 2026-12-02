@@ -1,7 +1,11 @@
 import type { Entry, SessionInfo, StartRequest, Summary, Transcript } from "../mygo";
 import type { AgentMessage } from "./pi-types";
+import { oneLineTitle } from "./session-title";
 
 const now = Date.now();
+
+const FIRST_PROMPT =
+  "The cache invalidation is wrong when a file is renamed. Can you find the cause and fix it?";
 
 export function mockTranscript(path: string): Transcript {
   const entries: Entry[] = [
@@ -12,8 +16,7 @@ export function mockTranscript(path: string): Transcript {
       timestamp: new Date(now - 1000 * 60 * 12).toISOString(),
       message: {
         role: "user",
-        content:
-          "The cache invalidation is wrong when a file is renamed. Can you find the cause and fix it?",
+        content: FIRST_PROMPT,
       } satisfies AgentMessage,
     },
     {
@@ -145,6 +148,7 @@ export function mockTranscript(path: string): Transcript {
     id: "mock-session",
     cwd: "/Users/you/Projects/atlas",
     name: "Fix cache invalidation on rename",
+    firstMessage: oneLineTitle(FIRST_PROMPT),
     leafId: "a3",
     entries,
     truncated: false,
@@ -172,7 +176,7 @@ export function mockStart(req: StartRequest): SessionInfo {
       ? "/Users/you/.pi/agent/sessions/--Users-you-Projects-atlas--/mock.jsonl"
       : `/Users/you/.pi/agent/sessions/--Users-you-Projects-atlas--/new-${Date.now()}.jsonl`,
     cwd: req.cwd ?? "/Users/you/Projects/atlas",
-    name: existing ? "Fix cache invalidation on rename" : "New chat",
+    name: existing ? "Fix cache invalidation on rename" : "",
     model: {
       id: "claude-sonnet-4-5",
       name: "Claude Sonnet 4.5",

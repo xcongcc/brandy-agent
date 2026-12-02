@@ -17,6 +17,7 @@ import { cn } from "../lib/cn";
 import { relativeTime } from "../lib/format";
 import { pruneSelection } from "../lib/session-selection";
 import { t } from "../lib/i18n";
+import { sessionTitle, summaryTitle } from "../lib/session-title";
 import type { Companion, Summary } from "../mygo";
 import type { ChatSession } from "../store/chat";
 import type { Bootstrap, Workspace } from "../lib/types";
@@ -109,7 +110,7 @@ export function Sidebar({
         ...live.map((session) => ({
           key: session.key,
           path: session.path,
-          title: session.name || t("New chat"),
+          title: sessionTitle(session),
           companion: session.replacement
             ? undefined
             : profileOf(
@@ -152,7 +153,7 @@ export function Sidebar({
           .map((summary) => ({
             key: summary.path,
             path: summary.path,
-            title: summary.title,
+            title: summaryTitle(summary),
             meta: relativeTime(summary.updatedAt),
             companion: profileOf(summary.companionId),
             active: false,

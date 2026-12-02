@@ -25,7 +25,9 @@ import (
 // maxIndexBytes bounds the prefix scanned for the header, the first user
 // message, and the companion marker. The title is not bounded by it: pi
 // appends renames at the end, so a session_info record after the prefix is
-// found by latestSessionInfo.
+// found by latestSessionInfo. The companion marker is always in the prefix:
+// the bridge writes it only when a fresh session starts, and pi flushes it
+// before the first message.
 const maxIndexBytes = 4 << 20
 
 // titleScanBlockBytes is the read size of the backward title scan.
@@ -77,16 +79,22 @@ type Entry struct {
 	FromID           string        `json:"fromId,omitempty"`
 }
 
-// Transcript is the active branch of a session, oldest first.
+// Transcript is the active branch of a session, oldest first. Name is the
+// latest explicit session_info name ("" when unnamed or cleared); it has no
+// fallback. FirstMessage is the first user message with text in file order
+// within the index prefix, whatever the active branch, cut like a list title. The display title is
+// Name, else FirstMessage, else the frontend's "New chat", the same rule as
+// Summary.Title.
 type Transcript struct {
-	Path      string            `json:"path"`
-	ID        string            `json:"id"`
-	Cwd       string            `json:"cwd"`
-	Name      string            `json:"name"`
-	LeafID    string            `json:"leafId"`
-	Entries   []Entry           `json:"entries"`
-	Truncated bool              `json:"truncated"`
-	Context   *ContextBreakdown `json:"context,omitempty"`
+	Path         string            `json:"path"`
+	ID           string            `json:"id"`
+	Cwd          string            `json:"cwd"`
+	Name         string            `json:"name"`
+	FirstMessage string            `json:"firstMessage"`
+	LeafID       string            `json:"leafId"`
+	Entries      []Entry           `json:"entries"`
+	Truncated    bool              `json:"truncated"`
+	Context      *ContextBreakdown `json:"context,omitempty"`
 }
 
 // ContextBreakdown estimates the system-side context in tokens. Pi does not
@@ -319,16 +327,7 @@ func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, er
 					}
 				}
 				if firstUser == "" && bytes.Contains(trimmed, []byte(`"role":"user"`)) {
-					var entry struct {
-						Type    string `json:"type"`
-						Message struct {
-							Role    string          `json:"role"`
-							Content json.RawMessage `json:"content"`
-						} `json:"message"`
-					}
-					if json.Unmarshal(trimmed, &entry) == nil && entry.Message.Role == "user" {
-						firstUser = textFromContent(entry.Message.Content)
-					}
+					firstUser = firstUserText(trimmed)
 				}
 			}
 		}
@@ -347,7 +346,8 @@ func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, er
 }
 
 // titled returns the summary with its title: the latest session_info name in
-// the whole file, else the first user message.
+// the whole file, else the first user message. Title is empty when there is
+// neither; the frontend shows its localized "New chat" for it.
 func (s prefixScan) titled(r io.ReaderAt) (Summary, error) {
 	name := s.name
 	if s.tailFrom >= 0 {
@@ -363,9 +363,6 @@ func (s prefixScan) titled(r io.ReaderAt) (Summary, error) {
 	sum.Title = name
 	if sum.Title == "" {
 		sum.Title = s.firstUser
-	}
-	if sum.Title == "" {
-		sum.Title = "Untitled session"
 	}
 	sum.Title = oneLine(sum.Title, titleRunes)
 	return sum, nil
@@ -731,6 +728,7 @@ func readFrom(r io.Reader, leafID string, maxBytes int64) (Transcript, error) {
 	byID := map[string]rawEntry{}
 	var leaf string
 	var name string
+	var firstUser string
 	for {
 		line, err := reader.ReadBytes('\n')
 		total += int64(len(line))
@@ -761,6 +759,10 @@ func readFrom(r io.Reader, leafID string, maxBytes int64) (Transcript, error) {
 						name = info.Name
 					}
 				}
+				// The list looks only in the index prefix; so does this.
+				if firstUser == "" && total <= maxIndexBytes && bytes.Contains(trimmed, []byte(`"role":"user"`)) {
+					firstUser = firstUserText(trimmed)
+				}
 			}
 		}
 	next:
@@ -768,7 +770,8 @@ func readFrom(r io.Reader, leafID string, maxBytes int64) (Transcript, error) {
 			break
 		}
 	}
-	out.Name = name
+	out.Name = strings.TrimSpace(name)
+	out.FirstMessage = oneLine(firstUser, titleRunes)
 	if leafID != "" {
 		if _, ok := byID[leafID]; !ok {
 			return Transcript{}, ErrLeafNotLoaded
@@ -797,14 +800,6 @@ func readFrom(r io.Reader, leafID string, maxBytes int64) (Transcript, error) {
 		}
 	}
 	out.Context = contextBreakdown(chain)
-	if out.Name == "" {
-		for _, entry := range out.Entries {
-			if entry.Role == "user" {
-				out.Name = oneLine(textFromMessage(entry.Message), 90)
-				break
-			}
-		}
-	}
 	return out, nil
 }
 
@@ -898,6 +893,23 @@ func textFromMessage(raw jsonx.RawJSON) string {
 		return ""
 	}
 	return textFromContent(msg.Content)
+}
+
+// firstUserText returns the text of a user message line, or "" when the line
+// is not one or has no text (an image-only prompt). The session list and the
+// transcript both take the first line where it is not empty as the title
+// fallback.
+func firstUserText(line []byte) string {
+	var entry struct {
+		Message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &entry) != nil || entry.Message.Role != "user" {
+		return ""
+	}
+	return strings.TrimSpace(textFromContent(entry.Message.Content))
 }
 
 func textFromContent(raw json.RawMessage) string {

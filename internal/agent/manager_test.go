@@ -132,3 +132,44 @@ func TestForkAndCloneReportRejectionWithoutDroppingSession(t *testing.T) {
 		t.Fatalf("session after rejection = %+v", got)
 	}
 }
+
+// Reports a name on the first get_state and none after a fork, as pi does
+// when the forked path has no rename.
+const renamedThenForkedPi = `#!/bin/sh
+n=0
+while IFS= read -r input; do
+  n=$((n+1))
+  case "$input" in
+    *'"type":"fork"'*)
+      printf '{"type":"response","id":"brandy-agent-%d","command":"fork","success":true,"data":{}}\n' "$n" ;;
+    *)
+      if [ "$n" -eq 1 ]; then
+        printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"named","sessionName":"Old name"}}\n' "$n"
+      else
+        printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"forked"}}\n' "$n"
+      fi ;;
+  esac
+done
+`
+
+func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
+	exe := writeFakePi(t, renamedThenForkedPi)
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if info.Name != "Old name" {
+		t.Fatalf("Start name = %q", info.Name)
+	}
+	forked, err := m.Fork(t.Context(), info.ID, "entry-1")
+	if err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	if forked.PiSessionID != "forked" || forked.Name != "" {
+		t.Fatalf("Fork = %+v; want pi's unnamed fork", forked)
+	}
+}

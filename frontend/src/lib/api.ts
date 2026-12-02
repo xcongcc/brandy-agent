@@ -172,7 +172,19 @@ export const api = {
   async searchSessions(workspace: string, query: string, limit = 12): Promise<SearchHit[]> {
     if (!insideShell && MOCK) {
       const hit = (await loadMock()).mockSummary();
-      return [{ ...hit, snippet: `…${query}…`, role: "assistant" }];
+      // The second hit is a session without a name or user text (an image-only
+      // prompt), whose list title is empty.
+      return [
+        { ...hit, snippet: `…${query}…`, role: "assistant" },
+        {
+          ...hit,
+          id: "mock-untitled",
+          path: `${hit.path}.untitled`,
+          title: "",
+          snippet: `…${query}…`,
+          role: "assistant",
+        },
+      ];
     }
     return Sessions.search(workspace, query, limit);
   },

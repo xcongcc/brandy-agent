@@ -525,6 +525,7 @@ export interface Transcript {
   id: string;
   cwd: string;
   name: string;
+  firstMessage: string;
   leafId: string;
   entries: Entry[];
   truncated: boolean;

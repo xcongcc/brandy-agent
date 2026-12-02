@@ -9,6 +9,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
+import { summaryTitle } from "../lib/session-title";
 import type { SearchHit, Summary } from "../mygo";
 
 export type PaletteAction = {
@@ -18,8 +19,14 @@ export type PaletteAction = {
   icon?: LucideIcon;
   shortcut?: string;
   detail?: string;
+  /** false: the label is user content (a session title) and is shown as is. */
+  translate?: false;
   run: () => void;
 };
+
+function shownLabel(action: PaletteAction): string {
+  return action.translate === false ? action.label : t(action.label);
+}
 
 export function CommandPalette({
   open,
@@ -46,7 +53,7 @@ export function CommandPalette({
     const q = query.trim().toLowerCase();
     if (!q) return actions;
     return actions.filter((a) =>
-      [a.label, t(a.label), a.group, t(a.group)].some((text) => text.toLowerCase().includes(q)),
+      [a.label, shownLabel(a), a.group, t(a.group)].some((text) => text.toLowerCase().includes(q)),
     );
   }, [actions, query]);
 
@@ -54,7 +61,8 @@ export function CommandPalette({
     () =>
       hits.map((hit) => ({
         id: `session-hit-${hit.id}`,
-        label: hit.title,
+        label: summaryTitle(hit),
+        translate: false,
         group: "Session text",
         icon: Search,
         detail: hit.snippet,
@@ -175,7 +183,8 @@ export function CommandPalette({
                 sections.map(({ group, items, start }) => (
                   <div key={group}>
                     <SectionLabel className="px-2 pb-1 pt-2">{t(group)}</SectionLabel>
-                    {items.map(({ id, label, icon: Icon, shortcut, detail, run }, offset) => {
+                    {items.map((action, offset) => {
+                      const { id, icon: Icon, shortcut, detail, run } = action;
                       const index = start + offset;
                       return (
                         <button
@@ -196,7 +205,7 @@ export function CommandPalette({
                         >
                           {Icon ? <Icon size={13} className="mt-0.5 shrink-0 text-faint" /> : null}
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate">{t(label)}</span>
+                            <span className="block truncate">{shownLabel(action)}</span>
                             {detail ? (
                               <span className="mt-0.5 block truncate text-micro text-faint">
                                 {detail}

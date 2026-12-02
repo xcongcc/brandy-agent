@@ -415,9 +415,9 @@ func (s *session) applyState(state SessionState) {
 	if state.SessionID != "" {
 		s.info.PiSessionID = state.SessionID
 	}
-	if state.SessionName != "" {
-		s.info.Name = state.SessionName
-	}
+	// get_state always reports the name; an absent one means the session is
+	// unnamed, for example after a fork whose path has no rename.
+	s.info.Name = state.SessionName
 }
 
 // observe updates session bookkeeping from pi's event stream. It never logs

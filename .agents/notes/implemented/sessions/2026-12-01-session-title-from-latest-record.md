@@ -31,4 +31,4 @@ Status: implemented
 
 - 伙伴标记仍只读前缀。4 MiB 之后写入的标记被列表忽略；把它并入反向扫描会改变 `sessions_test.go` 中「long with early marker」用例的预期，并让扫描不能在第一条 `session_info` 处提前停止，另开 issue 处理。
 - 尾部扫描的代价在每个进程中、每个文件每次变化时支付一次，且只针对列表实际返回的行。搜索调用 `List(cwd, 150)`，因此最多扫描 150 个尾部。
-- 名称为空的 `session_info_changed` 事件仍被前端忽略（`chat.ts` 的 `event.name || cur.name`），与关闭后列表回落到第一条用户消息不一致，需要产品决定，另开 issue。
+- 名称为空的 `session_info_changed` 事件曾被前端忽略，与关闭后的列表不一致；#57/#58 已统一，见 `2026-12-02-one-session-title-rule.md`。
