@@ -727,6 +727,21 @@ export const zh = {
   "{name} looks binary": "{name} 看起来是二进制文件",
   "[thinking] {text}": "[思考] {text}",
   "[tool call]": "[工具调用]",
+  "Could not display this message": "无法显示这条消息",
+  "Could not display the {tool} tool call": "无法显示 {tool} 工具调用",
+  "Formatting failed; showing plain text.": "格式渲染失败，已按纯文本显示。",
+  "Could not display this request": "无法显示这个请求",
+  "This part of the window hit an error.": "窗口的这一部分出错了。",
+  "brandy hit an interface error": "brandy 界面出错了",
+  "Reload window": "重新载入窗口",
+  "Copy details": "复制详情",
+  "Details copied": "详情已复制",
+  "A settings file may contain a value brandy cannot show. Check it, then try again.":
+    "设置文件中可能有 brandy 无法显示的值，检查后再重试。",
+  "Try again keeps your drafts, and open chats keep running.":
+    "重试会保留草稿，打开的对话继续运行。",
+  "After a reload, brandy reopens the last chat from its history.":
+    "重新载入后，brandy 会从历史记录重新打开上次的对话。",
 } satisfies Record<string, string>;
 
 /** An English source string that has a Chinese entry. `t` takes only these. */

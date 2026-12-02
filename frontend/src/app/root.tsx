@@ -1,0 +1,68 @@
+import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+
+import { ErrorBoundary, PanelErrorFallback, rootErrorOptions } from "../components/ErrorBoundary";
+import { TooltipProvider } from "../components/ui/tooltip";
+import { getLocale, subscribeLocale } from "../lib/i18n";
+import { Toaster } from "../lib/toast";
+import { recordUiError } from "../lib/ui-errors";
+import { startAgentEvents } from "../store/chat";
+import { App } from "./App";
+
+function LocaleRoot() {
+  useSyncExternalStore(subscribeLocale, getLocale);
+  return <App />;
+}
+
+/**
+ * The root boundary sits outside every provider so its fallback renders even
+ * when a provider fails. Try again remounts App; chat state lives in the store.
+ */
+export function RootTree() {
+  return (
+    <ErrorBoundary
+      region="root"
+      fallback={({ reset }) => (
+        <LocaleFallback>
+          <PanelErrorFallback kind="restart" reset={reset} className="bg-canvas text-fg" />
+          <Toaster />
+        </LocaleFallback>
+      )}
+    >
+      <TooltipProvider>
+        <LocaleRoot />
+      </TooltipProvider>
+    </ErrorBoundary>
+  );
+}
+
+function LocaleFallback({ children }: { children: ReactNode }) {
+  useSyncExternalStore(subscribeLocale, getLocale);
+  return <>{children}</>;
+}
+
+let globalHandlers = false;
+
+/** Records errors that no boundary sees: event handlers and promises. */
+export function installGlobalErrorHandlers() {
+  if (globalHandlers) return;
+  globalHandlers = true;
+  window.addEventListener("error", (event) =>
+    recordUiError("window", event.error ?? event.message),
+  );
+  window.addEventListener("unhandledrejection", (event) => recordUiError("promise", event.reason));
+}
+
+export function renderRoot(container: HTMLElement) {
+  // Before the first render, and outside React, so pi events keep reaching the
+  // store while an error fallback replaces the App.
+  startAgentEvents();
+  installGlobalErrorHandlers();
+  const root = createRoot(container, rootErrorOptions);
+  root.render(
+    <StrictMode>
+      <RootTree />
+    </StrictMode>,
+  );
+  return root;
+}

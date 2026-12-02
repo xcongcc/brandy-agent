@@ -89,6 +89,27 @@ afterEach(() => {
 });
 
 describe("chat store", () => {
+  it("keeps the new-chat draft and mode outside React", () => {
+    const attachment = {
+      id: "a1",
+      kind: "text" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      text: "notes",
+      size: 5,
+    };
+    const { setBlankDraft, setBlankMode } = useChat.getState();
+    setBlankDraft({ text: "draft before the first send", attachments: [] });
+    setBlankDraft((current) => ({ ...current, attachments: [attachment] }));
+    setBlankMode("allow");
+    expect(useChat.getState().blankDraft).toEqual({
+      text: "draft before the first send",
+      attachments: [attachment],
+    });
+    expect(useChat.getState().blankMode).toBe("allow");
+    useChat.setState({ blankDraft: { text: "", attachments: [] }, blankMode: undefined });
+  });
+
   it("starts a new session in the mode chosen on the blank composer", async () => {
     mocks.startSession.mockResolvedValueOnce(info("full-new"));
     await useChat.getState().startNew({ cwd: "/work", draft: "hi", permissionMode: "allow" });

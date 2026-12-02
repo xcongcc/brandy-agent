@@ -12,8 +12,8 @@ import { messageTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
-import { AssistantMessage } from "./AssistantMessage";
-import { StandaloneTool } from "./ToolCard";
+import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
+import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 
 export function SessionTranscript({
   session,
@@ -113,7 +113,20 @@ export function SessionTranscript({
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <div className="mx-auto w-full max-w-chat px-7">
-                  <TranscriptRow item={item} onFork={onFork} />
+                  <ErrorBoundary
+                    region="transcript-row"
+                    // A live row is a new object on every delta, so it retries then.
+                    resetKeys={[item]}
+                    fallback={({ reset, repeated }) => (
+                      <InlineErrorFallback
+                        message={t("Could not display this message")}
+                        reset={reset}
+                        repeated={repeated}
+                      />
+                    )}
+                  >
+                    <TranscriptRow item={item} onFork={onFork} />
+                  </ErrorBoundary>
                 </div>
               </div>
             );
@@ -149,7 +162,7 @@ function TranscriptRow({ item, onFork }: { item: ChatItem; onFork?: (entryId: st
     case "tool":
       return (
         <div className="pb-1">
-          <StandaloneTool tool={item.tool} />
+          <ToolCardBoundary tool={item.tool} />
         </div>
       );
     case "compaction":

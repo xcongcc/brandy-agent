@@ -31,6 +31,12 @@ echo "== frontend tests"
 bun run test
 echo "== frontend build"
 bun run build:web
+# The development preview's crash probe (frontend/src/lib/crash-probe.ts) must
+# not reach the shipped bundle.
+if grep -rq "brandy-crash-probe" frontend/dist; then
+  echo "crash probe leaked into the build"
+  exit 1
+fi
 echo "== docs-user build"
 bun run docs:build
 echo "== ok"

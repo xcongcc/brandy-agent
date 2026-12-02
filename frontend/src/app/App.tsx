@@ -36,8 +36,9 @@ import { Composer } from "../components/Composer";
 import { CompanionDialog } from "../components/CompanionDialog";
 import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { DialogDock } from "../components/DialogDock";
+import { DialogDockBoundary } from "../components/DialogDock";
 import { EmptyState } from "../components/EmptyState";
+import { DialogBoundary, ErrorBoundary, PanelErrorFallback } from "../components/ErrorBoundary";
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
 import { MCPDialog } from "../components/MCPDialog";
@@ -56,6 +57,7 @@ import { TopBar } from "../components/TopBar";
 import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
+import { crashCheck } from "../lib/crash-switch";
 import { setLocale, t } from "../lib/i18n";
 import { sessionTitle } from "../lib/session-title";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
@@ -67,7 +69,6 @@ import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
 import { foldEntries, liveItem } from "../lib/transcript";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
-import type { Attachment } from "../lib/pi-types";
 import { composerPermission } from "../lib/permission-mode";
 import { useChat } from "../store/chat";
 import {
@@ -92,16 +93,20 @@ function applyDisplaySettings(settings: Settings) {
   root.style.setProperty("--ui-scale", String(settings.uiFontSize / 14));
 }
 
+// Once per page, not per mount: an error fallback's Try again remounts App and
+// must not announce settings notices or review pi's configuration again.
+const newSettingsNotices = settingsNotices();
+let piConfigChecked = false;
+
 export function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [selected, setSelected] = useState<Workspace | null>(null);
-  const [blankDraft, setBlankDraft] = useState<{ text: string; attachments: Attachment[] }>({
-    text: "",
-    attachments: [],
-  });
-  // The permission mode picked on the blank composer for the next new chat.
-  const [blankMode, setBlankMode] = useState<PermissionPolicy | undefined>();
+  // The new-chat draft and mode live in the store so a remount keeps them.
+  const blankDraft = useChat((s) => s.blankDraft);
+  const setBlankDraft = useChat((s) => s.setBlankDraft);
+  const blankMode = useChat((s) => s.blankMode);
+  const setBlankMode = useChat((s) => s.setBlankMode);
   const selectedPath = useRef(selected?.path);
   useLayoutEffect(() => {
     selectedPath.current = selected?.path;
@@ -132,7 +137,6 @@ export function App() {
   const [mcpOpen, setMCPOpen] = useState(false);
   const [piConfigOpen, setPiConfigOpen] = useState(false);
   const [piConfigHash, setPiConfigHash] = useState("");
-  const piConfigChecked = useRef(false);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -221,11 +225,16 @@ export function App() {
     if (boot) setPiConfigHash(boot.settings.piConfigHash ?? "");
   }, [boot?.settings.language, boot?.settings.piConfigHash, boot]);
 
+  // The preview's crash probe; after the locale effect so the fallback uses the
+  // saved language.
+  useEffect(() => {
+    if (boot) crashCheck("root");
+  });
+
   // Runs after the locale effect above so the notice uses the saved language.
-  const newSettingsNotices = useRef(settingsNotices());
   useEffect(() => {
     if (!boot) return;
-    for (const notice of newSettingsNotices.current(boot)) {
+    for (const notice of newSettingsNotices(boot)) {
       if (notice.kind === "damaged") {
         toast.warning(t("Settings file was damaged"), {
           description: t("brandy kept the damaged file as {path}.", { path: notice.backup }),
@@ -247,8 +256,8 @@ export function App() {
   // last confirmation. This reads only; the dialog writes after a user action.
   useEffect(() => {
     if (!boot || !insideShell || boot.pi.checking || !boot.pi.compatible) return;
-    if (piConfigChecked.current) return;
-    piConfigChecked.current = true;
+    if (piConfigChecked) return;
+    piConfigChecked = true;
     void api
       .piConfigInspect(selected?.path ?? "")
       .then((snap) => {
@@ -293,10 +302,6 @@ export function App() {
       }
     })().catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
   }, [boot]);
-
-  useEffect(() => {
-    return api.onAgentEvent((ev) => useChat.getState().applyEvent(ev));
-  }, []);
 
   const busySessions = useRef<Record<string, boolean>>({});
   useEffect(() => {
@@ -1186,105 +1191,129 @@ export function App() {
             onClick={() => setSidebarOpen(false)}
           />
           <div className="sidebar-shell">
-            <Sidebar
-              boot={boot}
-              selected={displayWorkspace}
-              onSelect={(ws) => {
-                closeSidebarIfOverlay();
-                selectWorkspace(ws);
-              }}
-              onNewChat={() => {
-                closeSidebarIfOverlay();
-                void handleNewChat();
-              }}
-              onOpenProject={() => {
-                closeSidebarIfOverlay();
-                void handleOpenProject();
-              }}
-              onSettings={() => {
-                closeSidebarIfOverlay();
-                setSettingsOpen(true);
-              }}
-              companions={
-                <CompanionSection
-                  companions={companions ?? []}
-                  onCreate={() => setCompanionEditor({ companion: null })}
-                  onStart={(companion) => {
-                    closeSidebarIfOverlay();
-                    void handleNewChat(companion.id);
-                  }}
-                  onEdit={(companion) => setCompanionEditor({ companion })}
+            <ErrorBoundary
+              region="sidebar"
+              fallback={({ reset, repeated }) => (
+                <PanelErrorFallback
+                  reset={reset}
+                  repeated={repeated}
+                  onClose={() => setSidebarOpen(false)}
+                  closeLabel={t("Hide sidebar")}
+                  className="w-64 border-r border-border"
                 />
-              }
-              companionProfiles={companions}
-              projectSessions={projectSessions}
-              openSessions={openSessions}
-              activeKey={activeKey}
-              onOpenSummary={(summary) => {
-                closeSidebarIfOverlay();
-                void handleOpenSummary(summary);
-              }}
-              onDeleteSession={(path) => setDeleteTargets([path])}
-              onDeleteSessions={(paths) => setDeleteTargets(paths)}
-              onSelectOpen={(key) => {
-                closeSidebarIfOverlay();
-                const s = useChat.getState().sessions[key];
-                if (s) {
-                  setSelected(workspaceAt(s.cwd, boot.recents));
+              )}
+            >
+              <Sidebar
+                boot={boot}
+                selected={displayWorkspace}
+                onSelect={(ws) => {
+                  closeSidebarIfOverlay();
+                  selectWorkspace(ws);
+                }}
+                onNewChat={() => {
+                  closeSidebarIfOverlay();
+                  void handleNewChat();
+                }}
+                onOpenProject={() => {
+                  closeSidebarIfOverlay();
+                  void handleOpenProject();
+                }}
+                onSettings={() => {
+                  closeSidebarIfOverlay();
+                  setSettingsOpen(true);
+                }}
+                companions={
+                  <CompanionSection
+                    companions={companions ?? []}
+                    onCreate={() => setCompanionEditor({ companion: null })}
+                    onStart={(companion) => {
+                      closeSidebarIfOverlay();
+                      void handleNewChat(companion.id);
+                    }}
+                    onEdit={(companion) => setCompanionEditor({ companion })}
+                  />
                 }
-                useChat.getState().setActive(key);
-              }}
-            />
+                companionProfiles={companions}
+                projectSessions={projectSessions}
+                openSessions={openSessions}
+                activeKey={activeKey}
+                onOpenSummary={(summary) => {
+                  closeSidebarIfOverlay();
+                  void handleOpenSummary(summary);
+                }}
+                onDeleteSession={(path) => setDeleteTargets([path])}
+                onDeleteSessions={(paths) => setDeleteTargets(paths)}
+                onSelectOpen={(key) => {
+                  closeSidebarIfOverlay();
+                  const s = useChat.getState().sessions[key];
+                  if (s) {
+                    setSelected(workspaceAt(s.cwd, boot.recents));
+                  }
+                  useChat.getState().setActive(key);
+                }}
+              />
+            </ErrorBoundary>
           </div>
         </>
       ) : null}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <TopBar
-          workspace={displayWorkspace}
-          title={active ? sessionTitle(active) : t("New chat")}
-          state={state}
-          rightOpen={rightOpen}
-          sidebarOpen={sidebarOpen}
-          uiFontSize={boot.settings.uiFontSize}
-          preview={!insideShell}
-          sessionActions={
-            active ? (
-              <>
-                {activeCompanion ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={<Button variant="outline" size="sm" className="max-w-36 px-1.5" />}
-                      aria-label={t("Edit companion {name}", { name: activeCompanion.name })}
-                      onClick={() => setCompanionEditor({ companion: activeCompanion })}
-                    >
-                      <Sparkles data-icon="inline-start" aria-hidden />
-                      <span className="hidden truncate group-data-[topbar-stage=0]/topbar:inline">
-                        {activeCompanion.name}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {t("Edit companion {name}", { name: activeCompanion.name })}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : null}
-                <SessionActions
-                  onRename={() => setRenameOpen(true)}
-                  onClone={() => void handleClone()}
-                  onTree={() => setTreeOpen(true)}
-                  onCompact={() => void handleCompact()}
-                  onExport={() => void handleExport()}
-                  onReveal={() => void handleReveal()}
-                  onClose={() => void useChat.getState().close(active.key)}
-                  onDelete={() => active?.path && setDeleteTargets([active.path])}
-                />
-              </>
-            ) : undefined
-          }
-          onPalette={() => setPaletteOpen(true)}
-          onToggleRight={toggleRight}
-          onToggleSidebar={toggleSidebar}
-        />
+        <ErrorBoundary
+          region="top-bar"
+          fallback={({ reset, repeated }) => (
+            <PanelErrorFallback
+              reset={reset}
+              repeated={repeated}
+              className="h-auto shrink-0 border-b border-border"
+            />
+          )}
+        >
+          <TopBar
+            workspace={displayWorkspace}
+            title={active ? sessionTitle(active) : t("New chat")}
+            state={state}
+            rightOpen={rightOpen}
+            sidebarOpen={sidebarOpen}
+            uiFontSize={boot.settings.uiFontSize}
+            preview={!insideShell}
+            sessionActions={
+              active ? (
+                <>
+                  {activeCompanion ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={<Button variant="outline" size="sm" className="max-w-36 px-1.5" />}
+                        aria-label={t("Edit companion {name}", { name: activeCompanion.name })}
+                        onClick={() => setCompanionEditor({ companion: activeCompanion })}
+                      >
+                        <Sparkles data-icon="inline-start" aria-hidden />
+                        <span className="hidden truncate group-data-[topbar-stage=0]/topbar:inline">
+                          {activeCompanion.name}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {t("Edit companion {name}", { name: activeCompanion.name })}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                  <SessionActions
+                    onRename={() => setRenameOpen(true)}
+                    onClone={() => void handleClone()}
+                    onTree={() => setTreeOpen(true)}
+                    onCompact={() => void handleCompact()}
+                    onExport={() => void handleExport()}
+                    onReveal={() => void handleReveal()}
+                    onClose={() => void useChat.getState().close(active.key)}
+                    onDelete={() => active?.path && setDeleteTargets([active.path])}
+                  />
+                </>
+              ) : undefined
+            }
+            onPalette={() => setPaletteOpen(true)}
+            onToggleRight={toggleRight}
+            onToggleSidebar={toggleSidebar}
+          />
+        </ErrorBoundary>
         <div className="flex min-h-0 flex-1">
           <section className="flex min-w-0 flex-1 flex-col">
             {!boot.pi.checking && !boot.pi.compatible ? (
@@ -1351,12 +1380,20 @@ export function App() {
                 active.status === "loading" ||
                 active.truncated ||
                 active.error) ? (
-                <SessionTranscript
-                  key={active.path || active.key}
-                  session={active}
-                  items={items}
-                  onFork={(entryId) => void handleFork(entryId)}
-                />
+                <ErrorBoundary
+                  region="transcript"
+                  resetKeys={[active.key]}
+                  fallback={({ reset, repeated }) => (
+                    <PanelErrorFallback reset={reset} repeated={repeated} />
+                  )}
+                >
+                  <SessionTranscript
+                    key={active.path || active.key}
+                    session={active}
+                    items={items}
+                    onFork={(entryId) => void handleFork(entryId)}
+                  />
+                </ErrorBoundary>
               ) : (
                 <div className="h-full overflow-y-auto scroll-thin">
                   <EmptyState
@@ -1368,14 +1405,21 @@ export function App() {
               )}
             </div>
             {active ? (
-              <ExtensionStatusRail
-                statuses={active.statuses}
-                widgets={active.widgets}
-                showWidgets={boot.settings.showWidgets}
-              />
+              <ErrorBoundary
+                region="status-rail"
+                resetKeys={[active.statuses, active.widgets]}
+                // Extension status is decorative; the error is still recorded.
+                fallback={() => null}
+              >
+                <ExtensionStatusRail
+                  statuses={active.statuses}
+                  widgets={active.widgets}
+                  showWidgets={boot.settings.showWidgets}
+                />
+              </ErrorBoundary>
             ) : null}
             {active && active.dialogs[0] ? (
-              <DialogDock
+              <DialogDockBoundary
                 key={active.dialogs[0].id}
                 dialog={active.dialogs[0]}
                 pending={active.dialogs.length}
@@ -1387,71 +1431,84 @@ export function App() {
                 }
               />
             ) : null}
-            <Composer
-              draft={composerDraft}
-              onDraft={setComposerDraft}
-              onSubmit={() => void submit()}
-              running={running}
-              submitting={active?.submitting}
-              onStop={stop}
-              disabled={!boot.pi.compatible || active?.status === "loading"}
-              modelLabel={active?.model?.name ?? t("Choose model")}
-              thinking={active?.thinking}
-              contextUsage={active?.stats?.contextUsage ?? null}
-              contextBreakdown={active?.context ?? null}
-              compacting={active?.compacting}
-              onCompact={() => void handleCompact()}
-              onContextOpen={() => {
-                const key = useChat.getState().activeKey;
-                if (key) void useChat.getState().refreshContext(key);
-              }}
-              onOpenModelPicker={() => setModelPickerOpen(true)}
-              workspace={selected?.path}
-              commands={active?.commands}
-              attachments={active ? active.attachments : blankDraft.attachments}
-              onAddAttachment={(a) => {
-                if (!activeKey) {
-                  setBlankDraft((current) =>
-                    current.attachments.some((item) => item.id === a.id)
-                      ? current
-                      : { ...current, attachments: [...current.attachments, a] },
-                  );
-                  return;
+            <ErrorBoundary
+              region="composer"
+              fallback={({ reset, repeated }) => (
+                <PanelErrorFallback
+                  reset={reset}
+                  repeated={repeated}
+                  className="h-auto shrink-0 border-t border-border"
+                />
+              )}
+            >
+              <Composer
+                draft={composerDraft}
+                onDraft={setComposerDraft}
+                onSubmit={() => void submit()}
+                running={running}
+                submitting={active?.submitting}
+                onStop={stop}
+                disabled={!boot.pi.compatible || active?.status === "loading"}
+                modelLabel={active?.model?.name ?? t("Choose model")}
+                thinking={active?.thinking}
+                contextUsage={active?.stats?.contextUsage ?? null}
+                contextBreakdown={active?.context ?? null}
+                compacting={active?.compacting}
+                onCompact={() => void handleCompact()}
+                onContextOpen={() => {
+                  const key = useChat.getState().activeKey;
+                  if (key) void useChat.getState().refreshContext(key);
+                }}
+                onOpenModelPicker={() => setModelPickerOpen(true)}
+                workspace={selected?.path}
+                commands={active?.commands}
+                attachments={active ? active.attachments : blankDraft.attachments}
+                onAddAttachment={(a) => {
+                  if (!activeKey) {
+                    setBlankDraft((current) =>
+                      current.attachments.some((item) => item.id === a.id)
+                        ? current
+                        : { ...current, attachments: [...current.attachments, a] },
+                    );
+                    return;
+                  }
+                  const chat = useChat.getState();
+                  const target = chat.sessions[activeKey];
+                  if (target && !target.replacement && target.path === active?.path) {
+                    chat.addAttachment(activeKey, a);
+                  }
+                }}
+                onRemoveAttachment={(id) => {
+                  const key = useChat.getState().activeKey;
+                  if (key) useChat.getState().removeAttachment(key, id);
+                  else
+                    setBlankDraft((current) => ({
+                      ...current,
+                      attachments: current.attachments.filter((item) => item.id !== id),
+                    }));
+                }}
+                planMode={active?.statuses["brandy-agent:plan"] === "plan"}
+                permissionMode={permission.mode}
+                permissionOff={permission.off}
+                onPermissionMode={onPermissionMode}
+                externalPlanCommand={
+                  active?.commands.find((c) => /^plan(-mode)?$/i.test(c.name))?.name
                 }
-                const chat = useChat.getState();
-                const target = chat.sessions[activeKey];
-                if (target && !target.replacement && target.path === active?.path) {
-                  chat.addAttachment(activeKey, a);
-                }
-              }}
-              onRemoveAttachment={(id) => {
-                const key = useChat.getState().activeKey;
-                if (key) useChat.getState().removeAttachment(key, id);
-                else
-                  setBlankDraft((current) => ({
-                    ...current,
-                    attachments: current.attachments.filter((item) => item.id !== id),
-                  }));
-              }}
-              planMode={active?.statuses["brandy-agent:plan"] === "plan"}
-              permissionMode={permission.mode}
-              permissionOff={permission.off}
-              onPermissionMode={onPermissionMode}
-              externalPlanCommand={
-                active?.commands.find((c) => /^plan(-mode)?$/i.test(c.name))?.name
-              }
-              sendOnEnter={boot.settings.sendOnEnter}
-              loginSupported={boot.loginSupported}
-              uiFontSize={boot.settings.uiFontSize}
-              onTogglePlan={() => {
-                const key = useChat.getState().activeKey;
-                if (key)
-                  void useChat
-                    .getState()
-                    .togglePlan(key)
-                    .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
-              }}
-            />
+                sendOnEnter={boot.settings.sendOnEnter}
+                loginSupported={boot.loginSupported}
+                uiFontSize={boot.settings.uiFontSize}
+                onTogglePlan={() => {
+                  const key = useChat.getState().activeKey;
+                  if (key)
+                    void useChat
+                      .getState()
+                      .togglePlan(key)
+                      .catch((err) =>
+                        toast.error(err instanceof Error ? err.message : String(err)),
+                      );
+                }}
+              />
+            </ErrorBoundary>
           </section>
           {rightOpen ? (
             <>
@@ -1462,222 +1519,295 @@ export function App() {
                 onClick={() => setRightOpen(false)}
               />
               <div className="right-shell">
-                <RightPanel
-                  workspace={displayWorkspace}
-                  session={active}
-                  onClose={() => setRightOpen(false)}
-                  trustRevision={trustRevision}
-                  onRequestTrust={() => {
-                    if (displayWorkspace) void requestTrust(displayWorkspace.path);
-                  }}
-                />
+                <ErrorBoundary
+                  region="right-panel"
+                  resetKeys={[displayWorkspace?.path, active?.key]}
+                  fallback={({ reset, repeated }) => (
+                    <PanelErrorFallback
+                      reset={reset}
+                      repeated={repeated}
+                      onClose={() => setRightOpen(false)}
+                      closeLabel={t("Close panel")}
+                      className="border-l border-border bg-surface"
+                    />
+                  )}
+                >
+                  <RightPanel
+                    workspace={displayWorkspace}
+                    session={active}
+                    onClose={() => setRightOpen(false)}
+                    trustRevision={trustRevision}
+                    onRequestTrust={() => {
+                      if (displayWorkspace) void requestTrust(displayWorkspace.path);
+                    }}
+                  />
+                </ErrorBoundary>
               </div>
             </>
           ) : null}
         </div>
       </main>
 
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        actions={actions}
-        workspace={displayWorkspace?.path}
-        onOpenSession={(summary) => void handleOpenSummary(summary)}
-      />
-      {companionEditor ? (
-        <CompanionDialog
-          key={companionEditor.companion?.id ?? "new"}
-          companion={companionEditor.companion}
-          onClose={() => setCompanionEditor(null)}
-          onSave={saveCompanion}
-          onDelete={deleteCompanion}
+      <DialogBoundary region="command-palette" open={paletteOpen} onOpenChange={setPaletteOpen}>
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          actions={actions}
+          workspace={displayWorkspace?.path}
+          onOpenSession={(summary) => void handleOpenSummary(summary)}
         />
-      ) : null}
-      <SettingsDialog
+      </DialogBoundary>
+      <DialogBoundary
+        region="companion"
+        open={!!companionEditor}
+        onOpenChange={(next) => {
+          if (!next) setCompanionEditor(null);
+        }}
+      >
+        {companionEditor ? (
+          <CompanionDialog
+            key={companionEditor.companion?.id ?? "new"}
+            companion={companionEditor.companion}
+            onClose={() => setCompanionEditor(null)}
+            onSave={saveCompanion}
+            onDelete={deleteCompanion}
+          />
+        ) : null}
+      </DialogBoundary>
+      <DialogBoundary
+        region="settings"
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        boot={boot}
-        theme={theme}
-        onTheme={(t) => void chooseTheme(t)}
-        palette={colorPalette}
-        onPalette={(p) => void choosePalette(p)}
-        onReload={() => void load()}
-        onMCP={() => {
-          setSettingsOpen(false);
-          setMCPOpen(true);
-        }}
-        onLogin={() => {
-          setSettingsOpen(false);
-          setLoginOpen(true);
-        }}
-        workspace={displayWorkspace?.path}
-        confirmedHash={piConfigHash}
-        onConfirmed={setPiConfigHash}
-      />
-      <PiConfigDialog
+        kind="config"
+      >
+        <SettingsDialog
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          boot={boot}
+          theme={theme}
+          onTheme={(t) => void chooseTheme(t)}
+          palette={colorPalette}
+          onPalette={(p) => void choosePalette(p)}
+          onReload={() => void load()}
+          onMCP={() => {
+            setSettingsOpen(false);
+            setMCPOpen(true);
+          }}
+          onLogin={() => {
+            setSettingsOpen(false);
+            setLoginOpen(true);
+          }}
+          workspace={displayWorkspace?.path}
+          confirmedHash={piConfigHash}
+          onConfirmed={setPiConfigHash}
+        />
+      </DialogBoundary>
+      <DialogBoundary
+        region="pi-config"
         open={piConfigOpen}
         onOpenChange={setPiConfigOpen}
-        workspace={displayWorkspace?.path}
-        confirmedHash={piConfigHash}
-        onConfirmed={setPiConfigHash}
-        onOpenMCP={() => {
-          setPiConfigOpen(false);
-          setMCPOpen(true);
-        }}
-        loginSupported={boot.loginSupported}
-        onLogin={() => {
-          setPiConfigOpen(false);
-          setLoginOpen(true);
-        }}
-      />
-      <MCPDialog open={mcpOpen} onOpenChange={setMCPOpen} workspace={displayWorkspace?.path} />
-      <WorktreeDialog
-        open={worktreeOpen}
-        onOpenChange={setWorktreeOpen}
-        workspace={displayWorkspace?.path}
-        onOpen={(path) => {
-          setWorktreeOpen(false);
-          void handleOpenPath(path);
-        }}
-        trustRevision={trustRevision}
-        onRequestTrust={() => {
-          const path = displayWorkspace?.path;
-          if (!path) return;
-          // Close first so the two dialogs never stack, then reopen it.
-          setWorktreeOpen(false);
-          void requestTrust(path, () => setWorktreeOpen(true));
-        }}
-      />
-      <Suspense fallback={null}>
-        <LoginDialog
-          open={loginOpen}
-          onOpenChange={setLoginOpen}
-          codeFontSize={boot.settings.codeFontSize}
-          onDone={() => {
-            void load();
-            const key = useChat.getState().activeKey;
-            if (key)
-              void useChat
-                .getState()
-                .refreshModels(key)
-                .catch(() => {});
+        kind="config"
+      >
+        <PiConfigDialog
+          open={piConfigOpen}
+          onOpenChange={setPiConfigOpen}
+          workspace={displayWorkspace?.path}
+          confirmedHash={piConfigHash}
+          onConfirmed={setPiConfigHash}
+          onOpenMCP={() => {
+            setPiConfigOpen(false);
+            setMCPOpen(true);
+          }}
+          loginSupported={boot.loginSupported}
+          onLogin={() => {
+            setPiConfigOpen(false);
+            setLoginOpen(true);
           }}
         />
-      </Suspense>
-      <ConfirmDialog
+      </DialogBoundary>
+      <DialogBoundary region="mcp" open={mcpOpen} onOpenChange={setMCPOpen} kind="config">
+        <MCPDialog open={mcpOpen} onOpenChange={setMCPOpen} workspace={displayWorkspace?.path} />
+      </DialogBoundary>
+      <DialogBoundary region="worktree" open={worktreeOpen} onOpenChange={setWorktreeOpen}>
+        <WorktreeDialog
+          open={worktreeOpen}
+          onOpenChange={setWorktreeOpen}
+          workspace={displayWorkspace?.path}
+          onOpen={(path) => {
+            setWorktreeOpen(false);
+            void handleOpenPath(path);
+          }}
+          trustRevision={trustRevision}
+          onRequestTrust={() => {
+            const path = displayWorkspace?.path;
+            if (!path) return;
+            // Close first so the two dialogs never stack, then reopen it.
+            setWorktreeOpen(false);
+            void requestTrust(path, () => setWorktreeOpen(true));
+          }}
+        />
+      </DialogBoundary>
+      <DialogBoundary region="login" open={loginOpen} onOpenChange={setLoginOpen}>
+        <Suspense fallback={null}>
+          <LoginDialog
+            open={loginOpen}
+            onOpenChange={setLoginOpen}
+            codeFontSize={boot.settings.codeFontSize}
+            onDone={() => {
+              void load();
+              const key = useChat.getState().activeKey;
+              if (key)
+                void useChat
+                  .getState()
+                  .refreshModels(key)
+                  .catch(() => {});
+            }}
+          />
+        </Suspense>
+      </DialogBoundary>
+      <DialogBoundary
+        region="confirm-delete"
         open={deleteTargets.length > 0}
         onOpenChange={(next) => {
-          if (!next && deleting) return;
-          if (!next) setDeleteTargets([]);
+          if (!next && !deleting) setDeleteTargets([]);
         }}
-        busy={deleting}
-        title={
-          deleteTargets.length > 1
-            ? t("Delete {count} sessions?", { count: deleteTargets.length })
-            : t("Delete this session?")
-        }
-        message={
-          deleteTargets.length > 1
-            ? t("The session files move to the Trash. Your project files are untouched.")
-            : t("The session file moves to the Trash. Your project files are untouched.")
-        }
-        confirmLabel={t("Move to Trash")}
-        danger
-        onConfirm={async () => {
-          if (deleting) return;
-          setDeleting(true);
-          const targets = [...deleteTargets];
-          let deleted = 0;
-          let failed = 0;
-          let firstError = "";
-          try {
-            const live = Object.values(useChat.getState().sessions).filter(
-              (item) => item.path && targets.includes(item.path),
-            );
-            await Promise.all(
-              live.map(async (item) => {
-                try {
-                  await useChat.getState().close(item.key);
-                } catch (err) {
-                  if (!firstError) firstError = err instanceof Error ? err.message : String(err);
-                }
-              }),
-            );
-            for (const path of targets) {
-              try {
-                await api.deleteSession(path);
-                deleted++;
-              } catch (err) {
-                failed++;
-                if (!firstError) firstError = err instanceof Error ? err.message : String(err);
-              }
-            }
-            if (failed > 0) {
-              toast.error(
-                t(
-                  failed === 1 ? "Session was not deleted." : "{count} sessions were not deleted.",
-                  { count: failed },
-                ),
-                firstError ? { description: firstError } : undefined,
+      >
+        <ConfirmDialog
+          open={deleteTargets.length > 0}
+          onOpenChange={(next) => {
+            if (!next && deleting) return;
+            if (!next) setDeleteTargets([]);
+          }}
+          busy={deleting}
+          title={
+            deleteTargets.length > 1
+              ? t("Delete {count} sessions?", { count: deleteTargets.length })
+              : t("Delete this session?")
+          }
+          message={
+            deleteTargets.length > 1
+              ? t("The session files move to the Trash. Your project files are untouched.")
+              : t("The session file moves to the Trash. Your project files are untouched.")
+          }
+          confirmLabel={t("Move to Trash")}
+          danger
+          onConfirm={async () => {
+            if (deleting) return;
+            setDeleting(true);
+            const targets = [...deleteTargets];
+            let deleted = 0;
+            let failed = 0;
+            let firstError = "";
+            try {
+              const live = Object.values(useChat.getState().sessions).filter(
+                (item) => item.path && targets.includes(item.path),
               );
-            }
-            if (deleted > 0) {
-              toast.success(
-                t(deleted === 1 ? "Session moved to Trash" : "{count} sessions moved to Trash", {
-                  count: deleted,
+              await Promise.all(
+                live.map(async (item) => {
+                  try {
+                    await useChat.getState().close(item.key);
+                  } catch (err) {
+                    if (!firstError) firstError = err instanceof Error ? err.message : String(err);
+                  }
                 }),
               );
+              for (const path of targets) {
+                try {
+                  await api.deleteSession(path);
+                  deleted++;
+                } catch (err) {
+                  failed++;
+                  if (!firstError) firstError = err instanceof Error ? err.message : String(err);
+                }
+              }
+              if (failed > 0) {
+                toast.error(
+                  t(
+                    failed === 1
+                      ? "Session was not deleted."
+                      : "{count} sessions were not deleted.",
+                    { count: failed },
+                  ),
+                  firstError ? { description: firstError } : undefined,
+                );
+              }
+              if (deleted > 0) {
+                toast.success(
+                  t(deleted === 1 ? "Session moved to Trash" : "{count} sessions moved to Trash", {
+                    count: deleted,
+                  }),
+                );
+              }
+            } finally {
+              setDeleting(false);
+              setDeleteTargets([]);
+              void refreshProjectSessions();
             }
-          } finally {
-            setDeleting(false);
-            setDeleteTargets([]);
-            void refreshProjectSessions();
-          }
-        }}
-      />
-      <SessionTreeDialog
-        open={treeOpen}
-        onOpenChange={setTreeOpen}
-        sessionId={active?.appId}
-        onNavigate={handleNavigate}
-        onClone={handleClone}
-      />
-      <TrustDialog
-        info={trustInfo}
+          }}
+        />
+      </DialogBoundary>
+      <DialogBoundary region="session-tree" open={treeOpen} onOpenChange={setTreeOpen}>
+        <SessionTreeDialog
+          open={treeOpen}
+          onOpenChange={setTreeOpen}
+          sessionId={active?.appId}
+          onNavigate={handleNavigate}
+          onClone={handleClone}
+        />
+      </DialogBoundary>
+      <DialogBoundary
+        region="trust"
         open={trustOpen}
         onOpenChange={(open) => {
           if (!open) settleTrust(false);
         }}
-        onChoose={(trusted) => void chooseTrust(trusted)}
-      />
-      <ModelPickerDialog
+      >
+        <TrustDialog
+          info={trustInfo}
+          open={trustOpen}
+          onOpenChange={(open) => {
+            if (!open) settleTrust(false);
+          }}
+          onChoose={(trusted) => void chooseTrust(trusted)}
+        />
+      </DialogBoundary>
+      <DialogBoundary
+        region="model-picker"
         open={modelPickerOpen}
         onOpenChange={setModelPickerOpen}
-        session={active}
-        onChooseModel={async (model) => {
-          const key = useChat.getState().activeKey;
-          if (key) await useChat.getState().chooseModel(key, model);
-        }}
-        onChooseThinking={async (level) => {
-          const key = useChat.getState().activeKey;
-          if (key) await useChat.getState().chooseThinking(key, level);
-        }}
-        onToggleAutoCompaction={async (enabled) => {
-          const key = useChat.getState().activeKey;
-          if (key) await useChat.getState().setAutoCompaction(key, enabled);
-        }}
-        onRefresh={async () => {
-          const key = useChat.getState().activeKey;
-          if (key) await useChat.getState().refreshModels(key);
-        }}
-      />
-      <RenameDialog
-        open={renameOpen}
-        onOpenChange={setRenameOpen}
-        initial={active?.name ?? ""}
-        placeholder={active ? sessionTitle(active) : undefined}
-        onSave={handleRename}
-      />
+        kind="config"
+      >
+        <ModelPickerDialog
+          open={modelPickerOpen}
+          onOpenChange={setModelPickerOpen}
+          session={active}
+          onChooseModel={async (model) => {
+            const key = useChat.getState().activeKey;
+            if (key) await useChat.getState().chooseModel(key, model);
+          }}
+          onChooseThinking={async (level) => {
+            const key = useChat.getState().activeKey;
+            if (key) await useChat.getState().chooseThinking(key, level);
+          }}
+          onToggleAutoCompaction={async (enabled) => {
+            const key = useChat.getState().activeKey;
+            if (key) await useChat.getState().setAutoCompaction(key, enabled);
+          }}
+          onRefresh={async () => {
+            const key = useChat.getState().activeKey;
+            if (key) await useChat.getState().refreshModels(key);
+          }}
+        />
+      </DialogBoundary>
+      <DialogBoundary region="rename" open={renameOpen} onOpenChange={setRenameOpen}>
+        <RenameDialog
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+          initial={active?.name ?? ""}
+          placeholder={active ? sessionTitle(active) : undefined}
+          onSave={handleRename}
+        />
+      </DialogBoundary>
       <Toaster />
     </div>
   );

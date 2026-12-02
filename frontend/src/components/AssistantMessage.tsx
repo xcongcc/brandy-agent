@@ -13,16 +13,42 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import { crashCheck } from "../lib/crash-switch";
 import { messageTime } from "../lib/format";
-import type { ChatItem } from "../lib/transcript";
+import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { t } from "../lib/i18n";
+import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { ToolCard } from "./ToolCard";
 
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
 
 type AssistantItem = Extract<ChatItem, { kind: "assistant" }>;
 
+/** A tool card behind its own error boundary; the rest of the message keeps rendering. */
+export function ToolCardBoundary({ tool }: { tool: ToolBlock }) {
+  return (
+    <ErrorBoundary
+      region="tool-card"
+      resetKeys={[tool]}
+      fallback={({ reset, repeated }) => (
+        <InlineErrorFallback
+          message={t("Could not display the {tool} tool call", { tool: tool.name })}
+          reset={reset}
+          repeated={repeated}
+        />
+      )}
+    >
+      <ToolCard tool={tool} />
+    </ErrorBoundary>
+  );
+}
+
+function PlainText({ text }: { text: string }) {
+  return <div className="whitespace-pre-wrap text-body leading-7 text-fg">{text}</div>;
+}
+
 export function AssistantMessage({ item }: { item: AssistantItem }) {
+  crashCheck("message", item.id);
   // Text in a message that also calls tools is a preamble, not the answer.
   // Fold it into that segment's thinking row so the final output stands alone.
   const foldsSteps =
@@ -49,16 +75,27 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
           if (block.kind === "text") {
             if (foldsSteps) return null;
             return (
-              <Suspense
+              <ErrorBoundary
                 key={i}
-                fallback={
-                  <div className="whitespace-pre-wrap text-body leading-7 text-fg">
-                    {block.text}
+                region="markdown"
+                resetKeys={[block.text]}
+                // Formatting is optional: show the text as it is.
+                fallback={() => (
+                  <div>
+                    <PlainText text={block.text} />
+                    <p className="text-micro text-faint">
+                      {t("Formatting failed; showing plain text.")}
+                    </p>
                   </div>
-                }
+                )}
               >
-                <Markdown text={block.text} streaming={item.live && i === item.blocks.length - 1} />
-              </Suspense>
+                <Suspense fallback={<PlainText text={block.text} />}>
+                  <Markdown
+                    text={block.text}
+                    streaming={item.live && i === item.blocks.length - 1}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             );
           }
           if (block.kind === "thinking") {
@@ -82,7 +119,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
               />
             );
           }
-          return <ToolCard key={block.id || i} tool={block} />;
+          return <ToolCardBoundary key={block.id || i} tool={block} />;
         })}
         {item.error ? (
           <Bubble variant="destructive" className="my-2 max-w-full">

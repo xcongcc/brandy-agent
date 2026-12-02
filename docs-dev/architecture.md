@@ -163,6 +163,34 @@ A session can receive events before its id is ready. The `orphan` queue covers t
 
 The transcript uses TanStack Virtual. It renders only the visible area and overscan.
 
+### Render errors
+
+A render error in one region must not blank the window. `frontend/src/components/ErrorBoundary.tsx` holds the boundary (a React class component), its fallbacks, and `DialogBoundary`. A boundary catches errors thrown while its subtree renders, in effects, and in constructors, including subtrees rendered through portals. It does not catch event handlers or promises; those catch their own errors and show a toast.
+
+| Region | Fallback | Resets when |
+| --- | --- | --- |
+| Root (`app/root.tsx`, outside every provider) | Full window: Try again, Reload window, Copy details | Try again |
+| Transcript | Panel notice in the transcript area | The active session changes |
+| Transcript row | One-line notice "Could not display this message" | The row's item changes (a live row retries on the next delta) |
+| Markdown block | The block's text as plain text, with a note | The text changes |
+| Tool card | One-line notice naming the tool | The tool block changes |
+| Extension status rail | Nothing (the error is still recorded) | Statuses or widgets change |
+| Approval dock (`DialogDockBoundary`) | Notice with Cancel request, so pi is not left waiting | The next request |
+| Sidebar, top bar, composer, right panel | Panel notice in the slot; sidebar and panel also offer Hide/Close | Try again; the right panel also on a project or session change |
+| Each App-level dialog (`DialogBoundary`) | A dialog that still closes with Escape | The dialog closes and reopens |
+
+A second failure right after Try again, with no new data, switches a region's fallback to the restart copy (Reload window). Settings, pi configuration, MCP, and the model picker use the `config` kind: the copy says a settings file may hold a value brandy cannot show.
+
+Try again on the root remounts `App`. State that must survive is outside React:
+
+- `useChat` keeps sessions, the active session, per-session drafts, and the new-chat draft and permission mode (`blankDraft`, `blankMode`).
+- `startAgentEvents()` subscribes the store to pi events once per page, before the first render, so events keep arriving while the fallback shows.
+- Settings notices and the pi configuration review run once per page (module scope in `App.tsx`).
+
+After a remount, the workspace selection is recomputed from `bootstrap` and falls back to `settings.lastWorkspace`. The active session is kept. The selected panel tab and open dialogs reset. Reload window reloads the page: brandy reopens the last chat from history, and pi processes keep running in Go but the page does not reattach to them.
+
+Errors are logged with `console.error` and kept in memory (`lib/ui-errors.ts`, last 20, repeats collapsed into a count). A record holds the time, region, error type, a redacted message (quoted text, JSON snippets, paths, and URLs replaced by `…`, at most 160 characters), and up to 8 component names. It holds no props, item data, or stack frames. Copy details and Settings → Diagnostics → Copy report add the records to the support report (`lib/support-report.ts`). There is no file log. The global `error` and `unhandledrejection` listeners only record. The root's `onCaughtError` is a no-op, so each caught error is logged once, by its boundary.
+
 ## First paint
 
 brandy does not wait for pi to rebuild context. When a session opens:

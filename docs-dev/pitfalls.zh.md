@@ -380,3 +380,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-081：命令规则读取原始文字，而不是 shell 单词
 **证据。** #71：正则规则漏掉了 `\sudo ls`、`"sudo" ls`、`/usr/bin/sudo ls`、`pkexec ls`、`. <(curl …)`、`curl … | python3`、`git -C . push -f` 和 `git push --mirror`，又对 `git push origin feature-fix`（分支名中的 `-f`）和 `git commit -m 'fix: su bug'`（说明中的单词）误报。一个用解析规则替换这些正则的方案经过两轮安全审查，发现了七处回归：main 会询问而解析器不询问的命令（`echo "x; sudo reboot" | sh`、`git log -1 --format=%B | sh`、`git -c alias.p=push p -f`、带值的 push 选项、提前关闭替换的 `case` 模式）。随后对 PR #74 的审查攻破了所有只看复合命令中一部分的证据：`${x:-"}"}" #"` 和回车让注释识别错位；文字绕过执行者黑名单到达 `$SHELL`、`/bin/s?`、`awk '{system($0)}'` 和 `> x.sh && ./x.sh`；按匹配起点认定的 git 证据覆盖了 `git push origin x && git push ${x}-f` 和 `GIT_SSH_COMMAND=… git push`。更早的单词边界修复见 P-080。
 **规则。** shell 解析只增加风险；main 的正则规则继续在原始文字上运行。只有整条输入是一个由字面单词组成的简单命令、并有解析器给出的列明种类（message、git）的证据时，才能去掉 main 的询问，并且每一处去掉都列在 `explain().suppressed` 中。不要因为复合命令中的某一部分去掉询问，也不要试图列举所有能运行文字的程序。命令名和 git 选项在拆分后的未加引号单词上匹配；带引号的参数按代码处理，除非它是已知的文字参数。每个用例都加进 `shell word rules` 测试，并保持 `no regression from main` 对照测试通过。`internal/bridge/testdata/policy-<sha>.ts` 从不原地修改。有意去掉或收窄某个询问的 PR，用本 PR 修改后的规则新建对照文件，以该 PR 的 head 提交命名，在同一个 PR 中删除旧文件，并在 PR 描述中列出每一处去掉的询问（命令、旧代码、新代码）；这份清单通过在完整语料上运行新旧两份对照生成，审查者逐项对照「只能去掉误报」的规则检查。只增加询问的 PR 保留现有对照文件。
+
+### P-082：错误边界不捕获事件处理函数和 Promise
+**证据。** React 错误边界捕获子树渲染、effect 和构造函数中抛出的错误。`onClick` 处理函数里的错误或被拒绝的 Promise 不会到达边界，因此给区域套上边界并不能让其中的操作变安全。区域兜底界面如果丢掉必需的操作，也会让 pi 卡住：审批面板负责回复待处理的扩展请求，没有它 pi 会一直等待。
+**规则。** 在事件处理函数和异步代码中捕获错误并在原处显示 toast。全局 `error` 和 `unhandledrejection` 监听只做记录。区域兜底界面保留 pi 或用户依赖的操作（审批面板的兜底界面保留「取消请求」；对话框的兜底界面仍能关闭）。
