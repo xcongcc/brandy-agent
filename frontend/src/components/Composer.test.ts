@@ -328,6 +328,63 @@ describe("Composer permission chip", () => {
       },
     ));
 
+  it("shows Auto as a named shield at every width, like Default", () =>
+    withComposer(
+      { permissionMode: "auto", onPermissionMode: () => {}, thinking: "high" },
+      (_input, _onSubmit, container) => {
+        const hint = container.querySelector('[role="status"]')!;
+        for (const [width, hintShown] of [
+          [1200, true],
+          [COMPOSER_HINT_BELOW.quiet, true],
+          [COMPOSER_HINT_BELOW.quiet - 1, false],
+          [COMPOSER_TOOLS_BELOW - 1, false],
+          [300, false],
+        ] as const) {
+          resize(width);
+          const el = chip(container)!;
+          expect(el.classList.contains("hidden"), `${width}`).toBe(false);
+          expect(el.textContent?.trim(), `${width}`).toBe("");
+          expect(el.getAttribute("aria-label"), `${width}`).toBe("Auto");
+          expect(el.getAttribute("data-permission-mode")).toBe("auto");
+          expect(hint.classList.contains("hidden"), `${width}`).toBe(!hintShown);
+        }
+      },
+    ));
+
+  it("switches to Auto at once from the menu and back to Default", async () => {
+    const onPermissionMode = vi.fn();
+    await withComposer({ permissionMode: "smart", onPermissionMode }, async (_i, _s, container) => {
+      await open(chip(container)!);
+      const items = [...document.body.querySelectorAll<HTMLElement>('[data-slot="menu-item"]')].map(
+        (el) => el.textContent ?? "",
+      );
+      expect(items.map((text) => text.split(/(?=[A-Z])/)[0])).toEqual([
+        "Default",
+        "Auto",
+        "Full access",
+      ]);
+      expect(menuItem("Auto").textContent).toContain("An AI check approves low-risk calls");
+      await act(async () => menuItem("Auto").click());
+      expect(onPermissionMode.mock.calls).toEqual([["auto"]]);
+      expect(document.body.querySelector("[role=dialog]")).toBeNull();
+      expect(chip(container)!.getAttribute("aria-label")).toBe("Auto");
+
+      await open(chip(container)!);
+      await act(async () => menuItem("Default").click());
+      expect(onPermissionMode.mock.calls).toEqual([["auto"], ["smart"]]);
+    });
+  });
+
+  it("names Auto in Chinese", () => {
+    setLocale("zh");
+    return withComposer(
+      { permissionMode: "auto", onPermissionMode: () => {} },
+      (_input, _onSubmit, container) => {
+        expect(chip(container)!.getAttribute("aria-label")).toBe("自动授权");
+      },
+    );
+  });
+
   it.each([
     ["disabled", "Approvals off"],
     ["other-guard", "Other guard"],

@@ -288,7 +288,7 @@ skills，以及 guard/status 扩展。注册我们自己的版本会遮蔽它们
 ### P-063：正则表带不了标签
 **现象。** 智能批准对 `RegExp` 数组调用 `rule.re.test(...)` 和
 `rule.label`。这个数组是可执行 JavaScript，所以只有遇到有风险的 bash 命令时才失败。
-**规则。** 把正则和人类可读标签放在同一个对象里，用 `.map((rule) => rule.re)`
+**规则。** 把正则和它的风险 id 放在同一个对象里，用 `.map((rule) => rule.re)`
 导出会修改命令的正则。用 Vite+ 对 bridge 做类型检查；只 grep bridge 文本的 Go 测试抓不到这个问题。
 
 ### P-064：Vite+ 的类型感知检查包含内嵌 bridge

@@ -1,4 +1,4 @@
-import { Check, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import { Check, ShieldAlert, ShieldCheck, ShieldHalf, ShieldOff } from "lucide-react";
 import { useState } from "react";
 
 import * as Menu from "@/components/ui/menu-compat";
@@ -6,18 +6,26 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
 import type { PermissionOff } from "../lib/permission-mode";
-import type { PermissionPolicy } from "../lib/types";
+import { PERMISSION_MODES, type PermissionPolicy } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 export function permissionModeLabel(mode: PermissionPolicy): string {
-  return mode === "allow" ? t("Full access") : t("Default");
+  if (mode === "allow") return t("Full access");
+  if (mode === "auto") return t("Auto");
+  return t("Default");
 }
 
 export function permissionModeDescription(mode: PermissionPolicy): string {
-  return mode === "allow"
-    ? t("No built-in approval prompts.")
-    : t("Asks before risky commands, sensitive files, and changes outside the project.");
+  if (mode === "allow") return t("No built-in approval prompts.");
+  if (mode === "auto") {
+    return t(
+      "An AI check approves low-risk calls; high-risk or unclear calls, and calls it cannot check, ask you.",
+    );
+  }
+  return t("Asks before risky commands, sensitive files, and changes outside the project.");
 }
+
+const MODE_ICONS = { smart: ShieldCheck, auto: ShieldHalf, allow: ShieldAlert };
 
 /** The risk text shown before Full access is chosen, after a one-line lead. */
 export function fullAccessWarning(lead: string): string {
@@ -35,8 +43,9 @@ export function fullAccessWarning(lead: string): string {
  * built-in approvals are off and the chip only explains where to change that.
  *
  * Only Full access is named in the toolbar, and only at composer stages 0 and
- * 1. Default and the off states are a bare shield at every width; their name
- * is in the `aria-label` and the tooltip.
+ * 1: it is the one mode that never asks. Default, Auto, and the off states are
+ * a bare shield at every width; their name is in the `aria-label` and the
+ * tooltip.
  */
 export function PermissionChip({
   mode,
@@ -79,7 +88,7 @@ export function PermissionChip({
   }
 
   const label = permissionModeLabel(mode);
-  const Icon = mode === "allow" ? ShieldAlert : ShieldCheck;
+  const Icon = MODE_ICONS[mode];
   return (
     <>
       <Menu.Root>
@@ -115,7 +124,7 @@ export function PermissionChip({
               else onChange?.(next);
             }}
           >
-            {(["smart", "allow"] as const).map((value) => (
+            {PERMISSION_MODES.map((value) => (
               <Menu.RadioItem
                 key={value}
                 value={value}

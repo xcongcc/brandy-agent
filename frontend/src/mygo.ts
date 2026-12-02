@@ -494,8 +494,8 @@ export interface StartRequest {
   /** CompanionID links a saved prompt persona to a new session only. */
   companionId?: string;
   /**
-   * PermissionMode is the permission mode of a new session only ("smart" or
-   * "allow"). Empty uses the default from settings. A resumed session
+   * PermissionMode is the permission mode of a new session only ("smart",
+   * "auto", or "allow"). Empty uses the default from settings. A resumed session
    * keeps the mode saved in its file.
    */
   permissionMode?: string;

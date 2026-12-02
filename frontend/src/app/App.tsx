@@ -193,7 +193,7 @@ export function App() {
   );
   const items = useMemo(() => {
     if (!folded) return [];
-    const tail = liveItem(activeLive, folded.results, activeRuns);
+    const tail = liveItem(activeLive, folded.results, activeRuns, folded.approvals);
     return tail ? [...folded.items, tail] : folded.items;
   }, [folded, activeLive, activeRuns]);
 

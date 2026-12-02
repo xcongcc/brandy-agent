@@ -433,3 +433,190 @@ func TestAutoTitleRealPi(t *testing.T) {
 		m.Close(info.ID)
 	})
 }
+
+// TestAutoApprovalRealPi runs one judged allow and one floor ask through the
+// bundled bridge in a real pi against a local fake provider, so it spends no
+// model tokens. The fake model asks for a tool call, the bridge's AI check
+// gets the judge reply, and the floor call is answered with Deny.
+func TestAutoApprovalRealPi(t *testing.T) {
+	if os.Getenv("BRANDY_AGENT_INTEGRATION") != "1" {
+		t.Skip("set BRANDY_AGENT_INTEGRATION=1 to run against the installed pi")
+	}
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	t.Setenv("PI_OFFLINE", "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	st := piinfo.Discover(ctx, os.Getenv("BRANDY_AGENT_PI"))
+	if !st.Found || !st.Compatible {
+		t.Fatalf("pi is not usable: %+v", st)
+	}
+	judged := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body := string(data)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk := func(delta map[string]any, finish any) {
+			out, _ := json.Marshal(map[string]any{
+				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": "fake-model",
+				"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
+			})
+			fmt.Fprintf(w, "data: %s\n\n", out)
+		}
+		switch {
+		case strings.Contains(body, "You classify one pending tool call"):
+			judged <- body
+			chunk(map[string]any{"role": "assistant", "content": `{"decision":"allow","risk":"low","reason":"Lists a system folder without changing it."}`}, nil)
+			chunk(map[string]any{}, "stop")
+		case strings.Contains(body, "tool_call_id"):
+			chunk(map[string]any{"role": "assistant", "content": "Done."}, nil)
+			chunk(map[string]any{}, "stop")
+		default:
+			command := "ls /etc"
+			if strings.Contains(body, "elevate") {
+				command = "sudo ls"
+			}
+			args, _ := json.Marshal(map[string]string{"command": command})
+			chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+				"index": 0, "id": "call_1", "type": "function",
+				"function": map[string]any{"name": "bash", "arguments": string(args)},
+			}}}, nil)
+			chunk(map[string]any{}, "tool_calls")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	models := fmt.Sprintf(`{"providers":{"fake":{"baseUrl":%q,"api":"openai-completions","apiKey":"test","models":[{"id":"fake-model"}]}}}`, srv.URL+"/v1")
+	if err := os.WriteFile(filepath.Join(agentDir, "models.json"), []byte(models), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"defaultProvider":"fake","defaultModel":"fake-model"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	store, err := settings.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *settings.Settings) error {
+		c.AutoTitle = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bridgePath, err := bridge.Ensure(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type uiRequest struct {
+		ID     string `json:"id"`
+		Method string `json:"method"`
+		Title  string `json:"title"`
+	}
+	type piEvent struct {
+		Type string `json:"type"`
+	}
+	dialogs := make(chan uiRequest, 16)
+	events := make(chan piEvent, 256)
+	m := NewManager(store, fixedExecutable(st.Path), func(ev Event) {
+		switch ev.Kind {
+		case "extension-ui":
+			var req uiRequest
+			if json.Unmarshal(ev.Raw, &req) == nil && req.Method == "select" {
+				dialogs <- req
+			}
+		case "event":
+			var raw piEvent
+			if json.Unmarshal(ev.Raw, &raw) == nil {
+				events <- raw
+			}
+		}
+	})
+	t.Cleanup(m.shutdown)
+	m.setBridgePath(bridgePath)
+	m.setGuardGate("on")
+	waitSettled := func() {
+		t.Helper()
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type == "agent_settled" {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatal("the run did not settle")
+			}
+		}
+	}
+	entries := func(id string) string {
+		t.Helper()
+		raw, err := m.GetEntries(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	t.Run("the AI check allows a flagged read-only command", func(t *testing.T) {
+		info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir(), PermissionMode: "auto"})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if _, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: "list /etc"}); err != nil {
+			t.Fatalf("prompt: %v", err)
+		}
+		waitSettled()
+		select {
+		case req := <-dialogs:
+			t.Fatalf("an allowed call asked: %q", req.Title)
+		default:
+		}
+		if len(judged) != 1 {
+			t.Fatalf("judge requests = %d, want 1", len(judged))
+		}
+		body := <-judged
+		if !strings.Contains(body, `\"command\":\"ls /etc\"`) || !strings.Contains(body, "outside_command") {
+			t.Fatalf("judge request = %s", body)
+		}
+		got := entries(info.ID)
+		if !strings.Contains(got, `"customType":"brandy-agent-approval"`) ||
+			!strings.Contains(got, `"toolCallId":"call_1"`) ||
+			!strings.Contains(got, "Lists a system folder without changing it.") {
+			t.Fatalf("no approval entry in %s", got)
+		}
+		m.Close(info.ID)
+	})
+
+	t.Run("a floor call asks without the AI check", func(t *testing.T) {
+		info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir(), PermissionMode: "auto"})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if _, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: "elevate and list"}); err != nil {
+			t.Fatalf("prompt: %v", err)
+		}
+		var req uiRequest
+		select {
+		case req = <-dialogs:
+		case <-ctx.Done():
+			t.Fatal("the floor call did not ask")
+		}
+		if !strings.HasPrefix(req.Title, "brandy-agent:approval\n") ||
+			!strings.Contains(req.Title, `"floor":["privilege"]`) || strings.Contains(req.Title, `"judge"`) {
+			t.Fatalf("approval title = %q", req.Title)
+		}
+		deny := "Deny"
+		if err := m.RespondUI(ctx, info.ID, UIResponse{ID: req.ID, Value: &deny}); err != nil {
+			t.Fatal(err)
+		}
+		waitSettled()
+		if len(judged) != 0 {
+			t.Fatalf("a floor call reached the AI check: %d requests", len(judged))
+		}
+		if strings.Contains(entries(info.ID), "brandy-agent-approval") {
+			t.Fatal("a denied floor call recorded an AI approval")
+		}
+		m.Close(info.ID)
+	})
+}

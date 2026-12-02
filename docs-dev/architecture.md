@@ -72,7 +72,7 @@ Start arguments:
 
 - New session: `--session-id <id>`, optional `--name`, `--approve`, `-e <bridge>`.
 - Resume: `--session <path>`.
-- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart` or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, `BRANDY_AGENT_SETTINGS_PATH`, the companion variables, `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), and the profile paths below.
+- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart`, `auto`, or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, `BRANDY_AGENT_SETTINGS_PATH`, the companion variables, `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), and the profile paths below.
 
 The agent manager maps a session id to its process. When a session closes, Go closes stdin, waits 3 seconds, then kills the process.
 
@@ -293,9 +293,13 @@ git before 2.36 reads `core.fsmonitor=false` as the hook command `false`, which 
 Approvals:
 
 - The `tool_call` event checks the tool name and arguments.
-- The gate (on or off) is fixed when the process starts. The permission mode belongs to the session: Default (`smart`) or Full access (`allow`), saved as a `brandy-agent-permissions` custom entry and switched by the `/brandy-agent-permissions` command. The global setting is only the default for new sessions and never reaches a running one.
-- In Default, Smart checks destructive shell, sensitive files, outside-workspace paths, and change tools. Full access and a closed gate run every call that plan mode allows.
-- Each approval creates a grant key. Session grants stay in memory.
+- The gate (on or off) is fixed when the process starts. The permission mode belongs to the session: Default (`smart`), Auto (`auto`), or Full access (`allow`), saved as a `brandy-agent-permissions` custom entry and switched by the `/brandy-agent-permissions` command. The global setting is only the default for new sessions and never reaches a running one.
+- `createPolicy(…).classify(name, input)` is the one policy entry (#24). It returns every risk code that makes Default ask and every floor code that Auto never leaves to the AI check; it checks all rules and all path tokens. The path module is injectable, so tests run the Windows rules (`C:\…`, `\\server\…`, backslash-relative paths) with `path.win32` on Linux.
+- Order in `tool_call`: plan-mode block; gate off or Full access runs; a user grant runs; no risk code runs; in Auto, a floor code asks, a cached AI allow runs, otherwise the AI check runs (ADR-026); without a UI the call is blocked; otherwise the approval dialog.
+- The AI check calls `callModelOnce` with the tool name, the command or JSON input (2 KB, longer asks with `too_long`), the risk codes, the workspace, the OS, and the last user message (1 KB, cut on a character boundary and marked `[truncated]`). Only a strict `{"decision","risk","reason"}` reply with `allow` at `low` runs the call; it never denies. A timeout (8 s), error, cut-off, empty or malformed reply, or no model asks with a note. A stopped run (`ctx.signal`) returns `Cancelled.` without a dialog.
+- AI allows are kept by grant key in a separate in-memory map, cleared on every mode change and session start; identical calls share one check in flight. Each AI-approved call appends a `brandy-agent-approval` custom entry (`toolCallId`, `tool`, `risk`, `reason`, `model`, `cached`). Custom entries stay out of the model context; pi streams them as `entry_appended`, and `transcript.ts` joins them to the tool card by `toolCallId`.
+- The approval dialog is a `select` whose title is the line `brandy-agent:approval` followed by one line of JSON (`tool`, `command`, `path`, `glob`, `risks`, `floor`, `judge`). The options stay `Allow once`, `Allow for this session`, and `Deny` as protocol values. `DialogDock` renders and translates only marked requests; any other select is an ordinary question.
+- "Allow for this session" creates a grant key. Session grants stay in memory and survive mode changes.
 - Calls are refused when no UI is available, so unattended runs do not execute.
 
 Plan mode:
@@ -323,6 +327,8 @@ Generated session titles are its first user:
 - `agent_settled` with `aborted: false` starts the call without awaiting it. The input is the first user text and the final assistant text of the branch, 1,500 code points each; images, thinking, tool calls, tool results, and the companion prompt are left out. A run without both texts leaves the session eligible.
 - `session_info_changed` and `session_shutdown` abort the call and end eligibility. Right before writing, the bridge checks again that no `session_info` entry exists, then calls `pi.setSessionName`. Go and the frontend follow the resulting `session_info_changed` as they do for a manual rename.
 - Failures are silent: no notification, entry, or log. The first message stays the title.
+
+The AI check of the Auto permission mode is its second user; see [Approvals and plan mode](#approvals-and-plan-mode) and ADR-026.
 
 ## Security boundaries
 

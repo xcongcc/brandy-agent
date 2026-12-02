@@ -156,7 +156,7 @@ afterEach(() => {
 vi.setConfig({ testTimeout: 15_000 });
 
 describe("approval settings", () => {
-  const withPolicy = (policy: "smart" | "allow", detected: string[] = []) => {
+  const withPolicy = (policy: "smart" | "auto" | "allow", detected: string[] = []) => {
     const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
     boot.settings.permissions.policy = policy;
     boot.guard = { detected, active: detected.length === 0, force: false, disabled: false };
@@ -174,10 +174,11 @@ describe("approval settings", () => {
       await new Promise((resolve) => setImmediate(resolve));
     });
 
-  it("offers Default and Full access, not Ask all", async () => {
+  it("offers Default, Auto, and Full access, not Ask all", async () => {
     render(withPolicy("smart"));
     await click(button("Approvals"));
     expect(button("Default").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Auto").getAttribute("aria-pressed")).toBe("false");
     expect(button("Full access").getAttribute("aria-pressed")).toBe("false");
     expect(() => button("Ask all")).toThrow();
     expect(() => button("Smart")).toThrow();
@@ -189,6 +190,23 @@ describe("approval settings", () => {
     await click(button("Default"));
     await settle();
     expect(mocks.api.setPreferences.mock.calls).toEqual([[{ policy: "smart" }]]);
+  });
+
+  it("makes Auto the default at once, without a confirmation", async () => {
+    render(withPolicy("smart"));
+    await click(button("Approvals"));
+    await click(button("Auto"));
+    await settle();
+    expect(document.body.querySelector("[role=alertdialog]")).toBeNull();
+    expect(document.body.textContent).not.toContain("This is not a sandbox");
+    expect(mocks.api.setPreferences.mock.calls).toEqual([[{ policy: "auto" }]]);
+  });
+
+  it("describes Auto when it is the default", async () => {
+    render(withPolicy("auto"));
+    await click(button("Approvals"));
+    expect(button("Auto").getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.textContent).toContain("An AI check approves low-risk calls");
   });
 
   it("asks before making Full access the default and sends nothing on Cancel", async () => {

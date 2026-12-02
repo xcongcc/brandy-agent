@@ -16,6 +16,56 @@ function entry(id: string, message: AgentMessage): Entry {
   return { id, type: "message", role: (message as { role: string }).role, message };
 }
 
+describe("Auto approval badges", () => {
+  const approval = (toolCallId: string, cached = false): Entry => ({
+    id: `ap-${toolCallId}-${cached}`,
+    type: "custom",
+    customType: "brandy-agent-approval",
+    data: { toolCallId, tool: "bash", risk: "low", reason: "Runs tests.", model: "p/m", cached },
+  });
+  const call = (id: string) =>
+    entry(`a-${id}`, {
+      role: "assistant",
+      content: [{ type: "toolCall", id, name: "bash", arguments: { command: "bun test" } }],
+    });
+
+  it("joins approval entries to their tool cards when a session is read again", () => {
+    const entries: Entry[] = [
+      entry("u", { role: "user", content: "Run the tests" }),
+      call("c1"),
+      approval("c1"),
+      call("c2"),
+      approval("c2", true),
+      call("c3"),
+    ];
+    const items = buildTranscript(entries, null);
+    const tools = items.flatMap((item) =>
+      item.kind === "assistant" ? item.blocks.filter((block) => block.kind === "tool") : [],
+    );
+    expect(tools.map((tool) => tool.kind === "tool" && tool.approval)).toEqual([
+      { toolCallId: "c1", reason: "Runs tests.", model: "p/m", cached: false },
+      { toolCallId: "c2", reason: "Runs tests.", model: "p/m", cached: true },
+      undefined,
+    ]);
+    // The entries add no rows of their own.
+    expect(items.map((item) => item.kind)).toEqual(["user", "assistant", "assistant", "assistant"]);
+  });
+
+  it("ignores malformed approval entries", () => {
+    const items = buildTranscript(
+      [
+        call("c1"),
+        { id: "x", type: "custom", customType: "brandy-agent-approval", data: { reason: "x" } },
+      ],
+      null,
+    );
+    expect(items[0]?.kind === "assistant" && items[0].blocks[0]).toMatchObject({
+      kind: "tool",
+      approval: undefined,
+    });
+  });
+});
+
 describe("buildTranscript", () => {
   it("pairs tool calls with results and does not duplicate the result row", () => {
     const entries: Entry[] = [

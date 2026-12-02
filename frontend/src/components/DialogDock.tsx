@@ -3,6 +3,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
+import {
+  approvalOptionLabel,
+  floorLabel,
+  judgeNoteText,
+  parseApprovalRequest,
+  riskLabel,
+  type ApprovalRequest,
+} from "../lib/approval";
 import { t } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
@@ -32,9 +40,7 @@ export function DialogDock({
   const options = (dialog.options ?? []).filter(
     (option) => !/type something\.?$/i.test(option.trim()),
   );
-  const approval =
-    options.some((option) => /^allow once$/i.test(option.trim())) &&
-    options.some((option) => /^deny$/i.test(option.trim()));
+  const approval = parseApprovalRequest(dialog);
 
   const submitText = () => {
     if (text.trim()) onRespond({ value: text });
@@ -50,7 +56,7 @@ export function DialogDock({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="text-label font-medium text-brand-ink">
-                {dialog.method === "confirm"
+                {dialog.method === "confirm" || approval
                   ? t("Approval needed")
                   : dialog.method === "select"
                     ? t("Choose an answer")
@@ -64,7 +70,9 @@ export function DialogDock({
                 </span>
               ) : null}
             </div>
-            {dialog.title ? (
+            {approval ? (
+              <ApprovalDetails request={approval} />
+            ) : dialog.title ? (
               <div className="mt-1 whitespace-pre-wrap text-label font-medium leading-5">
                 {dialog.title}
               </div>
@@ -118,7 +126,9 @@ export function DialogDock({
                     <span className="mt-0.5 w-4 shrink-0 text-right text-micro tabular-nums text-faint">
                       {i + 1}
                     </span>
-                    <span className="min-w-0 flex-1 whitespace-pre-wrap">{option}</span>
+                    <span className="min-w-0 flex-1 whitespace-pre-wrap">
+                      {approval ? approvalOptionLabel(option) : option}
+                    </span>
                     <ArrowRight size={11} className="mt-1 shrink-0 text-faint" />
                   </button>
                 ))}
@@ -185,6 +195,53 @@ export function DialogDock({
           ) : null}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What an approval request asks about, translated; the AI check's reason is data. */
+function ApprovalDetails({ request }: { request: ApprovalRequest }) {
+  const target = [
+    request.command ? `$ ${request.command}` : "",
+    request.path ? `${t("Path")}: ${request.path}` : "",
+    request.glob ? `${t("Pattern")}: ${request.glob}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <div data-approval-request className="mt-1 space-y-1.5">
+      <div className="text-label font-medium leading-5">
+        {t("Allow {tool}?", { tool: request.tool })}
+      </div>
+      {target ? (
+        <pre className="max-h-32 overflow-auto scroll-thin whitespace-pre-wrap break-words rounded-md border border-border bg-canvas px-2 py-1.5 font-mono text-micro leading-4 text-subtle">
+          {target}
+        </pre>
+      ) : null}
+      {request.risks.length > 0 ? (
+        <ul className="space-y-0.5 text-label leading-5 text-subtle">
+          {request.risks.map((code) => (
+            <li key={code}>{riskLabel(code)}</li>
+          ))}
+        </ul>
+      ) : null}
+      {request.floor.length > 0 ? (
+        <p className="text-micro leading-4 text-warning">
+          {t("Auto always asks before {items}.", {
+            items: request.floor.map(floorLabel).join(t(", ")),
+          })}
+        </p>
+      ) : null}
+      {request.judge ? (
+        <div className="text-micro leading-4 text-faint">
+          <p>{judgeNoteText(request.judge)}</p>
+          {request.judge.status === "ask" && request.judge.reason ? (
+            <p data-judge-reason className="mt-0.5 text-subtle">
+              “{request.judge.reason}”
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

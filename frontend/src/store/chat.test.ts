@@ -815,6 +815,70 @@ describe("chat store", () => {
     expect(useChat.getState().orphan["closed-1"]).toBeUndefined();
   });
 
+  it("keeps a live Auto approval for the running tool card without adding a row", async () => {
+    mocks.startSession.mockResolvedValue(info("auto-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.setState((state) => ({
+      sessions: {
+        ...state.sessions,
+        "auto-1": {
+          ...state.sessions["auto-1"]!,
+          live: {
+            startedAt: 1,
+            blocks: [{ kind: "tool", id: "c1", name: "bash", args: { command: "bun install" } }],
+          },
+        },
+      },
+    }));
+    const before = useChat.getState().items("auto-1").length;
+    const event = {
+      sessionId: "auto-1",
+      kind: "event",
+      raw: {
+        type: "entry_appended",
+        entry: {
+          id: "e1",
+          type: "custom",
+          customType: "brandy-agent-approval",
+          data: {
+            toolCallId: "c1",
+            tool: "bash",
+            risk: "low",
+            reason: "Installs the declared dependencies.",
+            model: "test/m",
+            cached: false,
+          },
+        },
+      },
+    };
+    useChat.getState().applyEvent(event);
+    useChat.getState().applyEvent(event);
+    const items = useChat.getState().items("auto-1");
+    expect(items).toHaveLength(before);
+    const live = items.at(-1);
+    expect(live?.kind === "assistant" && live.blocks[0]).toMatchObject({
+      kind: "tool",
+      approval: { toolCallId: "c1", reason: "Installs the declared dependencies.", cached: false },
+    });
+    expect(
+      useChat.getState().sessions["auto-1"]!.entries.filter((entry) => entry.type === "custom"),
+    ).toHaveLength(1);
+  });
+
+  it("ignores other live custom entries", async () => {
+    mocks.startSession.mockResolvedValue(info("custom-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "custom-1",
+      kind: "event",
+      raw: {
+        type: "entry_appended",
+        entry: { id: "p1", type: "custom", customType: "brandy-agent-plan", data: { plan: true } },
+      },
+    });
+    expect(useChat.getState().sessions["custom-1"]!.entries).toEqual([]);
+  });
+
   it("appends a background task notification from a live entry event", async () => {
     mocks.startSession.mockResolvedValue(info("notice-1"));
     await useChat.getState().startNew({ cwd: "/work" });

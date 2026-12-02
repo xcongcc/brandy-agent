@@ -3,6 +3,7 @@ import { create } from "zustand";
 
 import type { ContextBreakdown, Entry, Event, Model, SessionInfo, Transcript } from "../mygo";
 import { api } from "../lib/api";
+import { APPROVAL_ENTRY } from "../lib/approval";
 import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
 import { oneLineTitle, userText } from "../lib/session-title";
@@ -1003,7 +1004,13 @@ function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
     }
     case "entry_appended": {
       const entry = event.entry;
-      if (!entry || entry.type !== "custom_message") return cur;
+      if (!entry) return cur;
+      // Auto approvals: kept for the tool card badge, never shown as a row.
+      if (entry.type === "custom" && entry.customType === APPROVAL_ENTRY) {
+        if (cur.entries.some((item) => item.id === entry.id)) return cur;
+        return { ...cur, entries: [...cur.entries, entry] };
+      }
+      if (entry.type !== "custom_message") return cur;
       const extra = entry as Entry & { content?: unknown; details?: unknown; display?: boolean };
       if (extra.display === false) return cur;
       if (cur.entries.some((item) => item.id === entry.id)) return cur;

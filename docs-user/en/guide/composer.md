@@ -133,7 +133,7 @@ Plan mode is not a sandbox. See [Trust, approvals, and plan mode](/guide/approva
 
 ## Permission mode
 
-The shield button after Plan shows the session's permission mode. In Default it is a bare shield; point at it to see the mode name. In Full access it also reads Full access, except in a narrow window. Click it to switch. Full access asks for confirmation first.
+The shield button after Plan shows the session's permission mode. In Default and Auto it is a bare shield (half filled in Auto); point at it to see the mode name. In Full access it also reads Full access, except in a narrow window. Click it to switch between Default, Auto, and Full access. Full access asks for confirmation first.
 
 See [Choose a mode](/guide/approvals#choose-a-mode).
 

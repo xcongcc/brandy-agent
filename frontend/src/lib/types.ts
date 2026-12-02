@@ -27,10 +27,13 @@ export function paletteOf(value: string | undefined | null): Palette {
   return PALETTES.includes(value as Palette) ? (value as Palette) : "amber";
 }
 
-/** A session's permission mode: "smart" is Default, "allow" is Full access. */
-export type PermissionPolicy = "smart" | "allow";
+/**
+ * A session's permission mode: "smart" is Default, "auto" is Auto (an AI
+ * check approves low-risk calls), "allow" is Full access.
+ */
+export type PermissionPolicy = "smart" | "auto" | "allow";
 
-export const PERMISSION_MODES: readonly PermissionPolicy[] = ["smart", "allow"];
+export const PERMISSION_MODES: readonly PermissionPolicy[] = ["smart", "auto", "allow"];
 
 /** Narrows a status or setting to a permission mode, or undefined. */
 export function permissionModeOf(value: string | undefined | null): PermissionPolicy | undefined {

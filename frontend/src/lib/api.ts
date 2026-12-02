@@ -278,6 +278,19 @@ export const api = {
   },
   async previewApproval(sessionId: string): Promise<void> {
     if (insideShell) return;
+    // The structured request the bridge sends in Auto mode after the AI
+    // check left the call to the user.
+    const request = {
+      tool: "bash",
+      command: "rm -rf /tmp/brandy-agent-old-cache",
+      risks: ["destructive:recursive_removal", "outside_command"],
+      floor: [],
+      judge: {
+        status: "ask",
+        risk: "medium",
+        reason: "Deletes a cache folder outside the project; the user did not ask for it.",
+      },
+    };
     mockEmit({
       sessionId,
       kind: "extension-ui",
@@ -285,10 +298,8 @@ export const api = {
         type: "extension_ui_request",
         id: `mock-approval-${Date.now()}`,
         method: "select",
-        title: "Allow bash?",
-        message:
-          "Command:\nrm -rf /tmp/brandy-agent-old-cache\n\nRisk: deletes files outside the workspace.",
-        options: ["Allow once", "Allow for session", "Deny"],
+        title: `brandy-agent:approval\n${JSON.stringify(request)}`,
+        options: ["Allow once", "Allow for this session", "Deny"],
       },
     });
   },

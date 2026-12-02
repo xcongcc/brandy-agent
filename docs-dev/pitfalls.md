@@ -450,7 +450,7 @@ identities at the same directory.
 **Symptom.** Smart approvals called `rule.re.test(...)` and `rule.label` on an
 array of `RegExp` values. The array is executable JavaScript, so this only
 failed when a risky bash command reached the guard.
-**Rule.** Keep the regular expression and the human label in one object, and
+**Rule.** Keep the regular expression and its risk id in one object, and
 derive mutating-command regexes with `.map((rule) => rule.re)`. Type-check the
 bridge with Vite+; the Go test that only greps bridge text cannot catch this.
 

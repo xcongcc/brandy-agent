@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { composerPermission } from "./permission-mode";
 
 const on = { active: true, detected: [], force: false };
-const loading = (requestedMode?: "smart" | "allow") => ({
+const loading = (requestedMode?: "smart" | "auto" | "allow") => ({
   status: "loading",
   statuses: {},
   requestedMode,
@@ -34,6 +34,19 @@ describe("composerPermission", () => {
         defaultPolicy: "allow",
       }),
     ).toEqual({ mode: "smart", off: "disabled", editable: true });
+  });
+
+  it("reads Auto from the bridge, the request, and the default", () => {
+    const ready = { status: "ready", appId: "a", statuses: { "brandy-agent:guard": "auto" } };
+    expect(composerPermission({ session: ready, guard: on, defaultPolicy: "smart" })).toEqual({
+      mode: "auto",
+      off: "disabled",
+      editable: true,
+    });
+    expect(
+      composerPermission({ session: loading("auto"), guard: on, defaultPolicy: "smart" }).mode,
+    ).toBe("auto");
+    expect(composerPermission({ guard: on, defaultPolicy: "auto" }).mode).toBe("auto");
   });
 
   it("has no mode while built-in approvals are off", () => {

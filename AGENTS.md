@@ -45,7 +45,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - brandy reads pi session JSONL from `~/.brandy-agent/sessions/`. RPC, sign-in, configuration, and diagnostics use the same private profile. Terminal pi configuration, credentials, and sessions are not imported. Sign in separately in brandy. brandy writes pi's `mcp.json`, `settings.json`, and `models.json` only after an explicit user action in the app, atomically and while preserving unknown fields. It never writes pi `trust.json`, `auth.json`, or session content. Do not add credential storage or logging; a custom provider key goes to pi's `models.json` and is never returned to the page or logs.
 - pi must be `>= 1.6 < 2`; otherwise the app shows a warning and refuses to start sessions or sign-in. `app.PiResolver` is the only source of the pi executable for sessions, sign-in, and the model list. Automatic discovery can use `PATH`; a selected manual path never falls back to another executable.
 - Project trust gates project-local pi resources and every Git command brandy runs. brandy stores its own trust decision and never writes pi's trust file. Start git only through `internal/gitx/run.go`; `internal/gitx/entry_test.go` fails elsewhere on `os/exec` starts of git it can see in source: a literal, a same-package string constant, or a git path; it is a source-level guard, not a proof (ADR-021).
-- Smart approvals and plan mode are guardrails, not a sandbox; do not describe them as one.
+- Built-in approvals (Default and Auto, including its AI check) and plan mode are guardrails, not a sandbox; do not describe them as one.
 
 ## Frontend
 

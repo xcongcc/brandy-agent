@@ -132,13 +132,19 @@ func TestSetPreferencesPermissionPolicy(t *testing.T) {
 	if got := store.Snapshot().Permissions; got.Policy != settings.PolicyAllow || got.Disabled || got.Force {
 		t.Fatalf("a policy change touched the gate: %+v", got)
 	}
-	for _, bad := range []string{"ask", "off", "auto", ""} {
+	for _, bad := range []string{"ask", "off", "Auto", ""} {
 		if err := s.SetPreferences(Preferences{Policy: policy(bad)}); err == nil {
 			t.Fatalf("policy %q was accepted", bad)
 		}
 		if got := store.Snapshot().Permissions.Policy; got != settings.PolicyAllow {
 			t.Fatalf("a rejected policy %q changed the setting to %q", bad, got)
 		}
+	}
+	if err := s.SetPreferences(Preferences{Policy: policy("auto")}); err != nil {
+		t.Fatalf("auto: %v", err)
+	}
+	if got := store.Snapshot().Permissions.Policy; got != settings.PolicyAuto {
+		t.Fatalf("auto saved as %q", got)
 	}
 	if err := s.SetPreferences(Preferences{Policy: policy("smart")}); err != nil {
 		t.Fatalf("smart: %v", err)
