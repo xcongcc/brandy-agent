@@ -56,7 +56,7 @@ export function frontendNotice(dependency: Dependency): string {
 
 const css = [
   ["tailwindcss", "4.3.5", "LICENSE"],
-  ["shadcn", "4.23.0", "LICENSE.md"],
+  ["shadcn", "4.23.1", "LICENSE.md"],
   ["tw-animate-css", "1.4.0", "LICENSE"],
 ] as const;
 
