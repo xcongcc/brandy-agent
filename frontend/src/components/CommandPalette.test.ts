@@ -199,3 +199,19 @@ it.each([
     act(() => root.unmount());
   }
 });
+
+it("names its search field and keeps an IME Enter from running a row", () =>
+  withPalette((input, run) => {
+    expect(input.dataset.slot).toBe("text-input");
+    expect(input.getAttribute("aria-label")).toBe("Search commands, sessions, and settings…");
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    }
+    expect(run).not.toHaveBeenCalled();
+    press(input, "Enter");
+    expect(run).toHaveBeenCalledWith("new");
+  }));

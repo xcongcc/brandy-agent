@@ -1,10 +1,11 @@
 import { Loader2, Plus, Server, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import * as Dialog from "@/components/ui/dialog-compat";
 import { Button } from "@/components/ui/button";
 import { Checkbox, CheckboxField } from "@/components/ui/checkbox";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
+import { Field, TextInput } from "@/components/ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
@@ -35,6 +36,7 @@ export function MCPDialog({
   const [description, setDescription] = useState("");
   const [local, setLocal] = useState(false);
   const [remove, setRemove] = useState<MCPServer | null>(null);
+  const formId = useId();
 
   const load = async () => {
     if (!workspace) {
@@ -213,36 +215,59 @@ export function MCPDialog({
                     {t("Add a server")}
                   </h3>
                   <div className="mt-2 grid grid-cols-2 gap-2">
-                    <input
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={t("server name")}
-                      className="h-8 rounded-md border border-control bg-canvas px-2.5 text-label outline-none placeholder:text-faint focus:border-brand"
-                    />
-                    <input
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      placeholder={t("description (optional)")}
-                      className="h-8 rounded-md border border-control bg-canvas px-2.5 text-label outline-none placeholder:text-faint focus:border-brand"
-                    />
-                    <input
-                      value={command}
-                      onChange={(e) => setCommand(e.target.value)}
-                      placeholder={t("command (stdio)")}
-                      className="h-8 rounded-md border border-control bg-canvas px-2.5 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
-                    />
-                    <input
-                      value={args}
-                      onChange={(e) => setArgs(e.target.value)}
-                      placeholder={t("arguments")}
-                      className="h-8 rounded-md border border-control bg-canvas px-2.5 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
-                    />
-                    <input
-                      value={url}
-                      onChange={(e) => setUrl(e.target.value)}
-                      placeholder={t("or URL (http)")}
-                      className="col-span-2 h-8 rounded-md border border-control bg-canvas px-2.5 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
-                    />
+                    <Field label={t("Name")} htmlFor={`${formId}-name`}>
+                      <TextInput
+                        id={`${formId}-name`}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="filesystem"
+                        className="text-label"
+                        spellCheck={false}
+                      />
+                    </Field>
+                    <Field label={t("Description (optional)")} htmlFor={`${formId}-description`}>
+                      <TextInput
+                        id={`${formId}-description`}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder={t("Reads and writes files in this project")}
+                        className="text-label"
+                      />
+                    </Field>
+                    <Field label={t("Command (stdio)")} htmlFor={`${formId}-command`}>
+                      <TextInput
+                        id={`${formId}-command`}
+                        value={command}
+                        onChange={(e) => setCommand(e.target.value)}
+                        placeholder="npx"
+                        className="font-mono text-label"
+                        spellCheck={false}
+                      />
+                    </Field>
+                    <Field label={t("Arguments")} htmlFor={`${formId}-args`}>
+                      <TextInput
+                        id={`${formId}-args`}
+                        value={args}
+                        onChange={(e) => setArgs(e.target.value)}
+                        placeholder="-y @modelcontextprotocol/server-filesystem ."
+                        className="font-mono text-label"
+                        spellCheck={false}
+                      />
+                    </Field>
+                    <Field
+                      label={t("Or URL (HTTP)")}
+                      htmlFor={`${formId}-url`}
+                      className="col-span-2"
+                    >
+                      <TextInput
+                        id={`${formId}-url`}
+                        value={url}
+                        onChange={(e) => setUrl(e.target.value)}
+                        placeholder="https://mcp.example.com/mcp"
+                        className="font-mono text-label"
+                        spellCheck={false}
+                      />
+                    </Field>
                   </div>
                   <div className="mt-2 flex items-center gap-3">
                     <CheckboxField

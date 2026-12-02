@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
+import { TextInput } from "@/components/ui/field";
 import { FormSection } from "@/components/ui/form-section";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Select } from "@/components/ui/select";
@@ -24,6 +25,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { t, type MessageKey } from "../lib/i18n";
+import { isImeEnter } from "../lib/ime";
 import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 import { useWidthStage } from "../lib/use-width-stage";
@@ -595,11 +597,11 @@ export function PiConfigPanel({
                         }
                       />
                     ) : (
-                      <input
+                      <TextInput
                         value={model}
                         onChange={(e) => setModel(e.target.value)}
                         placeholder={t("Model id")}
-                        className="h-8 rounded-md border border-control bg-canvas px-2 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
+                        className="font-mono text-label"
                         spellCheck={false}
                       />
                     )}
@@ -768,12 +770,12 @@ export function PiConfigPanel({
                       size={12}
                       className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-faint"
                     />
-                    <input
+                    <TextInput
                       value={skillQuery}
                       onChange={(event) => setSkillQuery(event.target.value)}
                       placeholder={t("Search skills…")}
                       aria-label={t("Search skills…")}
-                      className="h-8 w-full rounded-md border border-control bg-canvas pl-7 pr-2 text-label outline-none placeholder:text-faint focus:border-brand"
+                      className="pl-7 text-label"
                     />
                   </div>
                   <a
@@ -793,6 +795,7 @@ export function PiConfigPanel({
                 <PathForm
                   value={skillPath}
                   onChange={setSkillPath}
+                  label={t("Skill path")}
                   placeholder={t("Path to a skill file or folder")}
                   button={t("Add skill path")}
                   busy={busy}
@@ -822,6 +825,7 @@ export function PiConfigPanel({
                 <PathForm
                   value={extensionPath}
                   onChange={setExtensionPath}
+                  label={t("Extension path")}
                   placeholder={t("Path to an extension file or folder")}
                   button={t("Add extension path")}
                   busy={busy}
@@ -842,7 +846,8 @@ export function PiConfigPanel({
                   <PathForm
                     value={packageSource}
                     onChange={setPackageSource}
-                    placeholder={t("Package source")}
+                    label={t("Package source")}
+                    placeholder="npm:pi-web-access"
                     button={t("Add package")}
                     busy={busy}
                     onAdd={() => void addPackage()}
@@ -1046,7 +1051,7 @@ export function PiConfigDialog({
   );
 }
 
-function ProviderForm({
+export function ProviderForm({
   input,
   isNew,
   storedKey,
@@ -1077,41 +1082,41 @@ function ProviderForm({
       <div ref={grid} className={cn("grid gap-2", columns === 2 && "grid-cols-2")}>
         <label className="flex flex-col gap-1 text-micro text-subtle">
           {t("Provider id")}
-          <input
+          <TextInput
             value={input.id}
             readOnly={!isNew}
             onChange={(e) => patch({ id: e.target.value })}
             placeholder="my-provider"
-            className="h-8 rounded-md border border-control bg-canvas px-2 font-mono text-label outline-none placeholder:text-faint focus:border-brand read-only:opacity-70"
+            className="font-mono text-label read-only:opacity-70"
             spellCheck={false}
           />
         </label>
         <label className="flex flex-col gap-1 text-micro text-subtle">
           {t("Display name")}
-          <input
+          <TextInput
             value={input.name}
             onChange={(e) => patch({ name: e.target.value })}
             placeholder={t("Optional")}
-            className="h-8 rounded-md border border-control bg-canvas px-2 text-label outline-none placeholder:text-faint focus:border-brand"
+            className="text-label"
           />
         </label>
         <label className="flex flex-col gap-1 text-micro text-subtle">
           {t("API")}
-          <input
+          <TextInput
             value={input.api}
             onChange={(e) => patch({ api: e.target.value })}
             list="brandy-agent-pi-api-options"
-            className="h-8 rounded-md border border-control bg-canvas px-2 font-mono text-label outline-none focus:border-brand"
+            className="font-mono text-label"
             spellCheck={false}
           />
         </label>
         <label className="flex flex-col gap-1 text-micro text-subtle">
           {t("Base URL")}
-          <input
+          <TextInput
             value={input.baseUrl}
             onChange={(e) => patch({ baseUrl: e.target.value })}
             placeholder="https://api.example.com/v1"
-            className="h-8 rounded-md border border-control bg-canvas px-2 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
+            className="font-mono text-label"
             spellCheck={false}
           />
         </label>
@@ -1123,14 +1128,14 @@ function ProviderForm({
       </datalist>
       <label className="mt-2 flex flex-col gap-1 text-micro text-subtle">
         {t("API key (optional)")}
-        <input
+        <TextInput
           type="password"
           value={input.apiKey}
           onChange={(e) =>
             patch({ apiKey: e.target.value, ...(e.target.value ? { clearKey: false } : {}) })
           }
           placeholder={storedKey ? t("Leave empty to keep the stored key") : t("API key")}
-          className="h-8 rounded-md border border-control bg-canvas px-2 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
+          className="font-mono text-label"
           spellCheck={false}
         />
       </label>
@@ -1169,23 +1174,25 @@ function ProviderForm({
               className="space-y-1.5 rounded-md border border-border bg-surface px-2 py-1.5"
             >
               <div className="flex gap-1.5">
-                <input
+                <TextInput
                   value={model.id}
                   onChange={(e) => patchModel(index, { id: e.target.value })}
-                  placeholder={t("Model id")}
-                  className="h-7 min-w-0 flex-1 rounded-md border border-control bg-canvas px-2 font-mono text-micro outline-none placeholder:text-faint focus:border-brand"
+                  aria-label={t("Model id")}
+                  placeholder="qwen3-coder"
+                  className="min-w-0 flex-1 font-mono text-label"
                   spellCheck={false}
                 />
-                <input
+                <TextInput
                   value={model.name ?? ""}
                   onChange={(e) => patchModel(index, { name: e.target.value })}
-                  placeholder={t("Model name")}
-                  className="h-7 min-w-0 flex-1 rounded-md border border-control bg-canvas px-2 text-micro outline-none placeholder:text-faint focus:border-brand"
+                  aria-label={t("Model name")}
+                  placeholder="Qwen3 Coder"
+                  className="min-w-0 flex-1 text-label"
                 />
                 <Tooltip>
                   <TooltipTrigger
                     onClick={() => patch({ models: input.models.filter((_, i) => i !== index) })}
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-danger/10 hover:text-danger"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-md text-faint hover:bg-danger/10 hover:text-danger"
                     aria-label={t("Remove model")}
                   >
                     <Trash2 size={11} />
@@ -1196,7 +1203,7 @@ function ProviderForm({
               <div className="flex flex-wrap items-center gap-2 text-micro text-subtle">
                 <label className="flex items-center gap-1">
                   {t("Context")}
-                  <input
+                  <TextInput
                     type="number"
                     min={0}
                     value={model.contextWindow ?? ""}
@@ -1206,12 +1213,12 @@ function ProviderForm({
                       })
                     }
                     placeholder="128000"
-                    className="h-7 w-24 rounded-md border border-control bg-canvas px-1.5 text-micro outline-none focus:border-brand"
+                    className="w-24 text-label"
                   />
                 </label>
                 <label className="flex items-center gap-1">
                   {t("Max output")}
-                  <input
+                  <TextInput
                     type="number"
                     min={0}
                     value={model.maxTokens ?? ""}
@@ -1221,7 +1228,7 @@ function ProviderForm({
                       })
                     }
                     placeholder="16384"
-                    className="h-7 w-24 rounded-md border border-control bg-canvas px-1.5 text-micro outline-none focus:border-brand"
+                    className="w-24 text-label"
                   />
                 </label>
                 <CheckboxField
@@ -1360,9 +1367,10 @@ function InactiveBadge() {
   );
 }
 
-function PathForm({
+export function PathForm({
   value,
   onChange,
+  label,
   placeholder,
   button,
   busy,
@@ -1370,6 +1378,7 @@ function PathForm({
 }: {
   value: string;
   onChange: (value: string) => void;
+  label: string;
   placeholder: string;
   button: string;
   busy: boolean;
@@ -1377,14 +1386,15 @@ function PathForm({
 }) {
   return (
     <div className="mt-1.5 flex gap-1.5">
-      <input
+      <TextInput
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") onAdd();
+          if (e.key === "Enter" && !isImeEnter(e)) onAdd();
         }}
+        aria-label={label}
         placeholder={placeholder}
-        className="h-8 min-w-0 flex-1 rounded-md border border-control bg-canvas px-2.5 font-mono text-label outline-none placeholder:text-faint focus:border-brand"
+        className="min-w-0 flex-1 font-mono text-label"
         spellCheck={false}
       />
       <Button size="sm" disabled={busy || !value.trim()} onClick={onAdd}>

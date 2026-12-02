@@ -29,9 +29,15 @@ export function Field({
 }
 
 export function TextInput({ className, ...props }: ComponentProps<"input">) {
-  return <input className={cn(controlClass, "h-8", className)} {...props} />;
+  return <input data-slot="text-input" className={cn(controlClass, "h-8", className)} {...props} />;
 }
 
 export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={cn(controlClass, "py-2 leading-5", className)} {...props} />;
+  return (
+    <textarea
+      data-slot="textarea"
+      className={cn(controlClass, "py-2 leading-5", className)}
+      {...props}
+    />
+  );
 }

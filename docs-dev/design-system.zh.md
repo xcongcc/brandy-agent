@@ -73,7 +73,7 @@
 | `Button` | `components/ui/button.tsx` | 变体：primary、secondary、outline、ghost、brand、destructive、quiet。尺寸：xs、sm、md、lg、icon、icon-xs、icon-sm、icon-lg。 |
 | `DialogSurface` / `DialogHeader` | `components/ui/dialog-shell.tsx` | 宽度 440、600、720、900。共用边框、标题栏、关闭按钮、正文和底部节奏。 |
 | `DialogOverlay` | `components/ui/dialog-shell.tsx` | 唯一的遮罩实现。 |
-| `Field`、`TextInput`、`Textarea` | `components/ui/field.tsx` | 通过 `htmlFor` 关联标签，控件边界 3:1，品牌色焦点。 |
+| `Field`、`TextInput`、`Textarea` | `components/ui/field.tsx` | 通过 `htmlFor` 关联标签，控件边界 3:1，品牌色焦点。对话框里的文本输入一律用它们；密集对话框传 `text-label`。对话框或面板标题栏中的搜索行传 `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`：保留全局焦点框并画在行内，不会被对话框边缘裁掉。`dialog-inputs.test.ts` 解析所有组件，在 `field.tsx` 和聊天输入框之外拒绝原生的文本类 `<input>` 和 `<textarea>`；file、hidden、checkbox、radio、range 类型不受限。 |
 | `Select` | `components/ui/select.tsx` | Base UI 单选下拉。不要使用原生 `<select>`。 |
 | `Combobox` | `components/ui/combobox.tsx` | Base UI 可搜索单选下拉。弹窗支持侧栏。 |
 | `Checkbox` | `components/ui/checkbox.tsx` | Base UI 复选框。不要使用原生 `type="checkbox"`。 |
@@ -94,7 +94,7 @@
 - 正文和标签在实际背景上达到 4.5:1，包括带色调的状态胶囊和活动行。
 - 大字、图标和控件边界达到 3:1。
 - 不只用颜色表达状态；圆点和底色必须配文字。
-- 每个控件都有可访问名称。输入框使用 `htmlFor` 或 `aria-label`。
+- 每个控件都有可访问名称。输入框使用 `htmlFor` 或 `aria-label`。占位符写示例值，不代替标签。搜索框可以把提示语同时用作标签和占位符。
 - 单选按钮暴露 `aria-pressed`。
 - 全局焦点：2 px `--focus-ring` 外框，偏移 2 px。不要移除。
 - 可聚焦控件不加 `outline-none` 或 `outline-hidden`。在 Tailwind v4 中它们会设置 `outline-style: none`，`focus-visible:outline-2` 无法恢复（[P-075](pitfalls.zh.md)）。只有以其他方式显示焦点的元素才使用它们：以 `data-highlighted` 高亮的弹出项，或由边框、容器显示焦点的输入框。文本控件和下拉选择的触发按钮用 `focus-visible:outline-offset-1` 收紧偏移。

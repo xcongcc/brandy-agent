@@ -4,11 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import * as Dialog from "@/components/ui/dialog-compat";
 import { DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
+import { TextInput } from "@/components/ui/field";
 import { Kbd } from "@/components/ui/kbd";
 import { SectionLabel } from "@/components/ui/section-label";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { t, type MessageKey } from "../lib/i18n";
+import { isImeEnter } from "../lib/ime";
 import { summaryTitle } from "../lib/session-title";
 import type { SearchHit, Summary } from "../mygo";
 
@@ -146,7 +148,7 @@ export function CommandPalette({
           <div className="flex flex-col">
             <div className="flex items-center gap-2 border-b border-border px-3">
               <Search size={14} className="shrink-0 text-faint" />
-              <input
+              <TextInput
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -161,7 +163,7 @@ export function CommandPalette({
                       visible.length ? (v - 1 + visible.length) % visible.length : 0,
                     );
                     setKeyboardMoves((n) => n + 1);
-                  } else if (e.key === "Enter") {
+                  } else if (e.key === "Enter" && !isImeEnter(e)) {
                     e.preventDefault();
                     const action = visible[selected];
                     if (action) {
@@ -171,7 +173,8 @@ export function CommandPalette({
                   }
                 }}
                 placeholder={t("Search commands, sessions, and settings…")}
-                className="h-11 w-full bg-transparent text-body outline-none placeholder:text-faint"
+                aria-label={t("Search commands, sessions, and settings…")}
+                className="h-11 min-w-0 flex-1 rounded-sm border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2"
               />
               <Kbd>esc</Kbd>
             </div>
