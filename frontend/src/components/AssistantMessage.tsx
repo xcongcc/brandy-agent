@@ -18,6 +18,7 @@ import { copyText } from "../lib/clipboard";
 import { crashCheck } from "../lib/crash-switch";
 import { messageTime } from "../lib/format";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
+import { foldsSteps as foldsToolSteps } from "../lib/transcript-search";
 import { t } from "../lib/i18n";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { ToolCard } from "./ToolCard";
@@ -53,9 +54,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
   crashCheck("message", item.id);
   // Text in a message that also calls tools is a preamble, not the answer.
   // Fold it into that segment's thinking row so the final output stands alone.
-  const foldsSteps =
-    item.blocks.some((block) => block.kind === "tool") &&
-    item.blocks.some((block) => block.kind === "thinking" && block.text);
+  const foldsSteps = foldsToolSteps(item.blocks);
   const text = item.blocks
     .filter((block) => block.kind === "text")
     .map((block) => block.text)
@@ -79,28 +78,30 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
         {item.blocks.map((block, i) => {
           if (block.kind === "text") {
             if (foldsSteps) return null;
+            // Find in chat locates its matches inside this element.
             return (
-              <ErrorBoundary
-                key={i}
-                region="markdown"
-                resetKeys={[block.text]}
-                // Formatting is optional: show the text as it is.
-                fallback={() => (
-                  <div>
-                    <PlainText text={block.text} />
-                    <p className="text-micro text-faint">
-                      {t("Formatting failed; showing plain text.")}
-                    </p>
-                  </div>
-                )}
-              >
-                <Suspense fallback={<PlainText text={block.text} />}>
-                  <Markdown
-                    text={block.text}
-                    streaming={item.live && i === item.blocks.length - 1}
-                  />
-                </Suspense>
-              </ErrorBoundary>
+              <div key={i} data-find-text>
+                <ErrorBoundary
+                  region="markdown"
+                  resetKeys={[block.text]}
+                  // Formatting is optional: show the text as it is.
+                  fallback={() => (
+                    <div>
+                      <PlainText text={block.text} />
+                      <p className="text-micro text-faint">
+                        {t("Formatting failed; showing plain text.")}
+                      </p>
+                    </div>
+                  )}
+                >
+                  <Suspense fallback={<PlainText text={block.text} />}>
+                    <Markdown
+                      text={block.text}
+                      streaming={item.live && i === item.blocks.length - 1}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
             );
           }
           if (block.kind === "thinking") {
@@ -128,7 +129,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
         })}
         {item.error ? (
           <Bubble variant="destructive" className="my-2 max-w-full">
-            <BubbleContent>{item.error}</BubbleContent>
+            <BubbleContent data-find-text>{item.error}</BubbleContent>
           </Bubble>
         ) : null}
         {stopLabel ? (

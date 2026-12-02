@@ -63,6 +63,18 @@ The transcript shows the current session.
 
 Long sessions use a virtual list. brandy renders only the messages near the visible area.
 
+### Find in chat
+
+Press `⌘F` (`Ctrl+F` on Windows and Linux), choose Session → Find in Chat… in the menu, or run Find in chat… from the command palette. A find bar opens at the top right of the conversation.
+
+- Search ignores case and covers the whole session, including messages that are scrolled far away.
+- It searches what a message shows without expanding anything: user messages, assistant answers, branch summaries, and extension messages. Thinking blocks, text folded into a thinking block, and tool calls with their output are not searched.
+- Assistant answers are searched as their Markdown source. A word inside formatting such as `**bold**` is found; a search for Markdown syntax can find a message that shows no highlighted text.
+- The counter reads "2 of 5": the result is counted per message. Enter goes to the next message with a result and Shift+Enter to the previous one; both wrap around. The current message gets a tinted background, its first occurrence is scrolled into view, and the other occurrences in the visible messages are highlighted.
+- When you type, the first result at or below the top of the view is selected.
+- Going to a result stops following new output, so a running reply does not pull the view away. New results are counted as the reply streams. Click the down button to return to the latest message.
+- Esc closes the find bar and returns focus to where it was; it does not stop a running reply. `⌘F` again selects the search text.
+
 ## Composer
 
 The composer is at the bottom. It sends messages, adds files, and selects the model.
@@ -109,7 +121,7 @@ The menu bar provides common actions:
 
 - File: New chat, Open project, Close session, Settings.
 - View: Command palette, sidebar, right panel, reload, developer tools, zoom, full screen.
-- Session: Stop run, Compact context, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
+- Session: Find in chat, Stop run, Compact context, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
 - Help: Check for updates, pi documentation, mygo documentation.
 
 Windows and Linux use a window menu with the same text. Chinese mode does not translate native menus.

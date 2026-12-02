@@ -105,3 +105,68 @@ describe("App after the root fallback's Try again", () => {
     expect(toast.warning).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("find in chat", () => {
+  it("opens with Ctrl+F, and its Esc closes it without stopping the run", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    await act(async () => {
+      root = renderRoot(container);
+    });
+    const stop = vi.fn(async () => {});
+    await act(async () =>
+      useChat.setState({
+        activeKey: "s1",
+        stop,
+        sessions: {
+          s1: {
+            key: "s1",
+            appId: "app-1",
+            cwd: "/work",
+            name: "Chat",
+            firstMessage: "hello needle",
+            entries: [
+              {
+                id: "u1",
+                type: "message",
+                role: "user",
+                message: { role: "user", content: "hello needle" },
+              },
+            ],
+            live: null,
+            runs: {},
+            streaming: true,
+            compacting: false,
+            status: "ready",
+            models: [],
+            thinkingLevels: [],
+            autoCompaction: true,
+            draft: "",
+            commands: [],
+            queues: { steering: [], followUp: [] },
+            attachments: [],
+            dialogs: [],
+            statuses: {},
+            widgets: {},
+            startedAt: 0,
+          },
+        },
+      }),
+    );
+    const press = async (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      await act(async () => (document.activeElement ?? document.body).dispatchEvent(event));
+      return event;
+    };
+
+    const open = await press({ key: "f", ctrlKey: true });
+    expect(open.defaultPrevented).toBe(true);
+    const input = document.querySelector('input[aria-label="Find in chat…"]');
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    await press({ key: "Escape" });
+    expect(document.querySelector('input[aria-label="Find in chat…"]')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+  });
+});

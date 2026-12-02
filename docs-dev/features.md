@@ -82,7 +82,9 @@ stops early shows its stop reason.
 
 Markdown is lazy. `Markdown.tsx` configures Streamdown with code, math, CJK, and Mermaid plugins. The code font size comes from a CSS variable.
 
-Tests: `frontend/src/lib/transcript.test.ts`.
+Find in chat searches data, not the DOM: the virtual list renders only a window of rows. `lib/transcript-search.ts` defines each row's searchable text (user text; an assistant answer's raw Markdown and error, unless the answer folds into a thinking row; branch summaries; extension messages) and matches it case-insensitively. Thinking, folded preambles, tool calls, and compaction summaries are collapsed and not searched. `TranscriptFind.tsx` keeps the current result by row id, so streamed updates keep it. A jump goes through `bindTranscriptViewport().reveal()`, which leaves follow mode before it writes: `virtualizer.scrollToIndex` brings an unrendered row in, then the first occurrence in the row is scrolled into view with `scrollToOffset`. Occurrences in rendered rows (inside `[data-find-text]` elements) are located with DOM `Range`s over the text nodes and painted with the CSS Custom Highlight API (`CSS.highlights`, `::highlight(transcript-find)` and `transcript-find-current`, colors `--find-match` and `--find-current`); the rendered messages are never changed. Where the API is missing (Safari and WKWebView before 17.2, older WebKitGTK), the current row's background is the only marker. A `MutationObserver` repaints the highlights once per animation frame as rows mount or stream: WebKit 18.2 does not paint highlights replaced synchronously on every streamed delta. `⌘F` has no WebView conflict: mygo's Edit menu has no Find item, WKWebView and WebKitGTK have no built-in find bar, and WebView2 handles browser keys such as `Ctrl+F` only with developer tools enabled.
+
+Tests: `frontend/src/lib/transcript.test.ts`, `frontend/src/lib/transcript-search.test.ts`, `frontend/src/lib/transcript-viewport.test.ts`, `frontend/src/components/SessionTranscript.test.ts`, `frontend/src/app/App.remount.test.ts`.
 
 ## Tool cards
 

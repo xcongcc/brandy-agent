@@ -16,6 +16,7 @@ import {
   Server,
   Settings2,
   RotateCw,
+  Search,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
@@ -159,6 +160,8 @@ export function App() {
   const [treeOpen, setTreeOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  // Bumped to open find in chat or move focus back to it (Mod+F, the menu, or the palette).
+  const [findSignal, setFindSignal] = useState(0);
   const [trustOpen, setTrustOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
@@ -817,6 +820,9 @@ export function App() {
         case "modelPicker":
           setModelPickerOpen(true);
           break;
+        case "find":
+          setFindSignal((n) => n + 1);
+          break;
         default:
           toast(t("Unhandled menu command: {command}", { command }));
       }
@@ -880,6 +886,13 @@ export function App() {
       } else if (key === "o") {
         e.preventDefault();
         void handleOpenProject();
+      } else if (key === "f" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        // A modal dialog keeps focus; find in chat would open behind it.
+        if (
+          !document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]')
+        )
+          setFindSignal((n) => n + 1);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -941,6 +954,14 @@ export function App() {
         icon: GitBranch,
         shortcut: formatShortcut("Mod+Shift+T"),
         run: () => setTreeOpen(true),
+      },
+      {
+        id: "find",
+        label: "Find in chat…",
+        group: "Session",
+        icon: Search,
+        shortcut: formatShortcut("Mod+F"),
+        run: () => setFindSignal((n) => n + 1),
       },
       {
         id: "clone",
@@ -1425,6 +1446,7 @@ export function App() {
                     session={active}
                     items={items}
                     uiFontSize={boot.settings.uiFontSize}
+                    findSignal={findSignal}
                     onFork={(entryId) => void handleFork(entryId)}
                   />
                 </ErrorBoundary>

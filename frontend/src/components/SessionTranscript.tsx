@@ -1,6 +1,6 @@
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, Check, CircleAlert, Copy, GitFork, Loader2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ChatSession } from "../store/chat";
+import { cn } from "../lib/cn";
 import { copyText } from "../lib/clipboard";
 import { messageTime } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -15,17 +16,21 @@ import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
+import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
 
 export function SessionTranscript({
   session,
   items,
   uiFontSize,
+  findSignal = 0,
   onFork,
 }: {
   session: ChatSession;
   items: ChatItem[];
   /** The interface size. A change remeasures the visible height (WebKit may not report zoom). */
   uiFontSize?: number;
+  /** Changes when the user asks to find in the chat; the find bar opens or takes focus. */
+  findSignal?: number;
   onFork?: (entryId: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -62,6 +67,21 @@ export function SessionTranscript({
       binding.disconnect();
     };
   }, [hasItems]);
+
+  const reveal = useCallback((write: () => void) => {
+    const binding = viewportBinding.current;
+    if (binding) binding.reveal(write);
+    else write();
+  }, []);
+  const find = useTranscriptFind({
+    items,
+    findSignal,
+    enabled: hasItems,
+    contentRef,
+    scrollRef,
+    virtualizer,
+    reveal,
+  });
 
   // Not a dependency of the binding: rebinding would resume following.
   useLayoutEffect(() => {
@@ -104,6 +124,26 @@ export function SessionTranscript({
       {session.truncated ? (
         <div className="mx-auto w-full max-w-chat shrink-0 px-7 pt-3">{truncatedNote}</div>
       ) : null}
+      {find.open ? (
+        <div className="pointer-events-none absolute inset-x-0 top-2 z-10">
+          <div className="mx-auto flex w-full max-w-chat justify-end px-5">
+            <ErrorBoundary
+              region="transcript-find"
+              fallback={({ reset, repeated }) => (
+                <div className="pointer-events-auto">
+                  <InlineErrorFallback
+                    message={t("This part of the window hit an error.")}
+                    reset={reset}
+                    repeated={repeated}
+                  />
+                </div>
+              )}
+            >
+              <TranscriptFindBar find={find} />
+            </ErrorBoundary>
+          </div>
+        </div>
+      ) : null}
       <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div
           ref={contentRef}
@@ -113,15 +153,22 @@ export function SessionTranscript({
           {virtualizer.getVirtualItems().map((virtualRow) => {
             const item = items[virtualRow.index];
             if (!item) return null;
+            const isFindCurrent = virtualRow.index === find.currentIndex;
             return (
               <div
                 key={virtualRow.key}
                 data-index={virtualRow.index}
+                data-find-current={isFindCurrent || undefined}
                 ref={virtualizer.measureElement}
                 className="absolute left-0 top-0 w-full"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
-                <div className="mx-auto w-full max-w-chat px-7">
+                <div
+                  className={cn(
+                    "mx-auto w-full max-w-chat px-7",
+                    isFindCurrent && "rounded-lg bg-brand-soft/60",
+                  )}
+                >
                   <ErrorBoundary
                     region="transcript-row"
                     // A live row is a new object on every delta, so it retries then.
@@ -198,14 +245,18 @@ function TranscriptRow({ item, onFork }: { item: ChatItem; onFork?: (entryId: st
             <span className="mr-2 text-micro font-medium uppercase tracking-label text-faint">
               {t("Branch summary")}
             </span>
-            <span className="text-label leading-5">{item.summary || t("Earlier branch")}</span>
+            <span data-find-text className="text-label leading-5">
+              {item.summary || t("Earlier branch")}
+            </span>
           </MarkerContent>
         </Marker>
       );
     case "note":
       return (
         <Marker className="my-3">
-          <MarkerContent className="text-label leading-5">{item.text}</MarkerContent>
+          <MarkerContent data-find-text className="text-label leading-5">
+            {item.text}
+          </MarkerContent>
         </Marker>
       );
     case "notification": {
@@ -264,7 +315,7 @@ export function UserMessage({
       <MessageContent className="items-end gap-1">
         <Bubble variant="muted" align="end" className="max-w-[88%]">
           <BubbleContent className="whitespace-pre-wrap text-body leading-6">
-            {item.text}
+            <span data-find-text>{item.text}</span>
             {item.images.length ? (
               <span className="mt-2 grid grid-cols-2 gap-2">
                 {item.images.map((img, i) => (

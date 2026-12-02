@@ -9,7 +9,8 @@ const BOTTOM_THRESHOLD = 100;
  * viewport units. It is written only when it changes, so streamed content that
  * resizes the observed content does not touch the style. Call `remeasure()`
  * after an interface size change: WebKit may not report a zoom-only change to
- * a ResizeObserver.
+ * a ResizeObserver. `reveal()` scrolls to content the reader asked for and
+ * stops following.
  */
 export function bindTranscriptViewport(
   viewport: HTMLElement,
@@ -109,6 +110,17 @@ export function bindTranscriptViewport(
   return {
     adjustScroll(write: () => void) {
       sampleScroll();
+      write();
+      lastTop = viewport.scrollTop;
+    },
+    /**
+     * Writes a scroll position the reader asked for, such as a find result.
+     * It leaves follow mode first, so later output does not pull the view
+     * back to the latest message.
+     */
+    reveal(write: () => void) {
+      sampleScroll();
+      setFollowing(false);
       write();
       lastTop = viewport.scrollTop;
     },
