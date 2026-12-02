@@ -1,7 +1,8 @@
-import { Brain, CircleDollarSign, CircleSlash, Cpu, Hash, Timer } from "lucide-react";
+import { Brain, CircleDollarSign, CircleSlash, Copy, Cpu, Hash, Timer } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { Button } from "@/components/ui/button";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
 import {
   Trace,
@@ -13,6 +14,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import { copyText } from "../lib/clipboard";
 import { crashCheck } from "../lib/crash-switch";
 import { messageTime } from "../lib/format";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
@@ -54,12 +56,15 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
   const foldsSteps =
     item.blocks.some((block) => block.kind === "tool") &&
     item.blocks.some((block) => block.kind === "thinking" && block.text);
-  const stepText = foldsSteps
-    ? item.blocks
-        .filter((block) => block.kind === "text")
-        .map((block) => block.text)
-        .join("\n\n")
-    : "";
+  const text = item.blocks
+    .filter((block) => block.kind === "text")
+    .map((block) => block.text)
+    .join("\n\n");
+  const stepText = foldsSteps ? text : "";
+  // Copy takes the Markdown source of the answer. A folded message shows no
+  // answer, and a live one is still changing, so neither offers it.
+  const markdown = item.live || foldsSteps ? "" : text;
+  const canCopy = markdown.trim() !== "";
   const thinkingIndex = item.blocks.findIndex((block) => block.kind === "thinking" && block.text);
   const time = messageTime(item.timestamp);
   const stopLabel =
@@ -132,11 +137,23 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
             <span>{stopLabel}</span>
           </div>
         ) : null}
-        {time || item.usage ? (
+        {canCopy || time || item.usage ? (
           <MessageFooter className="mt-1 gap-2 text-micro tabular-nums text-faint">
+            {canCopy ? (
+              <span className="flex items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void copyText(markdown, "Message copied")}
+                >
+                  <Copy size={11} />
+                  {t("Copy")}
+                </Button>
+              </span>
+            ) : null}
             {time ? <time dateTime={item.timestamp}>{time}</time> : null}
             {item.usage ? (
-              <span className="flex items-center gap-2 opacity-0 transition-opacity group-hover/message:opacity-100">
+              <span className="flex items-center gap-2 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
                 {item.model ? (
                   <span className="flex items-center gap-1">
                     <Cpu size={10} />

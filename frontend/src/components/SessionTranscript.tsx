@@ -8,6 +8,7 @@ import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ChatSession } from "../store/chat";
+import { copyText } from "../lib/clipboard";
 import { messageTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
@@ -250,7 +251,7 @@ function statusLabel(status: string): string {
   }
 }
 
-function UserMessage({
+export function UserMessage({
   item,
   onFork,
 }: {
@@ -283,7 +284,7 @@ function UserMessage({
             <Button
               variant="ghost"
               size="xs"
-              onClick={() => void navigator.clipboard.writeText(item.text)}
+              onClick={() => void copyText(item.text, "Message copied")}
             >
               <Copy size={11} />
               {t("Copy")}

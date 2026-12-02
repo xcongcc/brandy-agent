@@ -48,8 +48,14 @@ The transcript shows the current session.
   conversation area; longer output scrolls inside the card.
 - A question card with several questions shows one at a time. Use the previous
   and next buttons to move between them.
-- Each message shows its local time. Hover an assistant message to see its model,
-  token count, cost, and duration. A stopped run shows the stop reason.
+- Each message shows its local time. Hover an assistant message, or move focus into
+  it with Tab, to see its model, token count, cost, and duration. A stopped run
+  shows the stop reason.
+- Hover a message or press Tab to reach its Copy button. A user message copies its
+  text; an assistant message copies the Markdown source of its answer. Copy
+  appears after a reply finishes, and not on a message whose text is folded into
+  a thinking block. A notice confirms the copy or says the clipboard could not be
+  used.
 - Context compaction, branch summaries, extension messages, and background task
   notices appear as separators.
 - You can select and copy text while a reply is streaming. Automatic scrolling pauses until you release the mouse and clear the selection. The reply keeps streaming.
