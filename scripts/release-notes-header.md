@@ -1,6 +1,6 @@
 ## Download
 
-Download one file from the table below. `update-*.json`, `SHA256SUMS`, any `.delta` files, and the macOS/Windows `.tar.gz` files are for the in-app updater; you do not need them.
+Download one file from the table below. Use `SHA256SUMS` to check your download; see "Check a download" in the [install guide](https://github.com/__REPO__/blob/v__VERSION__/docs-user/en/guide/install.md). `update-*.json`, any `.delta` files, and the macOS/Windows `.tar.gz` files are for the in-app updater; you do not need them.
 
 | System                     | File                                                                                                                                                  |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
