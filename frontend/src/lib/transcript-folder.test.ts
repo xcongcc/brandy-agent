@@ -27,6 +27,7 @@ import {
   liveItem,
   type ChatItem,
   type FoldedEntries,
+  type ToolRunView,
   type TranscriptFolder,
 } from "./transcript";
 
@@ -195,6 +196,18 @@ describe("createTranscriptFolder on a 2,000-entry history", () => {
     expect(after).toEqual(foldEntries(s.entries, s.runs));
   });
 
+  it("drops a removed run from the row that shows the call", () => {
+    const folder = createTranscriptFolder();
+    const entries = history.slice(0, 8);
+    const run: ToolRunView = { id: callId(1), name: "bash", args: {}, text: "x", running: true };
+    folder.fold(entries, { [callId(1)]: run });
+    const after = folder.fold(entries, {});
+    expect(after).toEqual(foldEntries(entries, {}));
+    const row = after.items.find((item) => item.id === "a1");
+    if (row?.kind !== "assistant") throw new Error("missing a1");
+    expect(row.blocks.find((block) => block.kind === "tool")).toMatchObject({ run: undefined });
+  });
+
   it("folds every row again after reset", () => {
     const folder = createTranscriptFolder();
     const before = folder.fold(history, {});
@@ -253,7 +266,19 @@ function randomMove(rand: () => number, s: ChatSession, time: number): Move {
       }),
     };
   }
-  if (roll < 0.9) return { step: delta(pick(["text", "thinking"] as const), `d${time}`) };
+  if (roll < 0.86) return { step: delta(pick(["text", "thinking"] as const), `d${time}`) };
+  const ids = Object.keys(s.runs);
+  if (roll < 0.9 && ids.length > 0) {
+    // A removed run is a full fold, so every row may change.
+    const gone = pick(ids);
+    return {
+      step: (cur) => ({
+        ...cur,
+        runs: Object.fromEntries(Object.entries(cur.runs).filter(([id]) => id !== gone)),
+      }),
+      reload: true,
+    };
+  }
   // A fresh read: a random prefix in new objects, as after branch navigation or load more.
   const keep = Math.floor(rand() * (s.entries.length + 1));
   return {
