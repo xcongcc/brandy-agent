@@ -1,3 +1,5 @@
+import type { MessageKey } from "./i18n";
+
 const imageTypes = ["image/png", "image/jpeg", "image/webp"];
 const maxSourceBytes = 8 * 1024 * 1024;
 const avatarSize = 128;
@@ -7,9 +9,19 @@ const webpHeader = [87, 69, 66, 80];
 
 export const companionAvatarAccept = imageTypes.join(",");
 
+/** A rejected avatar image; `key` is the copy to show. */
+export class AvatarError extends Error {
+  readonly key: MessageKey;
+  constructor(key: MessageKey) {
+    super(key);
+    this.key = key;
+    this.name = "AvatarError";
+  }
+}
+
 /** Crop and re-encode a local image before sending it to app settings. */
 export async function readCompanionAvatar(file: File): Promise<string> {
-  if (file.size > maxSourceBytes) throw new Error("Choose an image of 8 MB or less.");
+  if (file.size > maxSourceBytes) throw new AvatarError("Choose an image of 8 MB or less.");
   const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const matches = (header: number[], offset = 0) =>
     header.every((value, i) => bytes[i + offset] === value);
@@ -20,7 +32,7 @@ export async function readCompanionAvatar(file: File): Promise<string> {
       : matches(riffHeader) && matches(webpHeader, 8)
         ? "image/webp"
         : null;
-  if (!type) throw new Error("Choose a PNG, JPEG, or WebP image.");
+  if (!type) throw new AvatarError("Choose a PNG, JPEG, or WebP image.");
   const source = URL.createObjectURL(file.slice(0, file.size, type));
   try {
     const image = new Image();
@@ -46,7 +58,7 @@ export async function readCompanionAvatar(file: File): Promise<string> {
     );
     return canvas.toDataURL("image/png");
   } catch {
-    throw new Error("Could not read this image.");
+    throw new AvatarError("Could not read this image.");
   } finally {
     URL.revokeObjectURL(source);
   }

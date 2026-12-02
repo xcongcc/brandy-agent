@@ -39,7 +39,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function workspace(path: string) {
-  return { path, name: path.split("/").pop() ?? path, lastOpened: "" };
+  return { path, lastOpened: "" };
 }
 
 function status(...paths: string[]): Status {
@@ -236,8 +236,8 @@ it("shows a loading line, not an empty list, while the next project's files load
 });
 
 const projectFiles = Array.from({ length: 400 }, (_, i) => {
-  const path = `src/file-${String(i).padStart(3, "0")}.ts`;
-  return { path, name: path.split("/").pop() ?? path };
+  const name = `file-${String(i).padStart(3, "0")}.ts`;
+  return { path: `src/${name}`, name };
 });
 
 function typeQuery(value: string) {

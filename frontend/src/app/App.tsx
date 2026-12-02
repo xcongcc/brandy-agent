@@ -60,6 +60,7 @@ import { setLocale, t } from "../lib/i18n";
 import { sessionTitle } from "../lib/session-title";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
 import { usePanelLayout } from "../lib/panel-layout";
+import { pathName, workspaceAt } from "../lib/paths";
 import { formatShortcut, setPlatform } from "../lib/platform";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
@@ -156,29 +157,14 @@ export function App() {
     : companions?.find((item) => item.id === active?.companionId);
   const displayWorkspace = useMemo(() => {
     if (!active?.cwd) return selected;
-    return (
-      boot?.recents.find((r) => r.path === active.cwd) ??
-      (selected?.path === active.cwd
-        ? selected
-        : {
-            path: active.cwd,
-            name: active.cwd.split("/").pop() ?? active.cwd,
-            lastOpened: new Date().toISOString(),
-          })
-    );
+    return workspaceAt(active.cwd, [...(boot?.recents ?? []), ...(selected ? [selected] : [])]);
   }, [active?.cwd, boot?.recents, selected]);
   useEffect(() => {
     const cwd = active?.cwd;
     if (!cwd) return;
     setSelected((current) => {
       if (current?.path === cwd) return current;
-      return (
-        boot?.recents.find((project) => project.path === cwd) ?? {
-          path: cwd,
-          name: cwd.split("/").pop() ?? cwd,
-          lastOpened: new Date().toISOString(),
-        }
-      );
+      return workspaceAt(cwd, boot?.recents);
     });
   }, [active?.cwd, boot?.recents]);
   const openSessions = useMemo(() => Object.values(sessions), [sessions]);
@@ -295,13 +281,7 @@ export function App() {
     void (async () => {
       const summary = await api.summarySession(path);
       if (!summary.path) return;
-      setSelected(
-        boot.recents.find((r) => r.path === summary.cwd) ?? {
-          path: summary.cwd,
-          name: summary.cwd.split("/").pop() ?? summary.cwd,
-          lastOpened: new Date().toISOString(),
-        },
-      );
+      setSelected(workspaceAt(summary.cwd, boot.recents));
       await useChat.getState().openSummary({
         path: summary.path,
         title: summary.title,
@@ -440,11 +420,7 @@ export function App() {
       try {
         const summary = await api.summarySession(last);
         if (!summary.path) return;
-        const ws: Workspace = boot.recents.find((r) => r.path === summary.cwd) ?? {
-          path: summary.cwd,
-          name: summary.cwd.split("/").pop() ?? summary.cwd,
-          lastOpened: new Date().toISOString(),
-        };
+        const ws = workspaceAt(summary.cwd, boot.recents);
         setSelected(ws);
         if (!(await ensureTrust(ws))) return;
         await useChat.getState().openSummary({
@@ -535,7 +511,7 @@ export function App() {
     try {
       const ws = await api.chooseProject();
       if (!ws) return null;
-      toast.success(t("Opened {name}", { name: ws.name }));
+      toast.success(t("Opened {name}", { name: pathName(ws.path) }));
       await load();
       selectWorkspace(ws);
       return ws;
@@ -601,7 +577,7 @@ export function App() {
     async (path: string) => {
       try {
         const ws = await api.openProject(path);
-        toast.success(t("Opened {name}", { name: ws.name }));
+        toast.success(t("Opened {name}", { name: pathName(ws.path) }));
         await load();
         selectWorkspace(ws);
       } catch (err) {
@@ -615,13 +591,7 @@ export function App() {
     async (summary: Summary) => {
       if (!selected) return;
       const cwd = summary.cwd || selected.path;
-      const ws =
-        boot?.recents.find((item) => item.path === cwd) ??
-        ({
-          path: cwd,
-          name: cwd.split("/").pop() ?? cwd,
-          lastOpened: new Date().toISOString(),
-        } satisfies Workspace);
+      const ws = workspaceAt(cwd, boot?.recents);
       if (!(await ensureTrust(ws))) return;
       setSelected(ws);
       await useChat.getState().openSummary({
@@ -1077,7 +1047,7 @@ export function App() {
         run: () => void api.openExternal("https://pi.dev/docs/latest"),
       },
       ...(!insideShell
-        ? [
+        ? ([
             {
               id: "preview-trust",
               label: "Preview trust dialog",
@@ -1127,13 +1097,13 @@ export function App() {
                 const state = useChat.getState();
                 const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
                 if (!active?.appId) {
-                  toast("Open a chat before previewing an approval.");
+                  toast(t("Open a chat before previewing an approval."));
                   return;
                 }
                 void api.previewApproval(active.appId);
               },
             },
-          ]
+          ] satisfies PaletteAction[])
         : []),
     ];
   }, [boot, load, handleClone, handleCompact, handleNewChat, handleOpenProject, choosePalette]);
@@ -1260,13 +1230,7 @@ export function App() {
                 closeSidebarIfOverlay();
                 const s = useChat.getState().sessions[key];
                 if (s) {
-                  setSelected(
-                    boot.recents.find((r) => r.path === s.cwd) ?? {
-                      path: s.cwd,
-                      name: s.cwd.split("/").pop() ?? s.cwd,
-                      lastOpened: new Date().toISOString(),
-                    },
-                  );
+                  setSelected(workspaceAt(s.cwd, boot.recents));
                 }
                 useChat.getState().setActive(key);
               }}

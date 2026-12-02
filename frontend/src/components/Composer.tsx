@@ -10,7 +10,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { t } from "../lib/i18n";
+import { localeTag, t } from "../lib/i18n";
+import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 
 import {
@@ -249,8 +250,8 @@ export function Composer({
     contextTotal == null
       ? t("Waiting for usage data")
       : t("Context: {used} / {max} tokens ({percent}%)", {
-          used: contextTotal.toLocaleString(),
-          max: contextWindow?.toLocaleString() ?? "?",
+          used: contextTotal.toLocaleString(localeTag()),
+          max: contextWindow?.toLocaleString(localeTag()) ?? "?",
           percent: Math.round(contextPercent ?? 0),
         });
   const breakdownRows = contextBreakdown
@@ -268,7 +269,7 @@ export function Composer({
       const id = crypto.randomUUID();
       if (file.type.startsWith("image/")) {
         if (file.size > 10 * 1024 * 1024) {
-          toast.error(`${file.name} is larger than 10 MB`);
+          toast.error(t("{name} is larger than 10 MB", { name: file.name }));
           continue;
         }
         const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -291,12 +292,12 @@ export function Composer({
         });
       } else {
         if (file.size > 512 * 1024) {
-          toast.error(`${file.name} is larger than 512 KB`);
+          toast.error(t("{name} is larger than 512 KB", { name: file.name }));
           continue;
         }
         const text = await file.text();
         if (text.includes("\u0000")) {
-          toast.error(`${file.name} looks binary`);
+          toast.error(t("{name} looks binary", { name: file.name }));
           continue;
         }
         onAddAttachment?.({
@@ -347,7 +348,7 @@ export function Composer({
                   <AttachmentActions>
                     <AttachmentAction
                       onClick={() => onRemoveAttachment?.(a.id)}
-                      aria-label={`Remove ${a.name}`}
+                      aria-label={t("Remove {name}", { name: a.name })}
                     >
                       <X />
                     </AttachmentAction>
@@ -519,7 +520,7 @@ export function Composer({
                       stage === 2 ? "hidden" : "flex",
                     )}
                   >
-                    {thinking}
+                    {thinkingLevelLabel(thinking)}
                   </TooltipTrigger>
                   <TooltipContent>{t("Thinking level")}</TooltipContent>
                 </Tooltip>

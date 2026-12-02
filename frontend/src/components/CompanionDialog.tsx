@@ -1,7 +1,7 @@
 import { ImagePlus, Sparkles } from "lucide-react";
 import { useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
-import { companionAvatarAccept, readCompanionAvatar } from "../lib/companion-avatar";
+import { AvatarError, companionAvatarAccept, readCompanionAvatar } from "../lib/companion-avatar";
 import { t } from "../lib/i18n";
 import type { Companion } from "../mygo";
 import { CompanionAvatar } from "./CompanionAvatar";
@@ -45,7 +45,9 @@ export function CompanionDialog({
     try {
       setAvatar(await readCompanionAvatar(file));
     } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : String(err));
+      setAvatarError(
+        err instanceof AvatarError ? t(err.key) : err instanceof Error ? err.message : String(err),
+      );
     } finally {
       setReadingAvatar(false);
     }
@@ -142,7 +144,7 @@ export function CompanionDialog({
                     <p className="text-micro text-faint">{t("PNG, JPEG, or WebP · up to 8 MB")}</p>
                     {avatarError ? (
                       <p role="alert" className="text-label text-danger">
-                        {t(avatarError)}
+                        {avatarError}
                       </p>
                     ) : null}
                   </div>
@@ -175,7 +177,7 @@ export function CompanionDialog({
               ) : null}
               {error ? (
                 <p role="alert" className="text-label text-danger">
-                  {t(error)}
+                  {error}
                 </p>
               ) : null}
             </div>

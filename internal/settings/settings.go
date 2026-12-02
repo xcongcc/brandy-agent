@@ -66,10 +66,10 @@ func (p PermissionPolicy) Valid() bool {
 	return p == PolicySmart || p == PolicyAuto || p == PolicyAllow
 }
 
-// Recent is a project the user opened before.
+// Recent is a project the user opened before. The page derives its display
+// name from Path; a "name" field written by older versions is ignored.
 type Recent struct {
 	Path       string    `json:"path"`
-	Name       string    `json:"name"`
 	LastOpened time.Time `json:"lastOpened"`
 }
 

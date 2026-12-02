@@ -6,7 +6,7 @@ import { toast } from "../lib/toast";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { platformName } from "../lib/format";
-import { t as tr } from "../lib/i18n";
+import { t as tr, type MessageKey } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
 import {
   CODE_FONT_MAX,
@@ -43,8 +43,11 @@ const UI_SIZES = sizesFrom(UI_SIZE_MIN, UI_SIZE_MAX);
 type SettingsSection = {
   id: string;
   group: "general" | "pi";
-  label: string;
-  keywords: string[];
+  label: MessageKey;
+  /** Copy on the page; search matches it in English and in the app language. */
+  keywords: MessageKey[];
+  /** Search terms that are not copy, such as file names; matched as written. */
+  aliases?: string[];
 };
 
 const SECTIONS: SettingsSection[] = [
@@ -53,7 +56,6 @@ const SECTIONS: SettingsSection[] = [
     group: "general",
     label: "Appearance",
     keywords: [
-      "Theme",
       "System",
       "Light",
       "Dark",
@@ -65,18 +67,21 @@ const SECTIONS: SettingsSection[] = [
       "Language",
       "Show raw extension widgets",
     ],
+    aliases: ["Theme"],
   },
   {
     id: "notifications",
     group: "general",
     label: "Notifications",
-    keywords: ["Desktop notifications", "Test notification", "background run"],
+    keywords: ["Desktop notifications", "Test notification"],
+    aliases: ["background run"],
   },
   {
     id: "sessions",
     group: "general",
     label: "Sessions",
-    keywords: ["Generate session titles", "title", "name", "provider"],
+    keywords: ["Generate session titles"],
+    aliases: ["title", "name", "provider"],
   },
   {
     id: "text",
@@ -88,31 +93,29 @@ const SECTIONS: SettingsSection[] = [
     id: "executable",
     group: "general",
     label: "pi executable",
-    keywords: ["pi path", "Use path", "Check", "Auto-detect pi", "version"],
+    keywords: ["Use path", "Check", "Auto-detect pi"],
+    aliases: ["pi path", "version"],
   },
   {
     id: "approvals",
     group: "general",
     label: "Approvals",
-    keywords: [
-      "Default for new sessions",
-      "Default",
-      "Full access",
-      "Use brandy approvals",
-      "permissions",
-    ],
+    keywords: ["Default for new sessions", "Default", "Full access", "Use brandy approvals"],
+    aliases: ["permissions"],
   },
   {
     id: "updates",
     group: "general",
     label: "Updates",
-    keywords: ["GitHub Releases", "Check for updates…"],
+    keywords: ["Check for updates…"],
+    aliases: ["GitHub Releases"],
   },
   {
     id: "diagnostics",
     group: "general",
     label: "Diagnostics",
-    keywords: ["Copy report", "Reveal data folder", "paths"],
+    keywords: ["Copy report", "Reveal data folder"],
+    aliases: ["paths"],
   },
   {
     id: "defaults",
@@ -124,21 +127,15 @@ const SECTIONS: SettingsSection[] = [
     id: "models",
     group: "pi",
     label: "Models and providers",
-    keywords: [
-      "API key",
-      "Base URL",
-      "Add provider",
-      "Sign in",
-      "login",
-      "credentials",
-      "models.json",
-    ],
+    keywords: ["API key", "Base URL", "Add provider", "Sign in"],
+    aliases: ["login", "credentials", "models.json"],
   },
   {
     id: "skills",
     group: "pi",
     label: "Skills",
-    keywords: ["Add skill path", "settings.json"],
+    keywords: ["Add skill path"],
+    aliases: ["settings.json"],
   },
   {
     id: "extensions",
@@ -146,10 +143,17 @@ const SECTIONS: SettingsSection[] = [
     label: "Extensions",
     keywords: ["Add package", "Add extension path", "Pi packages"],
   },
-  { id: "mcp", group: "pi", label: "MCP servers", keywords: ["mcp.json"] },
+  { id: "mcp", group: "pi", label: "MCP servers", keywords: [], aliases: ["mcp.json"] },
 ];
 
-const PALETTES: { id: Palette; name: string; note: string }[] = [
+const THEMES = ["system", "light", "dark"] as const;
+const themeLabel: Record<(typeof THEMES)[number], MessageKey> = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+};
+
+const PALETTES: { id: Palette; name: MessageKey; note: MessageKey }[] = [
   { id: "amber", name: "Amber", note: "Warm neutrals with an amber accent." },
   { id: "graphite", name: "Graphite", note: "Cool neutrals with a steel blue accent." },
   { id: "teal", name: "Teal", note: "Cool neutrals with a deep teal accent." },
@@ -205,10 +209,11 @@ export function SettingsDialog({
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return SECTIONS;
-    return SECTIONS.filter((entry) =>
-      [entry.label, ...entry.keywords].some((text) =>
-        `${text} ${tr(text)}`.toLowerCase().includes(term),
-      ),
+    return SECTIONS.filter(
+      (entry) =>
+        [entry.label, ...entry.keywords].some((text) =>
+          `${text} ${tr(text)}`.toLowerCase().includes(term),
+        ) || entry.aliases?.some((text) => text.toLowerCase().includes(term)),
     );
   }, [query, boot.settings.language]);
 
@@ -420,7 +425,7 @@ export function SettingsDialog({
                   {section === "appearance" ? (
                     <FormSection title={tr("Appearance")}>
                       <div className="flex gap-1.5">
-                        {(["system", "light", "dark"] as const).map((option) => (
+                        {THEMES.map((option) => (
                           <Button
                             key={option}
                             variant="outline"
@@ -434,7 +439,7 @@ export function SettingsDialog({
                             )}
                           >
                             {theme === option ? <Check className="size-3" /> : null}
-                            {tr(option.charAt(0).toUpperCase() + option.slice(1))}
+                            {tr(themeLabel[option])}
                           </Button>
                         ))}
                       </div>

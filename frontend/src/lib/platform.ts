@@ -15,6 +15,10 @@ export function isMac(): boolean {
   return platform === "darwin";
 }
 
+export function isWindows(): boolean {
+  return platform === "windows";
+}
+
 const macGlyphs: Record<string, string> = { Mod: "⌘", Shift: "⇧", Alt: "⌥" };
 const otherNames: Record<string, string> = { Mod: "Ctrl", Shift: "Shift", Alt: "Alt" };
 

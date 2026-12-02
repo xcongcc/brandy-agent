@@ -56,7 +56,8 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - Render shortcut hints with `formatShortcut` from `frontend/src/lib/platform.ts` so the displayed modifiers match the operating system.
 - Use the shared primitives in `frontend/src/components/ui/`: Button, DialogSurface/DialogHeader, Field/TextInput, Kbd, SectionLabel, StatusPill, Tooltip, and Popover. Import `cn` from `frontend/src/lib/cn.ts`, never from the `cn` package directly.
 - Do not add native browser UI. Use the shadcn-style Base UI primitives in `frontend/src/components/ui/` for tooltips (`title=` is not allowed), selects, checkboxes, menus, popovers, and dialogs; do not use `window.confirm`/`alert`/`prompt`. If a primitive is missing, add a Base UI wrapper under `ui/`. Convert native controls in a component when you touch it.
-- All user-facing copy goes through `t()` in `frontend/src/lib/i18n.ts`. Add the Chinese entry in the same change and keep the English source string stable.
+- All user-facing copy goes through `t()` in `frontend/src/lib/i18n.ts`, including accessible names, `alt` text, and placeholders. Add the Chinese entry in the same change and keep the English source string stable. A missing entry is a type error (`t` takes a `MessageKey`); an unused entry fails `lib/i18n-coverage.test.ts`. Map values from pi or Go to keys with a table and show unknown values as is.
+- Show a project or file name with `pathName` from `frontend/src/lib/paths.ts`, never by splitting on `/`; it handles Windows separators and roots.
 - Follow the existing naming: PascalCase for component files, kebab-case for `lib/` and `store/` modules. Tests live next to the code as `*.test.ts` and mock the IPC boundary.
 - `bun run dev:web` uses `frontend/src/lib/mock.ts`. Mock data is for layout only; verify pi behavior with a real pi.
 - Interaction-heavy UI changes need a check in `bun run dev`; unit tests and the mock page do not cover mygo or real pi.

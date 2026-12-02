@@ -33,14 +33,16 @@ afterEach(() => {
 
 // Groups interleave in source order, as the app's own action list does.
 function interleaved(run: (id: string) => void): PaletteAction[] {
-  return [
-    ["new", "Session"],
-    ["open", "Workspace"],
-    ["tree", "Session"],
-    ["worktrees", "Workspace"],
-    ["login", "Providers"],
-    ["clone", "Session"],
-  ].map(([id, group]) => ({ id: id!, label: id!, group: group!, run: () => run(id!) }));
+  return (
+    [
+      ["new", "Session"],
+      ["open", "Workspace"],
+      ["tree", "Session"],
+      ["worktrees", "Workspace"],
+      ["login", "Providers"],
+      ["clone", "Session"],
+    ] as const
+  ).map(([id, group]) => ({ id, label: id, translate: false, group, run: () => run(id) }));
 }
 
 async function withPalette(
@@ -172,7 +174,7 @@ it.each([
           open: true,
           onOpenChange: () => {},
           actions: [
-            { id: "settings", label: "Settings", group: "App", translate: false, run() {} },
+            { id: "settings", label: "Settings", group: "View", translate: false, run() {} },
           ],
           workspace: "/work",
           onOpenSession: () => {},

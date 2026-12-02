@@ -248,9 +248,11 @@ Tests: `internal/sessions/sessions_test.go`.
 - Code surfaces use `--code-font-size`; the body uses `--ui-scale`.
 - The Settings dialog has General and Pi configuration tabs. The Pi tab renders `PiConfigPanel`; the launch review renders the same panel in `PiConfigDialog`.
 
-The frontend dictionary is in `frontend/src/lib/i18n.ts`. `t()` is called during render. Missing keys fall back to the English source.
+The frontend dictionary is in `frontend/src/lib/i18n.ts`. `t()` is called during render and takes a `MessageKey`, so a string without a Chinese entry fails the type check. Values from pi or Go reach a key through a mapping table; an unknown value is shown as is.
 
-Tests: `internal/settings/settings_test.go`, `frontend/src/lib/i18n.test.ts`.
+Project names are the last segment of the project path, from `pathName()` in `frontend/src/lib/paths.ts`; Go sends only the path.
+
+Tests: `internal/settings/settings_test.go`, `frontend/src/lib/i18n.test.ts`, `frontend/src/lib/i18n-coverage.test.ts`, `frontend/src/lib/paths.test.ts`, `frontend/src/lib/format.test.ts`.
 
 ## Updates and release
 

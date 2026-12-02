@@ -49,6 +49,9 @@ bun run check:web
 - `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
 - `lib/i18n.test.ts`：翻译回退和插值。
+- `lib/i18n-coverage.test.ts`：字典的源码守卫（没有未使用的条目、占位符一致、没有手写语言分支、可访问名称、`alt`、`title` 和占位提示中没有英文字面量）。
+- `lib/paths.test.ts`：`pathName` 处理 Windows 路径（盘符根、UNC 根、`\\?\` 根、两种分隔符）和 POSIX 路径；另有守卫禁止手写按 `/` 切分路径。
+- `lib/format.test.ts`：英文和中文的相对时间。
 - `lib/questions.test.ts`：问题参数解析和答案匹配。
 - `lib/todos.test.ts`：待办状态提取。
 - `lib/subagents.test.ts`：子代理调用和结果配对。
@@ -185,7 +188,7 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
 bun run dev:web
 ```
 
-查询参数可以改变 mock：`?platform=windows` 或 `?platform=linux` 预览对应平台的构建（默认 macOS），`?ui=N` 以界面字号 N（11 到 22）启动，`?lang=zh` 显示中文界面。
+查询参数可以改变 mock：`?platform=windows` 或 `?platform=linux` 预览对应平台的构建（默认 macOS；`windows` 时项目列表另有盘符路径、UNC 路径和盘符根，用于检查项目名），`?ui=N` 以界面字号 N（11 到 22）启动，`?lang=zh` 显示中文界面。
 
 重点检查：
 

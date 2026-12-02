@@ -27,7 +27,6 @@ import (
 // Workspace is a project the user can chat in.
 type Workspace struct {
 	Path       string    `json:"path"`
-	Name       string    `json:"name"`
 	LastOpened time.Time `json:"lastOpened"`
 }
 
@@ -214,7 +213,7 @@ func (s *Service) OpenProject(path string) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, err
 	}
-	ws := Workspace{Path: abs, Name: filepath.Base(abs), LastOpened: time.Now()}
+	ws := Workspace{Path: abs, LastOpened: time.Now()}
 	err = s.store.Update(func(c *settings.Settings) error {
 		next := c.Recents[:0]
 		for _, r := range c.Recents {
@@ -222,7 +221,7 @@ func (s *Service) OpenProject(path string) (Workspace, error) {
 				next = append(next, r)
 			}
 		}
-		next = append(next, settings.Recent{Path: abs, Name: ws.Name, LastOpened: ws.LastOpened})
+		next = append(next, settings.Recent{Path: abs, LastOpened: ws.LastOpened})
 		sort.SliceStable(next, func(i, j int) bool { return next[i].LastOpened.After(next[j].LastOpened) })
 		if len(next) > 20 {
 			next = next[:20]
@@ -457,7 +456,7 @@ func recents(cfg settings.Settings) []Workspace {
 			continue
 		}
 		seen[path] = true
-		out = append(out, Workspace{Path: path, Name: filepath.Base(path), LastOpened: r.LastOpened})
+		out = append(out, Workspace{Path: path, LastOpened: r.LastOpened})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastOpened.After(out[j].LastOpened) })
 	return out

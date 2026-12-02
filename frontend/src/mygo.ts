@@ -340,7 +340,6 @@ export interface ProviderModel {
 
 export interface Recent {
   path: string;
-  name: string;
   lastOpened: string;
 }
 
@@ -555,7 +554,6 @@ export interface UIResponse {
 /** Workspace is a project the user can chat in. */
 export interface Workspace {
   path: string;
-  name: string;
   lastOpened: string;
 }
 

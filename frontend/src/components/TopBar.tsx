@@ -2,7 +2,8 @@ import { ChevronRight, PanelLeft, PanelRight, Search } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/cn";
-import { t } from "../lib/i18n";
+import { t, type MessageKey } from "../lib/i18n";
+import { pathName } from "../lib/paths";
 import { formatShortcut } from "../lib/platform";
 import type { RunState, Workspace } from "../lib/types";
 import { useWidthStage } from "../lib/use-width-stage";
@@ -10,7 +11,7 @@ import { Kbd } from "./ui/kbd";
 import { StatusPill, type PillTone } from "./ui/status-pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-const stateLabel: Record<RunState, string> = {
+const stateLabel: Record<RunState, MessageKey> = {
   idle: "Ready",
   working: "Working",
   "needs-input": "Needs input",
@@ -110,7 +111,9 @@ export function TopBar({
         <TooltipContent side="bottom">{t("Toggle sidebar")}</TooltipContent>
       </Tooltip>
       <div data-slot="topbar-title" className="flex min-w-0 flex-1 items-center gap-1.5 text-label">
-        <span className="truncate text-subtle">{workspace?.name ?? t("No project")}</span>
+        <span className="truncate text-subtle">
+          {workspace ? pathName(workspace.path) : t("No project")}
+        </span>
         <ChevronRight size={12} className="shrink-0 text-faint" />
         <span className="truncate font-medium text-fg">{title}</span>
       </div>

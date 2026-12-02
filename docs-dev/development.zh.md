@@ -215,6 +215,15 @@ bridge 只注册 `brandy-agent-*` 名称。不得注册通用工具名或命令�
 
 新增用户可见文字时，用 `t()`。在 `frontend/src/lib/i18n.ts` 增加中文键。不得在模块顶层调用 `t()`。渲染时调用。
 
+- `t()` 的参数类型是 `MessageKey`，即有中文条目的英文源串。没有中文条目的字符串会产生类型错误，`bun run check:web` 因此会报出缺失的翻译。
+- 来自 pi 或 Go 的值（思考级别、资源来源、会话条目类型）经一张「值到键」的表进入 `t()`。表里没有的值原样显示，不传给 `t()`。
+- 页面自己产生的错误携带键，例如 `lib/companion-avatar.ts` 的 `AvatarError`；页面显示 `t(err.key)`。Go 错误原样显示。
+- 可访问名称、`alt` 文本和占位提示同样走 `t()`。数量或名称用占位符（`t("Remove {name}", { name })`），不拼接字符串。
+- 日期和数字用 `i18n.ts` 的 `localeTag()` 格式化，不用浏览器语言；文案不得按 `getLocale()` 手写分支。
+- `lib/i18n-coverage.test.ts` 在以下情况失败：条目在源码中从未使用；英文与中文的占位符不一致；手写语言分支；`aria-label`、`alt`、`title`、`label`、`description`、`placeholder` 中出现英文字面量。
+
+显示项目名或文件名时用 `frontend/src/lib/paths.ts` 的 `pathName()`，不要按 `/` 切分。Windows 上 `\` 和 `/` 都是分隔符，盘符根和 UNC 根整体保留（`C:\`、`\\server\share`）；其他系统只认 `/`。Go 不再发送项目名，页面从路径得出。
+
 ## 调试
 
 ### 浏览器 UI

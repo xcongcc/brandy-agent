@@ -49,6 +49,9 @@ Current coverage:
 - `components/DialogDock.test.ts`: structured approval requests rendered and translated (risk and floor codes, every AI check note, the model's reason as text), options answered with protocol values, and an unmarked Allow once/Deny select or a broken marker shown as an ordinary question.
 - `components/ToolCard.test.ts`: the Auto-approved badge, outside the header button, in English and Chinese.
 - `lib/i18n.test.ts`: translation fallback and interpolation.
+- `lib/i18n-coverage.test.ts`: source guards for the message table (no unused entry, matching placeholders, no hand-written language branch, no English literal in accessible names, `alt`, `title`, or placeholders).
+- `lib/paths.test.ts`: `pathName` on Windows paths (drive, UNC, and `\\?\` roots, both separators) and POSIX paths, and a guard against splitting paths on `/` by hand.
+- `lib/format.test.ts`: relative times in English and Chinese.
 - `lib/questions.test.ts`: question parsing and answer matching.
 - `lib/todos.test.ts`: todo state extraction.
 - `lib/subagents.test.ts`: subagent call and result pairing.
@@ -185,7 +188,7 @@ For frontend-only changes, use browser mode:
 bun run dev:web
 ```
 
-Query parameters change the mock: `?platform=windows` or `?platform=linux` previews that build (default macOS), `?ui=N` starts at interface size N (11 to 22), and `?lang=zh` shows the Chinese UI.
+Query parameters change the mock: `?platform=windows` or `?platform=linux` previews that build (default macOS; with `windows` the project list adds a drive path, a UNC path, and a drive root to check project names), `?ui=N` starts at interface size N (11 to 22), and `?lang=zh` shows the Chinese UI.
 
 Check:
 

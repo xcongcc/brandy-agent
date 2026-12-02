@@ -46,11 +46,11 @@ afterEach(() => {
   setPlatform("");
 });
 
-function render(props: { sidebarOpen?: boolean; preview?: boolean } = {}) {
+function render(props: { sidebarOpen?: boolean; preview?: boolean; path?: string } = {}) {
   act(() =>
     root.render(
       createElement(TopBar, {
-        workspace: { path: "/repo", name: "repo", lastOpened: "" },
+        workspace: { path: props.path ?? "/repo", lastOpened: "" },
         title: "A long chat title",
         state: "needs-input",
         rightOpen: false,
@@ -87,6 +87,21 @@ describe("TopBar shortcut", () => {
     expect(header().dataset.topbarStage).toBe("0");
     expect(commands().querySelector("kbd")?.textContent).toBe(shortcut);
     expect(commands().querySelector("svg.lucide-command")).toBeNull();
+  });
+});
+
+describe("TopBar project name", () => {
+  it.each([
+    ["windows", "C:\\Users\\me\\api", "api"],
+    ["windows", "\\\\nas\\team\\ledger\\", "ledger"],
+    ["windows", "D:\\", "D:\\"],
+    ["linux", "/home/me/api", "api"],
+    ["darwin", "/Users/me/a\\b", "a\\b"],
+  ])("on %s shows %s as %s", (platform, path, name) => {
+    setPlatform(platform);
+    render({ path });
+    expect(header().textContent).toContain(name);
+    if (name !== path) expect(header().textContent).not.toContain(path);
   });
 });
 

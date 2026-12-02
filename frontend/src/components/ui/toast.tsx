@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Toast as ToastPrimitive } from "@base-ui/react/toast";
 import { cn } from "../../lib/cn";
+import { t } from "../../lib/i18n";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +27,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
+      aria-label={t("Notifications")}
       className={cn(
         "pointer-events-none fixed inset-x-4 bottom-4 z-50 mr-0 ml-auto w-auto max-w-sm outline-none",
         className,
@@ -119,7 +121,7 @@ function ToastClose({
   return (
     <ToastPrimitive.Close
       data-slot="toast-close"
-      aria-label="Close toast"
+      aria-label={t("Close notification")}
       render={render}
       className={cn(
         "relative shrink-0 text-subtle after:absolute after:-inset-2 after:content-[''] hover:text-foreground",

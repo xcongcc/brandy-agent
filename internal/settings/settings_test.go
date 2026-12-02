@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"brandy-agent/internal/atomicfile"
 )
@@ -103,7 +104,7 @@ func TestCorruptedWhileRunningKeepsCurrentSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Update(func(c *Settings) error {
-		c.Recents = append(c.Recents, Recent{Path: "/work", Name: "work"})
+		c.Recents = append(c.Recents, Recent{Path: "/work"})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -430,11 +431,11 @@ func TestLanguageValidation(t *testing.T) {
 func TestSnapshotCopiesMapsAndSlices(t *testing.T) {
 	store := &Store{cfg: Defaults()}
 	store.cfg.Trust["/x"] = TrustTrusted
-	store.cfg.Recents = append(store.cfg.Recents, Recent{Path: "/x", Name: "x"})
+	store.cfg.Recents = append(store.cfg.Recents, Recent{Path: "/x"})
 	snap := store.Snapshot()
 	snap.Trust["/x"] = TrustUntrusted
-	snap.Recents[0].Name = "changed"
-	if store.cfg.Trust["/x"] != TrustTrusted || store.cfg.Recents[0].Name != "x" {
+	snap.Recents[0].Path = "/changed"
+	if store.cfg.Trust["/x"] != TrustTrusted || store.cfg.Recents[0].Path != "/x" {
 		t.Fatal("Snapshot leaked mutable state")
 	}
 }
@@ -565,5 +566,25 @@ func TestAutoTitleRoundTrip(t *testing.T) {
 	}
 	if again.Snapshot().AutoTitle {
 		t.Fatal("a saved false must load as false")
+	}
+}
+
+func TestRecentWithOldNameFieldLoads(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"version":` + strconv.Itoa(Version) + `,"recents":[{"path":"/work","name":"work","lastOpened":"2026-01-02T03:04:05Z"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Recovery() != nil {
+		t.Fatalf("a recent with a name field was treated as damaged: %+v", store.Recovery())
+	}
+	got := store.Snapshot().Recents
+	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if len(got) != 1 || got[0].Path != "/work" || !got[0].LastOpened.Equal(want) {
+		t.Fatalf("recents = %+v", got)
 	}
 }
