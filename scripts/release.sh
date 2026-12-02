@@ -83,8 +83,9 @@ resolve_version() {
     fi
   fi
   BRANDY_AGENT_VERSION=${BRANDY_AGENT_VERSION#v}
-  if ! printf '%s\n' "$BRANDY_AGENT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$'; then
-    fail "version must look like 0.0.1 (got '$BRANDY_AGENT_VERSION')"
+  # Build metadata (+...) is not accepted: release tags are vX.Y.Z or vX.Y.Z-pre.
+  if ! printf '%s\n' "$BRANDY_AGENT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+    fail "version must look like 0.0.1 or 0.0.1-rc.1, without build metadata (got '$BRANDY_AGENT_VERSION')"
   fi
   if [ "$mode" = "publish" ]; then
     echo "release: version $BRANDY_AGENT_VERSION (suggested $suggested)"
@@ -124,7 +125,7 @@ build_release() {
   # mygo signs the CHANGELOG section of the exact version into the update
   # manifests. A prerelease has no section of its own: it ships the notes of
   # the version it leads to.
-  case "${BRANDY_AGENT_VERSION%%+*}" in
+  case "$BRANDY_AGENT_VERSION" in
     *-*)
       BRANDY_AGENT_UPDATE_CHANGELOG=.cache/release-notes/CHANGELOG.md
       export BRANDY_AGENT_UPDATE_CHANGELOG
@@ -447,7 +448,7 @@ publish_target() {
 }
 
 publish_release() {
-  case "${BRANDY_AGENT_VERSION%%+*}" in
+  case "$BRANDY_AGENT_VERSION" in
     *-*) fail "$BRANDY_AGENT_VERSION is a release candidate: push its tag to build a draft, then publish the final version" ;;
   esac
   need git

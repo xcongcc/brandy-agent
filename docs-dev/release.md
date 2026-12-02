@@ -24,7 +24,7 @@ Use `BRANDY_AGENT_UPDATE_GITHUB` for this project's GitHub release repository or
 
 ## Release candidates
 
-A release candidate such as `0.1.0-rc.2` is a draft for testing the final version's installers. It never gets its own changelog section and is never published.
+A release candidate such as `0.1.0-rc.2` is a draft for testing the final version's installers. It never gets its own changelog section and is never published. Versions are `X.Y.Z` or `X.Y.Z-<prerelease>`; the release script rejects build metadata (`+...`).
 
 1. Add the final version's section (`## 0.1.0`) to both changelogs on `main`.
 2. Push the tag (`git tag v0.1.0-rc.2 && git push origin v0.1.0-rc.2`). The Release workflow builds and verifies a draft for it; check it with `./scripts/release.sh verify 0.1.0-rc.2`.

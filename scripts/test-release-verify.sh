@@ -398,6 +398,15 @@ else
   echo 'ok   publish refuses a release candidate'
 fi
 
+if BRANDY_AGENT_VERSION="$v+build.1" sh "$root/scripts/release.sh" build >"$tmp/build-metadata.log" 2>&1 ||
+  ! grep -Fq "without build metadata (got '$v+build.1')" "$tmp/build-metadata.log"; then
+  echo 'not ok   versions with build metadata are rejected' >&2
+  cat "$tmp/build-metadata.log" >&2
+  failures=$((failures + 1))
+else
+  echo 'ok   versions with build metadata are rejected'
+fi
+
 # The suggested version skips release candidate tags.
 mkdir -p "$tmp/suggest/scripts"
 cp "$root/scripts/release.sh" "$tmp/suggest/scripts/release.sh"
