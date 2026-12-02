@@ -49,10 +49,10 @@ The config is `frontend/vitest.config.ts`. The environment is jsdom. Tests are i
 
 Current coverage:
 
-- `store/chat.test.ts`: failed send restores the draft, close during start, late events after close, dialog dismiss, the new-chat draft and mode kept in the store.
+- `store/chat.test.ts`: failed send restores the draft, close during start, late events after close, dialog dismiss, the new-chat draft and mode kept in the store. Streamed text and thinking deltas and a `tool_execution_start`/`update`/`end` read as many settled entries on a 2,000-turn history as on a 50-turn one.
 - `components/ErrorBoundary.test.ts`: a failing child shows the fallback while siblings render, Try again and new data recover, a second failure switches to the restart copy, each catch is logged once, Copy details is redacted, Chinese copy, and `DialogBoundary` (config copy, settings path in the copied details, Escape closes, reopening retries).
 - `components/AssistantMessage.test.ts`: a failing tool card or Markdown block leaves the rest of the message (the block falls back to plain text). Copy writes the Markdown source of every text block and confirms it, shows an error toast when the clipboard refuses, keeps the footer without a time or usage, puts the always visible time before the hidden Copy and usage and keeps it flush with the answer without Copy, is revealed with the usage details on hover and on focus inside the message (no `title`), is absent on streaming, folded, image-only, and blank messages, and is translated.
-- `components/SessionTranscript.test.ts`: user-message Copy writes the text and confirms it, and shows an error toast in English and Chinese when the clipboard refuses. Find in chat with sized rows in jsdom: a result outside the rendered window is rendered and marked current, Enter and Shift+Enter wrap, an IME Enter does not step, the result is announced after a step and once typing pauses but not per keystroke, Esc closes, restores focus, and is handled before the window's Esc, a streamed row keeps the current result and the scroll position, highlights do not change the message's DOM, and the Chinese counter and labels. Memoized rows: a row whose object is unchanged does not render again, a changed row does, and a language change renders the settled rows again (translated compaction and background-task labels, user and assistant render counts).
+- `components/SessionTranscript.test.ts`: user-message Copy writes the text and confirms it, and shows an error toast in English and Chinese when the clipboard refuses. Find in chat with sized rows in jsdom: a result outside the rendered window is rendered and marked current, Enter and Shift+Enter wrap, an IME Enter does not step, the result is announced after a step and once typing pauses but not per keystroke, Esc closes, restores focus, and is handled before the window's Esc, a streamed row keeps the current result and the scroll position, highlights do not change the message's DOM, the Chinese counter and labels, and one `findInTranscript` call per keystroke on 2,000 rows. Memoized rows: a row whose object is unchanged does not render again, a changed row does, and a language change renders the settled rows again (translated compaction and background-task labels, user and assistant render counts). Long transcript: 200 and 2,000 rows mount the same number of rows, at most the viewport rows plus twice the overscan.
 - `lib/transcript-search.test.ts`: what find in chat searches (and skips: thinking, folded preambles, tool calls, compaction), case folding, CJK, Markdown source, DOM ranges across formatting, a settled row folded only once, only the rebuilt row folded again after a tool update, and an inner scroll box scrolled to the match. `lib/transcript-viewport.test.ts` also checks that `reveal()` leaves follow mode. `app/App.remount.test.ts` opens find with Ctrl+F and checks that its Esc does not stop a running chat.
 - `components/DialogDockBoundary.test.ts`: a dock that cannot render still answers pi with Cancel request, and its request still times out.
 - `lib/ui-errors.test.ts` and `lib/support-report.test.ts`: redaction of quoted text, JSON snippets, paths, and URLs (relative paths stay), component names only, repeat collapsing, the 20-record cap, and the report layout.
@@ -243,16 +243,22 @@ Record the version, commit, operating system, architecture, and commands for the
 
 The performance budget is in ADR-013. Record measurements for the build under test.
 
-Measure again when you change:
+Automated checks count work (calls, entry reads, mounted rows, bytes read), not time. They run in the normal Go and Vitest suites. CI does not time the ADR-013 budgets: the timings stay manual records on the delivery machine.
 
-- Session first paint.
-- Session list scan.
-- Command palette search.
-- Streaming text updates.
-- Streaming tool output in a long session (covered by the read and row counts in `lib/transcript-folder.test.ts`).
-- Memory and scrolling in a long session.
+Measure again when you change one of these paths. The table lists the work counts that guard each one.
 
-The budget is not an automated test. When you measure, record:
+| Path | Automated work count |
+| --- | --- |
+| Session first paint | The display read reads at most `maxBytes + 1` bytes (`TestReadBudgetBoundsOversizedLineAndFork`, `TestReadBudgetExactSize` in `internal/sessions`). The entries are folded once (`lib/transcript-folder.test.ts`). The list mounts a bounded window of rows (`components/SessionTranscript.test.ts`, "long transcript"). The time to first paint is manual. |
+| Session list scan | Tail bytes plus one block; only lines that contain the token are parsed; tails are read only for the rows returned (`TestTailScanParsesOnlyBlocksWithToken`, `TestListReadsTailsOnlyForKeptRows`). |
+| Command palette search | `Search` reads each session through `readAt(…, maxSearchBytes)` (`internal/sessions/sessions.go`), so the read budget tests above bound the bytes per session. `TestSearchMatchesOnlyTitleOfTruncatedSession` checks that a truncated session matches on its title only; it counts no bytes. |
+| Streaming text updates | Text and thinking deltas read as many settled entries on 2,000 turns as on 50 (`store/chat.test.ts`). The fold reads only what the event affects and keeps the other row objects (`lib/transcript-folder.test.ts`). Only the changed row renders (`components/SessionTranscript.test.ts`, "transcript rows"). |
+| Streaming tool output in a long session | `tool_execution_start`/`update`/`end` read as many settled entries on 2,000 turns as on 50 (`store/chat.test.ts`). Entry and run reads per event (`lib/transcript-folder.test.ts`). |
+| Find in chat | Each row's text is folded once (`lib/transcript-search.test.ts`, "findInTranscript cache"). One `findInTranscript` call per keystroke on 2,000 rows (`components/SessionTranscript.test.ts`). |
+| Memory and scrolling in a long session | 200 and 2,000 rows mount the same number of rows, at most the viewport rows plus twice the overscan (`components/SessionTranscript.test.ts`, "long transcript"). |
+| Cached session switch | None. A switch folds the target session's entries once. |
+
+When you measure, record:
 
 - Data size.
 - Machine and OS.
