@@ -159,7 +159,7 @@ When another guard is detected, brandy turns off built-in approvals by default. 
 
 You can force brandy approvals on in Settings. When both guards are on, each tool call can ask twice.
 
-Use brandy approvals applies to sessions opened after the change. Close and reopen a session to apply it there.
+Use brandy approvals applies only to sessions started after the change. Open sessions keep the setting they started with: close and reopen a session to apply the change there, or adjust that session with its permission mode.
 
 ## Plan mode
 

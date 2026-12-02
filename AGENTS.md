@@ -93,6 +93,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, and `chore`. Use a scope where it helps (`frontend`, `settings`, `agent`, `bridge`, `release`, `docs`); omit it when the change is repository-wide.
 - Summaries are imperative, lowercase, and have no trailing period. Put the reason in the body. Mark breaking changes with `!` and a `BREAKING CHANGE:` footer.
 - The release script's automated commit is `chore(release): prepare <version>`.
+- Merge PRs with squash only, after every required CI check is green on the latest commit; the head branch is deleted afterwards. The check list and the admin settings are in [`docs-dev/development.md`](docs-dev/development.md#pull-requests-and-merging).
 - Keep each commit focused on one coherent change. Include the generated files that belong to it (`mygo.ts`, `cn-tables.ts`); do not mix unrelated formatting.
 - Run `bun run format` and `bun run check` before committing.
 - Do not add AI or tool attribution (`Co-Authored-By`, `noreply` addresses) to commits, pull requests, or issues.

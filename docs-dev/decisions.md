@@ -220,7 +220,9 @@ never is unsafe.
 sessions start with; a session saves its own mode in its file and keeps it
 across restarts, forks, and clones (#50). Ask all was removed; a stored `ask`
 loads as `smart`. Use brandy approvals and guard detection form a separate
-gate (`on`/`off`) fixed at spawn; Full access is a mode, not a gate. Switching a
+gate (`on`/`off`) fixed at spawn; Full access is a mode, not a gate. A change to
+Use brandy approvals applies to sessions started afterwards and is never pushed
+to a running session; a running session is adjusted through its own mode (#24). Switching a
 session to Full access, or making it the default, asks for confirmation every
 time. Smart auto-allows edits/writes inside the workspace and read-only tools unless
 their path or `grep` glob targets a sensitive file or credential directory;

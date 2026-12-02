@@ -156,7 +156,7 @@ Use brandy approvals controls built-in approvals:
 - When it is off, brandy turns built-in approvals off. This is useful when you use another guard.
 - When another guard is present, built-in approvals are off by default.
 
-The checkbox applies to sessions opened after the change.
+The checkbox applies only to sessions started after the change, including a closed session you reopen. Open sessions keep the setting they started with; change an open session with its permission mode instead.
 
 See [Trust, approvals, and plan mode](/guide/approvals).
 
