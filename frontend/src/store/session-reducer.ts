@@ -21,6 +21,9 @@ const now = () => Date.now();
 // pi does not know it, so a fork must use the matching persisted entry.
 export const LIVE_ENTRY_PREFIX = "live-";
 
+// The finalError of pi's auto_retry_end after abort_retry or abort.
+const RETRY_CANCELLED = "Retry cancelled";
+
 export type SessionStatus = "loading" | "ready" | "error" | "exited";
 
 export type ChatSession = {
@@ -347,8 +350,12 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
     case "auto_retry_start":
       return {
         ...cur,
-        // The retry row shows the model error while pi retries.
-        error: undefined,
+        // The retry row shows the model error while pi retries; any other
+        // error stays in the banner.
+        error: cur.error === event.errorMessage ? undefined : cur.error,
+        // A cancel applies to one wait. A new attempt that fails again is
+        // reported even if an earlier Stop retrying came too late.
+        retryCancelling: undefined,
         retry: {
           attempt: event.attempt,
           maxAttempts: event.maxAttempts,
@@ -356,13 +363,17 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
           retryAt: now() + Math.max(0, event.delayMs ?? 0),
         },
       };
-    case "auto_retry_end":
+    case "auto_retry_end": {
+      // Only pi's own cancel message is hidden, so a real failure that ends
+      // the retry after a late cancel is still reported.
+      const cancelled = cur.retryCancelling && event.finalError === RETRY_CANCELLED;
       return {
         ...cur,
         retry: undefined,
         retryCancelling: undefined,
-        error: event.success || cur.retryCancelling ? undefined : (event.finalError ?? cur.error),
+        error: event.success || cancelled ? undefined : (event.finalError ?? cur.error),
       };
+    }
     case "extension_error":
       return {
         ...cur,

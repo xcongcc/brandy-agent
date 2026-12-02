@@ -80,13 +80,15 @@ it("shows the retry attempt, a countdown, the error, and Stop retrying", () => {
     vi.advanceTimersByTime(1000);
   });
   expect(countdown()).toBe("Next try in 3s");
+  expect(host.textContent).toContain("529 overloaded");
+  act(() => button("Stop retrying").click());
+  expect(onStopRetry).toHaveBeenCalledOnce();
   act(() => {
     vi.advanceTimersByTime(3000);
   });
   expect(countdown()).toBe("Trying again…");
-  expect(host.textContent).toContain("529 overloaded");
-  act(() => button("Stop retrying").click());
-  expect(onStopRetry).toHaveBeenCalledOnce();
+  // pi cannot cancel an attempt that is already running.
+  expect(host.textContent).not.toContain("Stop retrying");
 });
 
 it("disables Stop retrying while the cancel is pending", () => {

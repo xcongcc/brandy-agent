@@ -88,6 +88,40 @@ describe("session reducer", () => {
     expect(next.retryCancelling).toBeUndefined();
   });
 
+  it("reports a real failure after a cancel that came too late", () => {
+    // Stop retrying was pressed, but pi had already started the next attempt.
+    let cur: ChatSession = { ...reduceEvent(session(), retryStart), retryCancelling: true };
+    cur = reduceEvent(cur, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [],
+        stopReason: "error",
+        errorMessage: "401 invalid key",
+      },
+    } as PiEvent);
+    cur = reduceEvent(cur, {
+      type: "auto_retry_end",
+      success: false,
+      finalError: "401 invalid key",
+    });
+    expect(cur.error).toBe("401 invalid key");
+    expect(cur.retryCancelling).toBeUndefined();
+  });
+
+  it("forgets a cancel when the next attempt's retry starts", () => {
+    const cancelling = { ...reduceEvent(session(), retryStart), retryCancelling: true };
+    const next = reduceEvent(cancelling, { ...retryStart, attempt: 3 } as PiEvent);
+    expect(next.retryCancelling).toBeUndefined();
+    expect(next.retry?.attempt).toBe(3);
+  });
+
+  it("keeps an unrelated error when a retry starts", () => {
+    const next = reduceEvent(session({ error: "my-ext.ts: boom" }), retryStart);
+    expect(next.error).toBe("my-ext.ts: boom");
+    expect(next.retry?.message).toBe("529 overloaded");
+  });
+
   it("clears the retry when the run settles", () => {
     const retrying = { ...reduceEvent(session(), retryStart), retryCancelling: true };
     const next = reduceEvent(retrying, { type: "agent_settled" } as PiEvent);

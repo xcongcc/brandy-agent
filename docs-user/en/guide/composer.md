@@ -36,7 +36,7 @@ A queued message leaves the list when pi sends it to the model; it then appears 
 
 ## Automatic retries
 
-When the model provider returns a temporary error, such as an overloaded server, pi tries again after a short wait. The row above the composer shows the attempt ("Retrying 1 of 3"), the seconds until the next try, and the error. **Stop retrying** cancels the retry; the run then ends without an error message.
+When the model provider returns a temporary error, such as an overloaded server, pi tries again after a short wait. The row above the composer shows the attempt ("Retrying 1 of 3"), the seconds until the next try, and the error. During the countdown, **Stop retrying** cancels the retry; the run then ends without an error message. Once the next try has started, it can no longer be cancelled this way; use Stop instead.
 
 ## Stop a run
 

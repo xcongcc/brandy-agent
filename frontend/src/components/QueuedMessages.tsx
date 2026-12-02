@@ -105,15 +105,18 @@ function RetryRow({
       ) : (
         <span className="flex-1" />
       )}
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={onStopRetry}
-        disabled={cancelling}
-        className="shrink-0"
-      >
-        {t("Stop retrying")}
-      </Button>
+      {/* pi can cancel only the wait; a running attempt ignores abort_retry. */}
+      {seconds > 0 ? (
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={onStopRetry}
+          disabled={cancelling}
+          className="shrink-0"
+        >
+          {t("Stop retrying")}
+        </Button>
+      ) : null}
     </div>
   );
 }

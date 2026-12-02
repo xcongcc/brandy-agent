@@ -469,7 +469,7 @@ export const useChat = create<Store>((set, get) => ({
   async stop(key) {
     const s = get().sessions[key];
     if (!s?.appId) return;
-    if (s.retry) markRetryCancelling(key, s.appId, true);
+    if (retryWaiting(s)) markRetryCancelling(key, s.appId, true);
     // The local queue can lag a prompt pi has just queued, so clear_queue is
     // sent whenever pi is streaming. The abort is sent even if it fails.
     if (s.streaming) await takeQueued(key, s.appId);
@@ -484,7 +484,9 @@ export const useChat = create<Store>((set, get) => ({
 
   async abortRetry(key) {
     const s = get().sessions[key];
-    if (!s?.appId || !s.retry) return;
+    // pi's abort_retry only cancels the wait before an attempt; once the
+    // attempt runs it is ignored, so nothing is marked then.
+    if (!s?.appId || !retryWaiting(s)) return;
     markRetryCancelling(key, s.appId, true);
     try {
       await api.abortRetry(s.appId);
@@ -792,6 +794,10 @@ export function discardDraft(path: string) {
   } catch {
     // Drafts are a convenience; storage failures are ignored.
   }
+}
+
+function retryWaiting(s: ChatSession): boolean {
+  return s.retry !== undefined && s.retry.retryAt > Date.now();
 }
 
 function markRetryCancelling(key: string, appId: string, on: boolean) {

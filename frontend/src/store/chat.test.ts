@@ -1538,6 +1538,19 @@ describe("queued messages and retries", () => {
     expect(useChat.getState().sessions["retry-fail"]?.error).toBe("Retry cancelled");
   });
 
+  it("does not mark a cancel once the attempt is running", async () => {
+    await streaming("retry-late");
+    useChat
+      .getState()
+      .applyEvent(
+        event("retry-late", { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 0 }),
+      );
+    await useChat.getState().abortRetry("retry-late");
+    await useChat.getState().stop("retry-late");
+    expect(mocks.abortRetry).not.toHaveBeenCalled();
+    expect(useChat.getState().sessions["retry-late"]?.retryCancelling).toBeUndefined();
+  });
+
   it("drops the queue and the retry when pi exits", async () => {
     await streaming("exit-queue");
     useChat
