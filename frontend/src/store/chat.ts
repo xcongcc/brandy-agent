@@ -851,11 +851,6 @@ export function startAgentEvents(): () => void {
   return agentEvents;
 }
 
-export function activeItems(): ChatItem[] {
-  const state = useChat.getState();
-  return state.activeKey ? state.items(state.activeKey) : [];
-}
-
 // pi reuses the app id but reports the destination's companion before the
 // fork/clone response returns its path. Commit the two together.
 async function replaceSession(key: string, switchPi: (appId: string) => Promise<SessionInfo>) {

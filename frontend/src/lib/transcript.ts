@@ -184,6 +184,179 @@ export type FoldedEntries = {
   approvals: Map<string, ApprovalBadge>;
 };
 
+/** What a row reads besides its own entry: tool results, runs, and approvals by call id. */
+type RowContext = {
+  results: Map<string, ToolResultView>;
+  approvals: Map<string, ApprovalBadge>;
+  /** Call ids that an assistant entry contains; their results get no row of their own. */
+  paired: Set<string>;
+  runs: Record<string, ToolRunView>;
+};
+
+/** Full fold state: the rows plus where each tool call id is shown. */
+type FoldState = RowContext & {
+  items: ChatItem[];
+  /** The entry each row was built from, by row index. */
+  sources: Entry[];
+  /** Row indexes of the assistant rows that contain a call. */
+  owners: Map<string, number[]>;
+  /** Row indexes of the tool rows for a result with no assistant call. */
+  standalone: Map<string, number[]>;
+};
+
+function approvalOf(entry: Entry): ApprovalBadge | undefined {
+  return entry.type === "custom" && entry.customType === APPROVAL_ENTRY
+    ? approvalBadgeOf(entry.data)
+    : undefined;
+}
+
+function messageOf(entry: Entry): AgentMessage | null {
+  return entry.type === "message" && entry.message ? (entry.message as AgentMessage) : null;
+}
+
+function callIds(msg: Extract<AgentMessage, { role: "assistant" }>): string[] {
+  return msg.content.filter(isToolCall).map((block) => block.id);
+}
+
+/** Records what `entry` adds to the tool results, approvals, and paired call ids. */
+function indexEntry(entry: Entry, ctx: RowContext): void {
+  const badge = approvalOf(entry);
+  if (badge) {
+    ctx.approvals.set(badge.toolCallId, badge);
+    return;
+  }
+  const msg = messageOf(entry);
+  if (msg?.role === "toolResult") {
+    const view = toolResultView(msg);
+    if (view) ctx.results.set(view.id, view);
+  } else if (msg?.role === "assistant") {
+    for (const id of callIds(msg)) ctx.paired.add(id);
+  }
+}
+
+/** The row for one settled entry, or null when the entry has no row of its own. */
+function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
+  switch (entry.type) {
+    case "message": {
+      const msg = messageOf(entry);
+      if (!msg) return null;
+      if (msg.role === "user") {
+        const content = messageContent(msg);
+        return {
+          kind: "user",
+          id: entry.id,
+          text: contentText(content),
+          images: imagesOf(content),
+          timestamp: entry.timestamp,
+        };
+      }
+      if (msg.role === "assistant") {
+        const blocks = assistantBlocks(msg.content, ctx.results, ctx.runs, ctx.approvals);
+        if (blocks.length === 0) return null;
+        return {
+          kind: "assistant",
+          id: entry.id,
+          blocks,
+          model: msg.model,
+          provider: msg.provider,
+          usage: normalizeUsage(msg.usage),
+          durationMs: msg.durationMs,
+          error: msg.stopReason === "error" ? msg.errorMessage : undefined,
+          stopReason: msg.stopReason,
+          timestamp: entry.timestamp,
+        };
+      }
+      if (msg.role === "toolResult") {
+        if (ctx.paired.has(msg.toolCallId)) return null;
+        const view = ctx.results.get(msg.toolCallId);
+        if (!view) return null;
+        return {
+          kind: "tool",
+          id: entry.id,
+          tool: {
+            kind: "tool",
+            id: view.id,
+            name: view.name,
+            args: {},
+            result: view,
+            approval: ctx.approvals.get(view.id),
+          },
+        };
+      }
+      return null;
+    }
+    case "compaction":
+      return {
+        kind: "compaction",
+        id: entry.id,
+        summary: entry.summary ?? "",
+        tokensBefore: entry.tokensBefore,
+      };
+    case "branch_summary":
+      return {
+        kind: "branch",
+        id: entry.id,
+        summary: entry.summary ?? "",
+        fromId: entry.fromId,
+      };
+    case "custom_message": {
+      // pi writes {customType, content, display} with no role wrapper. Older
+      // files may carry a full message object instead.
+      const raw = entry.message;
+      const msg =
+        raw && typeof raw === "object" && "role" in raw
+          ? (raw as AgentMessage)
+          : ({ role: "custom", content: raw ?? "" } as AgentMessage);
+      const text = contentText(messageContent(msg));
+      if (entry.customType === "background-task-notification") {
+        return { kind: "notification", id: entry.id, ...backgroundNotification(text, entry.data) };
+      }
+      return text ? { kind: "note", id: entry.id, text } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function addIndex(map: Map<string, number[]>, id: string, index: number): void {
+  const list = map.get(id);
+  if (list) list.push(index);
+  else map.set(id, [index]);
+}
+
+/** Appends `row`, built from `entry`, and records which call ids it shows. */
+function addRow(state: FoldState, items: ChatItem[], entry: Entry, row: ChatItem): void {
+  const index = items.length;
+  items.push(row);
+  state.sources[index] = entry;
+  if (row.kind === "assistant") {
+    for (const block of row.blocks) {
+      if (block.kind === "tool") addIndex(state.owners, block.id, index);
+    }
+  } else if (row.kind === "tool") {
+    addIndex(state.standalone, row.tool.id, index);
+  }
+}
+
+function foldState(entries: Entry[], runs: Record<string, ToolRunView>): FoldState {
+  const state: FoldState = {
+    items: [],
+    sources: [],
+    owners: new Map(),
+    standalone: new Map(),
+    results: new Map(),
+    approvals: new Map(),
+    paired: new Set(),
+    runs,
+  };
+  for (const entry of entries) indexEntry(entry, state);
+  for (const entry of entries) {
+    const row = entryRow(entry, state);
+    if (row) addRow(state, state.items, entry, row);
+  }
+  return state;
+}
+
 /**
  * Folds settled entries into transcript rows. It does not read the live
  * assistant, so a caller can keep the result while only `live` changes.
@@ -192,121 +365,135 @@ export function foldEntries(
   entries: Entry[],
   runs: Record<string, ToolRunView> = {},
 ): FoldedEntries {
-  const results = new Map<string, ToolResultView>();
-  const approvals = new Map<string, ApprovalBadge>();
-  const paired = new Set<string>();
-  for (const entry of entries) {
-    if (entry.type === "custom" && entry.customType === APPROVAL_ENTRY) {
-      const badge = approvalBadgeOf(entry.data);
-      if (badge) approvals.set(badge.toolCallId, badge);
-      continue;
-    }
-    if (entry.type !== "message" || !entry.message) continue;
-    const msg = entry.message as AgentMessage;
-    if (msg.role === "toolResult") {
-      const view = toolResultView(msg);
-      if (view) results.set(view.id, view);
-    } else if (msg.role === "assistant") {
-      for (const block of msg.content) {
-        if (isToolCall(block)) paired.add(block.id);
-      }
-    }
-  }
-
-  const items: ChatItem[] = [];
-  for (const entry of entries) {
-    switch (entry.type) {
-      case "message": {
-        if (!entry.message) break;
-        const msg = entry.message as AgentMessage;
-        if (msg.role === "user") {
-          const content = messageContent(msg);
-          items.push({
-            kind: "user",
-            id: entry.id,
-            text: contentText(content),
-            images: imagesOf(content),
-            timestamp: entry.timestamp,
-          });
-        } else if (msg.role === "assistant") {
-          const blocks = assistantBlocks(msg.content, results, runs, approvals);
-          if (blocks.length > 0) {
-            items.push({
-              kind: "assistant",
-              id: entry.id,
-              blocks,
-              model: msg.model,
-              provider: msg.provider,
-              usage: normalizeUsage(msg.usage),
-              durationMs: msg.durationMs,
-              error: msg.stopReason === "error" ? msg.errorMessage : undefined,
-              stopReason: msg.stopReason,
-              timestamp: entry.timestamp,
-            });
-          }
-        } else if (msg.role === "toolResult") {
-          if (!paired.has(msg.toolCallId)) {
-            const view = results.get(msg.toolCallId);
-            if (view) {
-              items.push({
-                kind: "tool",
-                id: entry.id,
-                tool: {
-                  kind: "tool",
-                  id: view.id,
-                  name: view.name,
-                  args: {},
-                  result: view,
-                  approval: approvals.get(view.id),
-                },
-              });
-            }
-          }
-        }
-        break;
-      }
-      case "compaction":
-        items.push({
-          kind: "compaction",
-          id: entry.id,
-          summary: entry.summary ?? "",
-          tokensBefore: entry.tokensBefore,
-        });
-        break;
-      case "branch_summary":
-        items.push({
-          kind: "branch",
-          id: entry.id,
-          summary: entry.summary ?? "",
-          fromId: entry.fromId,
-        });
-        break;
-      case "custom_message": {
-        // pi writes {customType, content, display} with no role wrapper. Older
-        // files may carry a full message object instead.
-        const raw = entry.message;
-        const msg =
-          raw && typeof raw === "object" && "role" in raw
-            ? (raw as AgentMessage)
-            : ({ role: "custom", content: raw ?? "" } as AgentMessage);
-        const text = contentText(messageContent(msg));
-        if (entry.customType === "background-task-notification") {
-          items.push({
-            kind: "notification",
-            id: entry.id,
-            ...backgroundNotification(text, entry.data),
-          });
-        } else if (text) {
-          items.push({ kind: "note", id: entry.id, text });
-        }
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
+  const { items, results, approvals } = foldState(entries, runs);
   return { items, results, approvals };
+}
+
+/**
+ * Folds a session's entries as they grow, rebuilding only the rows whose
+ * inputs changed. The result always equals `foldEntries(entries, runs)`.
+ */
+export type TranscriptFolder = {
+  /**
+   * Returns the previous result for the same `entries` and `runs`, otherwise a
+   * new result. Rows whose entry, tool results, runs, and approvals are
+   * unchanged keep their objects; `items` is a new array when any row changed.
+   * Relies on the `ChatSession.entries` invariant: entries only grow by
+   * appending to the same array lineage or are replaced by a fresh read.
+   */
+  fold(entries: Entry[], runs: Record<string, ToolRunView>): FoldedEntries;
+  /** Drops the last session's state, so the next call folds every entry. */
+  reset(): void;
+};
+
+export function createTranscriptFolder(): TranscriptFolder {
+  let entries: Entry[] | null = null;
+  let first: Entry | undefined;
+  let last: Entry | undefined;
+  let runCount = 0;
+  let state: FoldState | null = null;
+  let out: FoldedEntries | null = null;
+
+  // The rows after `added` entries were appended and `runs` replaced, or null
+  // when only a full fold gives the right rows. Unchanged rows keep their objects.
+  const grow = (
+    cur: FoldState,
+    added: Entry[],
+    runs: Record<string, ToolRunView>,
+  ): FoldedEntries | null => {
+    const dirty = new Set<number>();
+    const mark = (map: Map<string, number[]>, id: string) => {
+      for (const index of map.get(id) ?? []) dirty.add(index);
+    };
+    if (runs !== cur.runs) {
+      let kept = 0;
+      for (const id of Object.keys(runs)) {
+        if (Object.hasOwn(cur.runs, id)) kept++;
+        if (runs[id] !== cur.runs[id]) mark(cur.owners, id);
+      }
+      // A removed run changes rows that the loop above does not visit.
+      if (kept !== runCount) return null;
+    }
+    // An assistant call that pairs an earlier standalone result removes that
+    // result's row and shifts the rows after it.
+    const orphans = new Set<string>();
+    const paired = new Set<string>();
+    for (const entry of added) {
+      const msg = messageOf(entry);
+      if (msg?.role === "toolResult") {
+        if (!cur.paired.has(msg.toolCallId) && !paired.has(msg.toolCallId)) {
+          orphans.add(msg.toolCallId);
+        }
+      } else if (msg?.role === "assistant") {
+        for (const id of callIds(msg)) {
+          if (cur.standalone.has(id) || orphans.has(id)) return null;
+          paired.add(id);
+        }
+      }
+    }
+
+    cur.runs = runs;
+    let items = cur.items;
+    for (const entry of added) {
+      indexEntry(entry, cur);
+      const badge = approvalOf(entry);
+      const msg = messageOf(entry);
+      const call = badge?.toolCallId ?? (msg?.role === "toolResult" ? msg.toolCallId : null);
+      // Every row for the call shows its latest result and approval.
+      if (call !== null) {
+        mark(cur.owners, call);
+        mark(cur.standalone, call);
+      }
+      const row = entryRow(entry, cur);
+      if (!row) continue;
+      if (items === cur.items) items = cur.items.slice();
+      addRow(cur, items, entry, row);
+    }
+    for (const index of dirty) {
+      const row = entryRow(cur.sources[index]!, cur);
+      if (!row) return null;
+      if (items === cur.items) items = cur.items.slice();
+      items[index] = row;
+    }
+    cur.items = items;
+    return { items, results: cur.results, approvals: cur.approvals };
+  };
+
+  return {
+    fold(next, runs) {
+      if (out && state && next === entries && runs === state.runs) return out;
+      let result: FoldedEntries | null = null;
+      const n = entries?.length ?? 0;
+      // O(1) append check: the reducer appends to a copy of the same array or
+      // replaces it with a fresh read, whose entries are new objects.
+      if (
+        state &&
+        (next === entries ||
+          (n > 0 && next.length > n && next[0] === first && next[n - 1] === last))
+      ) {
+        const added = next === entries ? [] : next.slice(n);
+        result = grow(state, added, runs);
+        if (result && added.length > 0) last = added[added.length - 1];
+      }
+      if (!result) {
+        state = foldState(next, runs);
+        result = { items: state.items, results: state.results, approvals: state.approvals };
+        first = next[0];
+        last = next[next.length - 1];
+      }
+      entries = next;
+      runCount = Object.keys(runs).length;
+      out = result;
+      return result;
+    },
+    reset() {
+      entries = null;
+      first = last = undefined;
+      runCount = 0;
+      state = null;
+      out = null;
+    },
+  };
 }
 
 /** The streaming assistant row, with tool results and runs from the folded history. */

@@ -75,7 +75,7 @@ import { formatShortcut, setPlatform } from "../lib/platform";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
-import { foldEntries, liveItem } from "../lib/transcript";
+import { useTranscriptItems } from "../lib/use-transcript-items";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { composerPermission } from "../lib/permission-mode";
 import { discardDraft, useChat } from "../store/chat";
@@ -199,20 +199,9 @@ export function App() {
     });
   }, [active?.cwd, boot?.recents]);
   const openSessions = useMemo(() => Object.values(sessions), [sessions]);
-  // Settled history refolds only when entries or tool runs change; a streaming
-  // delta replaces only the live tail.
-  const activeEntries = active?.entries;
-  const activeRuns = active?.runs;
-  const activeLive = active?.live ?? null;
-  const folded = useMemo(
-    () => (activeEntries ? foldEntries(activeEntries, activeRuns) : null),
-    [activeEntries, activeRuns],
-  );
-  const items = useMemo(() => {
-    if (!folded) return [];
-    const tail = liveItem(activeLive, folded.results, activeRuns, folded.approvals);
-    return tail ? [...folded.items, tail] : folded.items;
-  }, [folded, activeLive, activeRuns]);
+  // Settled history folds only the rows an entry or tool run changes; a
+  // streaming delta replaces only the live tail.
+  const items = useTranscriptItems(active?.entries, active?.runs, active?.live ?? null);
 
   const load = useCallback(async () => {
     try {
@@ -739,6 +728,8 @@ export function App() {
     },
     [refreshProjectSessions],
   );
+  // Stable, so memoized transcript rows do not re-render on every App render.
+  const forkEntry = useCallback((entryId: string) => void handleFork(entryId), [handleFork]);
 
   const handleRename = useCallback(
     async (name: string) => {
@@ -1468,7 +1459,7 @@ export function App() {
                     items={items}
                     uiFontSize={boot.settings.uiFontSize}
                     findSignal={findSignal}
-                    onFork={(entryId) => void handleFork(entryId)}
+                    onFork={forkEntry}
                   />
                 </ErrorBoundary>
               ) : (
