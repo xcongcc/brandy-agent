@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Attachment, AttachmentAction, AttachmentActions } from "./attachment";
 import { Bubble, BubbleContent } from "./bubble";
+import { Autocomplete } from "./autocomplete";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { Combobox } from "./combobox";
@@ -82,6 +83,17 @@ const controls: Array<[string, () => ReactElement, string]> = [
         onValueChange: noop,
         ariaLabel: "Model",
         emptyLabel: "None",
+      }),
+    "input",
+  ],
+  [
+    "Autocomplete input",
+    () =>
+      createElement(Autocomplete, {
+        value: "",
+        suggestions: ["a"],
+        onValueChange: noop,
+        ariaLabel: "API",
       }),
     "input",
   ],

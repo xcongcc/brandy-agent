@@ -1,8 +1,34 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { Check, ChevronsUpDown } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
+import { isImeEnter } from "../../lib/ime";
+
+// Shared by Combobox and Autocomplete (autocomplete.tsx) so both fields and their lists look alike.
+export const comboboxInputClass =
+  "h-8 w-full rounded-md border border-control bg-canvas px-2 pr-7 text-label text-fg placeholder:text-faint focus:border-brand focus-visible:outline-offset-1";
+export const comboboxTriggerClass =
+  "absolute inset-y-0 right-0 flex w-7 items-center justify-center rounded-r-md text-faint transition-colors hover:text-fg";
+export const comboboxPopupClass =
+  "flex w-[var(--anchor-width)] max-w-[var(--available-width)] flex-col overflow-hidden rounded-lg border border-border-strong bg-surface p-1 shadow-popover outline-none";
+export const comboboxListClass =
+  "max-h-[min(22rem,var(--available-height))] overflow-y-auto scroll-thin";
+export const comboboxItemClass =
+  "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-label text-subtle outline-none select-none data-highlighted:bg-surface-2 data-highlighted:text-fg data-selected:text-fg";
+
+/**
+ * Keeps Base UI from handling a keydown that belongs to an IME composition, so the Enter that
+ * confirms a candidate does not pick the highlighted item. Base UI then skips every key during
+ * the composition, Escape and the arrows included; the IME owns those keys until it finishes.
+ */
+export function blockImeKeys(
+  event: KeyboardEvent<HTMLInputElement> & {
+    preventBaseUIHandler: () => void;
+  },
+) {
+  if (isImeEnter(event)) event.preventBaseUIHandler();
+}
 
 export type ComboboxOption = {
   value: string;
@@ -62,35 +88,28 @@ export function Combobox({
           ref={inputRef}
           aria-label={ariaLabel}
           placeholder={placeholder}
-          className="h-8 w-full rounded-md border border-control bg-canvas px-2 pr-7 text-label text-fg placeholder:text-faint focus:border-brand focus-visible:outline-offset-1"
+          onKeyDown={blockImeKeys}
+          className={comboboxInputClass}
         />
-        <ComboboxPrimitive.Trigger
-          aria-label={ariaLabel}
-          className="absolute inset-y-0 right-0 flex w-7 items-center justify-center rounded-r-md text-faint transition-colors hover:text-fg"
-        >
+        <ComboboxPrimitive.Trigger aria-label={ariaLabel} className={comboboxTriggerClass}>
           <ChevronsUpDown size={12} />
         </ComboboxPrimitive.Trigger>
       </div>
       <ComboboxPrimitive.Portal>
         <ComboboxPrimitive.Positioner sideOffset={4} className="z-[60]">
-          <ComboboxPrimitive.Popup
-            className={cn(
-              "flex w-[var(--anchor-width)] max-w-[var(--available-width)] flex-col overflow-hidden rounded-lg border border-border-strong bg-surface p-1 shadow-popover outline-none",
-              popupClassName,
-            )}
-          >
+          <ComboboxPrimitive.Popup className={cn(comboboxPopupClass, popupClassName)}>
             <div className="flex min-h-0">
               {popupStart}
               <div className="min-w-0 flex-1 overflow-hidden">
                 <ComboboxPrimitive.Empty className="text-center text-label text-faint">
                   <span className="block px-2 py-4">{emptyLabel}</span>
                 </ComboboxPrimitive.Empty>
-                <ComboboxPrimitive.List className="max-h-[min(22rem,var(--available-height))] overflow-y-auto scroll-thin">
+                <ComboboxPrimitive.List className={comboboxListClass}>
                   {(option: ComboboxOption) => (
                     <ComboboxPrimitive.Item
                       key={option.value}
                       value={option}
-                      className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-label text-subtle outline-none select-none data-highlighted:bg-surface-2 data-highlighted:text-fg data-selected:text-fg"
+                      className={comboboxItemClass}
                     >
                       <span className="flex w-3 shrink-0 justify-center">
                         <ComboboxPrimitive.ItemIndicator className="text-brand-ink">

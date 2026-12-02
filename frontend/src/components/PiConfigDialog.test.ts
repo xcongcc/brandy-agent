@@ -2,6 +2,8 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setLocale } from "../lib/i18n";
+import { pressWithMouse } from "../lib/test-press";
 import type { ProviderInput } from "../mygo";
 import { PathForm, ProviderForm } from "./PiConfigDialog";
 
@@ -107,14 +109,78 @@ describe("ProviderForm", () => {
       ),
     );
     const fields = [...host.querySelectorAll<HTMLInputElement>("input")].filter(
-      (el) => el.type !== "checkbox" && !el.hidden,
+      // Base UI keeps an aria-hidden input beside the API field for form validation.
+      (el) => el.type !== "checkbox" && !el.hidden && el.getAttribute("aria-hidden") !== "true",
     );
     expect(fields.length).toBe(9);
+    const api = host.querySelector<HTMLInputElement>("input[role=combobox]")!;
+    expect(api.getAttribute("aria-label")).toBe("API");
     for (const field of fields) {
-      expect(field.dataset.slot).toBe("text-input");
+      if (field !== api) expect(field.dataset.slot).toBe("text-input");
       const name = field.getAttribute("aria-label") ?? field.closest("label")?.textContent ?? "";
       expect(name, field.outerHTML).not.toBe("");
       expect(name).not.toBe(field.placeholder);
     }
+  });
+
+  function renderApiField(onChange: (input: ProviderInput) => void) {
+    function Host() {
+      const [input, setInput] = useState<ProviderInput>({
+        id: "custom",
+        create: true,
+        name: "",
+        api: "openai-completions",
+        baseUrl: "",
+        apiKey: "",
+        clearKey: false,
+        models: [],
+      });
+      return createElement(ProviderForm, {
+        input,
+        isNew: true,
+        storedKey: false,
+        originalBaseUrl: "",
+        busy: false,
+        onChange: (next: ProviderInput) => {
+          setInput(next);
+          onChange(next);
+        },
+        onCancel: () => {},
+        onSave: () => {},
+      });
+    }
+    act(() => root.render(createElement(Host)));
+    return host.querySelector<HTMLInputElement>("input[role=combobox]")!;
+  }
+
+  it("names the API field in English and Chinese", () => {
+    for (const locale of ["en", "zh"] as const) {
+      setLocale(locale);
+      const api = renderApiField(() => {});
+      expect(api.getAttribute("aria-label")).toBe("API");
+      expect(host.querySelector("button[aria-label=API]")).not.toBeNull();
+    }
+    setLocale("en");
+  });
+
+  it("takes a typed API name or a suggestion for the API field", async () => {
+    const onChange = vi.fn();
+    const api = renderApiField(onChange);
+    await act(async () => {
+      api.focus();
+      api.setRangeText("my-gateway", 0, api.value.length, "end");
+      api.dispatchEvent(new InputEvent("input", { inputType: "insertText", bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ api: "my-gateway" }));
+
+    await pressWithMouse(host.querySelector<HTMLElement>("button[aria-label=API]")!);
+    const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find(
+      (el) => el.textContent === "anthropic-messages",
+    )!;
+    await pressWithMouse(option);
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ api: "anthropic-messages" }),
+    );
+    expect(api.value).toBe("anthropic-messages");
   });
 });

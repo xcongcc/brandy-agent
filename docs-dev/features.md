@@ -107,7 +107,7 @@ Tests: `frontend/src/lib/questions.test.ts`, `frontend/src/lib/transcript.test.t
 
 Search matches section labels and setting keywords in the current language and opens the first match.
 
-`Select` wraps Base UI Select; `Combobox` wraps Base UI Combobox with filtering and an optional popup side rail. The provider and model defaults use `Combobox`. The model list is scoped to one provider. When the provider is Automatic, the model popup shows a provider rail and the reader selects one provider to filter the list. Opening a combobox selects its current label, so typing filters the list instead of appending to the value. The session model picker has its own search field.
+`Select` wraps Base UI Select; `Combobox` wraps Base UI Combobox with filtering and an optional popup side rail. The provider and model defaults use `Combobox`. The model list is scoped to one provider. When the provider is Automatic, the model popup shows a provider rail and the reader selects one provider to filter the list. Opening a combobox selects its current label, so typing filters the list instead of appending to the value. The session model picker has its own search field. The custom provider form's API field is an `Autocomplete`: any API name can be typed, and pi's API names are offered as suggestions.
 
 The Skills section puts Add skill path above the list, filters skills as you type, and links to skills.sh. The Extensions section puts the extension path and package forms above their lists. The MCP section links to pi's MCP documentation.
 

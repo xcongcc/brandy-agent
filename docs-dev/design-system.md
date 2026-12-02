@@ -76,6 +76,7 @@ The desktop body size is intentionally below the 16 px web baseline. Do not intr
 | `Field`, `TextInput`, `Textarea` | `components/ui/field.tsx` | Linked label via `htmlFor`, 3:1 control border, brand focus. Every text field in a dialog uses them; dense dialogs pass `text-label`. Search rows in a dialog or panel header pass `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`: the global focus ring stays and is drawn inside the row, so the dialog edge does not clip it. `dialog-inputs.test.ts` parses every component and rejects a native text-like `<input>` or `<textarea>` outside `field.tsx` and the composer; file, hidden, checkbox, radio, and range inputs are allowed. |
 | `Select` | `components/ui/select.tsx` | Base UI single select. Do not use native `<select>`. |
 | `Combobox` | `components/ui/combobox.tsx` | Base UI searchable single select. Supports a side rail in the popup. |
+| `Autocomplete` | `components/ui/autocomplete.tsx` | Base UI free-text field with a suggestion list (a free-text combobox); the value is any string. Shares the `Combobox` input and popup styles. |
 | `Checkbox` | `components/ui/checkbox.tsx` | Base UI checkbox. Do not use native `type="checkbox"`. |
 | `Tooltip` | `components/ui/tooltip.tsx` | Base UI tooltip with the shared delay and popup surface. Do not use native `title=`. |
 | `Popover` | `components/ui/popover.tsx` | Base UI popover for interactive panels; positions from the trigger and shares the popover surface. |
@@ -85,7 +86,7 @@ The desktop body size is intentionally below the 16 px web baseline. Do not intr
 | `Message`, `Bubble`, `Marker`, `Trace` | `components/ui/` | Transcript primitives. |
 | `Toast` | `components/ui/toast.tsx` | Uses popover surface and the popover shadow. |
 
-Do not use native browser UI: `title=` tooltips, native `<select>` and checkboxes, or `window.confirm`/`alert`/`prompt`. Use the Base UI wrapper in `components/ui/` instead.
+Do not use native browser UI: `title=` tooltips, native `<select>`, checkboxes, and `<datalist>` suggestion lists, or `window.confirm`/`alert`/`prompt`. Use the Base UI wrapper in `components/ui/` instead.
 
 Product-specific surfaces (tool cards, diff, approval dock, extension rail, changes panel, composer) use the same tokens but keep their own layout.
 
