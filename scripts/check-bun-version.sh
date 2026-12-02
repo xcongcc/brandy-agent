@@ -31,28 +31,36 @@ if ! printf '%s\n' "$pin" | grep -qx "$semver"; then
   exit 1
 fi
 
-for wf in .github/workflows/*.yml; do
+for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -f "$wf" ] || continue
   if grep -n 'bun-version:' "$wf" >/dev/null; then
     err "$wf: remove bun-version; use bun-version-file: package.json"
   fi
-  # Each setup-bun step must contain `bun-version-file: package.json` before
-  # the next step or the end of the steps list.
-  awk -v file="$wf" '
+  # Each setup-bun step must contain `bun-version-file: package.json` (quoted
+  # or not, with an optional comment) somewhere in the step: the list item from
+  # its `- ` line to the next item or the end of the list.
+  awk -v file="$wf" -v q="'" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     function close_step() {
       if (in_step && !ok) { printf "%s:%d: setup-bun step lacks bun-version-file: package.json\n", file, start; bad = 1 }
       in_step = 0
     }
+    BEGIN {
+      uses_re = "^ *(- +)?uses: *[\"" q "]?oven-sh/setup-bun@"
+      file_re = "^ *(- +)?bun-version-file: *[\"" q "]?package\\.json[\"" q "]? *(#.*)?$"
+    }
     {
-      if (in_step && $0 !~ /^[[:space:]]*$/) {
+      sub(/\r$/, "")
+      if (in_step && $0 !~ /^[[:space:]]*$/ && $0 !~ /^[[:space:]]*#/) {
         i = indent($0)
         if (i < step_indent || (i == step_indent && $0 ~ /^ *- /)) close_step()
       }
-      if ($0 ~ /^ *- +uses: *oven-sh\/setup-bun@/) {
-        close_step(); in_step = 1; ok = 0; start = NR; step_indent = indent($0)
-      } else if (in_step && $0 ~ /^ *bun-version-file: *"?package\.json"? *$/) {
-        ok = 1
+      if ($0 ~ /^ *- /) { item_indent = indent($0); item_file = 0 }
+      if ($0 ~ file_re) { item_file = 1; if (in_step) ok = 1 }
+      if (!in_step && $0 ~ uses_re) {
+        in_step = 1; start = NR
+        if ($0 ~ /^ *- /) step_indent = indent($0); else step_indent = item_indent
+        ok = item_file
       }
     }
     END { close_step(); exit bad }
