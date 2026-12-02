@@ -140,8 +140,8 @@ Icons:
 
 ## Status and notifications
 
-- Extension statuses appear above the composer. brandy caps them at six and strips ANSI.
-- Widgets are off by default.
+- Extension statuses appear above the composer. brandy caps them at six and strips ANSI. They form a list labelled Extension status. Each long status is truncated; the pill is a Tab stop whose tooltip shows the source extension and the full text, and its accessible name is "source: full text". Status changes are not announced, because extension statuses change often.
+- Widgets are off by default. When they are on, the widgets toggle reports `aria-expanded` and points to the open panel.
 - Background task completion appears as a compact transcript notice with its status and error.
 - Background completion sends a system notification only when brandy is not in the foreground.
 - Toasts report short successes and errors. They do not replace an error banner in the session.

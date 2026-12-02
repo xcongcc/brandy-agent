@@ -355,7 +355,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 
 ### P-075：Tailwind v4 中 `outline-none` 会让 `focus-visible:outline-2` 失效
 **证据。** 大部分按钮、复选框、下拉选择、文本框，以及所有工具提示和弹出框的触发按钮，在键盘聚焦时都不显示焦点框。Tailwind 4 把 `outline-none` 编译为 `--tw-outline-style: none; outline-style: none`，把 `focus-visible:outline-2` 编译为 `outline-style: var(--tw-outline-style); outline-width: 2px`，宽度工具类读回的样式仍是 `none`。全局 `:focus-visible` 规则位于 base 层，任何工具类都能覆盖它。
-**规则。** 可聚焦控件不加 `outline-none` 或 `outline-hidden`，由全局规则绘制焦点框。只有以其他方式显示焦点的元素才使用它们（以 `data-highlighted` 高亮的弹出项、由边框或容器显示焦点的输入框）。`frontend/src/components/ui/focus-ring.test.ts` 检查共享控件，并拒绝同时包含去除外框和 `focus-visible:outline-*` 的类名字符串。
+**规则。** 可聚焦控件不加 `outline-none` 或 `outline-hidden`，由全局规则绘制焦点框。只有以其他方式显示焦点的元素才使用它们（以 `data-highlighted` 高亮的弹出项、由边框或容器显示焦点的输入框）。`frontend/src/components/ui/focus-ring.test.ts` 检查共享控件，并拒绝同时包含去除外框（包括 `[button,a]:outline-none` 这类变体前缀之后的去除）和 `focus-visible:outline-*` 或 `focus-visible:ring-*` 的类名字符串。50% 透明度的焦点阴影不能替代：八种色板与明暗组合中有七种低于 3:1。
 
 ### P-076：视口断点和 WebKit 容器查询都不考虑界面缩放
 **证据。** 在 1000 px 窗口、界面字号 22 时，顶栏右侧按钮组的右边缘到了 1102 px：顶栏只有 356 CSS px 宽，`sm:` 和 `lg:` 的收起规则却仍然生效。界面字号通过 `body` 的 `zoom` 实现，两种引擎的媒体查询都不考虑它。Chrome 按缩放后的 CSS px 计算容器查询和 `rem`。WebKit 按未缩放的宽度计算容器查询（缩放 1.57 时，318 CSS px 宽的容器匹配 `max-width: 550px`，不匹配 `max-width: 400px`），并且不缩放 `rem` 长度，所以以 `rem` 定尺寸的控件在小字号下占用更多 CSS px，在大字号下更少（#111）。`clientWidth` 和 `offsetWidth` 在两种引擎中都是缩放后的 CSS px；WebKit 的 `ResizeObserver` `contentRect` 不是（内边距未缩放），矩形 API 也不一致：`getBoundingClientRect` 在 WebKit 中是缩放后的 CSS px，在 Chrome 中是屏幕 px，而 WebKit 的 `elementFromPoint` 使用屏幕 px。

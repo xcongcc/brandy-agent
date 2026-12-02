@@ -582,8 +582,10 @@ global `:focus-visible` rule sits in the base layer, which any utility beats.
 global rule draws the ring. Use them only where focus shows another way (popup
 items with `data-highlighted`, inputs whose border or container shows focus).
 `frontend/src/components/ui/focus-ring.test.ts` checks the shared controls and
-rejects any class string that combines outline removal with a
-`focus-visible:outline-*` utility.
+rejects any class string that combines outline removal, including removal
+behind a variant such as `[button,a]:outline-none`, with a
+`focus-visible:outline-*` or `focus-visible:ring-*` utility. A 50% ring is not a
+substitute: it fell below 3:1 in seven of eight palette and mode combinations.
 
 ### P-076 — Viewport breakpoints and WebKit container queries ignore the interface zoom
 **Evidence.** At a 1000 px window and UI 22, the top bar's right group ended at
