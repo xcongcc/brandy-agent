@@ -340,7 +340,10 @@ function isMutatingBash(command: string) {
 // (a commit message, an echo or grep argument). It never replaces the
 // regexes: it adds risks, and removes a regex hit only with one of the
 // evidence kinds in `createPolicy`. Static analysis has limits: variables,
-// aliases, functions, and `GIT_*` overrides are not resolved.
+// aliases, functions, and `GIT_*` overrides are not resolved. Command names
+// are found as the shell finds them: exactly on POSIX, and in any case with
+// `.exe`, `.com`, `.cmd`, or `.bat` in PowerShell, `cmd`, and bash on Windows
+// (Git Bash); text arguments keep exact names.
 
 type Dialect = "posix" | "powershell" | "cmd";
 
@@ -375,6 +378,8 @@ type Walk = {
 
 type Cmd = {
   dialect: Dialect;
+  /** How the shell running this command finds programs. */
+  names: Names;
   /** All words; redirect targets are marked. */
   words: Word[];
   /** Words without redirect targets; `walk` indexes into it. */
@@ -392,10 +397,19 @@ type Cmd = {
   writes: boolean;
   /** Raw text outside `(…)`, substitutions, here-docs, and re-read strings. */
   top: boolean;
+  /**
+   * Re-read from a quoted argument of a plain parent, outside any
+   * substitution: a lone word here is a search term (`find . -name "node"`).
+   * A parent is plain when none of its command words is a shell, `su`,
+   * `eval`, or `cmd`, and the quoted word is not one of them.
+   */
+  term: boolean;
 };
 
 type Analysis = {
   cmds: Cmd[];
+  /** The policy runs on Windows: bash is Git Bash and finds programs as Windows does. */
+  windows: boolean;
   /** False after an unterminated quote or substitution, a here-doc, a line continuation, `case`, a stray `)`, or a depth cap. */
   complete: boolean;
 };
@@ -448,6 +462,69 @@ type WrapperSpec = {
    * (`find . -exec rm {} +`); the program itself is not a prefix wrapper.
    */
   commandOptions?: string[];
+  // The fields below describe what a program writes; only plan mode reads
+  // them (`specWrites`), and `walk` ignores them.
+  /** Letters whose value is only the rest of the word (`sed -i.bak`, `perl -x`). */
+  attached?: string;
+  /** Letters whose value ends the options (`python -c code`, `-m module`). */
+  ends?: string;
+  /** Options end at the first operand (`python x.py -c`). */
+  stopAtOperand?: boolean;
+  /**
+   * The first word may be a key of letters without a dash; its value letters
+   * take the following words in order (`tar xzf a.tgz`).
+   */
+  oldStyle?: boolean;
+  /** Long options start with one dash (`find -delete`, `pwsh -Command`). */
+  singleDash?: boolean;
+  /** Option names are compared case-insensitively (`pwsh`). */
+  ignoreCase?: boolean;
+  /**
+   * The program takes abbreviated long options, so `code`, `writes`, and
+   * `outputs` match by prefix. A name the spec lists exactly is never read as
+   * an abbreviation (`tar --list` is not `--listed-incremental`).
+   */
+  abbrev?: boolean;
+  /** `--` does not end the options: the words after it are read too (`cargo fmt -- --check`). */
+  passThrough?: boolean;
+  /** Options that give code to run. */
+  code?: string[];
+  /** Options that write. */
+  writes?: string[];
+  /**
+   * Options whose value is an output file. `-`, `/dev/null`, `/dev/stdout`,
+   * `/dev/stderr`, and on Windows `nul` are not files; when every output
+   * goes to one of them, the run is read-only (`wget -O -`).
+   */
+  outputs?: string[];
+  /** Options that keep the run read-only, matched exactly. */
+  reads?: string[];
+  /** Options that print and exit when no operand follows (`--version`). */
+  exits?: string[];
+  /** An operand that writes (`dd of=`, an awk program that runs commands). */
+  writeOperand?: RegExp;
+  /** The operand at this index is an output file (`uniq in out`). */
+  outputOperand?: number;
+  /** An option the spec does not list writes. */
+  strict?: boolean;
+  /** The program comes from stdin when there is no operand, or the operand is `-`. */
+  stdin?: boolean;
+  /** `-m` modules with their own rows (`python -m venv`); other modules read. */
+  modules?: Record<string, WrapperSpec>;
+  /**
+   * Subcommands: `true` reads, `false` writes, and a nested spec reads the
+   * subcommand's own arguments. Any other subcommand writes, unless
+   * `otherSubs` is `"run"`: then it names a script or file, as `yarn run` does.
+   */
+  subs?: Record<string, boolean | WrapperSpec>;
+  otherSubs?: "run";
+  /**
+   * When no option decides: `"always"` writes unless the only arguments are
+   * `--help`/`--version`; `"operand"` writes when there is an operand.
+   */
+  by?: "always" | "operand";
+  /** Code for a grammar a row cannot express (sed). */
+  check?: (args: string[]) => boolean;
 };
 
 const WRAPPERS: Record<string, WrapperSpec> = {
@@ -467,6 +544,9 @@ const WRAPPERS: Record<string, WrapperSpec> = {
     values: "fo",
     longFlags: ["--portability", "--append", "--verbose", "--quiet"],
     longValues: ["--format", "--output"],
+    stopAtOperand: true,
+    abbrev: true,
+    writes: ["-o", "--output"],
   },
   nice: { values: "n", longValues: ["--adjustment"], numeric: true },
   timeout: {
@@ -526,6 +606,8 @@ const WRAPPERS: Record<string, WrapperSpec> = {
     ],
   },
   doas: { flags: "nsL", values: "uC" },
+  // Git for Windows runs console programs through winpty (`winpty git push`).
+  winpty: { longFlags: ["--mouse", "--showkey"] },
   pkexec: { longFlags: ["--disable-internal-agent", "--keep-cwd"], longValues: ["--user"] },
   run0: {
     values: "uDg",
@@ -553,7 +635,11 @@ const WRAPPERS: Record<string, WrapperSpec> = {
  * An option the table does not know makes every later word a candidate.
  */
 const RUNNERS: Record<string, WrapperSpec> = {
-  find: { commandOptions: ["-exec", "-execdir", "-ok", "-okdir"] },
+  find: {
+    commandOptions: ["-exec", "-execdir", "-ok", "-okdir"],
+    singleDash: true,
+    writes: ["-delete", "-fprint", "-fprint0", "-fprintf", "-fls"],
+  },
   fd: { commandOptions: ["-x", "--exec", "-X", "--exec-batch"] },
   parallel: {
     flags: "0kquv",
@@ -636,8 +722,20 @@ const RUNNERS: Record<string, WrapperSpec> = {
   chroot: { longFlags: ["--skip-chdir"], longValues: ["--userspec", "--groups"], positional: 1 },
   busybox: {},
   fakeroot: { values: "lsi" },
-  strace: { flags: "fFcCqrtTvVwxyzZkD", values: "oeEpPsSuIXaUb" },
-  ltrace: { flags: "fCSirtTcbhV", values: "oeEpsuIlnwx" },
+  strace: {
+    flags: "fFcCqrtTvVwxyzZkD",
+    values: "oeEpPsSuIXaUb",
+    stopAtOperand: true,
+    abbrev: true,
+    writes: ["-o", "--output"],
+  },
+  ltrace: {
+    flags: "fCSirtTcbhV",
+    values: "oeEpsuIlnwx",
+    stopAtOperand: true,
+    abbrev: true,
+    writes: ["-o", "--output"],
+  },
 };
 
 /** The `WRAPPERS` or `RUNNERS` entry of a program name. */
@@ -648,16 +746,25 @@ const wrapperSpec = (name: string) =>
       ? RUNNERS[name]
       : undefined;
 
-/** A program name's last path segment; on Windows lower-case without `.exe`. */
-function baseName(name: string, dialect: Dialect) {
-  const cut = Math.max(name.lastIndexOf("/"), dialect === "posix" ? -1 : name.lastIndexOf("\\"));
+/**
+ * How a shell finds a program: by exact name (`posix`), or as Windows does,
+ * in any case and with an executable suffix (`windows`: PowerShell, `cmd`,
+ * and bash on Windows, which is Git Bash).
+ */
+type Names = "posix" | "windows";
+const namesOf = (dialect: Dialect, windows: boolean): Names =>
+  dialect === "posix" && !windows ? "posix" : "windows";
+
+/** A program name's last path segment; on Windows lower-case without `.exe`, `.com`, `.cmd`, or `.bat`. */
+function baseName(name: string, names: Names) {
+  const cut = Math.max(name.lastIndexOf("/"), names === "posix" ? -1 : name.lastIndexOf("\\"));
   const tail = name.slice(cut + 1);
-  return dialect === "posix" ? tail : tail.toLowerCase().replace(/\.exe$/, "");
+  return names === "posix" ? tail : tail.toLowerCase().replace(/\.(exe|com|cmd|bat)$/, "");
 }
 
 /** The command name of a word. */
-function base(word: Word, dialect: Dialect) {
-  return baseName(word.name, dialect);
+function base(word: Word, names: Names) {
+  return baseName(word.name, names);
 }
 
 /**
@@ -667,7 +774,7 @@ function base(word: Word, dialect: Dialect) {
  * word a candidate. `splits` collects `env -S` strings and other command
  * strings (`flock f -c "…"`), which run as commands.
  */
-function walk(words: Word[], dialect: Dialect, splits: string[], from = 0): Walk {
+function walk(words: Word[], dialect: Dialect, names: Names, splits: string[], from = 0): Walk {
   const cands: number[] = [];
   let simple = true;
   let k = from;
@@ -692,7 +799,7 @@ function walk(words: Word[], dialect: Dialect, splits: string[], from = 0): Walk
     }
     if (dialect === "posix" && literal && OPENERS.has(word.text)) return openFrom(k + 1);
     cands.push(k);
-    const name = base(word, dialect);
+    const name = base(word, names);
     const spec = wrapperSpec(name);
     if (!spec) break;
     simple = false;
@@ -709,7 +816,7 @@ function walk(words: Word[], dialect: Dialect, splits: string[], from = 0): Walk
         if (!spec.commandOptions.includes(words[j].text)) continue;
         let end = j + 1;
         while (end < words.length && words[end].text !== ";" && words[end].text !== "+") end++;
-        const inner = walk(words.slice(0, end), dialect, splits, j + 1);
+        const inner = walk(words.slice(0, end), dialect, names, splits, j + 1);
         cands.push(...inner.cands);
         open ||= inner.open;
         j = end;
@@ -867,6 +974,178 @@ const SWITCH_LONG = new Set([
  */
 const abbrev = (opt: string, full: string) => opt.length > 2 && full.startsWith(opt);
 const longName = (text: string) => text.split("=")[0];
+
+/** Plan mode: git subcommands that always write files, refs, or objects. */
+const GIT_PLAN_WRITES = new Set(
+  (
+    "init clone gc prune repack maintenance update-ref update-index unbundle checkout-index " +
+    "read-tree"
+  ).split(" "),
+);
+/**
+ * Plan mode: subcommands that write unless the first operand is one of these
+ * read actions; `""` means no operand (`git remote -v`).
+ */
+const GIT_READ_FIRST: Record<string, string[]> = {
+  worktree: ["list"],
+  remote: ["", "show", "get-url"],
+  submodule: ["", "status", "summary"],
+  "sparse-checkout": ["list"],
+  notes: ["", "list", "show"],
+  reflog: ["", "show", "exists"],
+  bisect: ["log", "view", "visualize", "help"],
+  bundle: ["verify", "list-heads"],
+};
+/** `git config` options that only pick a scope or a format; the first five take a value. */
+const CONFIG_VALUES = new Set(["--file", "-f", "--blob", "--type", "--default"]);
+const CONFIG_MODIFIERS = new Set([
+  ...CONFIG_VALUES,
+  "--global",
+  "--system",
+  "--local",
+  "--worktree",
+  "--show-origin",
+  "--show-scope",
+  "--name-only",
+  "-z",
+  "--null",
+  "--includes",
+  "--no-includes",
+  "--bool",
+  "--int",
+  "--bool-or-int",
+  "--path",
+  "--expiry-date",
+]);
+const CONFIG_READS = new Set([
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--get-color",
+  "--get-colorbool",
+  "--list",
+  "-l",
+]);
+
+/**
+ * `git config` writes unless the first argument is `get` or `list`, or every
+ * option is a modifier and either a read action is given or there is at most
+ * one operand (`git config user.name`). Options match exactly, so an
+ * abbreviation writes.
+ */
+function gitConfigWrites(args: string[]) {
+  if (args[0] === "get" || args[0] === "list") return false;
+  if (["set", "unset", "rename-section", "remove-section", "edit"].includes(args[0])) return true;
+  let read = false;
+  let operands = 0;
+  for (let j = 0; j < args.length; j++) {
+    const text = args[j];
+    if (!text.startsWith("-")) operands++;
+    else if (CONFIG_READS.has(text)) read = true;
+    else if (CONFIG_MODIFIERS.has(longName(text))) {
+      if (CONFIG_VALUES.has(text)) j++;
+    } else return true;
+  }
+  return !read && operands > 1;
+}
+
+/** `git branch` options that never change a branch; the last three take a value. */
+const BRANCH_VALUES = new Set(["--sort", "--format", "--points-at"]);
+const BRANCH_READS = new Set([
+  ...BRANCH_VALUES,
+  "--all",
+  "--remotes",
+  "--list",
+  "--verbose",
+  "--quiet",
+  "--ignore-case",
+  "--show-current",
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--column",
+  "--no-column",
+  "--color",
+  "--no-color",
+  "--abbrev",
+  "--no-abbrev",
+  "--omit-empty",
+]);
+/** Options that make `git branch` list (`-a`/`-r` with a name are an error). */
+const BRANCH_LISTS = new Set([
+  "--list",
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--points-at",
+  "--show-current",
+  "--all",
+  "--remotes",
+]);
+
+/**
+ * `git branch` writes unless every option is a read option and the command
+ * has no operand or lists (`git branch -v x` creates `x`).
+ */
+function gitBranchWrites(args: string[]) {
+  let list = false;
+  let operands = 0;
+  for (let j = 0; j < args.length; j++) {
+    const text = args[j];
+    if (text === "--") {
+      operands += args.length - j - 1;
+      break;
+    }
+    if (text.startsWith("--")) {
+      const opt = longName(text);
+      if (!BRANCH_READS.has(opt)) return true;
+      if (BRANCH_LISTS.has(opt)) list = true;
+      if (BRANCH_VALUES.has(opt) && !text.includes("=")) j++;
+    } else if (text.length > 1 && text.startsWith("-")) {
+      for (const letter of text.slice(1)) {
+        if (!"arlvqi".includes(letter)) return true;
+        if ("arl".includes(letter)) list = true;
+      }
+    } else operands++;
+  }
+  return operands > 0 && !list;
+}
+
+/** Plan mode: a git subcommand with these arguments writes files, refs, or objects. */
+function gitPlanWrites(sub: string, args: string[]) {
+  const operands = args.filter((text) => !text.startsWith("-"));
+  const has = (...names: string[]) => args.some((text) => names.includes(text));
+  // `--output` and its abbreviations (`git diff --output=x`); `--oneline` is not one.
+  if (args.some((text) => text.startsWith("--") && abbrev(longName(text), "--output"))) {
+    return true;
+  }
+  if (GIT_PLAN_WRITES.has(sub)) return true;
+  if (Object.hasOwn(GIT_READ_FIRST, sub)) return !GIT_READ_FIRST[sub].includes(operands[0] ?? "");
+  switch (sub) {
+    case "config":
+      return gitConfigWrites(args);
+    case "branch":
+      return gitBranchWrites(args);
+    case "fetch":
+      // A refspec with a destination updates a local ref (`origin main:main`).
+      return operands.slice(1).some((text) => text.includes(":"));
+    case "replace":
+      return args.length > 0 && !has("-l", "--list");
+    case "format-patch":
+      return !has("--stdout");
+    case "archive":
+      return args.some((text) => text.startsWith("-o"));
+    case "merge-file":
+      return !has("-p", "--stdout");
+    case "symbolic-ref":
+      return operands.length > 1 || has("-d", "--delete");
+    default:
+      return false;
+  }
+}
 
 type GitVerdict = {
   sub: string;
@@ -1037,7 +1316,7 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
     sub,
     force,
     destructive: force || destructive,
-    mutating: GIT_MUTATING.has(sub) || branchChange,
+    mutating: GIT_MUTATING.has(sub) || branchChange || gitPlanWrites(sub, args),
     redirected,
     harmless:
       (sub === "push" || sub === "checkout" || sub === "restore") &&
@@ -1058,6 +1337,9 @@ function textWords(cmd: Cmd): Set<Word> {
   const { args, walk: w } = cmd;
   if (cmd.dialect !== "posix" || w.open || !w.cands.length) return out;
   const at = w.cands[w.cands.length - 1];
+  // Text is read by exact name. On Windows a folded name (`NICE.EXE`) can
+  // reach a wrapper the exact name does not, so every word stays code.
+  if (w.cands.some((i) => base(args[i], "posix") !== base(args[i], cmd.names))) return out;
   if (w.cands.slice(0, -1).some((i) => Object.hasOwn(RUNNERS, base(args[i], "posix")))) return out;
   const name = base(args[at], "posix");
   const rest = args.slice(at + 1);
@@ -1119,11 +1401,13 @@ type ParseState = {
   raw: boolean;
   closer: string | null;
   heredocs: { delim: string; strip: boolean }[];
+  /** Re-read from a quoted argument of a plain parent: see `Cmd.term`. */
+  term: boolean;
 };
 
 /** Splits a shell command into simple commands, including nested and re-read ones. */
-function analyzeShell(command: string, dialect: Dialect): Analysis {
-  const a: Analysis = { cmds: [], complete: true };
+function analyzeShell(command: string, dialect: Dialect, windows = false): Analysis {
+  const a: Analysis = { cmds: [], windows, complete: true };
   let src = command;
   if (dialect === "posix" && /\\\r?\n/.test(src)) {
     // Offsets no longer map to the raw text, so nothing is suppressed.
@@ -1134,13 +1418,31 @@ function analyzeShell(command: string, dialect: Dialect): Analysis {
   return a;
 }
 
-function parseText(a: Analysis, src: string, dialect: Dialect, depth: number, raw = false) {
+function parseText(
+  a: Analysis,
+  src: string,
+  dialect: Dialect,
+  depth: number,
+  raw = false,
+  term = false,
+) {
   if (!src.trim()) return;
   if (depth > MAX_REREAD) {
     a.complete = false;
     return;
   }
-  const s: ParseState = { a, src, i: 0, dialect, depth, nest: 0, raw, closer: null, heredocs: [] };
+  const s: ParseState = {
+    a,
+    src,
+    i: 0,
+    dialect,
+    depth,
+    nest: 0,
+    raw,
+    closer: null,
+    heredocs: [],
+    term,
+  };
   parseList(s, null, raw);
   if (s.heredocs.length) a.complete = false;
 }
@@ -1175,16 +1477,19 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
     if (words.length) {
       const args = words.filter((word) => !word.redirect);
       const splits: string[] = [];
+      const names = namesOf(dialect, s.a.windows);
       const cmd: Cmd = {
         dialect,
+        names,
         words,
         args,
-        walk: walk(args, dialect, splits),
+        walk: walk(args, dialect, names, splits),
         stage,
         last: !pipe,
         redirected,
         writes,
         top,
+        term: s.term && s.nest === 0,
       };
       s.a.cmds.push(cmd);
       reread(s, cmd, splits);
@@ -1564,14 +1869,21 @@ function readWord(s: ParseState): Word | null {
  */
 function reread(s: ParseState, cmd: Cmd, splits: string[]) {
   const { a, depth } = s;
-  const code = (text: string, dialect: Dialect = cmd.dialect) =>
-    parseText(a, text, dialect, depth + 1);
+  const code = (text: string, dialect: Dialect = cmd.dialect, term = false) =>
+    parseText(a, text, dialect, depth + 1, false, term);
   const texts = textWords(cmd);
-  for (const word of cmd.words) if (word.quoted && !texts.has(word)) code(word.text);
-  for (const split of splits) code(split);
   const { args, walk: w } = cmd;
+  const heads = new Set(w.cands.map((at) => args[at]));
+  const plain = !w.cands.some((at) => {
+    const name = base(args[at], cmd.names);
+    return SHELL_NAMES.test(name) || name === "su" || name === "eval" || name === "cmd";
+  });
+  for (const word of cmd.words) {
+    if (word.quoted && !texts.has(word)) code(word.text, cmd.dialect, plain && !heads.has(word));
+  }
+  for (const split of splits) code(split);
   for (const at of w.cands) {
-    const name = base(args[at], cmd.dialect);
+    const name = base(args[at], cmd.names);
     if (SHELL_NAMES.test(name) || name === "su") {
       for (let j = at + 1; j + 1 < args.length; j++) {
         if (/^-[A-Za-z]*c$/.test(args[j].text) && !args[j + 1].quoted) code(args[j + 1].text);
@@ -1604,7 +1916,8 @@ type Additions = { risks: Set<RiskCode>; floor: Set<FloorCode>; mutating: boolea
  * `\mv`). A word counts with an argument after it, or behind a wrapper such as
  * `xargs` that supplies one: a quoted bare name (`git log -S "rm"`) is re-read
  * as a command but is a search term, and without arguments these commands
- * fail and bare `tee` writes no file.
+ * fail and bare `tee` writes no file. Programs whose options or subcommands
+ * write are read from `WRITERS`.
  */
 const FILE_COMMANDS = new Set(["touch", "mkdir", "mv", "cp", "rm", "ln", "tee", "truncate"]);
 
@@ -1613,7 +1926,7 @@ const FILE_COMMANDS = new Set(["touch", "mkdir", "mv", "cp", "rm", "ln", "tee", 
  * for `--pre-glob` alone), or null without such an option. Every argument is
  * read, also after `--`, so a pattern spelled like the option asks too.
  */
-function rgPrograms(words: Word[], at: number, dialect: Dialect): string[] | null {
+function rgPrograms(words: Word[], at: number, names: Names): string[] | null {
   let found = false;
   const programs: string[] = [];
   for (let j = at + 1; j < words.length; j++) {
@@ -1624,10 +1937,833 @@ function rgPrograms(words: Word[], at: number, dialect: Dialect): string[] | nul
       else if (text.startsWith(`${opt}=`)) value = text.slice(opt.length + 1);
       else continue;
       found = true;
-      if (opt !== "--pre-glob") programs.push(baseName(value, dialect));
+      if (opt !== "--pre-glob") programs.push(baseName(value, names));
     }
   }
   return found ? programs : null;
+}
+
+// Plan mode: programs that write.
+//
+// Plan mode blocks a command whose options or subcommands write files or run
+// code given on the command line or through stdin. `WRITERS` holds a row for
+// each such program, in the same `WrapperSpec` shape as `WRAPPERS` and
+// `RUNNERS`; `specWrites` reads a row. An option that writes or runs code
+// matches by prefix when the program takes abbreviations (`abbrev`); an
+// option that keeps the run read-only matches exactly, so an abbreviated read
+// option writes. A program named by path (`python3 x.py`, `npm test`) runs.
+// Default, Auto, and the floor do not read this table.
+
+/** Values of an output option that are not files; `nul` counts on Windows only. */
+const NO_FILE = /^(-|\/dev\/(null|stdout|stderr))$/;
+
+type Option = { name: string; value?: string };
+
+/**
+ * Splits a program's arguments by its spec: options with their values, the
+ * operands, and `rest`, the words after the point where options end (an
+ * `ends` value, or the first operand with `stopAtOperand` or `subs`).
+ */
+function readArgs(args: string[], spec: WrapperSpec) {
+  const options: Option[] = [];
+  const operands: string[] = [];
+  const fold = (name: string) => (spec.ignoreCase ? name.toLowerCase() : name);
+  const longValues = new Set((spec.longValues ?? []).map(fold));
+  const stops = !!(spec.stopAtOperand || spec.subs);
+  const done = (k: number, ended: boolean) => ({
+    options,
+    operands,
+    rest: args.slice(k),
+    ended,
+  });
+  let k = 0;
+  if (spec.oldStyle && /^[A-Za-z]+$/.test(args[0] ?? "")) {
+    k = 1;
+    for (const letter of args[0]) {
+      const option: Option = { name: `-${letter}` };
+      if (spec.values?.includes(letter)) option.value = args[k++];
+      options.push(option);
+    }
+  }
+  for (; k < args.length; k++) {
+    const text = args[k];
+    if (text === "--") {
+      if (spec.passThrough) continue;
+      if (!stops) {
+        operands.push(...args.slice(k + 1));
+        return done(args.length, false);
+      }
+      if (k + 1 < args.length) operands.push(args[k + 1]);
+      return done(k + 2, false);
+    }
+    if (text === "-" || !text.startsWith("-")) {
+      operands.push(text);
+      if (stops) return done(k + 1, false);
+      continue;
+    }
+    if (text.startsWith("--") || spec.singleDash) {
+      const eq = text.indexOf("=");
+      const name = fold(eq < 0 ? text : text.slice(0, eq));
+      let value: string | undefined;
+      if (eq >= 0) value = text.slice(eq + 1);
+      else if (longValues.has(name)) value = args[++k];
+      options.push({ name, value });
+      continue;
+    }
+    for (let j = 1; j < text.length; j++) {
+      const letter = text[j];
+      const rest = text.slice(j + 1);
+      if (spec.attached?.includes(letter)) {
+        options.push({ name: `-${letter}`, value: rest });
+        break;
+      }
+      const ends = !!spec.ends?.includes(letter);
+      if (ends || spec.values?.includes(letter)) {
+        options.push({ name: `-${letter}`, value: rest || args[++k] });
+        if (ends) return done(k + 1, true);
+        break;
+      }
+      options.push({ name: `-${letter}` });
+    }
+  }
+  return done(args.length, false);
+}
+
+/** True when a run of the program with these arguments may write (see `WrapperSpec`). */
+function specWrites(spec: WrapperSpec, args: string[], windows: boolean): boolean {
+  if (spec.check) return spec.check(args);
+  const { options, operands, rest, ended } = readArgs(args, spec);
+  const fold = (name: string) => (spec.ignoreCase ? name.toLowerCase() : name);
+  const listed = new Set(
+    [
+      ...(spec.code ?? []),
+      ...(spec.writes ?? []),
+      ...(spec.outputs ?? []),
+      ...(spec.reads ?? []),
+      ...(spec.exits ?? []),
+      ...(spec.longFlags ?? []),
+      ...(spec.longValues ?? []),
+    ].map(fold),
+  );
+  const letters = `${spec.flags ?? ""}${spec.values ?? ""}${spec.attached ?? ""}${spec.ends ?? ""}`;
+  const known = (name: string) =>
+    listed.has(name) || (/^-[^-]$/.test(name) && letters.includes(name[1]));
+  const long = (name: string) => name.startsWith("--") || (!!spec.singleDash && name.length > 2);
+  const matches = (name: string, list: string[] = []) =>
+    list.some((full) => {
+      const want = fold(full);
+      if (name === want) return true;
+      return !!spec.abbrev && long(name) && !listed.has(name) && abbrev(name, want);
+    });
+  const exact = (name: string, list: string[] = []) => list.some((full) => fold(full) === name);
+  const file = (value: string | undefined) =>
+    value === undefined || !(NO_FILE.test(value) || (windows && /^nul$/i.test(value)));
+
+  if (options.some((o) => matches(o.name, spec.code) || matches(o.name, spec.writes))) return true;
+  if (spec.writeOperand && operands.some((text) => spec.writeOperand!.test(text))) return true;
+  if (spec.outputOperand !== undefined) {
+    const target = operands[spec.outputOperand];
+    if (target !== undefined && file(target)) return true;
+  }
+  const outputs = options.filter((o) => matches(o.name, spec.outputs));
+  if (outputs.some((o) => file(o.value))) return true;
+  if (spec.strict && options.some((o) => !known(o.name))) return true;
+  if (options.some((o) => exact(o.name, spec.reads))) return false;
+  if (!operands.length && options.some((o) => exact(o.name, spec.exits))) return false;
+  // Every output option goes to stdout or nowhere (`wget -O -`).
+  if (outputs.length) return false;
+  if (spec.modules) {
+    const module = options.find((o) => o.name === "-m");
+    if (module) {
+      const row =
+        module.value !== undefined && Object.hasOwn(spec.modules, module.value)
+          ? spec.modules[module.value]
+          : undefined;
+      return row ? specWrites(row, rest, windows) : false;
+    }
+  }
+  if (spec.subs && operands.length) {
+    const sub = operands[0];
+    if (Object.hasOwn(spec.subs, sub)) {
+      const row = spec.subs[sub];
+      return typeof row === "boolean" ? !row : specWrites(row, rest, windows);
+    }
+    if (spec.otherSubs !== "run") return true;
+    // A script or file runs. An option the row does not know may take a
+    // value, and the word read as the script would then be that value.
+    return options.some((o) => !known(o.name) && o.value === undefined);
+  }
+  if (spec.stdin && !ended && (!operands.length || operands[0] === "-")) return true;
+  if (spec.by === "always") {
+    return !(args.length > 0 && args.every((text) => text === "--help" || text === "--version"));
+  }
+  if (spec.by === "operand") return operands.length > 0;
+  return false;
+}
+
+/** sed's known long options; any other (an abbreviation included) writes. */
+const SED_LONG = new Set([
+  "--quiet",
+  "--silent",
+  "--expression",
+  "--line-length",
+  "--null-data",
+  "--zero-terminated",
+  "--regexp-extended",
+  "--separate",
+  "--unbuffered",
+  "--posix",
+  "--debug",
+  "--sandbox",
+  "--help",
+  "--version",
+]);
+
+/**
+ * sed writes with `-i`/`-I` anywhere in a short group, `--in-place` or its
+ * abbreviation, `-f`/`--file` (the script is a file), an option it does not
+ * know, or a script that `sedScriptWrites`. The scripts are the
+ * `-e`/`--expression` values, joined by newlines as sed joins them, or else
+ * the first operand.
+ */
+function sedWrites(args: string[]) {
+  const scripts: string[] = [];
+  const operands: string[] = [];
+  for (let k = 0; k < args.length; k++) {
+    const text = args[k];
+    if (text === "--") {
+      operands.push(...args.slice(k + 1));
+      break;
+    }
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      const opt = eq < 0 ? text : text.slice(0, eq);
+      if (abbrev(opt, "--in-place") || abbrev(opt, "--file")) return true;
+      if (opt === "--expression") {
+        const value = eq < 0 ? args[++k] : text.slice(eq + 1);
+        if (value === undefined) return true;
+        scripts.push(value);
+      } else if (opt === "--line-length") {
+        if (eq < 0) k++;
+      } else if (!SED_LONG.has(opt)) return true;
+    } else if (text.length > 1 && text.startsWith("-")) {
+      for (let j = 1; j < text.length; j++) {
+        const letter = text[j];
+        if (letter === "e" || letter === "l") {
+          const value = text.slice(j + 1) || args[++k];
+          if (letter === "e") {
+            if (value === undefined) return true;
+            scripts.push(value);
+          }
+          break;
+        }
+        // `i`/`I` edit in place, `f` reads the script from a file.
+        if (!"nEsruz".includes(letter)) return true;
+      }
+    } else operands.push(text);
+  }
+  if (!scripts.length && operands.length) scripts.push(operands[0]);
+  return scripts.length > 0 && sedScriptWrites(scripts.join("\n"));
+}
+
+/**
+ * True when a sed script may write a file or run a command: the commands
+ * `w`, `W`, and `e`, an `s` flag `w` or `e`, or anything the reader does not
+ * know (an unknown command or flag, an unterminated part). Delimiters are
+ * consumed no later than sed consumes them, so a mis-read only moves text
+ * into a command or flag position, where it blocks. A bracket expression
+ * holding the delimiter (`s/[/]/x/`) is such a mis-read.
+ */
+function sedScriptWrites(script: string): boolean {
+  const n = script.length;
+  let i = 0;
+  let depth = 0;
+  const at = () => script[i] ?? "";
+  const blanks = () => {
+    while (at() === " " || at() === "\t") i++;
+  };
+  const digits = () => {
+    while (/[0-9]/.test(at())) i++;
+  };
+  /** Reads up to an unescaped `close`; false when the part is unterminated. */
+  const part = (close: string) => {
+    while (i < n) {
+      const c = script[i++];
+      if (c === "\\") i++;
+      else if (c === close) return true;
+      else if (c === "\n") return false;
+    }
+    return false;
+  };
+  /** A regex address `/re/` or `\cREc` with its `I`/`M` flags; false when unreadable. */
+  const regexAddress = () => {
+    let close = "/";
+    if (at() === "\\") {
+      i++;
+      close = at();
+      if (!close || close === "\n" || close === "\\") return false;
+    }
+    i++;
+    if (!part(close)) return false;
+    while (at() === "I" || at() === "M") i++;
+    return true;
+  };
+  /** An optional address; false when one starts but cannot be read. */
+  const address = () => {
+    const c = at();
+    if (/[0-9]/.test(c)) {
+      digits();
+      if (at() === "~") {
+        i++;
+        digits();
+      }
+      return true;
+    }
+    if (c === "$") {
+      i++;
+      return true;
+    }
+    if (c === "/" || c === "\\") return regexAddress();
+    return true;
+  };
+  /** Text to the end of the line; a line ending in an odd number of `\` continues. */
+  const lineText = () => {
+    for (;;) {
+      while (i < n && script[i] !== "\n") i++;
+      let slashes = 0;
+      while (script[i - 1 - slashes] === "\\") slashes++;
+      if (slashes % 2 === 0 || i >= n) return;
+      i++;
+    }
+  };
+  /** A label or version up to `;` or a newline. */
+  const label = () => {
+    while (i < n && script[i] !== ";" && script[i] !== "\n") i++;
+  };
+  while (i < n) {
+    const c = at();
+    if (c === " " || c === "\t" || c === "\n" || c === ";") {
+      i++;
+      continue;
+    }
+    if (c === "#") {
+      while (i < n && script[i] !== "\n") i++;
+      continue;
+    }
+    if (!address()) return true;
+    blanks();
+    if (at() === ",") {
+      i++;
+      blanks();
+      if (at() === "+" || at() === "~") {
+        i++;
+        if (!/[0-9]/.test(at())) return true;
+        digits();
+      } else {
+        const from = i;
+        if (!address() || i === from) return true;
+      }
+    }
+    blanks();
+    while (at() === "!") {
+      i++;
+      blanks();
+    }
+    const cmd = script[i++] ?? "";
+    if (cmd === "{") {
+      depth++;
+      continue;
+    }
+    if (cmd === "}") {
+      if (--depth < 0) return true;
+    } else if ("=dDgGhHnNpPxzF".includes(cmd) && cmd) {
+      // No argument.
+    } else if ("lLqQ".includes(cmd) && cmd) {
+      blanks();
+      digits();
+    } else if (cmd === ":") {
+      if (at() === ";" || at() === "\n" || !at()) return true;
+      label();
+      continue;
+    } else if ("btTv".includes(cmd) && cmd) {
+      label();
+      continue;
+    } else if (cmd === "r" || cmd === "R") {
+      // Reads a file named by the rest of the line.
+      while (i < n && script[i] !== "\n") i++;
+      continue;
+    } else if ("aic".includes(cmd) && cmd) {
+      lineText();
+      continue;
+    } else if (cmd === "s" || cmd === "y") {
+      const close = script[i++] ?? "";
+      if (!close || close === "\n" || close === "\\") return true;
+      if (!part(close) || !part(close)) return true;
+      if (cmd === "s") {
+        for (;;) {
+          const flag = at();
+          if (flag === "w" || flag === "e") return true;
+          if (!flag || !/[gpiImM0-9]/.test(flag)) break;
+          i++;
+        }
+      }
+    } else {
+      // `w`, `W`, `e`, and every command the reader does not know.
+      return true;
+    }
+    blanks();
+    const end = at();
+    if (end === ";" || end === "\n") i++;
+    else if (end && end !== "}" && end !== "#") return true;
+  }
+  return depth !== 0;
+}
+
+/** Package-manager options that print and exit. */
+const EXITS = ["--version", "-v", "-V", "-h", "--help"];
+
+/** A formatter's or fixer's subcommand that writes with one of these options. */
+const BIOME_WRITE: WrapperSpec = {
+  writes: ["--write", "--apply", "--apply-unsafe", "--fix", "--unsafe"],
+};
+
+const NODE: WrapperSpec = {
+  values: "r",
+  longValues: ["--run", "--require", "--import", "--loader", "--experimental-loader"],
+  code: ["-e", "-p", "--eval", "--print", "-i", "--interactive"],
+  stdin: true,
+  exits: ["--version", "-v", "-h", "--help", "--test", "--run"],
+};
+
+const PIP: WrapperSpec = {
+  subs: Object.fromEntries(
+    "list show freeze check help search inspect index debug".split(" ").map((sub) => [sub, true]),
+  ),
+  exits: EXITS,
+};
+
+const PYTHON: WrapperSpec = {
+  flags: "bBdEhiIOPqsSuvVx?",
+  values: "WX",
+  ends: "cm",
+  longFlags: ["--help", "--version", "--help-env", "--help-xoptions", "--help-all"],
+  longValues: ["--check-hash-based-pycs"],
+  code: ["-c", "-i"],
+  stdin: true,
+  strict: true,
+  stopAtOperand: true,
+  exits: ["-V", "--version", "-h", "--help", "-?"],
+  modules: {
+    venv: { by: "always" },
+    ensurepip: { by: "always" },
+    compileall: { by: "always" },
+    pip: PIP,
+    zipfile: { writes: ["-e", "-c", "--extract", "--create"] },
+    tarfile: { writes: ["-e", "-c", "--extract", "--create"] },
+  },
+};
+
+/** `sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`: a `-c` string is re-read as commands. */
+const SHELL: WrapperSpec = {
+  values: "o",
+  ends: "c",
+  code: ["-s"],
+  stdin: true,
+  exits: ["--version", "--help"],
+};
+
+const readSubs = (list: string) => Object.fromEntries(list.split(" ").map((sub) => [sub, true]));
+const writeSubs = (list: string) => Object.fromEntries(list.split(" ").map((sub) => [sub, false]));
+
+const COMPRESS_READS = ["-c", "--stdout", "--to-stdout", "-t", "--test", "-l", "--list"];
+const GZIP: WrapperSpec = { values: "S", reads: COMPRESS_READS, by: "operand" };
+const BZIP2: WrapperSpec = { reads: COMPRESS_READS, by: "operand" };
+const XZ: WrapperSpec = { values: "TFCM", reads: COMPRESS_READS, by: "operand" };
+const ZSTD: WrapperSpec = {
+  values: "oD",
+  attached: "TM",
+  writes: ["-o"],
+  reads: COMPRESS_READS,
+  by: "operand",
+};
+const TAR: WrapperSpec = {
+  oldStyle: true,
+  abbrev: true,
+  values: "fCbHKLNVgFITX",
+  longValues: ["--file", "--directory", "--exclude", "--files-from", "--exclude-from"],
+  writes: [
+    "-I",
+    "--use-compress-program",
+    "--to-command",
+    "-F",
+    "--info-script",
+    "--new-volume-script",
+    "--checkpoint-action",
+    "--index-file",
+    "-g",
+    "--listed-incremental",
+    "--rmt-command",
+    "--rsh-command",
+    "--volno-file",
+  ],
+  reads: ["-t", "--list", "-d", "--diff", "--compare"],
+  by: "always",
+};
+const ALWAYS: WrapperSpec = { by: "always" };
+
+const WRITERS: Record<string, WrapperSpec> = {
+  sed: { check: sedWrites },
+  ...Object.fromEntries(
+    ["awk", "gawk", "mawk", "nawk"].map((name) => [
+      name,
+      {
+        values: "Fv",
+        longValues: ["--field-separator", "--assign"],
+        strict: true,
+        writeOperand: /system|[>|@]/,
+      },
+    ]),
+  ),
+  tar: TAR,
+  bsdtar: TAR,
+  unzip: { values: "dxP", reads: ["-l", "-v", "-t", "-p", "-c", "-z", "-Z"], by: "always" },
+  ...Object.fromEntries(
+    (
+      "zip split csplit install chmod chown chgrp mkfifo mknod shred unlink rmdir " +
+      "npx pnpx bunx uvx"
+    )
+      .split(" ")
+      .map((name) => [name, ALWAYS]),
+  ),
+  mktemp: { reads: ["-u", "--dry-run"], by: "always" },
+  cpio: { values: "FOIEHMRCs", reads: ["-t", "--list"], by: "always" },
+  rsync: {
+    values: "eBTfM@",
+    writes: ["--log-file", "--write-batch", "--only-write-batch"],
+    reads: ["--list-only", "--dry-run", "-n"],
+    by: "always",
+  },
+  patch: { reads: ["--dry-run", "--check"], by: "always" },
+  curl: {
+    values: "EKCbcdDFPHhmoxUQreXYytzTuAw",
+    writes: ["-O", "--remote-name", "--remote-name-all", "-K", "--config"],
+    outputs: [
+      "-o",
+      "--output",
+      "-D",
+      "--dump-header",
+      "-c",
+      "--cookie-jar",
+      "--trace",
+      "--trace-ascii",
+      "--stderr",
+      "--libcurl",
+      "--etag-save",
+      "--hsts",
+      "--alt-svc",
+    ],
+  },
+  wget: {
+    abbrev: true,
+    values: "eoaiBtOTwQPUlARDIX",
+    outputs: ["-O", "--output-document"],
+    writes: [
+      "-o",
+      "-a",
+      "-e",
+      "-r",
+      "-m",
+      "--output-file",
+      "--append-output",
+      "--execute",
+      "--save-cookies",
+      "--warc-file",
+      "--rejected-log",
+      "--config",
+      "--recursive",
+      "--mirror",
+    ],
+    reads: ["--spider"],
+    by: "always",
+  },
+  sort: {
+    abbrev: true,
+    values: "ktSTo",
+    writes: ["-o", "--output", "--compress-program"],
+  },
+  shuf: { abbrev: true, values: "nio", writes: ["-o", "--output"] },
+  uniq: {
+    values: "fsw",
+    longValues: ["--skip-fields", "--skip-chars", "--check-chars"],
+    outputOperand: 1,
+  },
+  dd: { writeOperand: /^of=/ },
+  gzip: GZIP,
+  gunzip: GZIP,
+  bzip2: BZIP2,
+  bunzip2: BZIP2,
+  xz: XZ,
+  unxz: XZ,
+  zstd: ZSTD,
+  unzstd: ZSTD,
+  node: NODE,
+  perl: {
+    values: "eEIMm",
+    attached: "xl0CdDi",
+    code: ["-e", "-E", "-i"],
+    stdin: true,
+    stopAtOperand: true,
+    exits: ["-v", "-V", "-h", "--version", "--help"],
+  },
+  ruby: {
+    values: "eIrCE",
+    attached: "iFWx0lK",
+    code: ["-e", "-i"],
+    stdin: true,
+    stopAtOperand: true,
+    exits: ["-v", "--version", "-h", "--help"],
+  },
+  php: {
+    values: "rBRFEdcztS",
+    ends: "f",
+    code: ["-r", "-B", "-R", "-F", "-E", "-a", "-S"],
+    stdin: true,
+    stopAtOperand: true,
+    exits: ["-v", "--version", "-h", "--help", "-m", "-i"],
+  },
+  ...Object.fromEntries(
+    ["pwsh", "powershell"].map((name) => [
+      name,
+      {
+        singleDash: true,
+        ignoreCase: true,
+        abbrev: true,
+        longValues: [
+          "-executionpolicy",
+          "-ex",
+          "-ep",
+          "-workingdirectory",
+          "-wd",
+          "-outputformat",
+          "-of",
+          "-inputformat",
+          "-if",
+          "-windowstyle",
+          "-w",
+          "-configurationname",
+          "-settingsfile",
+          "-custompipename",
+        ],
+        code: ["-command", "-c", "-encodedcommand", "-e", "-ec", "-enc"],
+        reads: ["-file", "-f"],
+        stdin: true,
+      },
+    ]),
+  ),
+  pip: PIP,
+  npm: {
+    subs: {
+      ...readSubs(
+        "test t tst run run-script rum urn start stop restart ls list ll la view v info show " +
+          "search s se find outdated explain why help hlep help-search docs home bugs issues " +
+          "repo root prefix get whoami ping doctor fund query sbom diff find-dupes",
+      ),
+      audit: { subs: readSubs("signatures") },
+      config: { subs: readSubs("get list ls") },
+      c: { subs: readSubs("get list ls") },
+    },
+    exits: EXITS,
+  },
+  pnpm: {
+    subs: {
+      ...readSubs("test t run start ls list ll la outdated why view info help root bin licenses"),
+      audit: { writes: ["--fix"] },
+    },
+    exits: EXITS,
+  },
+  yarn: {
+    flags: "s",
+    longFlags: [
+      "--silent",
+      "--verbose",
+      "--offline",
+      "--json",
+      "--frozen-lockfile",
+      "--non-interactive",
+      "--no-progress",
+    ],
+    longValues: ["--cwd"],
+    subs: {
+      ...readSubs(
+        "bin check explain generate-lock-entry help info licenses list outdated run test " +
+          "versions why audit",
+      ),
+      ...writeSubs(
+        "add autoclean create dlx exec import init install link login logout pack patch " +
+          "patch-commit publish rebuild remove set stage unlink unplug up upgrade " +
+          "upgrade-interactive workspace access policies",
+      ),
+      dedupe: { by: "always", reads: ["--check"] },
+      version: { subs: { check: { writes: ["-i", "--interactive"] } }, by: "always" },
+      cache: { subs: readSubs("list dir"), by: "always" },
+      config: { subs: readSubs("get list") },
+      constraints: { abbrev: true, writes: ["--fix"] },
+      global: { subs: readSubs("list bin"), by: "always" },
+      npm: { subs: readSubs("info whoami audit"), by: "always" },
+      owner: { subs: readSubs("list ls"), by: "always" },
+      tag: { subs: readSubs("list ls"), by: "always" },
+      team: { subs: readSubs("list ls"), by: "always" },
+      plugin: { subs: readSubs("list check runtime"), by: "always" },
+      workspaces: { subs: readSubs("list info"), by: "always" },
+      node: NODE,
+    },
+    otherSubs: "run",
+    by: "always",
+    exits: EXITS,
+  },
+  bun: {
+    flags: "b",
+    longFlags: [
+      "--bun",
+      "--watch",
+      "--hot",
+      "--smol",
+      "--silent",
+      "--no-install",
+      "--no-env-file",
+      "--prefer-offline",
+      "--prefer-latest",
+    ],
+    values: "rc",
+    longValues: [
+      "--cwd",
+      "--config",
+      "--env-file",
+      "--preload",
+      "--require",
+      "--import",
+      "--tsconfig-override",
+    ],
+    code: ["-e", "-p", "--eval", "--print"],
+    subs: {
+      ...readSubs("run test outdated info audit why help discord getcompletes check"),
+      ...writeSubs(
+        "x repl exec install i add a remove rm update link unlink init create c publish patch " +
+          "patch-commit upgrade completions dedupe prune",
+      ),
+      fmt: { by: "always", reads: ["-c", "--check"], writes: ["--init", "--staged"] },
+      build: { writes: ["--outdir", "--outfile", "--compile"] },
+      pm: {
+        subs: {
+          ...readSubs(
+            "ls bin hash-string hash-print whoami view untrusted default-trusted scan why diff " +
+              "licenses",
+          ),
+          pack: { by: "always", reads: ["--dry-run"] },
+        },
+      },
+    },
+    otherSubs: "run",
+    exits: EXITS,
+  },
+  deno: {
+    subs: {
+      ...readSubs("test t start check info doc bench task types help"),
+      run: {
+        values: "c",
+        longValues: ["--config", "--import-map", "--lock", "--cert", "--location", "--seed"],
+        stopAtOperand: true,
+        writeOperand: /^-$/,
+      },
+      fmt: { by: "always", reads: ["--check"] },
+      lint: { writes: ["--fix"] },
+    },
+    by: "always",
+    exits: EXITS,
+  },
+  gofmt: { singleDash: true, writes: ["-w", "--w", "-cpuprofile", "--cpuprofile"] },
+  prettier: { writes: ["--write", "-w"] },
+  eslint: {
+    values: "cfo",
+    longValues: ["--output-file", "--config", "--format", "--ext", "--rulesdir", "--ignore-path"],
+    writes: ["--fix"],
+    outputs: ["-o", "--output-file"],
+  },
+  stylelint: {
+    values: "cfo",
+    longValues: ["--output-file", "--config", "--formatter", "--ignore-path"],
+    writes: ["--fix"],
+    outputs: ["-o", "--output-file"],
+  },
+  black: { by: "always", reads: ["--check", "--diff"], exits: EXITS },
+  ruff: {
+    subs: {
+      ...readSubs("rule config linter version help analyze server"),
+      check: { writes: ["--fix", "--fix-only", "--add-noqa"] },
+      format: { by: "always", reads: ["--check", "--diff"] },
+    },
+    exits: EXITS,
+  },
+  rustfmt: { by: "always", reads: ["--check"], writes: ["--emit"], exits: EXITS },
+  "clang-format": { singleDash: true, writes: ["-i", "--i"] },
+  biome: {
+    subs: {
+      ...readSubs("ci version help rage explain search start stop lsp-proxy"),
+      format: BIOME_WRITE,
+      lint: BIOME_WRITE,
+      check: BIOME_WRITE,
+    },
+    exits: EXITS,
+  },
+  go: {
+    subs: {
+      ...readSubs("test run vet build list version doc help"),
+      env: { singleDash: true, writes: ["-w", "-u", "--w", "--u"] },
+      mod: { subs: readSubs("graph why verify") },
+    },
+  },
+  cargo: {
+    subs: {
+      ...readSubs(
+        "build b test t run r check c doc d tree metadata bench search version help " +
+          "verify-project locate-project pkgid read-manifest",
+      ),
+      clippy: { writes: ["--fix"] },
+      fmt: { by: "always", reads: ["--check"], writes: ["--emit"], passThrough: true },
+    },
+    exits: EXITS,
+  },
+  uv: {
+    subs: {
+      ...readSubs("run tree help"),
+      pip: { subs: readSubs("list show freeze check tree") },
+      python: { subs: readSubs("list find dir") },
+      cache: { subs: readSubs("dir") },
+      version: { by: "operand", writes: ["--bump"] },
+    },
+    exits: EXITS,
+  },
+  poetry: {
+    subs: {
+      ...readSubs("run show check help list about search"),
+      env: { subs: readSubs("info list") },
+      version: { by: "operand" },
+    },
+    exits: EXITS,
+  },
+};
+
+/**
+ * The write row of a program name: its `WRITERS` row, the python, pip, or
+ * shell row, or a `WRAPPERS`/`RUNNERS` row that lists `writes`.
+ */
+function writeSpec(name: string): WrapperSpec | undefined {
+  if (Object.hasOwn(WRITERS, name)) return WRITERS[name];
+  if (/^python[0-9.]*$/.test(name)) return PYTHON;
+  if (/^pip[0-9.]*$/.test(name)) return PIP;
+  if (SHELL_NAMES.test(name)) return SHELL;
+  const spec = wrapperSpec(name);
+  return spec?.writes ? spec : undefined;
 }
 
 /** Risks the parser finds; they are added to the regex rules, never removed. */
@@ -1636,7 +2772,7 @@ function shellAdditions(a: Analysis): Additions {
   const floor = new Set<FloorCode>();
   let mutating = false;
   let downloaded = false;
-  const names = (cmd: Cmd) => cmd.walk.cands.map((at) => base(cmd.args[at], cmd.dialect));
+  const names = (cmd: Cmd) => cmd.walk.cands.map((at) => base(cmd.args[at], cmd.names));
   const downloads = (cmd: Cmd) => names(cmd).some((name) => DOWNLOADER_NAMES.test(name));
   for (const cmd of a.cmds) {
     const own = names(cmd);
@@ -1662,10 +2798,17 @@ function shellAdditions(a: Analysis): Additions {
       if (FILE_COMMANDS.has(own[index]) && (index > 0 || at + 1 < cmd.args.length)) {
         mutating = true;
       }
+      // A quoted bare name re-read as a command (`find . -name "node"`) is
+      // a search term, as for FILE_COMMANDS.
+      const bare =
+        cmd.term && index === 0 && at + 1 === cmd.args.length && cmd.stage === 0 && !cmd.redirected;
+      const spec = writeSpec(own[index]);
+      const rest = cmd.args.slice(at + 1).map((word) => word.text);
+      if (spec && !bare && specWrites(spec, rest, a.windows)) mutating = true;
       if (own[index] === "rg") {
         // rg runs the named program; a privilege program counts by name, as
         // a command word would.
-        const programs = rgPrograms(cmd.args, at, cmd.dialect);
+        const programs = rgPrograms(cmd.args, at, cmd.names);
         if (programs) risks.add("destructive:option_runs_program");
         if (programs?.some((name) => PRIVILEGE_NAMES.has(name))) {
           risks.add("destructive:privilege");
@@ -1683,18 +2826,49 @@ function shellAdditions(a: Analysis): Additions {
 }
 
 /**
- * Plan mode: a `MUTATING_BASH` hit that message evidence does not explain,
- * any parser risk, a file-changing command word, an output redirection to a
- * file, or a mutating git subcommand. The evidence is the policy's, read for
- * POSIX only, as `explain` reads it for the bash tool.
+ * Plan mode: a `MUTATING_BASH` hit that message evidence does not explain
+ * (also in the command with Windows names folded), any parser risk, a
+ * file-changing command word, a program whose options write (`WRITERS`), an
+ * output redirection to a file, or a mutating git subcommand. The evidence is
+ * the policy's, read for POSIX only, as `explain` reads it for the bash tool.
  */
-function isMutatingShell(command: string, dialect: Dialect) {
+function isMutatingShell(command: string, dialect: Dialect, windows = false) {
   if (!command.trim()) return false;
-  const analysis = analyzeShell(command, dialect);
+  const analysis = analyzeShell(command, dialect, windows);
   const ev = dialect === "posix" ? evidence(analysis, command) : null;
-  if (planWrites(command, ev)) return true;
+  const folded = foldedNames(analysis, command);
+  if (planWrites(command, ev) || (folded !== null && planWrites(folded, null))) return true;
   const added = shellAdditions(analysis);
   return added.mutating || added.risks.size > 0;
+}
+
+/**
+ * Windows: the command with each top-level command word spelled as Windows
+ * resolves it (`RM.EXE`, `\RM.EXE`, `"C:\…\rm.exe"` become `rm`, `npm.cmd`
+ * becomes `npm`), padded with spaces so offsets still match; null when
+ * nothing changes. The regex rules read it as a second text, for bash (Git
+ * Bash) and PowerShell. Words with an expansion are skipped, and so is a word
+ * whose name is the same either way (`"rm"`).
+ */
+function foldedNames(a: Analysis, command: string): string | null {
+  if (!a.windows) return null;
+  // A removed POSIX line continuation shifts every later offset.
+  const joined = /\\\r?\n/.test(command);
+  const out = command.split("");
+  let changed = false;
+  for (const cmd of a.cmds) {
+    if (!cmd.top || cmd.dialect === "cmd" || (cmd.dialect === "posix" && joined)) continue;
+    for (const at of cmd.walk.cands) {
+      const word = cmd.args[at];
+      if (word.expand) continue;
+      const folded = base(word, "windows");
+      const width = word.end - word.start;
+      if (folded === base(word, "posix") || folded.length > width) continue;
+      for (let i = 0; i < width; i++) out[word.start + i] = folded[i] ?? " ";
+      changed = true;
+    }
+  }
+  return changed ? out.join("") : null;
 }
 
 type Evidence = {
@@ -2004,8 +3178,11 @@ export function createPolicy(options: {
         // tool a hit is dropped only when the parser explains each of its
         // matches; parser findings are then added on top.
         const dialect = name === "powershell" ? "powershell" : "posix";
-        const analysis = analyzeShell(command, dialect);
+        const analysis = analyzeShell(command, dialect, windows);
         const ev = name === "bash" ? evidence(analysis, command) : null;
+        // Windows also runs `RM.EXE -rf x`: the rules read the command with
+        // its command words folded too. Those hits have no evidence.
+        const folded = foldedNames(analysis, command);
         const hits: { risk?: RiskCode; floor?: FloorCode; kind?: SuppressKind }[] = [];
         const hit = (
           re: RegExp,
@@ -2026,6 +3203,13 @@ export function createPolicy(options: {
           hit(DANGEROUS_BASH_ALL[index], rule.id, `destructive:${rule.id}`, FLOOR_OF_RULE[rule.id]),
         );
         hit(FORCE_PUSH_ALL, "force_push", undefined, "force_push");
+        if (folded !== null) {
+          DANGEROUS_BASH.forEach((rule, index) => {
+            if (!spansOf(DANGEROUS_BASH_ALL[index], folded).length) return;
+            hits.push({ risk: `destructive:${rule.id}`, floor: FLOOR_OF_RULE[rule.id] });
+          });
+          if (spansOf(FORCE_PUSH_ALL, folded).length) hits.push({ floor: "force_push" });
+        }
         for (const { risk, floor: code, kind } of hits) {
           if (kind) continue;
           if (risk) risks.add(risk);
@@ -2055,7 +3239,9 @@ export function createPolicy(options: {
         // not covered by the POSIX write patterns. The parser adds the output
         // redirections the patterns miss (`>|f`, `>&f`).
         const fileWrite = analysis.cmds.some((cmd) => cmd.writes);
-        if (outside && (name === "powershell" || isMutatingBash(command) || fileWrite)) {
+        const writes =
+          isMutatingBash(command) || (folded !== null && isMutatingBash(folded)) || fileWrite;
+        if (outside && (name === "powershell" || writes)) {
           floor.add("outside_write");
         }
         const added = shellAdditions(analysis);
@@ -2100,7 +3286,11 @@ export function createPolicy(options: {
     return { risks, floor };
   };
 
-  return { classify, explain };
+  /** Plan mode: the shell command may change files. */
+  const planBlocks = (name: string, command: string) =>
+    isMutatingShell(command, name === "powershell" ? "powershell" : "posix", windows);
+
+  return { classify, explain, planBlocks };
 }
 
 // One-off model calls.
@@ -2563,7 +3753,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     return `${toolName}\u0000${target || JSON.stringify(input)}`;
   };
 
-  const { classify } = createPolicy({
+  const { classify, planBlocks } = createPolicy({
     workspace,
     agentDir: process.env.PI_CODING_AGENT_DIR || "~/.pi/agent",
     path: options.path,
@@ -2845,7 +4035,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     const input = (event.input ?? {}) as Record<string, unknown>;
     if (name === "bash" || name === "powershell") {
       const command = typeof input.command === "string" ? input.command : "";
-      if (plan && isMutatingShell(command, name === "powershell" ? "powershell" : "posix")) {
+      if (plan && planBlocks(name, command)) {
         return {
           block: true,
           reason:

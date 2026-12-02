@@ -695,6 +695,12 @@ on `(^|\s)` like P-080, missed `echo $(touch f)`, `/bin/mv a b`, and
 `ls|tee f`; plan mode allowed all of them. #113: `rg --pre <program>` had no
 ask of its own, only no evidence, so `rg --pre sh x .` was silent, and the
 program it names escaped the privilege floor (`rg --pre=doas x .`).
+#117: Git Bash on Windows runs `rg.exe`, `git.exe`, `SUDO`, and `npm.cmd`; the
+POSIX name rules compared names exactly, so `rg.exe --pre sh`,
+`git.exe push --force`, and `rm.exe -rf x` were silent. Folding names inside
+`walk` also made `NICE.EXE echo "\sudo ls"` text and lost its privilege ask.
+#118: plan mode modelled command words and redirections but not options that
+write (`sed --in-place`, `curl -o`, `git config k v`, `python3 -c`).
 See P-080 for the earlier word-boundary fix.
 **Rule.** Shell parsing only adds risks; main's regex rules keep running on
 the raw text. A main ask is removed only with parser evidence of a listed
@@ -707,7 +713,10 @@ text argument. Check a text command's own options before treating its
 arguments as text. Never compare a git long option with `===` in a denylist:
 match destructive options by prefix and keep allowlists exact. Plan mode
 uses `planWrites()` with the policy's message evidence; the outside-path floor
-keeps the raw patterns. An option that runs a program needs its own ask, not
+keeps the raw patterns. Resolve command names with the shell's platform: the
+host's platform reaches the policy, plan mode included. Text arguments keep
+exact names. A write option of a program that takes abbreviations matches by
+prefix; an option that allows matches exactly. An option that runs a program needs its own ask, not
 only a lack of evidence. Read redirections from the parser's operators, not
 a regex. Add each case to the `shell word rules` tests and keep the
 `no regression from main` oracle test green. `internal/bridge/testdata/policy-<sha>.ts`
