@@ -82,13 +82,15 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 | 始终询问 | 例子 |
 |---|---|
-| 提升权限 | `sudo`、`doas`、`su`、`pkexec`、`run0`、`runas`、`gsudo`，也包括 `\sudo`、`"sudo"`、`/usr/bin/sudo` 这类写法；PowerShell `Start-Process -Verb RunAs` |
+| 提升权限 | `sudo`、`doas`、`su`、`pkexec`、`run0`、`runas`、`gsudo`，也包括 `\sudo`、`"sudo"`、`/usr/bin/sudo` 这类写法，以及由 `rg --pre sudo` 运行；PowerShell `Start-Process -Verb RunAs` |
 | 运行下载的脚本 | `curl … \| sh`、`curl … \| python3` 等解释器、`sh -c "$(curl …)"`、`bash <(curl …)`、`. <(curl …)`、`eval "$(curl …)"`、PowerShell `iex (irm …)` |
 | 系统与磁盘命令 | `mkfs`、`shutdown`、`reboot`、`dd if=` |
 | fork 炸弹 | `:(){ :\|:& };:` |
 | 强制推送 | `git push --force`、`--force-with-lease`、`-f`、`git push origin +main`、`git push --mirror`，Git 选项写在前面时也算（`git -C <dir> push -f`） |
 | 凭据与密钥 | 命令、编辑、读取或搜索涉及任何敏感文件或凭据文件夹 |
 | 修改项目之外的内容 | 编辑或写入工作区外的文件、带工作区外路径的修改类 shell 命令，以及任何带工作区外路径的 PowerShell 命令 |
+
+在自动授权下，提到项目之外路径的搜索仍会直接询问你，例如 `grep -rn rm /etc`。
 
 因此 AI 判断只会看到被标记的 shell 命令和扩展工具；编辑内容和文件内容不会发给它。
 
@@ -109,7 +111,9 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 Smart 检查以下情况：
 
-- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`），以及删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`）。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
+- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`）、删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`），以及 `git stash drop` 和 `git stash clear`。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
+  改写或删除本地历史不询问：`git rebase`、`git commit --amend`、`git branch -D`/`-f` 和 `git tag -d` 都可以通过 `git reflog` 或 Git 打印的 id 撤销；`git stash pop` 无法干净应用时会保留 stash。被丢弃或清空的 stash 无法再列出，所以这两个操作会询问。
+- 通过选项运行其他程序的命令：带 `--pre`、`--pre-glob` 或 `--hostname-bin` 的 `rg`。
 - shell 命令中工作区外的路径，包括绝对路径、`../` 相对路径和 `$HOME` 路径。在 Windows 上，`$env:USERPROFILE`、`${env:USERPROFILE}` 和 `%USERPROFILE%` 开头的路径按主目录路径处理。
 - 编辑或写入工作区外的文件。
 - shell 命令、编辑和写入涉及的敏感文件，例如 `.env`、SSH 私钥、npm 和 PyPI 凭据、`auth.json`。
@@ -183,7 +187,8 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 
 - 把 pi 的活动工具限制为只读工具。
 - 阻止编辑和写入文件。
-- 阻止常见的修改类 shell 命令，例如 `git push`（包括 `git -C <dir> push`）、`git stash`、`git rm`、`mv`、`cp`，以及 Smart 标记为提权、运行下载的脚本或破坏性 Git 操作的所有命令。
+- 阻止常见的修改类 shell 命令，例如 `git push`（包括 `git -C <dir> push`）、`git stash`、`git rm`、`mv`、`cp`，包括出现在其他命令中（`echo $(touch f)`）或写成 `/bin/mv` 的情况；阻止写入文件的输出重定向，以及 Smart 标记为破坏性的所有命令。`rg --pre` 会被阻止。
+- 允许按 Smart 的文字读取方式（见 [Smart 检查什么](#smart-检查什么)）命中只在文字中的 `grep`、`rg`、`echo` 或 `printf` 命令，例如 `grep -rn "rm -rf" src`、`echo "rm -rf x"`，以及带引号的搜索词只是一个文件命令名的搜索，例如 `git log -S "rm"`、`find . -name "cp"`。其他带引号的参数按命令读取，所以 `git log -S "touch f"` 会被阻止。带重定向（`grep x src > out`、`echo x >| f`）或位于复合命令中时会被阻止。
 - 让模型先输出计划。
 
 关闭计划模式后，pi 恢复原来的工具集合。

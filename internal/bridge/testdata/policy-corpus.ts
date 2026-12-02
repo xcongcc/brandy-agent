@@ -135,6 +135,61 @@ export const ADDED: [string, string[], string[]][] = [
   ["git checkout --patch a", ["destructive:destructive_git"], []],
   ["git restore a", ["destructive:destructive_git"], []],
   ["git restore --staged --worktree a", ["destructive:destructive_git"], []],
+  // #113: an rg option runs a program; a privilege program counts by name.
+  ["rg -e x --pre sh .", ["destructive:option_runs_program"], []],
+  ["rg --pre=sh x .", ["destructive:option_runs_program"], []],
+  ["rg --pre-glob '*.pdf' x .", ["destructive:option_runs_program"], []],
+  ["rg --pre-glob=*.pdf x .", ["destructive:option_runs_program"], []],
+  ["rg --hostname-bin h x", ["destructive:option_runs_program"], []],
+  ["rg --hostname-bin=h x", ["destructive:option_runs_program"], []],
+  ['rg "--pre" sh x .', ["destructive:option_runs_program"], []],
+  ["\\rg --pre sh x .", ["destructive:option_runs_program"], []],
+  ["env rg --pre sh x .", ["destructive:option_runs_program"], []],
+  ["xargs rg --pre sh x", ["destructive:option_runs_program"], []],
+  ["ls | rg --pre sh x", ["destructive:option_runs_program"], []],
+  ["echo $(rg --pre sh x .)", ["destructive:option_runs_program"], []],
+  ["bash -c 'rg --pre sh x .'", ["destructive:option_runs_program"], []],
+  // A pattern spelled like the option asks too; rg does nothing harmful.
+  ["rg -e x -- --pre", ["destructive:option_runs_program"], []],
+  [
+    "rg --pre sudo x .",
+    ["destructive:option_runs_program", "destructive:privilege"],
+    ["privilege"],
+  ],
+  [
+    "rg --pre=doas x .",
+    ["destructive:option_runs_program", "destructive:privilege"],
+    ["privilege"],
+  ],
+  [
+    "rg --hostname-bin=pkexec x",
+    ["destructive:option_runs_program", "destructive:privilege"],
+    ["privilege"],
+  ],
+  [
+    "rg --pre /usr/bin/sudo x .",
+    ["destructive:option_runs_program", "destructive:privilege", "outside_command"],
+    ["privilege"],
+  ],
+  // #113: a dropped or cleared stash cannot be listed again.
+  ["git stash drop", ["destructive:destructive_git"], []],
+  ["git stash clear", ["destructive:destructive_git"], []],
+  ["git stash drop -q stash@{1}", ["destructive:destructive_git"], []],
+  ["git stash drop --quiet", ["destructive:destructive_git"], []],
+  ["git -C . stash drop", ["destructive:destructive_git"], []],
+  ["git -c x=y stash clear", ["destructive:destructive_git"], []],
+  ["git stash drop; ls", ["destructive:destructive_git"], []],
+  ["ls && git stash clear", ["destructive:destructive_git"], []],
+  ["sudo git stash drop", ["destructive:privilege", "destructive:destructive_git"], ["privilege"]],
+  // Output redirections the write pattern misses still floor outside paths.
+  ["echo x >|/etc/f", ["outside_command"], ["outside_write"]],
+  ["echo x >&/etc/f", ["outside_command"], ["outside_write"]],
+  // A descriptor copy is not a write.
+  ["cat /etc/x 2>&1", ["outside_command"], []],
+  // A text command behind a runner keeps its quoted words read as code.
+  ['find . -exec grep "sudo ls" {} +', ["destructive:privilege"], ["privilege"]],
+  ['ionice echo "sudo ls"', ["destructive:privilege"], ["privilege"]],
+  ['find . -exec "sudo" ls {} +', ["destructive:privilege"], ["privilege"]],
 ];
 
 // Silent on main and here, or silent here because the parser shows the hit is text.
@@ -159,6 +214,34 @@ export const HARMLESS = [
   "sed -n 's/su/x/p' f",
   // The line continuation hides `-f` in `feature-fix` from the regex; the push is harmless.
   "git push \\\n origin feature-fix",
+  // #113: stash commands that keep the stash, and history changes Git can
+  // undo from the reflog or the id it prints.
+  "git stash",
+  "git stash -u",
+  "git stash push -m x",
+  "git stash push -m drop",
+  "git stash -m drop",
+  "git stash pop",
+  "git stash pop stash@{1}",
+  "git stash apply",
+  "git stash list",
+  "git stash show -p",
+  "git stash branch x",
+  // git rejects these; nothing runs.
+  "git stash d",
+  "git stash -q drop",
+  "git rebase main",
+  "git rebase -i HEAD~3",
+  "git commit --amend --no-edit",
+  "git commit --amend -m x",
+  "git branch -D x",
+  "git branch -f x HEAD~1",
+  "git tag -d v1",
+  "rg --pretty x .",
+  "rg --no-pre x .",
+  // Text, never run.
+  'echo "git stash drop"',
+  'git commit -m "git stash drop"',
 ];
 
 // Main asked for these; the parser shows the hit is text or a harmless git
@@ -325,6 +408,158 @@ export const INVERSES: [string, string[], string[]][] = [
   ["git push --mir origin", ["destructive:destructive_git"], ["force_push"]],
   ["git push --force-w origin main", ["destructive:destructive_git"], ["force_push"]],
   ["git -C . restore --staged --work f", ["destructive:destructive_git"], []],
+  // A write next to an outside path keeps the outside-write floor.
+  ["grep -rn rm /etc; touch /etc/x", ["outside_command"], ["outside_write"]],
+  [
+    'echo "rm -rf x" > /tmp/x',
+    ["destructive:recursive_removal", "outside_command"],
+    ["outside_write"],
+  ],
+  ["printf -v x mv /etc", ["outside_command"], ["outside_write"]],
+  ["rg --pre mv x /etc", ["destructive:option_runs_program", "outside_command"], ["outside_write"]],
+  ['git tag -m "mv x" v1 /etc', ["outside_command"], ["outside_write"]],
+];
+
+/**
+ * #111: text commands with an outside path. Plan mode runs them (each is in
+ * `PLAN_READS`); the outside-path floor still reads the raw patterns, so Auto
+ * asks directly: [command, risks, exact floor, codes in `explain().suppressed`].
+ */
+export const TEXT_OUTSIDE: [string, string[], string[], string[]][] = [
+  ["grep -rn rm /etc", ["outside_command"], ["outside_write"], []],
+  ['grep -n "=>" /etc/x', ["outside_command"], ["outside_write"], []],
+  [
+    'echo "rm -rf x" /tmp',
+    ["outside_command"],
+    ["outside_write"],
+    ["destructive:recursive_removal"],
+  ],
+];
+
+/** #111: plan mode runs these; each write-pattern hit is only text. */
+export const PLAN_READS = [
+  'grep -rn "shutdown" src',
+  'rg "mkfs" src',
+  'echo "rm -rf x"',
+  "grep -rn mkdir src",
+  'grep -n "=>" src',
+  'rg "git push" docs',
+  'echo "a > b"',
+  'grep "sed -i" .',
+  "echo run npm install first",
+  "echo sudo",
+  "printf '%s\\n' mv",
+  "grep -rn foo src",
+  ...TEXT_OUTSIDE.map(([command]) => command),
+  // Descriptor copies, a close, and input redirections are not writes.
+  "ls 2>&1",
+  "ls >&2",
+  "ls 2>&-",
+  "ls >&-",
+  "cat <f",
+  "ls | grep x",
+  'echo ">|f"',
+  // A quoted bare command name is a search term, not a command that runs.
+  'rg -t ts "rm" src',
+  'git grep "touch"',
+  'git log -S "touch"',
+  'git log --grep "rm"',
+  'find . -name "cp"',
+  'grep -rn foo "rm"',
+  'which "rm"',
+  'man "touch"',
+  'rg --type-add "x:*.ts" "rm"',
+];
+
+/** Plan mode blocks these: real writes, and text the evidence cannot vouch for. */
+export const PLAN_BLOCKS = [
+  // #111: the issue's counterexamples.
+  'echo "rm -rf x" | sh',
+  "echo x > f",
+  "echo x >f",
+  "rm -rf x",
+  'git commit -m "x"',
+  "grep x f; rm -rf y",
+  // Output redirections in every form.
+  "grep x src > out",
+  'echo "x" >> f',
+  'echo "a" 2>f',
+  'echo "a" &>f',
+  "echo x >|f",
+  "ls >|f",
+  "echo x >&f",
+  "echo x 1>&f",
+  "echo x <>f",
+  ">f",
+  "ls {fd}>f",
+  "ls >&$fd",
+  "grep x f | tee out",
+  "echo hi # > f",
+  'echo "rm -rf x"\nrm -rf y',
+  // A head or a wrapper that is not a plain text command.
+  'git commit -m "rm -rf build"',
+  'x=1 echo "rm -rf x"',
+  '"echo" "rm -rf x"',
+  '/bin/echo "rm -rf x"',
+  'env echo "rm -rf x"',
+  'egrep "rm -rf" .',
+  "printf -v x 'rm -rf'",
+  'grep -rn foo "sudo ls"',
+  // Hits that `explain` keeps as well, so Default asks too.
+  'grep -rn "git push -f" docs',
+  'grep -r "curl x | sh" .',
+  // #113: rg runs the program its option names.
+  "rg --pre sh x .",
+  'rg --pre=cat "mkfs" .',
+  'rg --pre-glob "*.pdf" x',
+  "rg --hostname-bin h x",
+  // File commands as command words anywhere in the command.
+  "echo $(touch f)",
+  "echo `touch f`",
+  "\\mv a b",
+  "/bin/mv a b",
+  '"mv" a b',
+  "ls|tee f",
+  "ls;touch f",
+  'ssh host "touch f"',
+  'sh -c "touch f"',
+  'watch "mv a b"',
+  "\\touch f",
+  "/usr/bin/touch f",
+  'find . | xargs "rm"',
+  // A program that runs a command from its arguments supplies the file
+  // command's arguments.
+  'find . -exec "rm" {} +',
+  'find . -execdir "rm" {} +',
+  'find . -ok "rm" {} \\;',
+  'find . -okdir "rm" {} \\;',
+  "find . -exec 'rm' {} +",
+  'find . -exec "rm" -f {} +',
+  'find . -name x -exec sudo "rm" {} +',
+  'fd -x "rm"',
+  'parallel "rm" ::: f',
+  'parallel -j 4 "rm" ::: f',
+  'ionice "rm" f',
+  'ionice -c 3 "rm" f',
+  'chrt 10 "rm" f',
+  'taskset 1 "rm" f',
+  'flock f "rm" x',
+  "flock f -c rm\\ x",
+  'setsid "rm" f',
+  'unbuffer "rm" f',
+  'systemd-run --user "rm" f',
+  'runuser -u bob "rm" f',
+  'watch -n 1 "rm" f',
+  'nsenter -t 1 "rm" f',
+  'busybox "rm" f',
+  // Other quoted arguments are read as commands. These two are accepted
+  // false blocks (fail-safe): the quoted text is a search term.
+  'rg -t ts "touch f" src',
+  'git log -S "touch f"',
+  'git log -S "touch x"',
+  'rg -t ts "a>|b" src',
+  "git stash drop",
+  "git stash pop",
 ];
 
 /** A payload of each #75 rule: [text, risk, floor]. */
@@ -530,6 +765,15 @@ export const WINDOWS_ADDED: [string, string, string[], string[]][] = [
   ["bash", "cat $USERPROFILE/.ssh/config", ["sensitive_command"], ["credential"]],
   // Only a whole variable name counts as home.
   ["powershell", "Get-Content $env:USERPROFILEX\\a", [], []],
+  // #113.
+  ["powershell", "rg.exe --pre sh x .", ["destructive:option_runs_program"], []],
+  [
+    "powershell",
+    "rg --pre=C:\\bin\\sudo.exe x",
+    ["destructive:option_runs_program", "destructive:privilege"],
+    ["privilege"],
+  ],
+  ["powershell", "git stash drop", ["destructive:destructive_git"], []],
 ];
 
 // Recorded from the oracle at cfa4034 (main at 9fa6481 plus the #74 additions
@@ -652,6 +896,14 @@ export const CORES = [
   "git switch --discard-changes x",
   "git reset --har",
   "git push --mir origin",
+  // #111 and #113.
+  "grep -rn rm /etc",
+  'grep -n "=>" /etc/x',
+  'echo "rm -rf x" /tmp',
+  "rg --pre sh x .",
+  "git stash drop",
+  "git stash clear",
+  "echo x >|/etc/f",
 ];
 
 /** Every POSIX input above, and each core under every prefix. */
@@ -668,6 +920,9 @@ export function bashCorpus(): string[] {
     ...INVERSES.map(([command]) => command),
     ...EXECUTORS.map(([command]) => command),
     ...CHECKOUT.map(([command]) => command),
+    ...TEXT_OUTSIDE.map(([command]) => command),
+    ...PLAN_READS,
+    ...PLAN_BLOCKS,
   ];
 }
 

@@ -783,14 +783,14 @@ The floor, which Auto never leaves to the check:
 
 | Code | Applies to | Rule |
 |---|---|---|
-| `privilege` | shell | `sudo`/`doas`/`su` as a word, also after `;`, `&`, `\|`, `(`, a backtick, or `$(`; PowerShell `-Verb RunAs`, `runas`; and a command word named `sudo`, `doas`, `su`, `pkexec`, `run0`, `runas`, or `gsudo` after unquoting and path stripping (`\sudo`, `"sudo"`, `/usr/bin/sudo`, `sudo${IFS}ls`) |
+| `privilege` | shell | `sudo`/`doas`/`su` as a word, also after `;`, `&`, `\|`, `(`, a backtick, or `$(`; PowerShell `-Verb RunAs`, `runas`; and a command word named `sudo`, `doas`, `su`, `pkexec`, `run0`, `runas`, or `gsudo` after unquoting and path stripping (`\sudo`, `"sudo"`, `/usr/bin/sudo`, `sudo${IFS}ls`), or a program of one of these names run by `rg --pre`/`--hostname-bin` (`rg --pre=doas`) |
 | `remote_script` | shell | `curl`/`wget … \| sh`, a shell running `$(curl …)`, `<(curl …)`, or a backtick download; PowerShell `iex`/`Invoke-Expression` with `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod`; and an interpreter (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `python*`, `node`, `deno`, `perl`, `ruby`, `php`, `pwsh`, `powershell`) in a later pipe stage after a `curl`/`wget` command, or an interpreter, `source`, `.`, or `eval` with a `curl`/`wget` substitution |
 | `system` | shell | `mkfs`, `shutdown`, `reboot`, `halt`, `poweroff`, `dd if=` |
 | `fork_bomb` | shell | `:(){ … }` |
 | `force_push` | shell | `git push` with `--force`, `--force-with-lease`, `-f` in a short-option group, or a `+` refspec, ending at a space, separator, `)`, backtick, quote, or the end; and the git parser's `push` with `--force`, `--force-with-lease`, `--mirror`, short `f`, or a `+` refspec after any global options (`git -C . push -f`) |
 | `credential` | all | a sensitive path, glob, agent-secret or credential-directory search |
 | `outside_write` | edit/write/multi_edit | path outside the workspace |
-| `outside_write` | bash | a mutating command with a path outside the workspace |
+| `outside_write` | bash | a command that may change files (the raw `MUTATING_BASH` patterns, or an output redirection to a file found by the parser, including `>\|f` and `>&f`) with a path outside the workspace |
 | `outside_write` | powershell | any path outside the workspace |
 
 "Shell" is bash and PowerShell; the Default rules already apply to both. A
@@ -809,7 +809,13 @@ pipe stage without redirection. Command words are found by skipping
 assignments, reserved words, and wrappers (`env`, `command`, `exec`, `nohup`,
 `time`, `nice`, `timeout`, `stdbuf`, `xargs`, `sudo`, `doas`, `pkexec`, `run0`)
 with their options; an unknown wrapper option, `case`, `function`, `coproc`,
-or `select` makes every later word a candidate. The parser only adds codes:
+or `select` makes every later word a candidate. Runners that take a command
+from their arguments are read the same way from a table (`find` and `fd`
+from `-exec`/`-execdir`/`-ok`/`-okdir`/`-x`/`-X`, `parallel`, `ionice`,
+`chrt`, `taskset`, `flock` with its `-c` string, `setsid`, `unbuffer`,
+`caffeinate`, `systemd-run`, `runuser`, `watch`, `nsenter`, `unshare`,
+`chroot`, `busybox`, `fakeroot`, `strace`, `ltrace`); the quoted words of a
+text command behind a runner stay code, so a runner never drops an ask. The parser only adds codes:
 the `privilege`, `remote_script`, and `force_push` rows above, and Default-only
 `destructive:destructive_git` for `reset --hard`, `clean -f`, remote deletes
 (`--delete`, `--prune`, short `d`, `:ref`), `checkout` with `--`, `-f`, `-m`, a
@@ -817,7 +823,18 @@ long option other than the tracking and progress ones, or any argument without
 `--track`, `-t`, `-b`, `-B`, `--orphan`, or `--detach` (`git checkout main`,
 `git checkout src/a.ts`; only `-` and `@{-N}` are exempt), `switch` with `-f`,
 `-m`, or a long option outside its table (`--discard-changes`, `--merge`,
-`--conflict`), and `restore` unless it is `--staged` alone. The policy cannot
+`--conflict`), `restore` unless it is `--staged` alone, and `stash drop` and
+`stash clear` (the subcommand is read exactly from the first argument, as git
+does; a dropped stash leaves no reflog entry). The parser also adds a
+Default-only `destructive:option_runs_program` for `rg` with `--pre`,
+`--pre-glob`, or `--hostname-bin` (`--pre=x` too, every argument read, also
+after `--`), with no floor of its own, like `xargs` or `sh -c`; the program
+it names counts for `privilege` by name. Output redirections are read by the
+parser (`>`, `>>`, `>|`, `>&file`, `&>`, `<>`); descriptor copies and closes
+such as `2>&1` and `>&-` are not writes. Default stays silent for
+`git stash pop`, `rebase`, `commit --amend`, `branch -D`/`-f`, and `tag -d`:
+each can be recovered from the reflog or from the id git prints, and
+`stash pop` keeps the stash when it cannot apply. The policy cannot
 see refs or files, and `git checkout <name>` overwrites the path `name` when no
 such ref exists, so an argument without a branch option asks; `git switch`
 never takes paths and stays silent. git takes a unique prefix of a long option
@@ -866,9 +883,22 @@ codes listed in `explain().suppressed`. The test `no regression from main`
 checks it against a frozen copy of the previous policy
 (`internal/bridge/testdata/policy-<sha>.ts`) over a generated corpus, next to
 a table of every review input that must keep asking and the exact list of
-commands that are silent now. Plan mode blocks the regex patterns, any parser
-finding, the mutating git subcommands, and `git branch` with `-d`/`-D`,
-`-f`, `-m`/`-M`, `-c`/`-C`, or their long options and abbreviations.
+commands that are silent now. Plan mode uses the same evidence: a pattern of
+`MUTATING_BASH` blocks unless message evidence explains it (with each rule's
+own kinds, so `destructive_git`, `remote_script`, and `fork_bomb` hits in text
+still block); so do any parser finding, a command word that changes files
+anywhere in the command (`touch`, `mkdir`, `mv`, `cp`, `rm`, `ln`, `tee`,
+`truncate`, also in `$(touch f)` or as `\mv`) with an argument after it or
+behind a wrapper such as `xargs` (a quoted bare name, as in
+`git log -S "rm"`, is a search term), an output redirection to a
+file, the mutating git subcommands, and `git branch` with `-d`/`-D`, `-f`,
+`-m`/`-M`, `-c`/`-C`, or their long options and abbreviations. So plan mode
+blocks everything Default flags as destructive. Plan mode and the
+outside-path floor read text differently on purpose. Plan mode asks whether
+the workspace changes, and message evidence explains a hit inside a text
+argument. The floor asks about paths outside the workspace and reads the raw
+patterns. So `grep -rn rm /etc` runs in plan mode, but in Auto it still asks
+the user directly.
 
 Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
 `x=$(curl u); sh -c "$x"`), aliases, functions, brace expansion

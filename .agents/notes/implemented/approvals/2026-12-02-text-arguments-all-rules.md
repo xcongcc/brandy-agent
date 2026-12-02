@@ -18,4 +18,4 @@ Status: implemented
 ## Consequences
 
 - 默认权限下切换到已有分支要用 `git switch` 才不询问。
-- 计划模式仍按原始正则拦截 `grep -rn shutdown src`、`echo "rm -rf x"`，另开 issue 处理。
+- 计划模式曾按原始正则拦截 `grep -rn shutdown src`、`echo "rm -rf x"`，已由 #111 处理，见 `2026-12-02-plan-mode-text-and-stash.md`。

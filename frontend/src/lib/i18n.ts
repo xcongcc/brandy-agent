@@ -222,6 +222,7 @@ export const zh = {
   "The command installs, removes, or publishes packages.": "命令会安装、移除或发布软件包。",
   "The command installs packages.": "命令会安装软件包。",
   "The command is a shell fork bomb.": "命令是 shell fork 炸弹。",
+  "The command runs a program named in one of its options.": "命令会运行其选项中指定的程序。",
   "Auto always asks before {items}.": "自动授权对以下操作始终询问：{items}。",
   ", ": "、",
   "elevated privileges": "提升权限",

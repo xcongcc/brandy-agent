@@ -124,13 +124,27 @@ const FLOOR_OF_RULE: Record<string, FloorCode> = {
   fork_bomb: "fork_bomb",
 };
 
-const MUTATING_BASH = [
-  ...DANGEROUS_BASH.map((rule) => rule.re),
-  /(^|\s)(touch|mkdir|mv|cp|rm|ln|tee|truncate)\b/,
-  /\bsed\s+-i\b/,
-  /\bgit\s+(commit|merge|rebase|cherry-pick|apply|am|tag|checkout|switch|push|stash|add|rm|mv|branch\s+-[dD])\b/,
-  /(^|[^>])>{1,2}\s*[^&\s|]+/,
+/**
+ * Shell rules for commands that change files or repository state. Plan mode
+ * blocks them, and the outside-path floor reads them through `MUTATING_BASH`;
+ * Default does not ask for them.
+ */
+const WRITE_BASH = [
+  { re: /(^|\s)(touch|mkdir|mv|cp|rm|ln|tee|truncate)\b/, id: "file_command" },
+  { re: /\bsed\s+-i\b/, id: "in_place_edit" },
+  {
+    re: /\bgit\s+(commit|merge|rebase|cherry-pick|apply|am|tag|checkout|switch|push|stash|add|rm|mv|branch\s+-[dD])\b/,
+    id: "git_change",
+  },
+  { re: /(^|[^>])>{1,2}\s*[^&\s|]+/, id: "redirect" },
 ];
+
+/** Every rule plan mode blocks; the outside-path floor reads the same list. */
+const MUTATING_BASH = [...DANGEROUS_BASH, ...WRITE_BASH];
+
+const globalCopy = (re: RegExp) =>
+  new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+const MUTATING_BASH_ALL = MUTATING_BASH.map((rule) => ({ ...rule, re: globalCopy(rule.re) }));
 
 // Either separator: Windows paths from resolve() use `\`.
 const SENSITIVE =
@@ -311,21 +325,22 @@ function sensitiveGlob(glob: string, windows: boolean) {
   );
 }
 
+/** A `MUTATING_BASH` hit anywhere in the raw text: the outside-path floor. */
 function isMutatingBash(command: string) {
   if (!command.trim()) return false;
-  return MUTATING_BASH.some((re) => re.test(command));
+  return MUTATING_BASH.some(({ re }) => re.test(command));
 }
 
 // Shell words.
 //
 // The rules above read the raw command text. The parser below splits a
 // command into simple commands and words, so the policy can add what those
-// regexes miss (`\sudo ls`, `git -C . push -f`, `curl … | python3`) and can
-// show that a regex hit is only text (a commit message, an echo or grep
-// argument). It never replaces the regexes: it adds risks, and removes a
-// regex hit only with one of the evidence kinds in `createPolicy`. Static
-// analysis has limits: variables, aliases, functions, and `GIT_*` overrides
-// are not resolved.
+// regexes miss (`\sudo ls`, `git -C . push -f`, `curl … | python3`,
+// `rg --pre=doas`, `echo x >|f`) and can show that a regex hit is only text
+// (a commit message, an echo or grep argument). It never replaces the
+// regexes: it adds risks, and removes a regex hit only with one of the
+// evidence kinds in `createPolicy`. Static analysis has limits: variables,
+// aliases, functions, and `GIT_*` overrides are not resolved.
 
 type Dialect = "posix" | "powershell" | "cmd";
 
@@ -370,6 +385,11 @@ type Cmd = {
   /** Last stage of its pipeline. */
   last: boolean;
   redirected: boolean;
+  /**
+   * Has an output redirection to a file (`>f`, `>|f`, `>&f`, `&>f`, `<>f`),
+   * not a descriptor copy or close such as `2>&1` or `>&-`.
+   */
+  writes: boolean;
   /** Raw text outside `(…)`, substitutions, here-docs, and re-read strings. */
   top: boolean;
 };
@@ -421,6 +441,13 @@ type WrapperSpec = {
   assignments?: boolean;
   /** Positional words before the command: `timeout 5`. */
   positional?: number;
+  /** Options anywhere whose value is a shell command string: `flock f -c "…"`. */
+  commandStrings?: string[];
+  /**
+   * Options anywhere that start a command running up to `;` or `+`
+   * (`find . -exec rm {} +`); the program itself is not a prefix wrapper.
+   */
+  commandOptions?: string[];
 };
 
 const WRAPPERS: Record<string, WrapperSpec> = {
@@ -519,24 +546,131 @@ const WRAPPERS: Record<string, WrapperSpec> = {
   },
 };
 
-/** The command name of a word: last path segment; on Windows lower-case without `.exe`. */
-function base(word: Word, dialect: Dialect) {
-  const name = word.name;
+/**
+ * Programs that run a command from their arguments, read like `WRAPPERS`.
+ * Quoted words of a text command behind one are still read as code
+ * (`find . -exec grep "sudo" {} +`), so adding a runner never drops an ask.
+ * An option the table does not know makes every later word a candidate.
+ */
+const RUNNERS: Record<string, WrapperSpec> = {
+  find: { commandOptions: ["-exec", "-execdir", "-ok", "-okdir"] },
+  fd: { commandOptions: ["-x", "--exec", "-X", "--exec-batch"] },
+  parallel: {
+    flags: "0kquv",
+    values: "jaIdS",
+    longFlags: ["--keep-order", "--quote", "--verbose", "--null", "--ungroup", "--line-buffer"],
+    longValues: ["--jobs", "--arg-file", "--delimiter", "--sshlogin", "--joblog", "--timeout"],
+  },
+  ionice: {
+    flags: "t",
+    values: "cnpPu",
+    longFlags: ["--ignore"],
+    longValues: ["--class", "--classdata", "--pid", "--pgid", "--uid"],
+  },
+  chrt: {
+    flags: "abdfiomrRvp",
+    values: "TPD",
+    longFlags: ["--all-tasks", "--batch", "--deadline", "--fifo", "--idle", "--other"],
+    longValues: ["--sched-runtime", "--sched-period", "--sched-deadline"],
+    positional: 1,
+  },
+  taskset: { flags: "acp", longFlags: ["--all-tasks", "--cpu-list", "--pid"], positional: 1 },
+  flock: {
+    flags: "sexunoF",
+    values: "wE",
+    longFlags: ["--shared", "--exclusive", "--unlock", "--nonblock", "--close", "--no-fork"],
+    longValues: ["--timeout", "--wait", "--conflict-exit-code"],
+    positional: 1,
+    commandStrings: ["-c", "--command"],
+  },
+  setsid: { flags: "cfw", longFlags: ["--ctty", "--fork", "--wait"] },
+  unbuffer: { flags: "p" },
+  caffeinate: { flags: "dimsu", values: "tw" },
+  "systemd-run": {
+    flags: "tPGqdS",
+    values: "upMHE",
+    longFlags: [
+      "--user",
+      "--system",
+      "--scope",
+      "--wait",
+      "--pty",
+      "--pipe",
+      "--quiet",
+      "--collect",
+      "--no-block",
+      "--remain-after-exit",
+      "--same-dir",
+      "--shell",
+      "--no-ask-password",
+    ],
+    longValues: [
+      "--unit",
+      "--property",
+      "--machine",
+      "--host",
+      "--setenv",
+      "--uid",
+      "--gid",
+      "--nice",
+      "--working-directory",
+      "--slice",
+      "--description",
+    ],
+  },
+  runuser: {
+    flags: "lmp",
+    values: "ugGsw",
+    longFlags: ["--login", "--preserve-environment"],
+    longValues: ["--user", "--group", "--supp-group", "--shell", "--whitelist-environment"],
+    commandStrings: ["-c", "--command"],
+  },
+  watch: {
+    flags: "bcdegtxpw",
+    values: "nq",
+    longFlags: ["--beep", "--color", "--differences", "--errexit", "--chgexit", "--exec"],
+    longValues: ["--interval", "--equexit"],
+  },
+  nsenter: { flags: "muinpUCTFZa", values: "tSG", longValues: ["--target"] },
+  unshare: { flags: "muinpUCTfrc", values: "SGRw", longFlags: ["--fork", "--map-root-user"] },
+  chroot: { longFlags: ["--skip-chdir"], longValues: ["--userspec", "--groups"], positional: 1 },
+  busybox: {},
+  fakeroot: { values: "lsi" },
+  strace: { flags: "fFcCqrtTvVwxyzZkD", values: "oeEpPsSuIXaUb" },
+  ltrace: { flags: "fCSirtTcbhV", values: "oeEpsuIlnwx" },
+};
+
+/** The `WRAPPERS` or `RUNNERS` entry of a program name. */
+const wrapperSpec = (name: string) =>
+  Object.hasOwn(WRAPPERS, name)
+    ? WRAPPERS[name]
+    : Object.hasOwn(RUNNERS, name)
+      ? RUNNERS[name]
+      : undefined;
+
+/** A program name's last path segment; on Windows lower-case without `.exe`. */
+function baseName(name: string, dialect: Dialect) {
   const cut = Math.max(name.lastIndexOf("/"), dialect === "posix" ? -1 : name.lastIndexOf("\\"));
   const tail = name.slice(cut + 1);
   return dialect === "posix" ? tail : tail.toLowerCase().replace(/\.exe$/, "");
 }
 
+/** The command name of a word. */
+function base(word: Word, dialect: Dialect) {
+  return baseName(word.name, dialect);
+}
+
 /**
- * Finds the words that name commands. Assignments, reserved words, and
- * wrappers such as `sudo -u bob` or `timeout -s KILL 5` are skipped; a
- * wrapper option the table does not know makes every later word a candidate.
- * `splits` collects `env -S` strings, which run as commands.
+ * Finds the words that name commands, starting at word `from`. Assignments,
+ * reserved words, and wrappers such as `sudo -u bob` or `timeout -s KILL 5`
+ * are skipped; a wrapper option the table does not know makes every later
+ * word a candidate. `splits` collects `env -S` strings and other command
+ * strings (`flock f -c "…"`), which run as commands.
  */
-function walk(words: Word[], dialect: Dialect, splits: string[]): Walk {
+function walk(words: Word[], dialect: Dialect, splits: string[], from = 0): Walk {
   const cands: number[] = [];
   let simple = true;
-  let k = 0;
+  let k = from;
   const openFrom = (from: number): Walk => {
     for (let i = from; i < words.length; i++) cands.push(i);
     return { cands, open: true, simple: false };
@@ -559,9 +693,29 @@ function walk(words: Word[], dialect: Dialect, splits: string[]): Walk {
     if (dialect === "posix" && literal && OPENERS.has(word.text)) return openFrom(k + 1);
     cands.push(k);
     const name = base(word, dialect);
-    const spec = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined;
+    const spec = wrapperSpec(name);
     if (!spec) break;
     simple = false;
+    for (let j = k + 1; j < words.length; j++) {
+      const text = words[j].text;
+      for (const opt of spec.commandStrings ?? []) {
+        if (text === opt && words[j + 1]) splits.push(words[j + 1].text);
+        else if (text.startsWith(`${opt}=`)) splits.push(text.slice(opt.length + 1));
+      }
+    }
+    if (spec.commandOptions) {
+      let open = false;
+      for (let j = k + 1; j < words.length; j++) {
+        if (!spec.commandOptions.includes(words[j].text)) continue;
+        let end = j + 1;
+        while (end < words.length && words[end].text !== ";" && words[end].text !== "+") end++;
+        const inner = walk(words.slice(0, end), dialect, splits, j + 1);
+        cands.push(...inner.cands);
+        open ||= inner.open;
+        j = end;
+      }
+      return { cands, open, simple: false };
+    }
     k++;
     while (k < words.length) {
       const text = words[k].text;
@@ -718,7 +872,7 @@ type GitVerdict = {
   sub: string;
   /** Rewrites the remote: Auto's `force_push` floor. */
   force: boolean;
-  /** Discards work or deletes remote refs. */
+  /** Discards work, deletes remote refs, or drops stashes. */
   destructive: boolean;
   mutating: boolean;
   /** `-c`, `--config-env`, `--exec-path`, or a subcommand that may be an alias. */
@@ -860,6 +1014,11 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
       }
     }
     destructive ||= !staged || worktree;
+  } else if (sub === "stash") {
+    // git reads the stash subcommand only from the first argument, exactly:
+    // `git stash d` and `git stash -q drop` are errors, `git stash -m drop`
+    // pushes. A dropped or cleared stash leaves no reflog entry.
+    destructive = args[0] === "drop" || args[0] === "clear";
   } else if (sub === "reset") destructive = args.some((text) => abbrev(longName(text), "--hard"));
   else if (sub === "clean") {
     destructive = args.some(
@@ -899,6 +1058,7 @@ function textWords(cmd: Cmd): Set<Word> {
   const { args, walk: w } = cmd;
   if (cmd.dialect !== "posix" || w.open || !w.cands.length) return out;
   const at = w.cands[w.cands.length - 1];
+  if (w.cands.slice(0, -1).some((i) => Object.hasOwn(RUNNERS, base(args[i], "posix")))) return out;
   const name = base(args[at], "posix");
   const rest = args.slice(at + 1);
   const plainOutput = cmd.last && !cmd.redirected;
@@ -1007,6 +1167,9 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
   let stage = 0;
   let redirected = false;
   let target = false;
+  /** The operator of the pending redirection target, such as `>|` or `2>&`. */
+  let op = "";
+  let writes = false;
   let cont = false;
   const finish = (pipe: boolean) => {
     if (words.length) {
@@ -1020,6 +1183,7 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         stage,
         last: !pipe,
         redirected,
+        writes,
         top,
       };
       s.a.cmds.push(cmd);
@@ -1028,6 +1192,8 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
     words = [];
     redirected = false;
     target = false;
+    op = "";
+    writes = false;
     stage = pipe ? stage + 1 : 0;
     cont = pipe;
   };
@@ -1063,6 +1229,7 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
       } else if (posix && next === ">") {
         s.i += src[s.i + 2] === ">" ? 3 : 2;
         redirected = target = true;
+        op = "&>";
       } else if (ps) {
         s.i++;
         words.push(literalWord("&", s.i - 1));
@@ -1094,6 +1261,7 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
       if (end < 0) s.a.complete = false;
       s.i = stop;
     } else if ((c === "<" || c === ">") && !(posix && next === "(")) {
+      const from = s.i;
       if (posix && src.startsWith("<<<", s.i)) {
         s.i += 3;
       } else if (posix && next === "<") {
@@ -1111,6 +1279,7 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         while (s.i < src.length && ">&|".includes(src[s.i])) s.i++;
       }
       redirected = target = true;
+      op = src.slice(from, s.i);
     } else if (c === "#" && dialect !== "cmd") {
       const end = src.indexOf("\n", s.i);
       const stop = end < 0 ? src.length : end;
@@ -1125,6 +1294,11 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
       if (target) {
         word.redirect = true;
         target = false;
+        // `>&2`, `2>&1-`, and `>&-` copy, move, or close a descriptor; any
+        // other target of an output operator is a file (`>&f` writes `f`).
+        const copy = op.endsWith("&") && /^(\d+-?|-)$/.test(word.text);
+        if (op.includes(">") && !copy) writes = true;
+        op = "";
       } else if (
         posix &&
         /^\d+$/.test(word.text) &&
@@ -1425,6 +1599,37 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
 
 type Additions = { risks: Set<RiskCode>; floor: Set<FloorCode>; mutating: boolean };
 
+/**
+ * Plan mode: command words that change files, wherever they run (`$(touch f)`,
+ * `\mv`). A word counts with an argument after it, or behind a wrapper such as
+ * `xargs` that supplies one: a quoted bare name (`git log -S "rm"`) is re-read
+ * as a command but is a search term, and without arguments these commands
+ * fail and bare `tee` writes no file.
+ */
+const FILE_COMMANDS = new Set(["touch", "mkdir", "mv", "cp", "rm", "ln", "tee", "truncate"]);
+
+/**
+ * The programs an `rg` at word `at` runs through `RG_RUNS` (base names; none
+ * for `--pre-glob` alone), or null without such an option. Every argument is
+ * read, also after `--`, so a pattern spelled like the option asks too.
+ */
+function rgPrograms(words: Word[], at: number, dialect: Dialect): string[] | null {
+  let found = false;
+  const programs: string[] = [];
+  for (let j = at + 1; j < words.length; j++) {
+    const text = words[j].text;
+    for (const opt of RG_RUNS) {
+      let value: string | undefined;
+      if (text === opt) value = words[j + 1]?.text ?? "";
+      else if (text.startsWith(`${opt}=`)) value = text.slice(opt.length + 1);
+      else continue;
+      found = true;
+      if (opt !== "--pre-glob") programs.push(baseName(value, dialect));
+    }
+  }
+  return found ? programs : null;
+}
+
 /** Risks the parser finds; they are added to the regex rules, never removed. */
 function shellAdditions(a: Analysis): Additions {
   const risks = new Set<RiskCode>();
@@ -1452,7 +1657,21 @@ function shellAdditions(a: Analysis): Additions {
       floor.add("remote_script");
     }
     if (own.some((name) => DOWNLOADER_NAMES.test(name))) downloaded = true;
+    if (cmd.writes) mutating = true;
     cmd.walk.cands.forEach((at, index) => {
+      if (FILE_COMMANDS.has(own[index]) && (index > 0 || at + 1 < cmd.args.length)) {
+        mutating = true;
+      }
+      if (own[index] === "rg") {
+        // rg runs the named program; a privilege program counts by name, as
+        // a command word would.
+        const programs = rgPrograms(cmd.args, at, cmd.dialect);
+        if (programs) risks.add("destructive:option_runs_program");
+        if (programs?.some((name) => PRIVILEGE_NAMES.has(name))) {
+          risks.add("destructive:privilege");
+          floor.add("privilege");
+        }
+      }
       if (own[index] !== "git") return;
       const verdict = gitVerdict(cmd.args, at);
       if (verdict.destructive) risks.add("destructive:destructive_git");
@@ -1463,11 +1682,18 @@ function shellAdditions(a: Analysis): Additions {
   return { risks, floor, mutating };
 }
 
-/** Plan mode: the regex patterns, any parser risk, or a mutating git subcommand. */
+/**
+ * Plan mode: a `MUTATING_BASH` hit that message evidence does not explain,
+ * any parser risk, a file-changing command word, an output redirection to a
+ * file, or a mutating git subcommand. The evidence is the policy's, read for
+ * POSIX only, as `explain` reads it for the bash tool.
+ */
 function isMutatingShell(command: string, dialect: Dialect) {
-  if (isMutatingBash(command)) return true;
   if (!command.trim()) return false;
-  const added = shellAdditions(analyzeShell(command, dialect));
+  const analysis = analyzeShell(command, dialect);
+  const ev = dialect === "posix" ? evidence(analysis, command) : null;
+  if (planWrites(command, ev)) return true;
+  const added = shellAdditions(analysis);
   return added.mutating || added.risks.size > 0;
 }
 
@@ -1589,8 +1815,6 @@ export type Explanation = Classification & {
   suppressed: { code: RiskCode; kind: SuppressKind }[];
 };
 
-const globalCopy = (re: RegExp) =>
-  new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
 const DANGEROUS_BASH_ALL = DANGEROUS_BASH.map((rule) => globalCopy(rule.re));
 const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
 
@@ -1598,7 +1822,8 @@ const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
  * Evidence kinds that may explain a hit of each rule id; other rules
  * (`remote_script`, `fork_bomb`) are never dropped. A floor code (`privilege`,
  * `system`) disappears only through `message` evidence, which exists only for
- * a single literal text command that runs none of its arguments.
+ * a single literal text command that runs none of its arguments. The four
+ * `WRITE_BASH` ids are read only by `planWrites()` (plan mode).
  */
 const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
   privilege: ["message"],
@@ -1610,7 +1835,26 @@ const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
   package_install: ["message"],
   destructive_git: ["git"],
   force_push: ["git"],
+  file_command: ["message"],
+  in_place_edit: ["message"],
+  git_change: ["message"],
+  redirect: ["message"],
 };
+
+/**
+ * True when a `MUTATING_BASH` rule hits outside message text. Plan mode only:
+ * each rule keeps its own evidence kinds from `EVIDENCE_OF_RULE`, limited to
+ * `message`, so plan mode and Default read text alike. The outside-path floor
+ * reads the raw patterns (`isMutatingBash`).
+ */
+function planWrites(command: string, ev: Evidence | null) {
+  return MUTATING_BASH_ALL.some(({ re, id }) => {
+    const spans = spansOf(re, command);
+    if (!spans.length) return false;
+    const kinds = (EVIDENCE_OF_RULE[id] ?? []).filter((kind) => kind === "message");
+    return !ev || explainHit(command, spans, kinds, ev) !== "message";
+  });
+}
 
 function spansOf(re: RegExp, text: string): [number, number][] {
   return [...text.matchAll(re)].map((m) => [m.index, m.index + m[0].length]);
@@ -1808,8 +2052,10 @@ export function createPolicy(options: {
           }
         }
         // Any PowerShell path outside the workspace counts: its cmdlets are
-        // not covered by the POSIX write patterns.
-        if (outside && (name === "powershell" || isMutatingBash(command))) {
+        // not covered by the POSIX write patterns. The parser adds the output
+        // redirections the patterns miss (`>|f`, `>&f`).
+        const fileWrite = analysis.cmds.some((cmd) => cmd.writes);
+        if (outside && (name === "powershell" || isMutatingBash(command) || fileWrite)) {
           floor.add("outside_write");
         }
         const added = shellAdditions(analysis);

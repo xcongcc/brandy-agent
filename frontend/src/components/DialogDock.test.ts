@@ -61,6 +61,24 @@ describe("DialogDock approvals", () => {
     await view.unmount();
   });
 
+  it("translates the reason for an option that runs a program", async () => {
+    const dialog = approval({
+      tool: "bash",
+      command: "rg --pre sh x .",
+      risks: ["destructive:option_runs_program"],
+      floor: [],
+    });
+    const en = await render(dialog);
+    expect(en.container.textContent).toContain(
+      "The command runs a program named in one of its options.",
+    );
+    await en.unmount();
+    setLocale("zh");
+    const zh = await render(dialog);
+    expect(zh.container.textContent).toContain("命令会运行其选项中指定的程序。");
+    await zh.unmount();
+  });
+
   it("shows the floor, the AI check's note, and its reason as data", async () => {
     const floor = await render(
       approval({

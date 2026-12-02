@@ -139,6 +139,8 @@ export function riskLabel(code: string): string {
       return t("The command installs packages.");
     case "destructive:fork_bomb":
       return t("The command is a shell fork bomb.");
+    case "destructive:option_runs_program":
+      return t("The command runs a program named in one of its options.");
     default:
       return code;
   }
