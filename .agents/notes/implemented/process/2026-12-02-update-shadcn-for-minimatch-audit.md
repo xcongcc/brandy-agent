@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-修复改变开发工具的传递依赖，不升级 Streamdown 或 Go 依赖。依赖 PR 更新基线后仍须通过其自己的 `audit`；安全扫描显示此公告消失不代替对其他公告的验证。
+修复改变开发工具的传递依赖，不升级 Streamdown 或 Go 依赖。依赖 PR 更新基线后仍须通过其自己的 `audit`；安全扫描显示这两个公告消失不代替对其他公告的验证。

@@ -104,7 +104,7 @@ Dependabot may generate `bun.lock` with a different Bun version from CI. That ca
 
 Do not push other manual changes to a Dependabot branch. After a manual lockfile commit, Dependabot no longer automatically rebases it. If it needs another update, use `@dependabot recreate` and repeat the lockfile check; recreating discards the manual commit.
 
-A Bun update that changes only `bun.lock` (a transitive update) cannot be regenerated this way: restoring `bun.lock` from `main` would drop the update itself. Compare its `libc` and `hasInstallScript` entries with `origin/main` instead. If it keeps them, review the proposed resolution like any other update. If it drops them, close the PR and make the same update in a normal PR with the pinned Bun, then check that only the intended packages changed.
+A Bun update that changes only `bun.lock` (a transitive update) cannot be regenerated this way: restoring `bun.lock` from `main` would drop the update itself. Compare its `libc` and `hasInstallScript` entries with `origin/main` instead. If it keeps them, review the proposed resolution like any other update. If it drops them, close the PR. On a branch from `origin/main`, run `bun update <package> --lockfile-only --minimum-release-age=604800` with the pinned Bun. This updates the transitive package within its dependants' ranges without adding it to `package.json`, and keeps Dependabot's seven-day cooldown. A version suffix is ignored, so the result can differ from Dependabot's proposed version. Then check that only the intended packages changed.
 
 ### Manual updates
 

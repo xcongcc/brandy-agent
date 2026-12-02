@@ -104,7 +104,7 @@ Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致
 
 不要往 Dependabot 分支推送其他人工变更。手动提交锁文件后，Dependabot 不再自动 rebase；如果需要再次更新，评论 `@dependabot recreate` 并重新核对锁文件。重建会丢弃人工提交。
 
-只修改 `bun.lock` 的 Bun 更新（传递依赖更新）不能这样重新生成：从 `main` 恢复 `bun.lock` 会连同更新本身一起丢掉。改为对照 `origin/main` 检查其中的 `libc` 和 `hasInstallScript` 条目。保留完整时，按其他更新一样核对依赖解析结果；有缺失时，关闭该 PR，用固定版本的 Bun 在普通 PR 中做同样的更新，并确认只有目标包发生变化。
+只修改 `bun.lock` 的 Bun 更新（传递依赖更新）不能这样重新生成：从 `main` 恢复 `bun.lock` 会连同更新本身一起丢掉。改为对照 `origin/main` 检查其中的 `libc` 和 `hasInstallScript` 条目。保留完整时，按其他更新一样核对依赖解析结果；有缺失时，关闭该 PR，在基于 `origin/main` 的分支上用固定版本的 Bun 运行 `bun update <包名> --lockfile-only --minimum-release-age=604800`：它在上游依赖范围内更新该传递依赖，不写入 `package.json`，并保留 Dependabot 的七天冷却期；版本后缀会被忽略，结果可能与 Dependabot 提议的版本不同。随后确认只有目标包发生变化。
 
 ### 手动更新
 
