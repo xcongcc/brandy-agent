@@ -73,7 +73,7 @@ The desktop body size is intentionally below the 16 px web baseline. Do not intr
 | `Button` | `components/ui/button.tsx` | Variants: primary, secondary, outline, ghost, brand, destructive, quiet. Sizes: xs, sm, md, lg, icon, icon-xs, icon-sm, icon-lg. |
 | `DialogSurface` / `DialogHeader` | `components/ui/dialog-shell.tsx` | Widths 440, 600, 720, 900. Shared border, header, close button, body and footer rhythm. |
 | `DialogOverlay` | `components/ui/dialog-shell.tsx` | The only scrim implementation. |
-| `Field`, `TextInput`, `Textarea` | `components/ui/field.tsx` | Linked label via `htmlFor`, 3:1 control border, brand focus. Every text field in a dialog uses them; dense dialogs pass `text-label`. Search rows in a dialog or panel header pass `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`: the global focus ring stays and is drawn inside the row, so the dialog edge does not clip it. `dialog-inputs.test.ts` parses each file that renders a Dialog and rejects a native text-like `<input>` or `<textarea>`; file, hidden, checkbox, radio, and range inputs are allowed. |
+| `Field`, `TextInput`, `Textarea` | `components/ui/field.tsx` | Linked label via `htmlFor`, 3:1 control border, brand focus. Every text field in a dialog uses them; dense dialogs pass `text-label`. Search rows in a dialog or panel header pass `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`: the global focus ring stays and is drawn inside the row, so the dialog edge does not clip it. `dialog-inputs.test.ts` parses every component and rejects a native text-like `<input>` or `<textarea>` outside `field.tsx` and the composer; file, hidden, checkbox, radio, and range inputs are allowed. |
 | `Select` | `components/ui/select.tsx` | Base UI single select. Do not use native `<select>`. |
 | `Combobox` | `components/ui/combobox.tsx` | Base UI searchable single select. Supports a side rail in the popup. |
 | `Checkbox` | `components/ui/checkbox.tsx` | Base UI checkbox. Do not use native `type="checkbox"`. |
@@ -94,7 +94,7 @@ Product-specific surfaces (tool cards, diff, approval dock, extension rail, chan
 - Body and label text: 4.5:1 on its actual background, including tinted pills and active rows.
 - Large text, icons, and control boundaries: 3:1.
 - Never rely on color alone; pair dots and tints with text.
-- Every control has an accessible name. Inputs use `htmlFor` or `aria-label`. A placeholder is an example value, not the label.
+- Every control has an accessible name. Inputs use `htmlFor` or `aria-label`. A placeholder is an example value, not the label. A search field may use its prompt as both its label and its placeholder.
 - Single-choice buttons expose `aria-pressed`.
 - Global focus: 2 px `--focus-ring` outline with a 2 px offset. Do not remove it.
 - Focusable controls do not add `outline-none` or `outline-hidden`. In Tailwind v4 they set `outline-style: none`, and `focus-visible:outline-2` does not restore it ([P-075](pitfalls.md)). Use them only where focus shows another way: popup items with `data-highlighted`, or inputs whose border or container shows focus. Text controls and the select trigger tighten the offset with `focus-visible:outline-offset-1`.

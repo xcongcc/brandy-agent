@@ -13,12 +13,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { frontendSources } from "../../lib/source-files";
 
-// Dialogs use TextInput and Textarea from field.tsx so size, focus, and labels match. The guard
-// parses each component with the TypeScript compiler and, in every file that renders a Dialog
-// primitive, rejects a native text-like <input> and any <textarea>. Inputs that are not text
-// (file pickers, hidden values, checkboxes, radios, ranges) stay allowed.
+// Text fields use TextInput and Textarea from field.tsx so size, focus, and labels match. The
+// guard parses every component with the TypeScript compiler and rejects a native text-like
+// <input> and any <textarea>. Inputs that are not text (file pickers, hidden values, checkboxes,
+// radios, ranges) stay allowed. Only the primitives themselves and the composer, whose
+// auto-growing textarea has its own layout, render native text controls.
 const NON_TEXT_TYPES = new Set(["file", "hidden", "checkbox", "radio", "range"]);
-const DIALOG_TAG = /^(?:Dialog|AlertDialog)\.\w+$|^DialogSurface$/;
+const NATIVE_ALLOWED = new Set(["../components/ui/field.tsx", "../components/Composer.tsx"]);
 
 const src = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 let api: API;
@@ -58,12 +59,10 @@ function inputType(node: Node & { attributes: { properties: readonly Node[] } },
 }
 
 function scan(sf: SourceFile) {
-  let dialog = false;
   const natives: Array<{ tag: string; line: number }> = [];
   const visit = (node: Node) => {
     if (isJsxOpeningLikeElement(node)) {
       const tag = tagName(node, sf);
-      if (DIALOG_TAG.test(tag)) dialog = true;
       const type = tag === "input" ? inputType(node, sf) : undefined;
       if (tag === "textarea" || (tag === "input" && !(type && NON_TEXT_TYPES.has(type)))) {
         const rest = sf.text.slice(node.pos);
@@ -75,29 +74,31 @@ function scan(sf: SourceFile) {
     node.forEachChild(visit);
   };
   visit(sf);
-  return { dialog, natives };
+  return natives;
 }
 
-describe("dialog text inputs", () => {
-  it("dialogs use TextInput and Textarea instead of native text controls", () => {
+describe("text inputs", () => {
+  it("components use TextInput and Textarea instead of native text controls", () => {
     const offenders: string[] = [];
-    let dialogs = 0;
     for (const { path, sf } of files) {
-      const { dialog, natives } = scan(sf);
-      if (!dialog) continue;
-      dialogs += 1;
-      for (const { tag, line } of natives) offenders.push(`${path}:${line} <${tag}>`);
+      if (NATIVE_ALLOWED.has(path)) continue;
+      for (const { tag, line } of scan(sf)) offenders.push(`${path}:${line} <${tag}>`);
     }
-    expect(dialogs, "the guard found no dialogs; check DIALOG_TAG").toBeGreaterThan(10);
-    expect(offenders, "use TextInput or Textarea from components/ui/field.tsx in dialogs").toEqual(
-      [],
-    );
+    expect(offenders, "use TextInput or Textarea from components/ui/field.tsx").toEqual([]);
+  });
+
+  it("finds the native controls in the allowed files", () => {
+    for (const path of NATIVE_ALLOWED) {
+      const file = files.find((f) => f.path === path);
+      expect(file, path).toBeDefined();
+      expect(scan(file!.sf).length, path).toBeGreaterThan(0);
+    }
   });
 
   it("allows non-text inputs such as the companion avatar file picker", () => {
     const companion = files.find(({ path }) => path.endsWith("/CompanionDialog.tsx"));
     expect(companion).toBeDefined();
     expect(companion!.sf.text).toContain('type="file"');
-    expect(scan(companion!.sf)).toEqual({ dialog: true, natives: [] });
+    expect(scan(companion!.sf)).toEqual([]);
   });
 });

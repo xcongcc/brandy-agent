@@ -91,7 +91,7 @@ Icons:
 - Buttons come in primary, secondary, outline, ghost, brand, destructive, and quiet variants at xs to large sizes, plus icon sizes.
 - Dialogs share one surface and header. Widths are 440, 600, 720, and 900 px; the body scrolls and the footer stays put.
 - Fields share one control style with linked labels and a 3:1 boundary. Status pills, section labels, and keyboard keys are shared primitives, so state reads the same everywhere.
-- Single-choice controls expose `aria-pressed`; inputs keep labels and placeholders distinct.
+- Single-choice controls expose `aria-pressed`; inputs keep labels and placeholders distinct. A search field may use its prompt as both its label and its placeholder.
 - Product surfaces stay bespoke: tool cards, diff view, approval dock, extension status rail, changes panel.
 - Markdown uses Streamdown with code, math, CJK, and Mermaid plugins. The plugins own loading and errors; app CSS only aligns container tokens.
 - Prompt, approval, and settings dialogs share one visual language.

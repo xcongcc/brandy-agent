@@ -91,7 +91,7 @@ brandy 是安静、快速、原生感的 Coding Agent。它不是 IDE，也不�
 - 按钮有 primary、secondary、outline、ghost、brand、destructive、quiet 七种变体，xs 到 large 五档尺寸，另有图标尺寸。
 - 对话框共用同一套表面和标题栏。宽度为 440、600、720、900 px；主体滚动，底部操作固定。
 - 表单控件共用一种样式，标签与输入框关联，边界保持 3:1。状态胶囊、分组标签和快捷键键帽也是共享组件，状态在各处读起来一致。
-- 单选控件暴露 `aria-pressed`；输入框标签与占位文字保持区分。
+- 单选控件暴露 `aria-pressed`；输入框标签与占位文字保持区分。搜索框可以把提示语同时用作标签和占位文字。
 - 产品专用表面保持定制：工具卡片、diff、审批坞、扩展状态栏、更改面板。
 - Markdown 使用 Streamdown 的 code、math、CJK 和 Mermaid 插件。加载和错误由插件负责；应用 CSS 只对齐容器 token。
 - 输入、审批和设置对话框共用一套视觉语言。
