@@ -15,5 +15,5 @@ Status: implemented
 
 ## Consequences
 
-- 仍然读取引号中文字的其他正则规则（`git commit -m "rm -rf build"` 会询问）留作后续 issue。
+- 其他正则规则读取引号中文字的问题由 #75 解决，见 `2026-12-02-text-arguments-all-rules.md`。
 - 静态分析的局限（变量、别名、函数、`GIT_*` 覆盖等）写在 ADR-026。
