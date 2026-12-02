@@ -158,9 +158,11 @@ export interface FileView {
   binary: boolean;
 }
 
-/** GuardStatus describes the approval extension state. */
+/**
+ * GuardStatus describes the approval extension state. Active is the gate new
+ * sessions start with; the default permission mode is in the settings.
+ */
 export interface GuardStatus {
-  policy: string;
   detected: string[];
   active: boolean;
   force: boolean;
@@ -489,6 +491,12 @@ export interface StartRequest {
   name?: string;
   /** CompanionID links a saved prompt persona to a new session only. */
   companionId?: string;
+  /**
+   * PermissionMode is the permission mode of a new session only ("smart" or
+   * "allow"). Empty uses the default from settings. A resumed session
+   * keeps the mode saved in its file.
+   */
+  permissionMode?: string;
 }
 
 /** Status is the workspace's Git summary. */

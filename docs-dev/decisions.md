@@ -214,8 +214,14 @@ our toggle controls it. We never disable the other extension.
 extension (this machine has `cc-safety-net`). Asking twice is bad UX; asking
 never is unsafe.
 
-**Decision.** Offer three policies: Smart (default), Ask all, Allow all.
-Smart auto-allows edits/writes inside the workspace and read-only tools unless
+**Decision.** Each session has a permission mode: Default (`smart`) or Full
+access (`allow`, no built-in approvals). Settings hold only the mode new
+sessions start with; a session saves its own mode in its file and keeps it
+across restarts, forks, and clones (#50). Ask all was removed; a stored `ask`
+loads as `smart`. Use brandy approvals and guard detection form a separate
+gate (`on`/`off`) fixed at spawn; Full access is a mode, not a gate. Switching a
+session to Full access, or making it the default, asks for confirmation every
+time. Smart auto-allows edits/writes inside the workspace and read-only tools unless
 their path or `grep` glob targets a sensitive file or credential directory;
 asks for destructive/out-of-workspace/privileged bash, out-of-workspace
 edits/writes, sensitive paths, and unknown risky tools. Reads outside the

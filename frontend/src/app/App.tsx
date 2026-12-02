@@ -67,10 +67,13 @@ import { settingsNotices } from "../lib/settings-notices";
 import { foldEntries, liveItem } from "../lib/transcript";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import type { Attachment } from "../lib/pi-types";
+import type { PermissionOff } from "../components/PermissionChip";
 import { useChat } from "../store/chat";
 import {
   paletteOf,
+  permissionModeOf,
   type Bootstrap,
+  type PermissionPolicy,
   type MenuCommand,
   type Palette,
   type Settings,
@@ -97,6 +100,8 @@ export function App() {
     text: "",
     attachments: [],
   });
+  // The permission mode picked on the blank composer for the next new chat.
+  const [blankMode, setBlankMode] = useState<PermissionPolicy | undefined>();
   const selectedPath = useRef(selected?.path);
   useLayoutEffect(() => {
     selectedPath.current = selected?.path;
@@ -564,10 +569,13 @@ export function App() {
       }
       if (!decided) return;
       setBlankDraft({ text: "", attachments: [] });
-      await useChat.getState().startNew({ cwd: workspace.path, companionId });
+      setBlankMode(undefined);
+      await useChat
+        .getState()
+        .startNew({ cwd: workspace.path, companionId, permissionMode: blankMode });
       void refreshProjectSessions();
     },
-    [boot?.pi, selected, ensureTrust, handleOpenProject, refreshProjectSessions],
+    [boot?.pi, selected, blankMode, ensureTrust, handleOpenProject, refreshProjectSessions],
   );
 
   const saveCompanion = async (name: string, prompt: string, avatar: string) => {
@@ -657,8 +665,10 @@ export function App() {
           cwd: selected.path,
           draft: text,
           attachments,
+          permissionMode: blankMode,
         });
         if (!key) return;
+        setBlankMode(undefined);
         setBlankDraft((current) =>
           current === blankDraft ? { text: "", attachments: [] } : current,
         );
@@ -668,7 +678,7 @@ export function App() {
       }
     }
     void refreshProjectSessions();
-  }, [activeKey, boot, blankDraft, selected, ensureTrust, refreshProjectSessions]);
+  }, [activeKey, boot, blankDraft, blankMode, selected, ensureTrust, refreshProjectSessions]);
 
   const stop = useCallback(() => {
     const key = useChat.getState().activeKey;
@@ -1171,6 +1181,28 @@ export function App() {
             ? "error"
             : "idle";
   const running = Boolean(active?.streaming);
+  // A live session reports its own mode; the blank composer shows the mode the
+  // next new chat starts with. No mode means built-in approvals are off.
+  const defaultMode = permissionModeOf(boot.settings.permissions.policy) ?? "smart";
+  const permissionOff: PermissionOff =
+    boot.guard.detected.length > 0 && !boot.guard.force ? "other-guard" : "disabled";
+  const sessionMode = permissionModeOf(active?.statuses["brandy-agent:guard"]);
+  const permissionMode = !active
+    ? boot.guard.active
+      ? (blankMode ?? defaultMode)
+      : undefined
+    : active.status === "loading" && !sessionMode && boot.guard.active
+      ? defaultMode
+      : sessionMode;
+  const onPermissionMode = !active
+    ? setBlankMode
+    : active.appId && sessionMode && active.status === "ready"
+      ? (mode: PermissionPolicy) =>
+          void useChat
+            .getState()
+            .setPermissionMode(active.key, mode)
+            .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
+      : undefined;
   const composerDraft = active ? active.draft : blankDraft.text;
   const setComposerDraft = (text: string) => {
     if (activeKey) useChat.getState().setDraft(activeKey, text);
@@ -1446,6 +1478,9 @@ export function App() {
                   }));
               }}
               planMode={active?.statuses["brandy-agent:plan"] === "plan"}
+              permissionMode={permissionMode}
+              permissionOff={permissionOff}
+              onPermissionMode={onPermissionMode}
               externalPlanCommand={
                 active?.commands.find((c) => /^plan(-mode)?$/i.test(c.name))?.name
               }

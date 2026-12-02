@@ -49,3 +49,26 @@ export function Item({
 }
 
 export const Separator = MenuPrimitive.Separator;
+
+export const RadioGroup = MenuPrimitive.RadioGroup;
+
+/** A menu choice that closes the menu when picked, unlike Base UI's default. */
+export function RadioItem({
+  className,
+  children,
+  closeOnClick = true,
+  ...props
+}: MenuPrimitive.RadioItem.Props) {
+  return (
+    <MenuPrimitive.RadioItem
+      data-slot="menu-item"
+      className={className}
+      closeOnClick={closeOnClick}
+      {...props}
+    >
+      {children}
+    </MenuPrimitive.RadioItem>
+  );
+}
+
+export const RadioItemIndicator = MenuPrimitive.RadioItemIndicator;

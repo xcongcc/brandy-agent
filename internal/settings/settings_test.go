@@ -296,7 +296,7 @@ func TestUpdateRoundTripAndValidation(t *testing.T) {
 	if err := store.Update(func(c *Settings) error {
 		c.Theme = ThemeDark
 		c.CodeFontSize = 999
-		c.Permissions.Policy = PolicyAsk
+		c.Permissions.Policy = PolicyAllow
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -306,11 +306,26 @@ func TestUpdateRoundTripAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := again.Snapshot()
-	if cfg.Theme != ThemeDark || cfg.Permissions.Policy != PolicyAsk {
+	if cfg.Theme != ThemeDark || cfg.Permissions.Policy != PolicyAllow {
 		t.Fatalf("round trip lost values: %+v", cfg)
 	}
 	if cfg.CodeFontSize < 10 || cfg.CodeFontSize > 22 {
 		t.Fatalf("merge should clamp code font size, got %d", cfg.CodeFontSize)
+	}
+}
+
+func TestAskPolicyLoadsAsSmart(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"version":5,"permissions":{"policy":"ask","disabled":false,"force":false}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Snapshot().Permissions.Policy; got != PolicySmart {
+		t.Fatalf("a stored \"ask\" policy loaded as %q, want %q", got, PolicySmart)
 	}
 }
 

@@ -85,13 +85,13 @@ func main() {
 	} else {
 		log.Printf("brandy-agent: bridge extension: %v", err)
 	}
-	guardPolicy := app.EffectiveGuardPolicy(store.Snapshot(), guard.Detected(sessions.AgentDir()))
+	guardGate := app.GuardGate(store.Snapshot(), guard.Detected(sessions.AgentDir()))
 	if mygo.IsDev() {
 		if override := os.Getenv("BRANDY_AGENT_GUARD_OVERRIDE"); override != "" {
-			guardPolicy = override
+			guardGate = override
 		}
 	}
-	agent.SetGuardPolicy(mgr, guardPolicy)
+	agent.SetGuardGate(mgr, guardGate)
 	svc := app.New(store, dataDir, mgr, pi)
 	if mygo.IsDev() {
 		if open := os.Getenv("BRANDY_AGENT_OPEN"); open != "" {

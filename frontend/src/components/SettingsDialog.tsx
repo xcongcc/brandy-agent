@@ -13,6 +13,8 @@ import {
   CODE_FONT_MIN,
   UI_SIZE_MAX,
   UI_SIZE_MIN,
+  PERMISSION_MODES,
+  permissionModeOf,
   type Bootstrap,
   type Diagnostics,
   type Palette,
@@ -24,6 +26,12 @@ import { TextInput } from "./ui/field";
 import { CheckboxField } from "./ui/checkbox";
 import { FormSection } from "./ui/form-section";
 import { PiConfigPanel, type PiConfigSection } from "./PiConfigDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
+import {
+  fullAccessWarning,
+  permissionModeDescription,
+  permissionModeLabel,
+} from "./PermissionChip";
 import { SectionLabel } from "./ui/section-label";
 import { Select } from "./ui/select";
 
@@ -80,7 +88,13 @@ const SECTIONS: SettingsSection[] = [
     id: "approvals",
     group: "general",
     label: "Approvals",
-    keywords: ["Smart", "Ask all", "Allow all", "Use brandy approvals", "permissions"],
+    keywords: [
+      "Default for new sessions",
+      "Default",
+      "Full access",
+      "Use brandy approvals",
+      "permissions",
+    ],
   },
   {
     id: "updates",
@@ -173,6 +187,7 @@ export function SettingsDialog({
   const syncedPath = useRef(knownPath);
   const [diag, setDiag] = useState<Diagnostics | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmFull, setConfirmFull] = useState(false);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [section, setSection] = useState("appearance");
@@ -645,25 +660,18 @@ export function SettingsDialog({
                         "brandy can ask before destructive or out-of-workspace actions. It never replaces an existing guard unless you enable it here.",
                       )}
                     >
-                      <div className="flex flex-wrap gap-1.5">
-                        {(
-                          [
-                            ["smart", "Smart"],
-                            ["ask", "Ask all"],
-                            ["allow", "Allow all"],
-                          ] as const
-                        ).map(([value, label]) => (
+                      <SectionLabel>{tr("Default for new sessions")}</SectionLabel>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {PERMISSION_MODES.map((value) => (
                           <Button
                             key={value}
                             variant="outline"
                             aria-pressed={boot.settings.permissions.policy === value}
-                            onClick={() =>
-                              void savePref({
-                                policy: value,
-                                guardDisabled: false,
-                                guardForce: value !== "allow" && boot.guard.detected.length > 0,
-                              })
-                            }
+                            onClick={() => {
+                              if (value === "smart") void savePref({ policy: value });
+                              else if (boot.settings.permissions.policy !== value)
+                                setConfirmFull(true);
+                            }}
                             className={cn(
                               "font-normal",
                               boot.settings.permissions.policy === value
@@ -671,21 +679,34 @@ export function SettingsDialog({
                                 : "border-border text-subtle hover:text-fg",
                             )}
                           >
-                            {tr(label)}
+                            {permissionModeLabel(value)}
                           </Button>
                         ))}
                       </div>
+                      <p className="mt-1.5 text-micro leading-4 text-faint">
+                        {permissionModeDescription(
+                          permissionModeOf(boot.settings.permissions.policy) ?? "smart",
+                        )}{" "}
+                        {tr(
+                          "Each session keeps its own mode; change it with the shield button below the composer.",
+                        )}
+                      </p>
+                      <ConfirmDialog
+                        open={confirmFull}
+                        onOpenChange={setConfirmFull}
+                        title={tr("Start new sessions with Full access?")}
+                        message={fullAccessWarning(tr("New sessions will start with Full access."))}
+                        confirmLabel={tr("Use Full access")}
+                        danger
+                        onConfirm={() => {
+                          setConfirmFull(false);
+                          void savePref({ policy: "allow" });
+                        }}
+                      />
                       <CheckboxField
                         checked={boot.guard.active}
                         onCheckedChange={(checked) =>
-                          void savePref({
-                            guardDisabled: !checked,
-                            guardForce: checked,
-                            policy:
-                              checked && boot.settings.permissions.policy === "allow"
-                                ? "smart"
-                                : undefined,
-                          })
+                          void savePref({ guardDisabled: !checked, guardForce: checked })
                         }
                         className="mt-2.5 flex items-start gap-2 text-label leading-4 text-subtle"
                         checkboxClassName="mt-0.5"

@@ -46,13 +46,27 @@ Trust only a project you have checked. Extensions and skills can change model be
 
 An approval decides whether one tool call runs.
 
-brandy has three policies:
+Each session has a permission mode:
 
-| Policy | Behavior |
+| Mode | Behavior |
 |---|---|
-| Smart | Ask before destructive commands, sensitive files, and shell commands, edits, or writes outside the workspace |
-| Ask all | Ask for every tool call that needs approval |
-| Allow all | Do not show built-in approvals |
+| Default | Ask when the Smart checks below flag a call: destructive commands, sensitive files, and shell commands, edits, or writes outside the workspace |
+| Full access | Do not show built-in approvals |
+
+### Choose a mode
+
+The shield button below the composer, next to Plan, shows the mode of the current session. Click it and choose Default or Full access.
+
+- The change applies to the session's next tool call, also during a run. An approval dialog that is already open keeps its question, and your answer decides that call.
+- brandy saves the mode in the session file. The session keeps it after a restart, and a fork or clone of the session starts with it.
+- Choosing Full access asks for confirmation every time. Cancel keeps the current mode.
+- On an empty composer, the choice applies to the chat that your first message starts.
+
+Settings → Approvals → Default for new sessions sets the mode that new sessions start with. Choosing Full access there also asks for confirmation. Changing the default never changes an existing session. A session without a saved mode uses the default from when it was opened and saves it with its next message.
+
+When built-in approvals are off (see [Other guard extensions](#other-guard-extensions)), the button shows Approvals off or Other guard and cannot be changed.
+
+Full access does not change plan mode or project trust. It is not a sandbox: tools run with your account's permissions.
 
 ### What Smart checks
 
@@ -107,6 +121,8 @@ When another guard is detected, brandy turns off built-in approvals by default. 
 
 You can force brandy approvals on in Settings. When both guards are on, each tool call can ask twice.
 
+Use brandy approvals applies to sessions opened after the change. Close and reopen a session to apply it there.
+
 ## Plan mode
 
 Plan mode switches the session to read-only exploration.
@@ -155,5 +171,5 @@ This behavior is intentional. See ADR-019 in the repository. Use a sandbox when 
 ## Next
 
 - [Models and sign-in](/guide/models): sign in to a provider.
-- [Settings](/guide/settings): change the approval policy and notifications.
+- [Settings](/guide/settings): change the default permission mode and notifications.
 - [Troubleshooting](/reference/troubleshooting): solve trust and approval problems.

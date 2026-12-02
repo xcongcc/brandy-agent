@@ -131,6 +131,12 @@ If the project already has another plan command, the button inserts that command
 
 Plan mode is not a sandbox. See [Trust, approvals, and plan mode](/guide/approvals).
 
+## Permission mode
+
+The shield button after Plan shows the session's permission mode: Default or Full access. Click it to switch. Full access asks for confirmation first. In a narrow window, only the shield shows.
+
+See [Choose a mode](/guide/approvals#choose-a-mode).
+
 ## Send button
 
 The round button on the right sends the message.

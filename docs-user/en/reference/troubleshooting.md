@@ -111,20 +111,18 @@ If the project root or an ancestor contains `.agents/skills`, brandy also lists 
 
 Check:
 
-- The approval policy in Settings is not Allow all.
+- The session's permission mode is not Full access. The shield button below the composer shows it.
 - Another guard extension is present.
 - The operation is in the Smart check range.
 
 Smart uses heuristics. Some commands and extension tools do not trigger an approval.
 
-Select Ask all when every call must ask.
 Clear Use brandy approvals to turn off built-in approvals.
 
 ## Too many approval prompts
 
 Check:
 
-- Ask all is selected.
 - brandy approvals are forced on while another guard is also present.
 - Commands often use paths outside the workspace.
 

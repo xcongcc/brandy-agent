@@ -64,9 +64,9 @@ type Bootstrap struct {
 	SettingsLoadError string `json:"settingsLoadError,omitempty"`
 }
 
-// GuardStatus describes the approval extension state.
+// GuardStatus describes the approval extension state. Active is the gate new
+// sessions start with; the default permission mode is in the settings.
 type GuardStatus struct {
-	Policy   string   `json:"policy"`
 	Detected []string `json:"detected"`
 	Active   bool     `json:"active"`
 	Force    bool     `json:"force"`
@@ -132,34 +132,33 @@ func (s *Service) Bootstrap() Bootstrap {
 
 func (s *Service) guardStatus(cfg settings.Settings) GuardStatus {
 	detected := guard.Detected(sessions.AgentDir())
-	policy := EffectiveGuardPolicy(cfg, detected)
 	return GuardStatus{
-		Policy:   policy,
 		Detected: detected,
-		Active:   policy != "off",
+		Active:   GuardGate(cfg, detected) == "on",
 		Force:    cfg.Permissions.Force,
 		Disabled: cfg.Permissions.Disabled,
 	}
 }
 
-// EffectiveGuardPolicy resolves app settings and detected guard packages to
-// the env value passed to the bridge.
-func EffectiveGuardPolicy(cfg settings.Settings, detected []string) string {
-	if cfg.Permissions.Disabled || cfg.Permissions.Policy == settings.PolicyAllow {
+// GuardGate resolves app settings and detected guard packages to the bridge
+// gate, "on" or "off". The permission mode does not affect it: Full access is
+// a mode of a session, not a gate.
+func GuardGate(cfg settings.Settings, detected []string) string {
+	if cfg.Permissions.Disabled {
 		return "off"
 	}
 	if len(detected) > 0 && !cfg.Permissions.Force {
 		return "off"
 	}
-	return string(cfg.Permissions.Policy)
+	return "on"
 }
 
-func (s *Service) refreshGuardPolicy() {
+func (s *Service) refreshGuardGate() {
 	if s.agent == nil {
 		return
 	}
 	cfg := s.store.Snapshot()
-	agent.SetGuardPolicy(s.agent, EffectiveGuardPolicy(cfg, guard.Detected(sessions.AgentDir())))
+	agent.SetGuardGate(s.agent, GuardGate(cfg, guard.Detected(sessions.AgentDir())))
 }
 
 // Checks the executable again, synchronously, with the configured path.
@@ -339,7 +338,7 @@ func (s *Service) SetPreferences(p Preferences) error {
 		}
 		if p.Policy != nil {
 			pol := settings.PermissionPolicy(*p.Policy)
-			if pol != settings.PolicySmart && pol != settings.PolicyAsk && pol != settings.PolicyAllow {
+			if !pol.Valid() {
 				return fmt.Errorf("unknown permission policy %q", *p.Policy)
 			}
 			c.Permissions.Policy = pol
@@ -356,7 +355,7 @@ func (s *Service) SetPreferences(p Preferences) error {
 		return nil
 	})
 	if err == nil {
-		s.refreshGuardPolicy()
+		s.refreshGuardGate()
 		ApplyLanguage(s.store.Snapshot().Language)
 	}
 	return err

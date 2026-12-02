@@ -59,7 +59,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 每个导出的 Go 方法都会出现在 IPC 表面。新增导出方法前确认它需要给页面调用。渲染进程被攻破时，页面可以调用所有导出方法。
 
-进程配置和生命周期不绑定。`agent.SetBridgePath`、`agent.SetGuardPolicy`、`agent.Shutdown`、`agent.RunningCount`、`agent.CloseByFile`、`agent.ExportHtml` 和 `auth.Shutdown` 是包级函数，内部调用未导出的方法，由 `main.go` 和应用服务调用。`internal/agent/surface_test.go` 和 `internal/auth/surface_test.go` 把绑定的 `Agent`、`Auth` 方法集与显式白名单比较，新增导出方法在审查前会让测试失败。`Agent.Start` 不接受信任标志或扩展路径：它总是加载内置 bridge，并根据保存的信任决定决定是否传 `--approve`。
+进程配置和生命周期不绑定。`agent.SetBridgePath`、`agent.SetGuardGate`、`agent.Shutdown`、`agent.RunningCount`、`agent.CloseByFile`、`agent.ExportHtml` 和 `auth.Shutdown` 是包级函数，内部调用未导出的方法，由 `main.go` 和应用服务调用。`internal/agent/surface_test.go` 和 `internal/auth/surface_test.go` 把绑定的 `Agent`、`Auth` 方法集与显式白名单比较，新增导出方法在审查前会让测试失败。`Agent.Start` 不接受信任标志或扩展路径：它总是加载内置 bridge，并根据保存的信任决定决定是否传 `--approve`。
 
 威胁模型：渲染进程被攻破即等同于本地代码执行。合法 IPC 已能运行代码：`Agent.Start` 加一条提示词就能让 pi 运行 bash，`Desktop.SetPiPath` 会运行所选的可执行文件。因此收窄 IPC 表面不是为了隔离渲染进程，只有两个目标：移除没有产品用途的进程配置和生命周期能力；由后端而不是页面做信任决定。出于同样原因，逐个校验每个绑定方法的参数（例如拒绝任意工作区路径）不是目标。
 
@@ -71,7 +71,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 - 新会话：`--session-id <id>`，可选 `--name`、`--approve`、`-e <bridge>`。
 - 恢复会话：`--session <path>`。
-- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`、`BRANDY_AGENT_WORKSPACE`，以及下文所述的档案路径。
+- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、`BRANDY_AGENT_SETTINGS_PATH`、伙伴相关变量，以及下文所述的档案路径。
 
 `Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
 
@@ -292,7 +292,8 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 审批：
 
 - `tool_call` 事件里检查工具名和参数。
-- Smart 检查破坏性 shell、敏感文件、工作区外路径和修改类工具。
+- 开关（开或关）在进程启动时确定。权限模式属于会话：默认权限（`smart`）或完全权限（`allow`），保存为 `brandy-agent-permissions` 自定义条目，由 `/brandy-agent-permissions` 命令切换。全局设置只是新会话的默认值，不会影响正在运行的会话。
+- 默认权限下，Smart 检查破坏性 shell、敏感文件、工作区外路径和修改类工具。完全权限和开关关闭时，计划模式允许的调用都直接运行。
 - 每次批准生成一个 grant key。会话内的 grant 存在内存中。
 - 没有 UI 时拒绝调用，无人值守时不会执行。
 

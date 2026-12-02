@@ -145,7 +145,7 @@ Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致
 | `BRANDY_AGENT_OPEN` | 开发模式下启动时打开项目 |
 | `BRANDY_AGENT_OPEN_SESSION` | 开发模式下打开指定会话文件 |
 | `BRANDY_AGENT_DEV_PROMPT` | 开发模式下会话打开后自动发送一条 prompt |
-| `BRANDY_AGENT_GUARD_OVERRIDE` | 开发模式强制审批策略：`off`、`smart`、`ask`、`allow` |
+| `BRANDY_AGENT_GUARD_OVERRIDE` | 开发模式强制新会话的审批开关：`on` 或 `off` |
 | `BRANDY_AGENT_INTEGRATION` | 设为 `1` 时运行真实 pi 集成测试 |
 
 除 `BRANDY_AGENT_PI` 和测试变量外，其余变量只在开发模式生效。不得把这些变量写进用户指南。

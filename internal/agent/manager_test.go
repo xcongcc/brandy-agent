@@ -5,7 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"brandy-agent/internal/settings"
 )
 
 func writeFakePi(t *testing.T, script string) string {
@@ -171,5 +174,91 @@ func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
 	}
 	if forked.PiSessionID != "forked" || forked.Name != "" {
 		t.Fatalf("Fork = %+v; want pi's unnamed fork", forked)
+	}
+}
+
+// Records the bridge environment in the project directory, then answers
+// get_state.
+const envRecordingPi = `#!/bin/sh
+printf 'gate=%s\nmode=%s\n' "$BRANDY_AGENT_GUARD" "$BRANDY_AGENT_PERMISSION_MODE" > "$BRANDY_AGENT_WORKSPACE/env"
+IFS= read -r request || exit 1
+printf '%s\n' '{"type":"response","id":"brandy-agent-1","command":"get_state","success":true,"data":{"sessionId":"s"}}'
+while IFS= read -r input; do :; done
+`
+
+func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
+	exe := writeFakePi(t, envRecordingPi)
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	readEnv := func(t *testing.T, cwd string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(cwd, "env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for _, tc := range []struct {
+		name, gate, defaultMode, requested, want string
+	}{
+		{"default mode from settings", "on", "smart", "", "gate=on\nmode=smart\n"},
+		{"full access default", "on", "allow", "", "gate=on\nmode=allow\n"},
+		{"requested mode wins over the default", "on", "smart", "allow", "gate=on\nmode=allow\n"},
+		{"gate off still carries the mode", "off", "allow", "", "gate=off\nmode=allow\n"},
+		{"unknown gate is off", "smart", "smart", "", "gate=off\nmode=smart\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := store.Update(func(c *settings.Settings) error {
+				c.Permissions.Policy = settings.PermissionPolicy(tc.defaultMode)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			m := NewManager(store, fixedExecutable(exe), func(Event) {})
+			t.Cleanup(m.shutdown)
+			m.setGuardGate(tc.gate)
+			cwd := t.TempDir()
+			if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd, PermissionMode: tc.requested}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if got := readEnv(t, cwd); got != tc.want {
+				t.Fatalf("env = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("resume uses the default at that moment", func(t *testing.T) {
+		m := NewManager(store, fixedExecutable(exe), func(Event) {})
+		t.Cleanup(m.shutdown)
+		m.setGuardGate("on")
+		if err := store.Update(func(c *settings.Settings) error {
+			c.Permissions.Policy = settings.PolicyAllow
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		cwd := t.TempDir()
+		path := writeSessionFile(t, cwd)
+		if _, err := m.Start(t.Context(), StartRequest{Path: path}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if got := readEnv(t, cwd); got != "gate=on\nmode=allow\n" {
+			t.Fatalf("env = %q", got)
+		}
+	})
+}
+
+func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
+	m := NewManager(nil, nil, func(Event) {})
+	t.Cleanup(m.shutdown)
+	if _, err := m.Start(t.Context(), StartRequest{Path: "existing.jsonl", PermissionMode: "allow"}); err == nil || !strings.Contains(err.Error(), "new session") {
+		t.Fatalf("a resumed session must keep its own mode, got %v", err)
+	}
+	for _, mode := range []string{"ask", "auto", "off", "Allow"} {
+		if _, err := m.Start(t.Context(), StartRequest{Cwd: t.TempDir(), PermissionMode: mode}); err == nil || !strings.Contains(err.Error(), "unknown permission mode") {
+			t.Fatalf("mode %q: got %v", mode, err)
+		}
 	}
 }

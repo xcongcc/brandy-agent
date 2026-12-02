@@ -43,7 +43,7 @@ function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
       language: "en",
     },
     pi: { found: false, compatible: false, checking: false, ...pi },
-    guard: { policy: "smart", detected: [], active: false, force: false, disabled: false },
+    guard: { detected: [], active: false, force: false, disabled: false },
     loginSupported: true,
     settingsPath: "/tmp/brandy/settings.json",
   };
@@ -154,6 +154,91 @@ afterEach(() => {
 // over 5 s on a contended 2-core host, so these cases get a 15 s budget.
 vi.setConfig({ testTimeout: 15_000 });
 
+describe("approval settings", () => {
+  const withPolicy = (policy: "smart" | "allow", detected: string[] = []) => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.permissions.policy = policy;
+    boot.guard = { detected, active: detected.length === 0, force: false, disabled: false };
+    return boot;
+  };
+  const dialogButton = (name: string) => {
+    const match = [...document.body.querySelectorAll<HTMLButtonElement>("[role=dialog] button")]
+      .reverse()
+      .find((el) => el.textContent?.trim() === name);
+    if (!match) throw new Error(`no dialog button named ${name}`);
+    return match;
+  };
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+
+  it("offers Default and Full access, not Ask all", async () => {
+    render(withPolicy("smart"));
+    await click(button("Approvals"));
+    expect(button("Default").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Full access").getAttribute("aria-pressed")).toBe("false");
+    expect(() => button("Ask all")).toThrow();
+    expect(() => button("Smart")).toThrow();
+  });
+
+  it("sends only the policy from the default buttons, even with another guard", async () => {
+    render(withPolicy("allow", ["npm:cc-safety-net"]));
+    await click(button("Approvals"));
+    await click(button("Default"));
+    await settle();
+    expect(mocks.api.setPreferences.mock.calls).toEqual([[{ policy: "smart" }]]);
+  });
+
+  it("asks before making Full access the default and sends nothing on Cancel", async () => {
+    render(withPolicy("smart"));
+    await click(button("Approvals"));
+    await click(button("Full access"));
+    expect(document.body.textContent).toContain("New sessions will start with Full access.");
+    expect(document.body.textContent).toContain("This is not a sandbox");
+    await click(dialogButton("Cancel"));
+    await settle();
+    expect(mocks.api.setPreferences).not.toHaveBeenCalled();
+
+    await click(button("Full access"));
+    await click(dialogButton("Use Full access"));
+    await settle();
+    expect(mocks.api.setPreferences.mock.calls).toEqual([[{ policy: "allow" }]]);
+  });
+
+  it("controls only the gate from the checkbox", async () => {
+    for (const policy of ["smart", "allow"] as const) {
+      for (const on of [true, false]) {
+        mocks.api.setPreferences.mockClear();
+        const boot = withPolicy(policy);
+        boot.guard.active = on;
+        boot.guard.disabled = !on;
+        boot.settings.permissions.disabled = !on;
+        render(boot);
+        await click(button("Approvals"));
+        await click(checkbox("Use brandy approvals"));
+        await settle();
+        expect(mocks.api.setPreferences.mock.calls, `${policy} ${on}`).toEqual([
+          [{ guardDisabled: on, guardForce: !on }],
+        ]);
+        expect(Object.keys(mocks.api.setPreferences.mock.calls[0]?.[0] as object).sort()).toEqual([
+          "guardDisabled",
+          "guardForce",
+        ]);
+      }
+    }
+  });
+
+  it("shows the copy in Chinese", async () => {
+    setLocale("zh");
+    render(withPolicy("smart"));
+    await click(button(t("Approvals")));
+    expect(button("默认权限").getAttribute("aria-pressed")).toBe("true");
+    await click(button("完全权限"));
+    expect(document.body.textContent).toContain("新会话将以完全权限启动。");
+  });
+});
+
 describe("when a preference cannot be saved", () => {
   const cases: [string, string, () => HTMLElement, Record<string, unknown>][] = [
     [
@@ -168,12 +253,7 @@ describe("when a preference cannot be saved", () => {
       () => checkbox("Desktop notifications"),
       { notifications: false },
     ],
-    [
-      "approval policy",
-      "Approvals",
-      () => button("Ask all"),
-      { policy: "ask", guardDisabled: false, guardForce: false },
-    ],
+    ["approval policy", "Approvals", () => button("Default"), { policy: "smart" }],
     [
       "approval guard",
       "Approvals",

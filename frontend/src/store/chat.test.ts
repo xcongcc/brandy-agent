@@ -88,6 +88,38 @@ afterEach(() => {
 });
 
 describe("chat store", () => {
+  it("starts a new session in the mode chosen on the blank composer", async () => {
+    mocks.startSession.mockResolvedValueOnce(info("full-new"));
+    await useChat.getState().startNew({ cwd: "/work", draft: "hi", permissionMode: "allow" });
+    expect(mocks.startSession).toHaveBeenCalledExactlyOnceWith({
+      cwd: "/work",
+      companionId: undefined,
+      permissionMode: "allow",
+    });
+    expect(mocks.startSession.mock.calls[0]?.[0]).toHaveProperty("permissionMode", "allow");
+  });
+
+  it("switches a live session's permission mode through the bridge command", async () => {
+    mocks.startSession.mockResolvedValueOnce(info("mode-live"));
+    const key = await useChat.getState().startNew({ cwd: "/work" });
+    mocks.prompt.mockResolvedValue({ disposition: "handled" });
+    await useChat.getState().setPermissionMode(key!, "allow");
+    await useChat.getState().setPermissionMode(key!, "smart");
+    expect(mocks.prompt.mock.calls).toEqual([
+      [{ sessionId: "mode-live", message: "/brandy-agent-permissions allow" }],
+      [{ sessionId: "mode-live", message: "/brandy-agent-permissions smart" }],
+    ]);
+    // A provisional chat without a pi process has nothing to switch.
+    useChat.setState((state) => ({
+      sessions: {
+        ...state.sessions,
+        draft: { ...state.sessions[key!]!, key: "draft", appId: undefined },
+      },
+    }));
+    await useChat.getState().setPermissionMode("draft", "allow");
+    expect(mocks.prompt).toHaveBeenCalledTimes(2);
+  });
+
   it("starts a companion chat without sending a user message and replays its early association", async () => {
     const roleId = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
     mocks.startSession.mockImplementationOnce(async () => {

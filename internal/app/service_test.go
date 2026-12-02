@@ -113,3 +113,37 @@ func TestSetPreferencesFontSizeBounds(t *testing.T) {
 	patch(22, 22, 22, 22)
 	patch(23, 23, 22, 22)
 }
+
+func TestSetPreferencesPermissionPolicy(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := NewPiResolver(store)
+	pi.started = true // Keep pi discovery out of this test.
+	s := New(store, dir, nil, pi)
+	policy := func(p string) *string { return &p }
+
+	if err := s.SetPreferences(Preferences{Policy: policy("allow")}); err != nil {
+		t.Fatalf("allow: %v", err)
+	}
+	if got := store.Snapshot().Permissions; got.Policy != settings.PolicyAllow || got.Disabled || got.Force {
+		t.Fatalf("a policy change touched the gate: %+v", got)
+	}
+	for _, bad := range []string{"ask", "off", "auto", ""} {
+		if err := s.SetPreferences(Preferences{Policy: policy(bad)}); err == nil {
+			t.Fatalf("policy %q was accepted", bad)
+		}
+		if got := store.Snapshot().Permissions.Policy; got != settings.PolicyAllow {
+			t.Fatalf("a rejected policy %q changed the setting to %q", bad, got)
+		}
+	}
+	if err := s.SetPreferences(Preferences{Policy: policy("smart")}); err != nil {
+		t.Fatalf("smart: %v", err)
+	}
+	if boot := s.Bootstrap(); !boot.Guard.Active || boot.Settings.Permissions.Policy != settings.PolicySmart {
+		t.Fatalf("bootstrap = %+v / %+v", boot.Guard, boot.Settings.Permissions)
+	}
+}

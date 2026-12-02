@@ -99,6 +99,10 @@ type StartRequest struct {
 	Name string `json:"name,omitempty"`
 	// CompanionID links a saved prompt persona to a new session only.
 	CompanionID string `json:"companionId,omitempty"`
+	// PermissionMode is the permission mode of a new session only ("smart" or
+	// "allow"). Empty uses the default from settings. A resumed session
+	// keeps the mode saved in its file.
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 // Image is an image attached to a prompt.
