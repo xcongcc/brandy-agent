@@ -352,17 +352,23 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 | 代码 | 适用于 | 规则 |
 |---|---|---|
-| `privilege` | shell | 作为单词出现的 `sudo`/`doas`/`su`，包括在 `;`、`&`、`\|`、`(`、反引号或 `$(` 之后；PowerShell `-Verb RunAs`、`runas` |
-| `remote_script` | shell | `curl`/`wget … \| sh`、shell 运行 `$(curl …)`、`<(curl …)` 或反引号中的下载；PowerShell `iex`/`Invoke-Expression` 配合 `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
+| `privilege` | shell | 作为单词出现的 `sudo`/`doas`/`su`，包括在 `;`、`&`、`\|`、`(`、反引号或 `$(` 之后；PowerShell `-Verb RunAs`、`runas`；以及去掉引号和路径后名为 `sudo`、`doas`、`su`、`pkexec`、`run0`、`runas`、`gsudo` 的命令单词（`\sudo`、`"sudo"`、`/usr/bin/sudo`、`sudo${IFS}ls`） |
+| `remote_script` | shell | `curl`/`wget … \| sh`、shell 运行 `$(curl …)`、`<(curl …)` 或反引号中的下载；PowerShell `iex`/`Invoke-Expression` 配合 `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod`；以及在 `curl`/`wget` 命令之后的管道阶段运行的解释器（`sh`、`bash`、`zsh`、`dash`、`ksh`、`fish`、`python*`、`node`、`deno`、`perl`、`ruby`、`php`、`pwsh`、`powershell`），或带 `curl`/`wget` 替换的解释器、`source`、`.`、`eval` |
 | `system` | shell | `mkfs`、`shutdown`、`reboot`、`halt`、`poweroff`、`dd if=` |
 | `fork_bomb` | shell | `:(){ … }` |
-| `force_push` | shell | 带 `--force`、`--force-with-lease`、短选项组中含 `-f` 或 `+` refspec 的 `git push`，选项以空白、分隔符、`)`、反引号、引号或结尾收尾 |
+| `force_push` | shell | 带 `--force`、`--force-with-lease`、短选项组中含 `-f` 或 `+` refspec 的 `git push`，选项以空白、分隔符、`)`、反引号、引号或结尾收尾；以及 git 解析器读到的 `push`（跳过全局选项，如 `git -C . push -f`）带 `--force`、`--force-with-lease`、`--mirror`、短选项 `f` 或 `+` refspec |
 | `credential` | 全部 | 敏感路径、glob、pi 凭据或凭据目录搜索 |
 | `outside_write` | edit/write/multi_edit | 工作区外的路径 |
 | `outside_write` | bash | 带工作区外路径的修改类命令 |
 | `outside_write` | powershell | 任何工作区外的路径 |
 
 「shell」指 bash 和 PowerShell，默认权限的规则本来就对两者生效。被标记的编辑一定落在底线上，所以判断只会看到 shell 命令和扩展工具，看不到编辑内容或文件内容。
+
+**Shell 单词（#71）。** shell 规则采用失败即安全的并集。上表的每条正则规则照旧在原始命令上运行。随后一个小解析器（`analyzeShell`）把命令拆成简单命令：分隔符、管道（含换行续行）、`(…)`、`$(…)`、`<(…)`、反引号、注释、here-doc、`\`+换行、`$'…'`，以及 PowerShell 和 `cmd` 方言。带引号的参数、shell `-c` 之后的单词、`eval` 参数、`env -S` 字符串、here-doc 正文和 `cmd /c` 都按命令重新读取，至多 8 层；文字参数除外：`git commit|tag` 的说明，以及位于管道最后一段且没有重定向的 `echo`/`printf` 参数和 `grep`/`rg` 模式。命令单词的识别会跳过赋值、保留字和包装命令（`env`、`command`、`exec`、`nohup`、`time`、`nice`、`timeout`、`stdbuf`、`xargs`、`sudo`、`doas`、`pkexec`、`run0`）及其选项；包装命令带未知选项，或遇到 `case`、`function`、`coproc`、`select` 时，之后的每个单词都算候选命令。解析器只增加代码：上表的 `privilege`、`remote_script`、`force_push` 行，以及只在默认权限下询问的 `destructive:destructive_git`：`reset --hard`、`clean -f`、删除远程引用（`--delete`、`--prune`、短选项 `d`、`:ref`）、带 `--`、`-f`、`-m` 或跟踪与进度之外的长选项的 `checkout`，以及不是只带 `--staged` 的 `restore`。删除不放进底线，因为它写明了要删除什么，判断可以对照用户的请求。在 Windows 上，`$env:USERPROFILE`、`${env:USERPROFILE}`、`%USERPROFILE%`、`$USERPROFILE`、`${USERPROFILE}`、`$env:HOME` 展开为主目录。
+
+正则命中只在 bash 工具上、只在原始命令完整解析（没有未闭合的引号或替换、here-doc、续行、`case`、多余的 `)` 或深度上限）、并且解析器能解释该规则的每一处匹配时才去掉：**message**（只用于 `privilege`）——关键词位于简单顶层命令的文字参数中、该参数没有替换，并且输入中没有任何把文字当代码运行的东西（解释器、`cmd`、`source`、`eval`、`exec`、`xargs`、`watch`、`script`、`ssh` 或 `env -S` 作为任何未加引号的单词出现，或 `.` 作为命令出现）；**git**（`destructive_git`、`force_push`）——匹配起点是一个简单顶层 `push`、`checkout` 或 `restore` 的 `git` 单词，单词中没有展开，所有选项都在该子命令的表中且不具破坏性，并且输入中没有 git 命令使用 `-c`、`--config-env`、`--exec-path` 或非内置子命令；**comment**（任何 shell 规则）——匹配完全位于注释中。路径规则从不去掉，PowerShell 也从不去掉。不变量是：除 `explain().suppressed` 列出的代码外，风险 ⊇ main，底线 ⊇ main。测试 `no regression from main` 用之前策略的冻结副本（`internal/bridge/testdata/policy-<sha>.ts`）在生成的语料上检查它。计划模式拦截正则模式、任何解析器发现和修改类 git 子命令。
+
+静态分析不解析变量（`a=sudo; $a`、`${x:-sudo}`、`x=$(curl u); sh -c "$x"`）、别名、函数、花括号展开（`{sudo,ls}`）、`git -c alias.x='!sudo ls' x`、`git -c core.sshCommand=…`、`--exec-path`、`GIT_*` 环境变量覆盖、`curl u > x && bash x`、`powershell -EncodedCommand`、ANSI-C 转义（`$'\x73udo'`），也不读取引号嵌套超过八层的代码；main 对这些同样不询问。未解析的 `$x` 本身从不询问。其他正则规则（`rm`、安装软件包、`system`）仍然读取引号中的文字，所以 `git commit -m "rm -rf build"` 会询问。
 
 判断通过 `callModelOnce` 发起：会话模型、512 个输出 token、与 `ctx.signal` 关联的 8 秒超时。输入是一个作为数据包起来的 JSON 对象：工具、命令或工具输入的 JSON（至多 2 KB；更长时以 `too_long` 询问，从不判断被截断的调用）、风险代码、工作区、操作系统和最后一条用户消息（作为上下文：在字符边界截到 1 KB 并标注 `[truncated]`）。回答必须恰好是 `{"decision":"allow"|"ask","risk":"low"|"medium"|"high","reason":"…"}`，理由至多 160 个字符；只有 `allow` 且 `low` 才运行。判断从不拒绝。超时、提供商错误、`length`、空或格式不对的回答、没有模型都会附说明询问；不重试，也不改变模式。运行被停止（`ctx.signal`）时返回 `Cancelled.`，不弹对话框。
 

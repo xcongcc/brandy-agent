@@ -376,3 +376,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-080：以空白为界的 shell 规则漏掉复合命令
 **证据。** 提权规则从 `(^|\s)` 开始，强制推送以 `(?=\s|$)` 结束，命令路径片段只在空白之后开始。于是 `rm -rf a;sudo ls`、`$(sudo ls)`、`git push -f;`、`cat<~/.ssh/id_rsa`、`echo x>>/etc/hosts` 既绕过默认权限也绕过自动授权的底线。同一次审查还发现 AI 放行按 grant key（工具加路径或命令）缓存，而判断看的是整个输入，放行会覆盖判断从未见过的调用。
 **规则。** shell 单词从空白、`;`、`&`、`|`、`(`、`<`、`>`、反引号或 `$(` 之后开始，并在这些字符、`)` 或引号处结束。反斜杠和盘符片段只在 Windows 上算路径。缓存的判断结果按产生它的输入原样作 key。每种绕过都加进 `approval policy` 表格测试。
+
+### P-081：命令规则读取原始文字，而不是 shell 单词
+**证据。** #71：正则规则漏掉了 `\sudo ls`、`"sudo" ls`、`/usr/bin/sudo ls`、`pkexec ls`、`. <(curl …)`、`curl … | python3`、`git -C . push -f` 和 `git push --mirror`，又对 `git push origin feature-fix`（分支名中的 `-f`）和 `git commit -m 'fix: su bug'`（说明中的单词）误报。一个用解析规则替换这些正则的方案经过两轮安全审查，发现了七处回归：main 会询问而解析器不询问的命令（`echo "x; sudo reboot" | sh`、`git log -1 --format=%B | sh`、`git -c alias.p=push p -f`、带值的 push 选项、提前关闭替换的 `case` 模式）。更早的单词边界修复见 P-080。
+**规则。** shell 解析只增加风险；main 的正则规则继续在原始文字上运行。只有在满足前提条件、并有解析器给出的列明种类（message、git、comment）的证据时，才能去掉 main 的询问，并且每一处去掉都列在 `explain().suppressed` 中。命令名和 git 选项在拆分后的未加引号单词上匹配；带引号的参数按代码处理，除非它是已知的文字参数。每个用例都加进 `shell word rules` 测试，并保持 `no regression from main` 对照测试通过。`internal/bridge/testdata/policy-<sha>.ts` 从不原地修改。有意去掉或收窄某个询问的 PR，用本 PR 修改后的规则新建对照文件，以该 PR 的 head 提交命名，在同一个 PR 中删除旧文件，并在 PR 描述中列出每一处去掉的询问（命令、旧代码、新代码）；这份清单通过在完整语料上运行新旧两份对照生成，审查者逐项对照「只能去掉误报」的规则检查。只增加询问的 PR 保留现有对照文件。

@@ -316,6 +316,1154 @@ function isMutatingBash(command: string) {
   return MUTATING_BASH.some((re) => re.test(command));
 }
 
+// Shell words.
+//
+// The rules above read the raw command text. The parser below splits a
+// command into simple commands and words, so the policy can add what those
+// regexes miss (`\sudo ls`, `git -C . push -f`, `curl … | python3`) and can
+// show that a regex hit is only text (a commit message, a comment). It never
+// replaces the regexes: it adds risks, and removes a regex hit only with one
+// of the evidence kinds in `createPolicy`. Static analysis has limits:
+// variables, aliases, functions, and `GIT_*` overrides are not resolved.
+
+type Dialect = "posix" | "powershell" | "cmd";
+
+type Word = {
+  /** The value without quotes; substitutions contribute nothing. */
+  text: string;
+  /** `text` up to the first unquoted expansion or substitution. */
+  name: string;
+  /** The literal prefix before any quote, escape, or expansion. */
+  plain: string;
+  /** Contained `'…'` or `"…"` quoting (a backslash escape does not count). */
+  quoted: boolean;
+  /** Contains a `$` expansion or a substitution. */
+  expand: boolean;
+  /** Commands of the word's substitutions: `cmds[subFrom..subTo)`. */
+  subFrom: number;
+  subTo: number;
+  redirect: boolean;
+  /** Offsets in the raw command; meaningful only for top-level commands. */
+  start: number;
+  end: number;
+};
+
+type Walk = {
+  /** Indexes of the words that name commands: wrappers and the command. */
+  cands: number[];
+  /** An unknown wrapper option or `case`/`function`/`coproc`/`select`: every later word counts. */
+  open: boolean;
+  /** The first word after assignments is the command itself. */
+  simple: boolean;
+};
+
+type Cmd = {
+  dialect: Dialect;
+  /** All words; redirect targets are marked. */
+  words: Word[];
+  /** Words without redirect targets; `walk` indexes into it. */
+  args: Word[];
+  walk: Walk;
+  /** Pipeline stage, 0 for the first. */
+  stage: number;
+  /** Last stage of its pipeline. */
+  last: boolean;
+  redirected: boolean;
+  /** Raw text outside `(…)`, substitutions, here-docs, and re-read strings. */
+  top: boolean;
+};
+
+type Analysis = {
+  cmds: Cmd[];
+  /** Comment spans in the raw command. */
+  comments: [number, number][];
+  /** False after an unterminated quote or substitution, a here-doc, a line continuation, `case`, a stray `)`, or a depth cap. */
+  complete: boolean;
+};
+
+/** Nesting cap for `(…)` and substitutions. */
+const MAX_NEST = 64;
+/** Cap for re-reading quoted words, `-c` strings, here-docs, and `eval` as commands. */
+const MAX_REREAD = 8;
+
+const PRIVILEGE_NAMES = new Set(["sudo", "doas", "su", "pkexec", "run0", "runas", "gsudo"]);
+const SHELL_NAMES = /^(sh|bash|zsh|dash|ksh|fish)$/;
+const INTERPRETER_NAMES =
+  /^(sh|bash|zsh|dash|ksh|fish|python[0-9.]*|node|deno|perl|ruby|php|pwsh|powershell)$/;
+const DOWNLOADER_NAMES = /^(curl|wget)$/;
+/** Commands that run text as code; any of them voids message evidence. */
+const RUNNER_NAMES = /^(cmd|source|eval|exec|xargs|watch|script|ssh)$/;
+
+const RESERVED = new Set([
+  "{",
+  "}",
+  "!",
+  "if",
+  "then",
+  "elif",
+  "else",
+  "fi",
+  "do",
+  "done",
+  "while",
+  "until",
+  "in",
+  "esac",
+]);
+const OPENERS = new Set(["function", "coproc", "select", "case"]);
+
+type WrapperSpec = {
+  /** Short flag letters without a value, and letters that take one. */
+  flags?: string;
+  values?: string;
+  longFlags?: string[];
+  longValues?: string[];
+  /** `nice -10`. */
+  numeric?: boolean;
+  /** `env NAME=value`. */
+  assignments?: boolean;
+  /** Positional words before the command: `timeout 5`. */
+  positional?: number;
+};
+
+const WRAPPERS: Record<string, WrapperSpec> = {
+  env: {
+    flags: "i0v",
+    values: "uCS",
+    longFlags: ["--ignore-environment", "--null", "--debug"],
+    longValues: ["--unset", "--chdir", "--split-string"],
+    assignments: true,
+  },
+  command: { flags: "pvV" },
+  builtin: {},
+  exec: { flags: "cl", values: "a" },
+  nohup: {},
+  time: {
+    flags: "pavq",
+    values: "fo",
+    longFlags: ["--portability", "--append", "--verbose", "--quiet"],
+    longValues: ["--format", "--output"],
+  },
+  nice: { values: "n", longValues: ["--adjustment"], numeric: true },
+  timeout: {
+    flags: "v",
+    values: "sk",
+    longFlags: ["--preserve-status", "--foreground", "--verbose"],
+    longValues: ["--signal", "--kill-after"],
+    positional: 1,
+  },
+  stdbuf: { values: "ioe", longValues: ["--input", "--output", "--error"] },
+  xargs: {
+    flags: "0rtpx",
+    values: "ILnPsdEa",
+    longFlags: ["--null", "--no-run-if-empty", "--verbose", "--interactive", "--exit"],
+    longValues: [
+      "--max-args",
+      "--max-procs",
+      "--max-lines",
+      "--max-chars",
+      "--delimiter",
+      "--arg-file",
+      "--replace",
+      "--eof",
+    ],
+  },
+  sudo: {
+    flags: "AbEHnPSiskKlveBN",
+    values: "ugUChprtDRT",
+    longFlags: [
+      "--askpass",
+      "--background",
+      "--preserve-env",
+      "--set-home",
+      "--login",
+      "--non-interactive",
+      "--preserve-groups",
+      "--shell",
+      "--stdin",
+      "--reset-timestamp",
+      "--remove-timestamp",
+      "--list",
+      "--validate",
+      "--edit",
+    ],
+    longValues: [
+      "--user",
+      "--group",
+      "--other-user",
+      "--close-from",
+      "--host",
+      "--prompt",
+      "--role",
+      "--type",
+      "--chdir",
+      "--chroot",
+      "--command-timeout",
+    ],
+  },
+  doas: { flags: "nsL", values: "uC" },
+  pkexec: { longFlags: ["--disable-internal-agent", "--keep-cwd"], longValues: ["--user"] },
+  run0: {
+    values: "uDg",
+    longFlags: ["--no-ask-password"],
+    longValues: [
+      "--user",
+      "--group",
+      "--chdir",
+      "--setenv",
+      "--unit",
+      "--property",
+      "--description",
+      "--slice",
+      "--nice",
+      "--machine",
+      "--background",
+    ],
+  },
+};
+
+/** The command name of a word: last path segment; on Windows lower-case without `.exe`. */
+function base(word: Word, dialect: Dialect) {
+  const name = word.name;
+  const cut = Math.max(name.lastIndexOf("/"), dialect === "posix" ? -1 : name.lastIndexOf("\\"));
+  const tail = name.slice(cut + 1);
+  return dialect === "posix" ? tail : tail.toLowerCase().replace(/\.exe$/, "");
+}
+
+/**
+ * Finds the words that name commands. Assignments, reserved words, and
+ * wrappers such as `sudo -u bob` or `timeout -s KILL 5` are skipped; a
+ * wrapper option the table does not know makes every later word a candidate.
+ * `splits` collects `env -S` strings, which run as commands.
+ */
+function walk(words: Word[], dialect: Dialect, splits: string[]): Walk {
+  const cands: number[] = [];
+  let simple = true;
+  let k = 0;
+  const openFrom = (from: number): Walk => {
+    for (let i = from; i < words.length; i++) cands.push(i);
+    return { cands, open: true, simple: false };
+  };
+  while (k < words.length) {
+    const word = words[k];
+    if (dialect === "posix" && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(word.plain)) {
+      k++;
+      continue;
+    }
+    const literal = !word.quoted && !word.expand;
+    if (
+      (dialect === "posix" && literal && RESERVED.has(word.text)) ||
+      (dialect === "powershell" && literal && word.text === "&")
+    ) {
+      simple = false;
+      k++;
+      continue;
+    }
+    if (dialect === "posix" && literal && OPENERS.has(word.text)) return openFrom(k + 1);
+    cands.push(k);
+    const name = base(word, dialect);
+    const spec = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined;
+    if (!spec) break;
+    simple = false;
+    k++;
+    while (k < words.length) {
+      const text = words[k].text;
+      if (text === "--") {
+        k++;
+        break;
+      }
+      if (spec.numeric && /^-\d+$/.test(text)) {
+        k++;
+      } else if (text.startsWith("--")) {
+        const eq = text.indexOf("=");
+        const opt = eq < 0 ? text : text.slice(0, eq);
+        if (spec.longValues?.includes(opt)) {
+          const value = eq < 0 ? (words[k + 1]?.text ?? "") : text.slice(eq + 1);
+          if (opt === "--split-string") splits.push(value);
+          k += eq < 0 ? 2 : 1;
+        } else if (spec.longFlags?.includes(opt)) k++;
+        else return openFrom(k);
+      } else if (text.length > 1 && text.startsWith("-")) {
+        let next = 1;
+        for (let j = 1; j < text.length; j++) {
+          const letter = text[j];
+          if (spec.flags?.includes(letter)) continue;
+          if (!spec.values?.includes(letter)) return openFrom(k);
+          const rest = text.slice(j + 1);
+          const value = rest || (words[k + 1]?.text ?? "");
+          if (!rest) next = 2;
+          if (name === "env" && letter === "S") splits.push(value);
+          break;
+        }
+        k += next;
+      } else if (text === "-" && name === "env") k++;
+      else break;
+    }
+    if (spec.assignments) while (k < words.length && /^[A-Za-z_]\w*=/.test(words[k].text)) k++;
+    k += spec.positional ?? 0;
+  }
+  return { cands, open: false, simple: simple && cands.length === 1 };
+}
+
+const GIT_GLOBAL_VALUES = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+  "--super-prefix",
+  "--attr-source",
+  "--list-cmds",
+]);
+const GIT_GLOBAL_FLAGS = new Set([
+  "-p",
+  "--paginate",
+  "-P",
+  "--no-pager",
+  "--bare",
+  "--no-replace-objects",
+  "--no-lazy-fetch",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-optional-locks",
+  "--no-advice",
+]);
+/** git's own subcommands; anything else may be an alias. */
+const GIT_BUILTINS = new Set(
+  (
+    "add am apply archive bisect blame branch bundle cat-file checkout cherry cherry-pick clean " +
+    "clone commit config describe diff fetch format-patch gc grep init log ls-files ls-remote " +
+    "ls-tree merge merge-base mv notes pull push rebase reflog remote reset restore revert " +
+    "rev-list rev-parse rm shortlog show show-ref stash status submodule switch tag worktree"
+  ).split(" "),
+);
+const GIT_MUTATING = new Set(
+  (
+    "commit merge rebase cherry-pick apply am tag checkout switch push stash add rm mv reset " +
+    "clean restore revert pull"
+  ).split(" "),
+);
+const PUSH_LONG = new Set([
+  "--set-upstream",
+  "--verbose",
+  "--quiet",
+  "--dry-run",
+  "--tags",
+  "--follow-tags",
+  "--no-follow-tags",
+  "--all",
+  "--branches",
+  "--atomic",
+  "--no-atomic",
+  "--porcelain",
+  "--progress",
+  "--no-progress",
+  "--no-verify",
+  "--verify",
+  "--signed",
+  "--no-signed",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+  "--ipv4",
+  "--ipv6",
+  "--force-if-includes",
+  "--no-force-if-includes",
+  "--no-force-with-lease",
+  "--thin",
+  "--no-thin",
+]);
+const PUSH_DENIED = new Set(["--receive-pack", "--exec", "--push-option"]);
+const CHECKOUT_LONG = new Set([
+  "--track",
+  "--no-track",
+  "--detach",
+  "--quiet",
+  "--progress",
+  "--no-progress",
+  "--guess",
+  "--no-guess",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+]);
+const RESTORE_LONG = new Set(["--quiet", "--progress", "--no-progress", "--ignore-unmerged"]);
+
+type GitVerdict = {
+  sub: string;
+  /** Rewrites the remote: Auto's `force_push` floor. */
+  force: boolean;
+  /** Discards work or deletes remote refs. */
+  destructive: boolean;
+  mutating: boolean;
+  /** `-c`, `--config-env`, `--exec-path`, or a subcommand that may be an alias. */
+  redirected: boolean;
+  /** Every option is known for a `push`, `checkout`, or `restore` that is not destructive. */
+  harmless: boolean;
+};
+
+/** Reads `git [global options] <subcommand> …` starting at word `at`. */
+function gitVerdict(words: Word[], at: number): GitVerdict {
+  let k = at + 1;
+  let redirected = false;
+  let known = true;
+  while (k < words.length && words[k].text.startsWith("-")) {
+    const text = words[k].text;
+    const eq = text.indexOf("=");
+    const opt = eq < 0 ? text : text.slice(0, eq);
+    if (opt === "-c" || opt === "--config-env" || opt === "--exec-path") redirected = true;
+    if (GIT_GLOBAL_VALUES.has(opt)) k += eq < 0 ? 2 : 1;
+    else {
+      if (!GIT_GLOBAL_FLAGS.has(opt) && opt !== "--exec-path") known = false;
+      k++;
+    }
+  }
+  const sub = words[k]?.text ?? "";
+  if (sub && !GIT_BUILTINS.has(sub)) redirected = true;
+  const args = words.slice(k + 1).map((word) => word.text);
+  let force = false;
+  let destructive = false;
+  let unknown = !known;
+  const shortGroup = (text: string) => /^-[A-Za-z]/.test(text);
+  if (sub === "push") {
+    for (let j = 0; j < args.length; j++) {
+      const text = args[j];
+      if (text.startsWith("--")) {
+        const eq = text.indexOf("=");
+        const opt = eq < 0 ? text : text.slice(0, eq);
+        if (opt === "--force" || opt === "--force-with-lease" || opt === "--mirror") force = true;
+        else if (opt === "--delete" || opt === "--prune") destructive = true;
+        else if (PUSH_DENIED.has(opt)) {
+          unknown = true;
+          if (eq < 0) j++;
+        } else if (opt === "--repo") {
+          if (eq < 0) j++;
+        } else if (!PUSH_LONG.has(opt)) unknown = true;
+      } else if (shortGroup(text)) {
+        for (let i = 1; i < text.length; i++) {
+          const letter = text[i];
+          if (letter === "f") force = true;
+          else if (letter === "d") destructive = true;
+          else if (letter === "o") {
+            unknown = true;
+            if (i === text.length - 1) j++;
+            break;
+          } else if (!"uvqn46".includes(letter)) unknown = true;
+        }
+      } else if (text.startsWith("+")) force = true;
+      else if (text.startsWith(":")) destructive = true;
+    }
+  } else if (sub === "checkout") {
+    for (let j = 0; j < args.length; j++) {
+      const text = args[j];
+      if (text === "--") destructive = true;
+      else if (text.startsWith("--")) {
+        const opt = text.split("=")[0];
+        if (opt === "--orphan") {
+          if (!text.includes("=")) j++;
+        } else if (!CHECKOUT_LONG.has(opt)) destructive = true;
+      } else if (shortGroup(text)) {
+        for (let i = 1; i < text.length; i++) {
+          const letter = text[i];
+          if (letter === "b" || letter === "B") {
+            if (i === text.length - 1) j++;
+            break;
+          }
+          if (letter !== "t" && letter !== "q") destructive = true;
+        }
+      }
+    }
+  } else if (sub === "restore") {
+    let staged = false;
+    let worktree = false;
+    for (let j = 0; j < args.length; j++) {
+      const text = args[j];
+      if (text.startsWith("--")) {
+        const opt = text.split("=")[0];
+        if (opt === "--staged") staged = true;
+        else if (opt === "--worktree") worktree = true;
+        else if (opt === "--source") {
+          if (!text.includes("=")) j++;
+        } else if (!RESTORE_LONG.has(opt)) unknown = true;
+      } else if (shortGroup(text)) {
+        for (let i = 1; i < text.length; i++) {
+          const letter = text[i];
+          if (letter === "S") staged = true;
+          else if (letter === "W") worktree = true;
+          else if (letter === "s") {
+            if (i === text.length - 1) j++;
+            break;
+          } else if (letter !== "q") unknown = true;
+        }
+      }
+    }
+    destructive = !staged || worktree;
+  } else if (sub === "reset") destructive = args.includes("--hard");
+  else if (sub === "clean") {
+    destructive = args.some(
+      (text) => text === "--force" || (shortGroup(text) && text.includes("f")),
+    );
+  }
+  const branchDelete =
+    sub === "branch" &&
+    args.some((text) => text === "--delete" || (shortGroup(text) && /[dD]/.test(text)));
+  return {
+    sub,
+    force,
+    destructive: force || destructive,
+    mutating: GIT_MUTATING.has(sub) || branchDelete,
+    redirected,
+    harmless:
+      (sub === "push" || sub === "checkout" || sub === "restore") &&
+      !unknown &&
+      !force &&
+      !destructive,
+  };
+}
+
+/**
+ * Words of a command that are text, never run: a `git commit|tag` message,
+ * and the arguments of `echo`/`printf` and a `grep`/`rg` pattern when the
+ * command is the last pipeline stage without redirection. A word with a
+ * substitution is never text.
+ */
+function textWords(cmd: Cmd): Set<Word> {
+  const out = new Set<Word>();
+  const { args, walk: w } = cmd;
+  if (cmd.dialect !== "posix" || w.open || !w.cands.length) return out;
+  const at = w.cands[w.cands.length - 1];
+  const name = base(args[at], "posix");
+  const rest = args.slice(at + 1);
+  const plainOutput = cmd.last && !cmd.redirected;
+  if ((name === "echo" || name === "printf") && plainOutput) {
+    for (const word of rest) out.add(word);
+  } else if (/^(grep|egrep|fgrep|rg)$/.test(name) && plainOutput) {
+    let pattern: Word | undefined;
+    for (let j = 0; j < rest.length; j++) {
+      const text = rest[j].text;
+      if (text === "-e" || text === "--regexp") {
+        if (rest[j + 1]) out.add(rest[j + 1]);
+        pattern = rest[++j];
+      } else if (text.startsWith("--regexp=") || /^-e./.test(text)) {
+        out.add(rest[j]);
+        pattern = rest[j];
+      }
+    }
+    if (!pattern) {
+      for (let j = 0; j < rest.length; j++) {
+        if (rest[j].text === "--") {
+          if (rest[j + 1]) out.add(rest[j + 1]);
+          break;
+        }
+        if (!rest[j].text.startsWith("-")) {
+          out.add(rest[j]);
+          break;
+        }
+      }
+    }
+  } else if (name === "git") {
+    let k = at + 1;
+    while (k < args.length && args[k].text.startsWith("-")) {
+      k += GIT_GLOBAL_VALUES.has(args[k].text) ? 2 : 1;
+    }
+    const sub = args[k]?.text;
+    if (sub === "commit" || sub === "tag") {
+      for (let j = k + 1; j < args.length; j++) {
+        const text = args[j].text;
+        if (text === "--message" && args[j + 1]) out.add(args[++j]);
+        else if (text.startsWith("--message=")) out.add(args[j]);
+        else if (/^-[A-Za-z]*m$/.test(text) && args[j + 1]) out.add(args[++j]);
+        else if (/^-[A-Za-z]*m./.test(text)) out.add(args[j]);
+      }
+    }
+  }
+  for (const word of out) if (word.subFrom >= 0) out.delete(word);
+  return out;
+}
+
+type ParseState = {
+  a: Analysis;
+  src: string;
+  i: number;
+  dialect: Dialect;
+  depth: number;
+  nest: number;
+  /** Raw command text: offsets and comments are recorded. */
+  raw: boolean;
+  closer: string | null;
+  heredocs: { delim: string; strip: boolean }[];
+};
+
+/** Splits a shell command into simple commands, including nested and re-read ones. */
+function analyzeShell(command: string, dialect: Dialect): Analysis {
+  const a: Analysis = { cmds: [], comments: [], complete: true };
+  let src = command;
+  if (dialect === "posix" && /\\\r?\n/.test(src)) {
+    // Offsets no longer map to the raw text, so nothing is suppressed.
+    src = src.replace(/\\\r?\n/g, "");
+    a.complete = false;
+  }
+  parseText(a, src, dialect, 0, true);
+  return a;
+}
+
+function parseText(a: Analysis, src: string, dialect: Dialect, depth: number, raw = false) {
+  if (!src.trim()) return;
+  if (depth > MAX_REREAD) {
+    a.complete = false;
+    return;
+  }
+  const s: ParseState = { a, src, i: 0, dialect, depth, nest: 0, raw, closer: null, heredocs: [] };
+  parseList(s, null, raw);
+  if (s.heredocs.length) a.complete = false;
+}
+
+function nested(s: ParseState, closer: string, run: () => void) {
+  if (s.nest >= MAX_NEST) {
+    s.a.complete = false;
+    s.i = s.src.length;
+    return;
+  }
+  const saved = s.closer;
+  s.nest++;
+  s.closer = closer;
+  run();
+  s.closer = saved;
+  s.nest--;
+}
+
+function parseList(s: ParseState, closer: string | null, top: boolean) {
+  const { src, dialect } = s;
+  const posix = dialect === "posix";
+  const ps = dialect === "powershell";
+  let words: Word[] = [];
+  let stage = 0;
+  let redirected = false;
+  let target = false;
+  let cont = false;
+  const finish = (pipe: boolean) => {
+    if (words.length) {
+      const args = words.filter((word) => !word.redirect);
+      const splits: string[] = [];
+      const cmd: Cmd = {
+        dialect,
+        words,
+        args,
+        walk: walk(args, dialect, splits),
+        stage,
+        last: !pipe,
+        redirected,
+        top,
+      };
+      s.a.cmds.push(cmd);
+      reread(s, cmd, splits);
+    }
+    words = [];
+    redirected = false;
+    target = false;
+    stage = pipe ? stage + 1 : 0;
+    cont = pipe;
+  };
+  const separate = (continues: boolean) => {
+    finish(false);
+    cont = continues;
+  };
+  while (s.i < src.length) {
+    const c = src[s.i];
+    const next = src[s.i + 1];
+    if (c === " " || c === "\t" || c === "\r") {
+      s.i++;
+    } else if (c === "\n") {
+      s.i++;
+      if (s.heredocs.length) readHeredocs(s);
+      if (!cont) separate(false);
+    } else if (closer && c === closer) {
+      s.i++;
+      finish(false);
+      return;
+    } else if (c === ")" || (ps && (c === "{" || c === "}"))) {
+      // A stray `)` is a case pattern or a syntax error.
+      if (c === ")") s.a.complete = false;
+      s.i++;
+      separate(false);
+    } else if (c === ";" || (dialect === "cmd" && c === "&" && next !== "&")) {
+      s.i += next === ";" ? 2 : 1;
+      separate(false);
+    } else if (c === "&") {
+      if (next === "&") {
+        s.i += 2;
+        separate(true);
+      } else if (posix && next === ">") {
+        s.i += src[s.i + 2] === ">" ? 3 : 2;
+        redirected = target = true;
+      } else if (ps) {
+        s.i++;
+        words.push(literalWord("&", s.i - 1));
+      } else {
+        s.i++;
+        separate(false);
+      }
+    } else if (c === "|") {
+      if (next === "|") {
+        s.i += 2;
+        separate(true);
+      } else {
+        s.i += posix && next === "&" ? 2 : 1;
+        finish(true);
+      }
+    } else if (c === "(") {
+      if (posix && words.length && /^\s*\)/.test(src.slice(s.i + 1, s.i + 8))) {
+        // `f() { … }`: the body follows as its own commands.
+        s.i = src.indexOf(")", s.i) + 1;
+        separate(false);
+      } else {
+        separate(false);
+        s.i++;
+        nested(s, ")", () => parseList(s, ")", false));
+      }
+    } else if (ps && c === "<" && next === "#") {
+      const end = src.indexOf("#>", s.i + 2);
+      const stop = end < 0 ? src.length : end + 2;
+      if (end < 0) s.a.complete = false;
+      if (s.raw) s.a.comments.push([s.i, stop]);
+      s.i = stop;
+    } else if ((c === "<" || c === ">") && !(posix && next === "(")) {
+      if (posix && src.startsWith("<<<", s.i)) {
+        s.i += 3;
+      } else if (posix && next === "<") {
+        s.i += 2;
+        const strip = src[s.i] === "-";
+        if (strip) s.i++;
+        while (src[s.i] === " " || src[s.i] === "\t") s.i++;
+        const delim = readWord(s);
+        s.heredocs.push({ delim: delim?.text ?? "", strip });
+        s.a.complete = false;
+        redirected = true;
+        continue;
+      } else {
+        s.i++;
+        while (s.i < src.length && ">&|".includes(src[s.i])) s.i++;
+      }
+      redirected = target = true;
+    } else if (c === "#" && dialect !== "cmd") {
+      const end = src.indexOf("\n", s.i);
+      const stop = end < 0 ? src.length : end;
+      if (s.raw) s.a.comments.push([s.i, stop]);
+      s.i = stop;
+    } else {
+      const word = readWord(s);
+      if (!word) {
+        s.i++;
+        continue;
+      }
+      cont = false;
+      if (target) {
+        word.redirect = true;
+        target = false;
+      } else if (
+        posix &&
+        /^\d+$/.test(word.text) &&
+        !word.quoted &&
+        (src[s.i] === "<" || src[s.i] === ">")
+      ) {
+        continue;
+      }
+      if (posix && !word.quoted && !word.expand && word.text === "case") s.a.complete = false;
+      words.push(word);
+    }
+  }
+  if (closer) s.a.complete = false;
+  finish(false);
+}
+
+function literalWord(text: string, start: number): Word {
+  return {
+    text,
+    name: text,
+    plain: text,
+    quoted: false,
+    expand: false,
+    subFrom: -1,
+    subTo: -1,
+    redirect: false,
+    start,
+    end: start + text.length,
+  };
+}
+
+/** Reads here-document bodies after a newline and re-reads each as one command line. */
+function readHeredocs(s: ParseState) {
+  const { src } = s;
+  for (const { delim, strip } of s.heredocs.splice(0)) {
+    let body = "";
+    let found = false;
+    while (s.i < src.length) {
+      const end = src.indexOf("\n", s.i);
+      const stop = end < 0 ? src.length : end;
+      const line = src.slice(s.i, stop);
+      s.i = end < 0 ? src.length : end + 1;
+      if ((strip ? line.replace(/^\t+/, "") : line) === delim) {
+        found = true;
+        break;
+      }
+      body += `${line}\n`;
+    }
+    if (!found) s.a.complete = false;
+    parseText(s.a, body, s.dialect, s.depth + 1);
+  }
+}
+
+function readWord(s: ParseState): Word | null {
+  const { src, dialect } = s;
+  const posix = dialect === "posix";
+  const ps = dialect === "powershell";
+  const escape = posix ? "\\" : ps ? "`" : "^";
+  const breaks = posix ? " \t\r\n;&|()<>" : ps ? " \t\r\n;&|(){}" : " \t\r\n&|()<>";
+  const start = s.i;
+  let text = "";
+  let name = "";
+  let plain = "";
+  let naming = true;
+  let plainOpen = true;
+  let quoted = false;
+  let expand = false;
+  let subFrom = -1;
+  let subTo = -1;
+  let ansi = false;
+  const add = (chars: string) => {
+    text += chars;
+    if (naming) name += chars;
+    if (plainOpen) plain += chars;
+  };
+  const cut = () => {
+    naming = false;
+    plainOpen = false;
+    expand = true;
+  };
+  const substitute = (closer: string) => {
+    if (subFrom < 0) subFrom = s.a.cmds.length;
+    nested(s, closer, () => parseList(s, closer, false));
+    subTo = s.a.cmds.length;
+    cut();
+  };
+  /** Skips a balanced `open…close` region starting at `s.i`; true when closed. */
+  const skipBalanced = (open: string, close: string) => {
+    let depth = 0;
+    for (let j = s.i; j < src.length; j++) {
+      if (src[j] === open) depth++;
+      else if (src[j] === close && --depth === 0) {
+        add(src.slice(s.i, j + 1));
+        s.i = j + 1;
+        return true;
+      }
+    }
+    s.a.complete = false;
+    s.i = src.length;
+    return false;
+  };
+  /** `$…` in POSIX or PowerShell; `s.i` is at the `$`. */
+  const dollar = (inQuotes: boolean) => {
+    const next = src[s.i + 1];
+    if (next === "(" && posix && src[s.i + 2] === "(") {
+      s.i++;
+      cut();
+      skipBalanced("(", ")");
+    } else if (next === "(") {
+      s.i += 2;
+      substitute(")");
+    } else if (next === "{") {
+      cut();
+      s.i++;
+      skipBalanced("{", "}");
+    } else if (posix && !inQuotes && (next === "'" || next === '"')) {
+      // `$'…'` and `$"…"` read like the plain quotes; no ANSI-C decoding.
+      ansi = next === "'";
+      s.i++;
+    } else {
+      const m = (ps ? /^\$[\w:?^$]+/ : /^\$(?:[A-Za-z_]\w*|[0-9#?$!@*-])/).exec(src.slice(s.i));
+      if (m) {
+        cut();
+        add(m[0]);
+        s.i += m[0].length;
+      } else {
+        add("$");
+        s.i++;
+      }
+    }
+  };
+  while (s.i < src.length) {
+    const c = src[s.i];
+    if (posix && s.i === start && (c === "<" || c === ">") && src[s.i + 1] === "(") {
+      s.i += 2;
+      substitute(")");
+      continue;
+    }
+    if (breaks.includes(c)) break;
+    if (c === "`" && posix && s.closer === "`") break;
+    if (c === escape) {
+      plainOpen = false;
+      if (s.i + 1 < src.length) {
+        add(src[s.i + 1]);
+        s.i += 2;
+      } else {
+        add(c);
+        s.i++;
+      }
+    } else if (c === "'" && dialect !== "cmd") {
+      quoted = true;
+      plainOpen = false;
+      let j = s.i + 1;
+      let body = "";
+      let closed = false;
+      while (j < src.length) {
+        if (src[j] === "'") {
+          if (ps && src[j + 1] === "'") {
+            body += "'";
+            j += 2;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        body += src[j++];
+      }
+      // `$'…'` decodes escapes; with a backslash the quote may end elsewhere.
+      if (ansi && body.includes("\\")) s.a.complete = false;
+      ansi = false;
+      if (closed) {
+        add(body);
+        s.i = j + 1;
+      } else {
+        s.a.complete = false;
+        const end = src.indexOf("\n", s.i);
+        const stop = end < 0 ? src.length : end;
+        add(src.slice(s.i + 1, stop));
+        s.i = stop;
+        break;
+      }
+    } else if (c === '"') {
+      quoted = true;
+      plainOpen = false;
+      const open = s.i;
+      const mark = { text: text.length, name: name.length, naming };
+      s.i++;
+      let closed = false;
+      while (s.i < src.length) {
+        const d = src[s.i];
+        if (d === '"') {
+          if (ps && src[s.i + 1] === '"') {
+            add('"');
+            s.i += 2;
+            continue;
+          }
+          closed = true;
+          s.i++;
+          break;
+        }
+        if (posix && d === "\\" && s.i + 1 < src.length && '"$`\\'.includes(src[s.i + 1])) {
+          add(src[s.i + 1]);
+          s.i += 2;
+        } else if (ps && d === "`" && s.i + 1 < src.length) {
+          add(src[s.i + 1]);
+          s.i += 2;
+        } else if (d === "$" && dialect !== "cmd") {
+          dollar(true);
+        } else if (posix && d === "`") {
+          if (s.closer === "`") break;
+          s.i++;
+          substitute("`");
+        } else {
+          add(d);
+          s.i++;
+        }
+      }
+      if (!closed) {
+        // Unterminated: plain text up to the next newline.
+        s.a.complete = false;
+        text = text.slice(0, mark.text);
+        name = name.slice(0, mark.name);
+        naming = mark.naming;
+        const end = src.indexOf("\n", open);
+        const stop = end < 0 ? src.length : end;
+        add(src.slice(open + 1, stop));
+        s.i = stop;
+        break;
+      }
+    } else if (c === "$" && dialect !== "cmd") {
+      dollar(false);
+    } else if (c === "`" && posix) {
+      s.i++;
+      substitute("`");
+    } else if (c === "%" && dialect === "cmd") {
+      cut();
+      add(c);
+      s.i++;
+    } else {
+      add(c);
+      s.i++;
+    }
+  }
+  if (s.i === start) return null;
+  return {
+    text,
+    name,
+    plain,
+    quoted,
+    expand,
+    subFrom,
+    subTo,
+    redirect: false,
+    start,
+    end: s.i,
+  };
+}
+
+/**
+ * Re-reads text that runs as commands: quoted words that are not text
+ * arguments (`bash -c "…"`, `ssh host "…"`, `watch "…"`), the word after a
+ * shell's `-c`, `eval` arguments, `cmd /c …`, and `env -S` strings.
+ */
+function reread(s: ParseState, cmd: Cmd, splits: string[]) {
+  const { a, depth } = s;
+  const code = (text: string, dialect: Dialect = cmd.dialect) =>
+    parseText(a, text, dialect, depth + 1);
+  const texts = textWords(cmd);
+  for (const word of cmd.words) if (word.quoted && !texts.has(word)) code(word.text);
+  for (const split of splits) code(split);
+  const { args, walk: w } = cmd;
+  for (const at of w.cands) {
+    const name = base(args[at], cmd.dialect);
+    if (SHELL_NAMES.test(name) || name === "su") {
+      for (let j = at + 1; j + 1 < args.length; j++) {
+        if (/^-[A-Za-z]*c$/.test(args[j].text) && !args[j + 1].quoted) code(args[j + 1].text);
+      }
+    } else if (name === "eval") {
+      code(
+        args
+          .slice(at + 1)
+          .map((word) => word.text)
+          .join(" "),
+      );
+    } else if (name === "cmd") {
+      for (let j = at + 1; j < args.length; j++) {
+        const text = args[j].text;
+        if (/^\/[ck]/i.test(text)) {
+          const rest = [text.slice(2), ...args.slice(j + 1).map((word) => word.text)];
+          code(rest.join(" "), "cmd");
+          break;
+        }
+        if (!/^\/([sqdau]|[efv]:.*)$/i.test(text)) break;
+      }
+    }
+  }
+}
+
+type Additions = { risks: Set<RiskCode>; floor: Set<FloorCode>; mutating: boolean };
+
+/** Risks the parser finds; they are added to the regex rules, never removed. */
+function shellAdditions(a: Analysis): Additions {
+  const risks = new Set<RiskCode>();
+  const floor = new Set<FloorCode>();
+  let mutating = false;
+  let downloaded = false;
+  const names = (cmd: Cmd) => cmd.walk.cands.map((at) => base(cmd.args[at], cmd.dialect));
+  const downloads = (cmd: Cmd) => names(cmd).some((name) => DOWNLOADER_NAMES.test(name));
+  for (const cmd of a.cmds) {
+    const own = names(cmd);
+    if (own.some((name) => PRIVILEGE_NAMES.has(name))) {
+      risks.add("destructive:privilege");
+      floor.add("privilege");
+    }
+    const runs = own.some((name) => INTERPRETER_NAMES.test(name));
+    const sources = own.some((name) => name === "source" || name === "." || name === "eval");
+    let remote = runs && cmd.stage > 0 && downloaded;
+    if (!remote && (runs || sources)) {
+      remote = cmd.words.some(
+        (word) => word.subFrom >= 0 && a.cmds.slice(word.subFrom, word.subTo).some(downloads),
+      );
+    }
+    if (remote) {
+      risks.add("destructive:remote_script");
+      floor.add("remote_script");
+    }
+    if (own.some((name) => DOWNLOADER_NAMES.test(name))) downloaded = true;
+    cmd.walk.cands.forEach((at, index) => {
+      if (own[index] !== "git") return;
+      const verdict = gitVerdict(cmd.args, at);
+      if (verdict.destructive) risks.add("destructive:destructive_git");
+      if (verdict.force) floor.add("force_push");
+      if (verdict.mutating) mutating = true;
+    });
+  }
+  return { risks, floor, mutating };
+}
+
+/** Plan mode: the regex patterns, any parser risk, or a mutating git subcommand. */
+function isMutatingShell(command: string, dialect: Dialect) {
+  if (isMutatingBash(command)) return true;
+  if (!command.trim()) return false;
+  const added = shellAdditions(analyzeShell(command, dialect));
+  return added.mutating || added.risks.size > 0;
+}
+
+type Evidence = {
+  /** Spans of text words (kind "message"). */
+  text: [number, number][];
+  /** Raw offsets of `git` words whose command is not destructive (kind "git"). */
+  git: Set<number>;
+  comments: [number, number][];
+};
+
+/**
+ * Evidence that a regex hit is not a command. Needs a complete parse of the
+ * raw text and comes only from simple top-level commands. Message evidence is
+ * void when anything in the input runs text as code; git evidence is void
+ * when any git command is redirected by `-c`, `--config-env`, `--exec-path`,
+ * or a possible alias.
+ */
+function evidence(a: Analysis, command: string): Evidence | null {
+  if (!a.complete) return null;
+  let runsCode = false;
+  let gitRedirected = false;
+  for (const cmd of a.cmds) {
+    const cands = new Set(cmd.walk.cands);
+    cmd.args.forEach((word, index) => {
+      const candidate = cands.has(index);
+      if (word.quoted && !candidate) return;
+      const name = base(word, cmd.dialect);
+      // `.` runs a file only in command position; as an argument it is the current directory.
+      if (
+        INTERPRETER_NAMES.test(name) ||
+        RUNNER_NAMES.test(name) ||
+        (candidate && name === ".") ||
+        (name === "env" && cmd.args.some((arg) => /^(-S|--split-string)/.test(arg.text)))
+      ) {
+        runsCode = true;
+      }
+      if (candidate && name === "git" && gitVerdict(cmd.args, index).redirected) {
+        gitRedirected = true;
+      }
+    });
+  }
+  const out: Evidence = { text: [], git: new Set(), comments: a.comments };
+  for (const cmd of a.cmds) {
+    if (!cmd.top || !cmd.walk.simple || cmd.dialect !== "posix") continue;
+    if (!runsCode) for (const word of textWords(cmd)) out.text.push([word.start, word.end]);
+    const at = cmd.walk.cands[0];
+    const word = cmd.args[at];
+    if (
+      !gitRedirected &&
+      command.slice(word.start, word.end) === "git" &&
+      cmd.args.every((arg) => !arg.expand) &&
+      gitVerdict(cmd.args, at).harmless
+    ) {
+      out.git.add(word.start);
+    }
+  }
+  return out;
+}
+
 // Approval policy.
 //
 // One entry point classifies a tool call for every mode. `risks` are the
@@ -344,9 +1492,71 @@ export type FloorCode =
 export type Classification = { risks: RiskCode[]; floor: FloorCode[] };
 
 /**
+ * Why a regex hit was dropped: a commit message, echo text, or search
+ * pattern (`message`, privilege only); a git command the parser reads as not
+ * destructive (`git`, destructive_git and force_push only); or a comment.
+ */
+export type SuppressKind = "message" | "git" | "comment";
+
+export type Explanation = Classification & {
+  suppressed: { code: RiskCode; kind: SuppressKind }[];
+};
+
+const globalCopy = (re: RegExp) =>
+  new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+const DANGEROUS_BASH_ALL = DANGEROUS_BASH.map((rule) => globalCopy(rule.re));
+const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
+
+/** Evidence kinds that may explain a hit of each rule id; every rule allows comments. */
+const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
+  privilege: ["message", "comment"],
+  destructive_git: ["git", "comment"],
+  force_push: ["git", "comment"],
+};
+
+function spansOf(re: RegExp, text: string): [number, number][] {
+  return [...text.matchAll(re)].map((m) => [m.index, m.index + m[0].length]);
+}
+
+/** The keyword of a privilege hit, without the separator or space before it. */
+function keySpan(command: string, [start, end]: [number, number]): [number, number] {
+  if (command.startsWith("$(", start)) start += 2;
+  while (start < end && /[\s;&|(\x60]/.test(command[start])) start++;
+  while (end > start && /\s/.test(command[end - 1])) end--;
+  return [start, end];
+}
+
+const inside = ([start, end]: [number, number], spans: [number, number][]) =>
+  spans.some(([from, to]) => from <= start && end <= to);
+
+/** The evidence kind that explains every span of a hit, or undefined. */
+function explainHit(
+  command: string,
+  spans: [number, number][],
+  kinds: SuppressKind[],
+  ev: Evidence,
+): SuppressKind | undefined {
+  let kind: SuppressKind = "comment";
+  for (const span of spans) {
+    if (inside(span, ev.comments)) continue;
+    if (kinds.includes("message") && inside(keySpan(command, span), ev.text)) kind = "message";
+    else if (kinds.includes("git") && ev.git.has(span[0])) kind = "git";
+    else return undefined;
+  }
+  return kind;
+}
+
+/**
  * Tokens of a shell command that name a path: anything with a separator,
  * a leading `.` or `~`, or a drive letter. Flags and URLs are skipped.
  */
+/**
+ * Windows home variables at the start of a path: PowerShell `$env:USERPROFILE`,
+ * cmd `%USERPROFILE%`, and the Git Bash forms.
+ */
+const WINDOWS_HOME =
+  /^(?:\$env:USERPROFILE|\$\{env:USERPROFILE\}|%USERPROFILE%|\$USERPROFILE|\$\{USERPROFILE\}|\$env:HOME)(?=$|[\\/])/i;
+
 function commandPaths(command: string, windows: boolean) {
   const out: string[] = [];
   // A word starts after whitespace, a separator, a redirection, a subshell,
@@ -355,6 +1565,8 @@ function commandPaths(command: string, windows: boolean) {
     const token = raw.replace(/^[\s;|&()<>\x60]/, "").replace(/^['"]|['"]$/g, "");
     if (!token || token.startsWith("-") || token.includes("://")) continue;
     const path =
+      /^\$(HOME|\{HOME\})$/.test(token) ||
+      (windows && WINDOWS_HOME.test(token)) ||
       token.includes("/") ||
       token.startsWith(".") ||
       token.startsWith("~") ||
@@ -391,7 +1603,7 @@ export function createPolicy(options: {
         return bare;
       }
     }
-    return bare
+    return (windows ? bare.replace(WINDOWS_HOME, home) : bare)
       .replace(/^\$\{HOME\}/, home)
       .replace(/^\$HOME/, home)
       .replace(windows ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/, home);
@@ -438,20 +1650,55 @@ export function createPolicy(options: {
     });
   };
 
-  const classify = (name: string, input: Record<string, unknown>): Classification => {
+  const explain = (name: string, input: Record<string, unknown>): Explanation => {
     const risks = new Set<RiskCode>();
     const floor = new Set<FloorCode>();
+    const suppressed: Explanation["suppressed"] = [];
     const text = (key: string) => (typeof input[key] === "string" ? (input[key] as string) : "");
     const target = text("path");
     if (SHELL_TOOLS.has(name)) {
       const command = text("command");
       if (command.trim()) {
-        for (const rule of DANGEROUS_BASH) {
-          if (!rule.re.test(command)) continue;
-          risks.add(`destructive:${rule.id}`);
-          if (FLOOR_OF_RULE[rule.id]) floor.add(FLOOR_OF_RULE[rule.id]);
+        // Every regex rule runs on the raw text. On the bash
+        // tool a hit is dropped only when the parser explains each of its
+        // matches; parser findings are then added on top.
+        const dialect = name === "powershell" ? "powershell" : "posix";
+        const analysis = analyzeShell(command, dialect);
+        const ev = name === "bash" ? evidence(analysis, command) : null;
+        const hits: { risk?: RiskCode; floor?: FloorCode; kind?: SuppressKind }[] = [];
+        const hit = (
+          re: RegExp,
+          id: string,
+          risk: RiskCode | undefined,
+          code: FloorCode | undefined,
+        ) => {
+          const spans = spansOf(re, command);
+          if (!spans.length) return;
+          const kinds = EVIDENCE_OF_RULE[id] ?? ["comment"];
+          hits.push({
+            risk,
+            floor: code,
+            kind: ev ? explainHit(command, spans, kinds, ev) : undefined,
+          });
+        };
+        DANGEROUS_BASH.forEach((rule, index) =>
+          hit(DANGEROUS_BASH_ALL[index], rule.id, `destructive:${rule.id}`, FLOOR_OF_RULE[rule.id]),
+        );
+        hit(FORCE_PUSH_ALL, "force_push", undefined, "force_push");
+        for (const { risk, floor: code, kind } of hits) {
+          if (kind) continue;
+          if (risk) risks.add(risk);
+          if (code) floor.add(code);
         }
-        if (FORCE_PUSH.test(command)) floor.add("force_push");
+        for (const { risk, floor: code, kind } of hits) {
+          if (!kind) continue;
+          if (risk && !risks.has(risk) && !suppressed.some((item) => item.code === risk)) {
+            suppressed.push({ code: risk, kind });
+          }
+          if (code && !floor.has(code) && !suppressed.some((item) => item.code === code)) {
+            suppressed.push({ code, kind });
+          }
+        }
         let outside = false;
         for (const token of commandPaths(command, windows)) {
           if (!insideWorkspace(token)) {
@@ -468,6 +1715,9 @@ export function createPolicy(options: {
         if (outside && (name === "powershell" || isMutatingBash(command))) {
           floor.add("outside_write");
         }
+        const added = shellAdditions(analysis);
+        for (const code of added.risks) risks.add(code);
+        for (const code of added.floor) floor.add(code);
       }
     } else if (EDIT_TOOLS.has(name)) {
       if (target && !insideWorkspace(target)) {
@@ -495,10 +1745,19 @@ export function createPolicy(options: {
       }
       if (target && sensitivePath(target)) floor.add("credential");
     }
-    return { risks: [...risks], floor: [...floor] };
+    // A code that a parser finding added back is not suppressed.
+    const dropped = suppressed.filter(
+      ({ code }) => !risks.has(code) && !floor.has(code as FloorCode),
+    );
+    return { risks: [...risks], floor: [...floor], suppressed: dropped };
   };
 
-  return { classify };
+  const classify = (name: string, input: Record<string, unknown>): Classification => {
+    const { risks, floor } = explain(name, input);
+    return { risks, floor };
+  };
+
+  return { classify, explain };
 }
 
 // One-off model calls.
@@ -1243,7 +2502,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     const input = (event.input ?? {}) as Record<string, unknown>;
     if (name === "bash" || name === "powershell") {
       const command = typeof input.command === "string" ? input.command : "";
-      if (plan && isMutatingBash(command)) {
+      if (plan && isMutatingShell(command, name === "powershell" ? "powershell" : "posix")) {
         return {
           block: true,
           reason:

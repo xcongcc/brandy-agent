@@ -780,11 +780,11 @@ The floor, which Auto never leaves to the check:
 
 | Code | Applies to | Rule |
 |---|---|---|
-| `privilege` | shell | `sudo`/`doas`/`su` as a word, also after `;`, `&`, `\|`, `(`, a backtick, or `$(`; PowerShell `-Verb RunAs`, `runas` |
-| `remote_script` | shell | `curl`/`wget … \| sh`, a shell running `$(curl …)`, `<(curl …)`, or a backtick download; PowerShell `iex`/`Invoke-Expression` with `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
+| `privilege` | shell | `sudo`/`doas`/`su` as a word, also after `;`, `&`, `\|`, `(`, a backtick, or `$(`; PowerShell `-Verb RunAs`, `runas`; and a command word named `sudo`, `doas`, `su`, `pkexec`, `run0`, `runas`, or `gsudo` after unquoting and path stripping (`\sudo`, `"sudo"`, `/usr/bin/sudo`, `sudo${IFS}ls`) |
+| `remote_script` | shell | `curl`/`wget … \| sh`, a shell running `$(curl …)`, `<(curl …)`, or a backtick download; PowerShell `iex`/`Invoke-Expression` with `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod`; and an interpreter (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `python*`, `node`, `deno`, `perl`, `ruby`, `php`, `pwsh`, `powershell`) in a later pipe stage after a `curl`/`wget` command, or an interpreter, `source`, `.`, or `eval` with a `curl`/`wget` substitution |
 | `system` | shell | `mkfs`, `shutdown`, `reboot`, `halt`, `poweroff`, `dd if=` |
 | `fork_bomb` | shell | `:(){ … }` |
-| `force_push` | shell | `git push` with `--force`, `--force-with-lease`, `-f` in a short-option group, or a `+` refspec, ending at a space, separator, `)`, backtick, quote, or the end |
+| `force_push` | shell | `git push` with `--force`, `--force-with-lease`, `-f` in a short-option group, or a `+` refspec, ending at a space, separator, `)`, backtick, quote, or the end; and the git parser's `push` with `--force`, `--force-with-lease`, `--mirror`, short `f`, or a `+` refspec after any global options (`git -C . push -f`) |
 | `credential` | all | a sensitive path, glob, agent-secret or credential-directory search |
 | `outside_write` | edit/write/multi_edit | path outside the workspace |
 | `outside_write` | bash | a mutating command with a path outside the workspace |
@@ -793,6 +793,58 @@ The floor, which Auto never leaves to the check:
 "Shell" is bash and PowerShell; the Default rules already apply to both. A
 flagged edit is always on the floor, so the check sees only shell commands
 and extension tools, never edit or file content.
+
+**Shell words (#71).** The shell rules are a fail-safe union. Every regex rule
+above runs on the raw command as before. A small parser (`analyzeShell`) then
+splits the command into simple commands: separators, pipelines with newline
+continuation, `(…)`, `$(…)`, `<(…)`, backticks, comments, here-docs, `\`+newline,
+`$'…'`, and the PowerShell and `cmd` dialects. Quoted arguments, the word after
+a shell's `-c`, `eval` arguments, `env -S` strings, here-doc bodies, and `cmd /c`
+are re-read as commands up to depth 8, except text arguments: `git commit|tag`
+messages, and `echo`/`printf` arguments and `grep`/`rg` patterns in the last
+pipe stage without redirection. Command words are found by skipping
+assignments, reserved words, and wrappers (`env`, `command`, `exec`, `nohup`,
+`time`, `nice`, `timeout`, `stdbuf`, `xargs`, `sudo`, `doas`, `pkexec`, `run0`)
+with their options; an unknown wrapper option, `case`, `function`, `coproc`,
+or `select` makes every later word a candidate. The parser only adds codes:
+the `privilege`, `remote_script`, and `force_push` rows above, and Default-only
+`destructive:destructive_git` for `reset --hard`, `clean -f`, remote deletes
+(`--delete`, `--prune`, short `d`, `:ref`), `checkout` with `--`, `-f`, `-m`, or
+a long option other than the tracking and progress ones, and `restore` unless
+it is `--staged` alone. Deletes stay off the floor because they name what they
+remove, so the check can match them to the request. On Windows,
+`$env:USERPROFILE`, `${env:USERPROFILE}`, `%USERPROFILE%`, `$USERPROFILE`,
+`${USERPROFILE}`, and `$env:HOME` expand to the home directory.
+
+A regex hit is dropped only on the bash tool, only when the raw command
+parsed completely (no unterminated quote or substitution, here-doc, line
+continuation, `case`, stray `)`, or depth cap), and only when the parser
+explains every match of the rule: **message** (`privilege` only) — the keyword
+lies in a text argument without a substitution of a simple top-level command,
+and nothing in the input runs text as code (an interpreter, `cmd`, `source`,
+`eval`, `exec`, `xargs`, `watch`, `script`, `ssh`, or `env -S` as any unquoted
+word, or `.` as a command); **git** (`destructive_git`, `force_push`) — the
+match starts at the `git` word of a simple top-level `push`, `checkout`, or
+`restore` without expansions whose options are all in that subcommand's table
+and not destructive, and no git command in the input uses `-c`,
+`--config-env`, `--exec-path`, or a non-builtin subcommand; **comment** (any
+shell rule) — the match lies inside a comment. Path rules are never dropped,
+and PowerShell is never dropped. The invariant is risks ⊇ main and
+floor ⊇ main except for codes listed in `explain().suppressed`. The test
+`no regression from main` checks it against a frozen copy of the previous
+policy (`internal/bridge/testdata/policy-<sha>.ts`) over a generated corpus.
+Plan mode blocks the regex patterns, any parser finding, and the mutating
+git subcommands.
+
+Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
+`x=$(curl u); sh -c "$x"`), aliases, functions, brace expansion
+(`{sudo,ls}`), `git -c alias.x='!sudo ls' x`, `git -c core.sshCommand=…`,
+`--exec-path`, `GIT_*` overrides, `curl u > x && bash x`,
+`powershell -EncodedCommand`, ANSI-C escapes (`$'\x73udo'`), or code quoted
+more than eight levels deep; main did not ask for these either. An
+unresolved `$x` never asks on its own. Other regex rules (`rm`, package
+installs, `system`) still read quoted text, so `git commit -m "rm -rf build"`
+asks.
 
 The check goes through `callModelOnce` with the session's model, 512 output
 tokens, and an 8 s timeout linked to `ctx.signal`. Its input is one JSON
