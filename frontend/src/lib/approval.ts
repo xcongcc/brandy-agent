@@ -32,6 +32,34 @@ const strings = (value: unknown): value is string[] =>
 
 const optional = (value: unknown) => value === undefined || typeof value === "string";
 
+const JUDGE_RISKS = new Set(["low", "medium", "high"]);
+const JUDGE_FAILURES = new Set(["error", "length", "empty", "invalid"]);
+
+/** A well-formed AI check note, or undefined; a malformed one is dropped. */
+function judgeNoteOf(value: unknown): JudgeNote | undefined {
+  if (!value || typeof value !== "object") return;
+  const note = value as Record<string, unknown>;
+  switch (note.status) {
+    case "ask":
+      return JUDGE_RISKS.has(note.risk as string) && typeof note.reason === "string"
+        ? { status: "ask", risk: note.risk as "low" | "medium" | "high", reason: note.reason }
+        : undefined;
+    case "unavailable":
+      return JUDGE_FAILURES.has(note.failure as string)
+        ? {
+            status: "unavailable",
+            failure: note.failure as "error" | "length" | "empty" | "invalid",
+          }
+        : undefined;
+    case "timeout":
+    case "no_model":
+    case "too_long":
+      return { status: note.status };
+    default:
+      return;
+  }
+}
+
 /** The structured request in a select title, or undefined for any other dialog. */
 export function parseApprovalRequest(dialog: {
   method?: string;
@@ -47,10 +75,7 @@ export function parseApprovalRequest(dialog: {
   if (!value || typeof value !== "object" || typeof value.tool !== "string") return;
   if (!strings(value.risks) || !strings(value.floor)) return;
   if (!optional(value.command) || !optional(value.path) || !optional(value.glob)) return;
-  const judge =
-    value.judge && typeof value.judge === "object" && typeof value.judge.status === "string"
-      ? (value.judge as JudgeNote)
-      : undefined;
+  const judge = judgeNoteOf(value.judge);
   return {
     tool: value.tool,
     command: value.command,

@@ -66,19 +66,22 @@ const PLAN_INSTRUCTIONS = `Plan mode is active.
 - Produce a concrete implementation plan: files to change, the approach, risks, and verification steps.
 - Stop after presenting the plan. The user will approve it before execution.`;
 
+/** Where a shell word can start: after a separator, a subshell, or a substitution. */
+const WORD_START = String.raw`(?:^|[\s;&|(\x60]|\$\()`;
+
 /**
- * `git push` that rewrites the remote: `--force`, `--force-with-lease`, or a
- * short-option group containing `f`.
+ * `git push` that rewrites the remote: `--force`, `--force-with-lease`, a
+ * short-option group containing `f`, or a `+` refspec such as `+main`.
  */
 const FORCE_PUSH =
-  /\bgit\s+push\b[^;&|\n]*?\s(?:--force(?:-with-lease)?(?:=\S*)?|-[A-Za-z]*f[A-Za-z]*)(?=\s|$)/;
+  /\bgit\s+push\b[^;&|\n]*?\s(?:--force(?:-with-lease)?(?:=[^\s;&|)\x60'"]*)?|-[A-Za-z]*f[A-Za-z]*|\+[^\s;&|)\x60'"]+)(?=[\s;&|)\x60'"]|$)/;
 
 /**
  * Shell rules the Default mode asks about. The id becomes the risk code
  * `destructive:<id>`; several rules may share an id.
  */
 const DANGEROUS_BASH = [
-  { re: /(^|\s)(sudo|doas|su)\b/, id: "privilege" },
+  { re: new RegExp(`${WORD_START}(sudo|doas|su)\\b`), id: "privilege" },
   // PowerShell elevation: `Start-Process … -Verb RunAs` and runas.exe.
   { re: /-Verb(?:\s+|:)['"]?RunAs\b|(^|\s)runas(\.exe)?\s/i, id: "privilege" },
   { re: /\brm\s+(-[^\s]*\s+)*-[^\s]*[rf]/, id: "recursive_removal" },
@@ -91,6 +94,11 @@ const DANGEROUS_BASH = [
   { re: /\bdd\s+if=/, id: "raw_disk_write" },
   { re: /\bchmod\s+-R|\bchown\s+-R/, id: "recursive_permission" },
   { re: /\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b/, id: "remote_script" },
+  // A shell running a download: `sh -c "$(curl …)"`, `bash <(curl …)`.
+  {
+    re: /\b(sh|bash|zsh|source)\b[^;&|]*?(\$\(|<\(|\x60)\s*(curl|wget)\b/,
+    id: "remote_script",
+  },
   // PowerShell download-and-run: `iex (irm …)` or `irm … | iex`.
   {
     re: /\b(iex|Invoke-Expression)\b[\s\S]*\b(iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b|\b(iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^|]*\|\s*(iex|Invoke-Expression)\b/i,
@@ -339,21 +347,21 @@ export type Classification = { risks: RiskCode[]; floor: FloorCode[] };
  * Tokens of a shell command that name a path: anything with a separator,
  * a leading `.` or `~`, or a drive letter. Flags and URLs are skipped.
  */
-function commandPaths(command: string) {
+function commandPaths(command: string, windows: boolean) {
   const out: string[] = [];
-  for (const raw of command.match(/(?:^|\s)([^\s;|&()<>]+)/g) ?? []) {
-    const token = raw.trim().replace(/^['"]|['"]$/g, "");
+  // A word starts after whitespace, a separator, a redirection, a subshell,
+  // or a backtick, so `cat<~/x` and `echo x>>/etc/hosts` yield their paths.
+  for (const raw of command.match(/(?:^|[\s;|&()<>\x60])[^\s;|&()<>\x60]+/g) ?? []) {
+    const token = raw.replace(/^[\s;|&()<>\x60]/, "").replace(/^['"]|['"]$/g, "");
     if (!token || token.startsWith("-") || token.includes("://")) continue;
-    if (
-      !token.includes("/") &&
-      !token.includes("\\") &&
-      !token.startsWith(".") &&
-      !token.startsWith("~") &&
-      !/^[A-Za-z]:/.test(token)
-    ) {
-      continue;
-    }
-    out.push(token);
+    const path =
+      token.includes("/") ||
+      token.startsWith(".") ||
+      token.startsWith("~") ||
+      // Backslashes and drive letters are path syntax only on Windows; in a
+      // POSIX shell `\n` or `x\.env` is an escape.
+      (windows && (token.includes("\\") || /^[A-Za-z]:/.test(token)));
+    if (path) out.push(token);
   }
   return out;
 }
@@ -386,7 +394,7 @@ export function createPolicy(options: {
     return bare
       .replace(/^\$\{HOME\}/, home)
       .replace(/^\$HOME/, home)
-      .replace(/^~(?=$|[\\/])/, home);
+      .replace(windows ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/, home);
   };
 
   const insideWorkspace = (p: string) =>
@@ -445,7 +453,7 @@ export function createPolicy(options: {
         }
         if (FORCE_PUSH.test(command)) floor.add("force_push");
         let outside = false;
-        for (const token of commandPaths(command)) {
+        for (const token of commandPaths(command, windows)) {
           if (!insideWorkspace(token)) {
             risks.add("outside_command");
             outside = true;
@@ -738,6 +746,16 @@ export function lastUserText(branch: any[]) {
  * long to be judged whole. The user message and workspace are context and
  * are cut instead.
  */
+/**
+ * The tool-call field the AI check judges: the command of a shell tool, the
+ * whole input as JSON for any other tool. AI allows are keyed on it, so an
+ * allow never covers an input the check did not see.
+ */
+export function judgeField(tool: string, input: Record<string, unknown>) {
+  if (!SHELL_TOOLS.has(tool)) return JSON.stringify(input);
+  return typeof input.command === "string" ? input.command : "";
+}
+
 export function judgeInput(call: {
   tool: string;
   input: Record<string, unknown>;
@@ -747,11 +765,7 @@ export function judgeInput(call: {
   userMessage: string;
 }): string | undefined {
   const shell = SHELL_TOOLS.has(call.tool);
-  const field = shell
-    ? typeof call.input.command === "string"
-      ? call.input.command
-      : ""
-    : JSON.stringify(call.input);
+  const field = judgeField(call.tool, call.input);
   if (utf8Length(field) > JUDGE_FIELD_LIMIT) return;
   const data = {
     tool: call.tool,
@@ -954,7 +968,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     platform: options.platform,
   });
 
-  // AI-check allows by grant key, kept apart from the user's grants. They live
+  // AI-check allows by tool and judged field, kept apart from the user's grants. They live
   // in memory only and are dropped whenever the mode is set, so a session
   // switched back to Auto asks the AI check again.
   const judgeAllows = new Map<string, { reason: string; model: string }>();
@@ -1251,13 +1265,16 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
 
     let judge: JudgeNote | undefined;
     if (mode === "auto" && floor.length === 0) {
-      const cached = judgeAllows.get(key);
+      // Keyed on the judged field, not the grant key: two calls that share a
+      // path or command but differ elsewhere are judged separately.
+      const judgeKey = `${name}\u0000${judgeField(name, input)}`;
+      const cached = judgeAllows.get(judgeKey);
       if (cached) {
         recordApproval(event.toolCallId, name, cached, true);
         return;
       }
       if (ctx.signal?.aborted) return { ...CANCELLED };
-      const outcome = await askJudge(key, ctx, name, input, risks);
+      const outcome = await askJudge(judgeKey, ctx, name, input, risks);
       if (outcome.kind === "aborted" || ctx.signal?.aborted) return { ...CANCELLED };
       if (outcome.kind === "allow") {
         recordApproval(event.toolCallId, name, outcome, false);

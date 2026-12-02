@@ -766,18 +766,21 @@ runs; `classify(name, input)` returns no risk code and the call runs; in
 Auto, a floor code asks the user without a check, a cached AI allow runs,
 otherwise the AI check decides; without a UI the call is blocked; otherwise
 the approval dialog. `classify` is the one policy entry (#24 part 1). It
-scans every rule and every path token, and checks Windows paths (`C:\…`,
-`\\server\…`, backslash-relative) with `path.win32`.
+scans every rule and every path token. A path token starts after whitespace,
+`;`, `|`, `&`, `(`, `<`, `>`, or a backtick, so `cat<~/x` and `echo x>>/etc/hosts`
+count. Backslash and drive-letter tokens are paths only on Windows, where they
+are checked with `path.win32` (`C:\…`, `\\server\…`, backslash-relative); in a
+POSIX shell `\n` and `x\.env` are escapes.
 
 The floor, which Auto never leaves to the check:
 
 | Code | Applies to | Rule |
 |---|---|---|
-| `privilege` | shell | `sudo`/`doas`/`su`, PowerShell `-Verb RunAs`, `runas` |
-| `remote_script` | shell | `curl`/`wget … \| sh`, PowerShell `iex`/`Invoke-Expression` with `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
+| `privilege` | shell | `sudo`/`doas`/`su` as a word, also after `;`, `&`, `\|`, `(`, a backtick, or `$(`; PowerShell `-Verb RunAs`, `runas` |
+| `remote_script` | shell | `curl`/`wget … \| sh`, a shell running `$(curl …)`, `<(curl …)`, or a backtick download; PowerShell `iex`/`Invoke-Expression` with `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
 | `system` | shell | `mkfs`, `shutdown`, `reboot`, `halt`, `poweroff`, `dd if=` |
 | `fork_bomb` | shell | `:(){ … }` |
-| `force_push` | shell | `git push` with `--force`, `--force-with-lease`, or `-f` in a short-option group |
+| `force_push` | shell | `git push` with `--force`, `--force-with-lease`, `-f` in a short-option group, or a `+` refspec, ending at a space, separator, `)`, backtick, quote, or the end |
 | `credential` | all | a sensitive path, glob, agent-secret or credential-directory search |
 | `outside_write` | edit/write/multi_edit | path outside the workspace |
 | `outside_write` | bash | a mutating command with a path outside the workspace |
@@ -799,9 +802,13 @@ The check never denies. A timeout, provider error, `length`, empty or
 malformed reply, or no model asks with a note; nothing retries and the mode
 stays. A stopped run (`ctx.signal`) returns `Cancelled.` without a dialog.
 
-AI allows are kept by grant key in a map separate from user grants, in
-memory only, and cleared on every mode change and session start; identical
-calls share one check in flight, and a check that finishes after a mode
+AI allows are keyed on the tool and the exact field the check saw (the
+command of a shell tool, the whole input as JSON otherwise), not on the grant
+key, so an allow never covers a call that differs in a field the grant key
+leaves out. They are kept in a map separate from user grants, in
+memory only, and cleared on every mode change and session start; calls with the
+same judged field share one check in flight; a call too long to judge never
+hits the cache, and a check that finishes after a mode
 change is not cached. Each AI-approved call, cached or not, appends a
 `brandy-agent-approval` custom entry (`toolCallId`, `tool`, `risk`, `reason`,
 `model`, `cached`), which stays out of the model context and becomes a badge

@@ -346,17 +346,17 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 **背景。** #50 要求在默认权限和完全权限之间增加一档：由 AI 判断被标记的工具调用能否直接执行，高风险、无法判断或判断不可用的调用仍交给用户。pi 没有权限模式；审批由 bridge 负责（ADR-008、ADR-010），模型调用也只能在 bridge 中发起（ADR-025）。
 
-**决策。** 自动授权（`auto`）是第三种按会话保存的模式。`tool_call` 中的顺序：计划模式拦截；开关关闭或完全权限直接运行；用户的 grant 直接运行；`classify(name, input)` 没有风险代码时直接运行；自动授权下，有底线代码则不经判断询问用户，命中 AI 放行缓存则运行，否则由 AI 判断；没有 UI 时拦截；否则弹出审批对话框。`classify` 是唯一的策略入口（#24 第 1 部分），检查全部规则和全部路径片段，并用 `path.win32` 检查 Windows 路径（`C:\…`、`\\server\…`、反斜杠相对路径）。
+**决策。** 自动授权（`auto`）是第三种按会话保存的模式。`tool_call` 中的顺序：计划模式拦截；开关关闭或完全权限直接运行；用户的 grant 直接运行；`classify(name, input)` 没有风险代码时直接运行；自动授权下，有底线代码则不经判断询问用户，命中 AI 放行缓存则运行，否则由 AI 判断；没有 UI 时拦截；否则弹出审批对话框。`classify` 是唯一的策略入口（#24 第 1 部分），检查全部规则和全部路径片段。路径片段从空白、`;`、`|`、`&`、`(`、`<`、`>` 或反引号之后开始，所以 `cat<~/x` 和 `echo x>>/etc/hosts` 都会被检查。反斜杠和盘符片段只在 Windows 上算路径，并用 `path.win32` 检查（`C:\…`、`\\server\…`、反斜杠相对路径）；在 POSIX shell 中 `\n`、`x\.env` 是转义。
 
 底线（自动授权从不交给判断）：
 
 | 代码 | 适用于 | 规则 |
 |---|---|---|
-| `privilege` | shell | `sudo`/`doas`/`su`、PowerShell `-Verb RunAs`、`runas` |
-| `remote_script` | shell | `curl`/`wget … \| sh`、PowerShell `iex`/`Invoke-Expression` 配合 `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
+| `privilege` | shell | 作为单词出现的 `sudo`/`doas`/`su`，包括在 `;`、`&`、`\|`、`(`、反引号或 `$(` 之后；PowerShell `-Verb RunAs`、`runas` |
+| `remote_script` | shell | `curl`/`wget … \| sh`、shell 运行 `$(curl …)`、`<(curl …)` 或反引号中的下载；PowerShell `iex`/`Invoke-Expression` 配合 `iwr`/`irm`/`Invoke-WebRequest`/`Invoke-RestMethod` |
 | `system` | shell | `mkfs`、`shutdown`、`reboot`、`halt`、`poweroff`、`dd if=` |
 | `fork_bomb` | shell | `:(){ … }` |
-| `force_push` | shell | 带 `--force`、`--force-with-lease` 或短选项组中含 `-f` 的 `git push` |
+| `force_push` | shell | 带 `--force`、`--force-with-lease`、短选项组中含 `-f` 或 `+` refspec 的 `git push`，选项以空白、分隔符、`)`、反引号、引号或结尾收尾 |
 | `credential` | 全部 | 敏感路径、glob、pi 凭据或凭据目录搜索 |
 | `outside_write` | edit/write/multi_edit | 工作区外的路径 |
 | `outside_write` | bash | 带工作区外路径的修改类命令 |
@@ -366,7 +366,7 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 判断通过 `callModelOnce` 发起：会话模型、512 个输出 token、与 `ctx.signal` 关联的 8 秒超时。输入是一个作为数据包起来的 JSON 对象：工具、命令或工具输入的 JSON（至多 2 KB；更长时以 `too_long` 询问，从不判断被截断的调用）、风险代码、工作区、操作系统和最后一条用户消息（作为上下文：在字符边界截到 1 KB 并标注 `[truncated]`）。回答必须恰好是 `{"decision":"allow"|"ask","risk":"low"|"medium"|"high","reason":"…"}`，理由至多 160 个字符；只有 `allow` 且 `low` 才运行。判断从不拒绝。超时、提供商错误、`length`、空或格式不对的回答、没有模型都会附说明询问；不重试，也不改变模式。运行被停止（`ctx.signal`）时返回 `Cancelled.`，不弹对话框。
 
-AI 放行按 grant key 存在与用户 grant 分开的表中，只在内存，每次切换模式和会话启动时清空；相同调用在判断进行中共用一次判断，模式切换后才完成的判断不进缓存。每次 AI 放行（无论是否命中缓存）都追加一条 `brandy-agent-approval` 自定义条目（`toolCallId`、`tool`、`risk`、`reason`、`model`、`cached`），它不进入模型上下文，在工具卡片上显示为标记。对话框打开时切换模式不会关闭它：它的回答决定这一次调用，新模式从下一次调用起生效。
+AI 放行按工具和判断看到的那个字段（shell 工具的命令，其他工具的整个输入 JSON）存放，而不是按 grant key，所以放行不会覆盖在 grant key 之外的字段上不同的调用。它们存在与用户 grant 分开的表中，只在内存，每次切换模式和会话启动时清空；判断字段相同的调用在判断进行中共用一次判断，过长而无法判断的调用从不命中缓存，模式切换后才完成的判断不进缓存。每次 AI 放行（无论是否命中缓存）都追加一条 `brandy-agent-approval` 自定义条目（`toolCallId`、`tool`、`risk`、`reason`、`model`、`cached`），它不进入模型上下文，在工具卡片上显示为标记。对话框打开时切换模式不会关闭它：它的回答决定这一次调用，新模式从下一次调用起生效。
 
 审批对话框携带结构化请求（#24 第 2 部分）：select 标题首行为 `brandy-agent:approval`，第二行是一行 JSON，含工具、目标、风险与底线代码以及判断说明。前端翻译代码，把模型给出的理由作为数据显示。`DialogDock` 中按选项文字匹配的逻辑已删除：bridge 随应用发布并做版本校验，所以没有标记的 select 一律是普通问题。
 

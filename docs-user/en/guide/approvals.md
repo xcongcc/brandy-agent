@@ -73,7 +73,7 @@ Full access and Auto do not change plan mode or project trust. Neither is a sand
 
 In Auto, a call that Smart does not flag runs, as in Default. For a call that Smart flags, brandy asks the session's current model whether the call is low-risk and fits your request. The model can only let the call run or leave it to you; it never denies a call.
 
-- **Runs:** the model answered "allow" at low risk. The tool card shows an **Auto-approved** badge with the model's reason; point at it for the full text. The reason is the model's own words and is not translated. The same call (same tool and command) later in the session runs without a new check and gets the same badge.
+- **Runs:** the model answered "allow" at low risk. The tool card shows an **Auto-approved** badge with the model's reason; point at it for the full text. The reason is the model's own words and is not translated. The same call (same tool and the same command, or for an extension tool the same input) later in the session runs without a new check and gets the same badge.
 - **Asks you:** the model answered "ask", or "allow" at medium or high risk. The approval dialog shows its risk and reason.
 - **Asks you with a note:** the check could not decide. The dialog says why: the check timed out (after 8 seconds), no model is selected, the command is too long to check (over 2 KB), the provider returned an error, or the answer was cut off, empty, or not in the expected format. brandy does not retry and stays in Auto.
 - **Stops:** when you stop the run while the check is running, the call is cancelled without a dialog.
@@ -83,10 +83,10 @@ These calls always ask you in Auto, without the AI check:
 | Always asks | Examples |
 |---|---|
 | Elevated privileges | `sudo`, `doas`, `su`, PowerShell `Start-Process -Verb RunAs` |
-| Downloaded scripts | `curl … \| sh`, PowerShell `iex (irm …)` |
+| Downloaded scripts | `curl … \| sh`, `sh -c "$(curl …)"`, `bash <(curl …)`, PowerShell `iex (irm …)` |
 | System and disk commands | `mkfs`, `shutdown`, `reboot`, `dd if=` |
 | Fork bombs | `:(){ :\|:& };:` |
-| Force pushes | `git push --force`, `--force-with-lease`, `-f` |
+| Force pushes | `git push --force`, `--force-with-lease`, `-f`, `git push origin +main` |
 | Credentials and secrets | Any sensitive file or credential folder in a command, edit, read, or search |
 | Changes outside the project | Edits and writes outside the workspace, shell commands that change files with a path outside it, and any PowerShell command with a path outside it |
 

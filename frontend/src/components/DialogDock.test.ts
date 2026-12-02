@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { parseApprovalRequest } from "../lib/approval";
 import { setLocale } from "../lib/i18n";
 import type { ExtensionDialog } from "../lib/pi-types";
 import { DialogDock } from "./DialogDock";
@@ -138,6 +139,33 @@ describe("DialogDock approvals", () => {
     await act(async () => view.options[0]!.click());
     expect(view.onRespond).toHaveBeenCalledWith({ value: "Allow once" });
     await view.unmount();
+  });
+
+  it("drops a malformed AI check note and still renders the approval", async () => {
+    const valid = { status: "ask", risk: "high", reason: "Production." };
+    expect(
+      parseApprovalRequest(
+        approval({ tool: "bash", command: "ls", risks: [], floor: [], judge: valid }),
+      )?.judge,
+    ).toEqual(valid);
+    for (const judge of [
+      { status: "ask", reason: {} },
+      { status: "ask", risk: "extreme", reason: "x" },
+      { status: "ask", risk: "high" },
+      { status: "unavailable", failure: "boom" },
+      { status: "later" },
+      "ask",
+    ]) {
+      const dialog = approval({ tool: "bash", command: "ls", risks: [], floor: [], judge });
+      const request = parseApprovalRequest(dialog);
+      expect(request?.tool, JSON.stringify(judge)).toBe("bash");
+      expect(request?.judge, JSON.stringify(judge)).toBeUndefined();
+      const view = await render(dialog);
+      const text = view.container.textContent ?? "";
+      expect(text, JSON.stringify(judge)).toContain("Allow bash?");
+      expect(view.container.querySelector("[data-judge-reason]")).toBeNull();
+      await view.unmount();
+    }
   });
 
   it("treats an unmarked Allow once/Deny select as an ordinary question", async () => {
