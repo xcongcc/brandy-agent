@@ -27,6 +27,7 @@ import {
   KEEP,
   PLAN_BLOCKS,
   PLAN_READS,
+  POSIX_NAMES,
   POSIX_OPTIONS,
   RECORDED,
   RECORDED_WINDOWS,
@@ -34,8 +35,12 @@ import {
   SILENT,
   TEXT_OUTSIDE,
   WINDOWS_ADDED,
+  WINDOWS_BASH_ADDED,
+  WINDOWS_BASH_KEEP,
   WINDOWS_GAPS,
   WINDOWS_OPTIONS,
+  WINDOWS_PLAN_BLOCKS,
+  WINDOWS_PLAN_READS,
   windowsCorpus,
 } from "./testdata/policy-corpus";
 import { createPolicy as mainPolicy } from "./testdata/policy-cfa4034";
@@ -1500,6 +1505,26 @@ describe("shell word rules", () => {
     });
   }
 
+  it("adds each Windows bash name row", () => {
+    for (const [command, risks, floor] of WINDOWS_BASH_ADDED) {
+      const got = windows.classify("bash", { command });
+      for (const code of risks) expect(got.risks, command).toContain(code);
+      expect([...got.floor].sort() as string[], command).toEqual([...floor].sort());
+    }
+    for (const command of WINDOWS_BASH_KEEP) {
+      const got = windows.classify("bash", { command });
+      expect(got.risks, command).toContain("destructive:privilege");
+      expect(got.floor, command).toContain("privilege");
+    }
+  });
+
+  it("keeps exact names on POSIX", () => {
+    for (const [command, asks] of POSIX_NAMES) {
+      expect(posix.classify("bash", { command }), command).toEqual({ risks: [], floor: [] });
+      expect(windows.classify("bash", { command }).risks.length > 0, command).toBe(asks);
+    }
+  });
+
   it("asks in Default for every #71 gap", async () => {
     resetCarry();
     const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
@@ -1748,9 +1773,17 @@ describe("shell word rules", () => {
     expect(posix.classify("bash", { command: ":(){ :|:& };:" }).floor).toContain("fork_bomb");
   });
 
-  /** A bridge with plan mode on; `run` returns the plan-mode block reason, if any. */
-  const planBridge = async () => {
-    const { handlers, commands } = loadBridge();
+  /**
+   * A bridge with plan mode on; `run` returns the plan-mode block reason, if
+   * any. With `windows` the bridge runs with the Windows platform.
+   */
+  const planBridge = async ({ windows = false }: { windows?: boolean } = {}) => {
+    const { handlers, commands } = windows
+      ? loadBridge(
+          { BRANDY_AGENT_WORKSPACE: "C:\\work\\project" },
+          { path: win32, platform: "win32" },
+        )
+      : loadBridge();
     const ctx = context(() => {});
     await commands.get("brandy-agent-plan")!("on", ctx);
     return async (command: string) => {
@@ -1770,6 +1803,16 @@ describe("shell word rules", () => {
   it("allows text commands in plan mode", async () => {
     const run = await planBridge();
     for (const command of PLAN_READS) expect(await run(command), command).toBeUndefined();
+  });
+
+  it("blocks Windows names and write options in plan mode on Windows", async () => {
+    const run = await planBridge({ windows: true });
+    for (const command of WINDOWS_PLAN_BLOCKS) expect(await run(command), command).toBeDefined();
+  });
+
+  it("allows read-only Windows commands in plan mode on Windows", async () => {
+    const run = await planBridge({ windows: true });
+    for (const command of WINDOWS_PLAN_READS) expect(await run(command), command).toBeUndefined();
   });
 
   it("plan mode never allows what Default flags as destructive", async () => {
