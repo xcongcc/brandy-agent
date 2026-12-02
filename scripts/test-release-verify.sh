@@ -417,7 +417,7 @@ case "$*" in
     elif [ -f "$TEST_STATE/created" ]; then
       n=$(($(cat "$TEST_STATE/lists") + 1))
       echo "$n" >"$TEST_STATE/lists"
-      [ "$n" -le "${TEST_LIST_MISSES:-0}" ] || echo 42
+      [ "$n" -le "$TEST_LIST_MISSES" ] || echo 42
     fi ;;
   *'/releases/42/assets?per_page=100'*)
     n=$(($(cat "$TEST_STATE/assets" 2>/dev/null || echo 0) + 1))
@@ -433,16 +433,16 @@ esac
 EOF
 chmod +x "$tmp/new-draft-bin/bun" "$tmp/new-draft-bin/sleep" "$tmp/new-draft-bin/gh"
 
-# expect_new_draft <name> <existing> <failures> <error> <want> <asset reads> <sleeps> [message]
+# expect_new_draft <name> <existing> <list misses> <asset failures> <error> <want> <asset reads> <sleeps> [message]
 expect_new_draft() {
-  name=$1 existing=$2 failed=$3 error=$4 want=$5 reads=$6 sleeps=$7 message=${8:-}
+  name=$1 existing=$2 list_misses=$3 failed=$4 error=$5 want=$6 reads=$7 sleeps=$8 message=${9:-}
   state=$tmp/new-draft-$name
   mkdir -p "$state"
   : >"$state/sleeps"
   echo 0 >"$state/assets"
   echo 0 >"$state/lists"
   status=0
-  PATH="$tmp/new-draft-bin:$PATH" TEST_STATE="$state" TEST_EXISTING="$existing" TEST_LIST_MISSES="${list_misses:-0}" \
+  PATH="$tmp/new-draft-bin:$PATH" TEST_STATE="$state" TEST_EXISTING="$existing" TEST_LIST_MISSES="$list_misses" \
     TEST_FAILURES="$failed" TEST_ERROR="$error" \
     GITHUB_REPOSITORY=example/brandy-agent GITHUB_ACTIONS=true GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$tag" \
     GITHUB_SHA=verified-commit BRANDY_AGENT_VERSION="$v" \
@@ -467,14 +467,14 @@ expect_new_draft() {
   fi
 }
 
-expect_new_draft 404-then-visible 0 2 'Not Found (HTTP 404)' pass 3 '1 2 '
-expect_new_draft 404-persists 0 9 'Not Found (HTTP 404)' fail 5 '1 2 4 8 ' \
+expect_new_draft 404-then-visible 0 0 2 'Not Found (HTTP 404)' pass 3 '1 2 '
+expect_new_draft 404-persists 0 0 9 'Not Found (HTTP 404)' fail 5 '1 2 4 8 ' \
   'could not inspect draft assets'
-expect_new_draft 500 0 1 'Server Error (HTTP 500)' fail 1 '' 'could not inspect draft assets'
-expect_new_draft existing-404 1 1 'Not Found (HTTP 404)' fail 1 '' 'could not inspect draft assets'
+expect_new_draft 500 0 0 1 'Server Error (HTTP 500)' fail 1 '' 'could not inspect draft assets'
+expect_new_draft existing-404 1 0 1 'Not Found (HTTP 404)' fail 1 '' 'could not inspect draft assets'
 # The releases list answers 200 before it includes the new draft.
-list_misses=1 expect_new_draft list-empty-then-visible 0 0 '' pass 1 '1 '
-list_misses=9 expect_new_draft list-stays-empty 0 0 '' fail 0 '1 2 4 8 ' \
+expect_new_draft list-empty-then-visible 0 1 0 '' pass 1 '1 '
+expect_new_draft list-stays-empty 0 9 0 '' fail 0 '1 2 4 8 ' \
   'could not resolve the new draft'
 
 if sh "$root/scripts/release.sh" publish "$v-rc.1" </dev/null >"$tmp/publish-rc.log" 2>&1 ||
