@@ -415,6 +415,7 @@ export const zh = {
   "No textual diff for this file.": "此文件没有文本差异。",
   "File contents copied": "文件内容已复制",
   "Could not copy": "无法复制",
+  "Message copied": "消息已复制",
   Copy: "复制",
   "Close preview": "关闭预览",
   "Reading file…": "正在读取文件…",

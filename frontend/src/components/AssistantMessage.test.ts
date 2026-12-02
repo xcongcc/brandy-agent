@@ -8,6 +8,9 @@ import { clearUiErrors, uiErrors } from "../lib/ui-errors";
 import { AssistantMessage } from "./AssistantMessage";
 
 const control = vi.hoisted(() => ({ failTool: "", failMarkdown: false }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+
+vi.mock("../lib/toast", () => ({ toast }));
 
 vi.mock("./ToolCard", () => ({
   ToolCard: ({ tool }: { tool: ToolBlock }) => {
@@ -31,6 +34,8 @@ beforeEach(() => {
   clearUiErrors();
   control.failTool = "";
   control.failMarkdown = false;
+  toast.success.mockReset();
+  toast.error.mockReset();
 });
 
 afterEach(async () => {
@@ -39,6 +44,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
   consoleError.mockRestore();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "clipboard");
   setLocale("en");
 });
 
@@ -98,5 +104,97 @@ describe("AssistantMessage error boundaries", () => {
     const text = container.textContent ?? "";
     expect(text).toContain("无法显示 read 工具调用");
     expect(text).toContain("格式渲染失败，已按纯文本显示。");
+  });
+});
+
+function answer(overrides: Partial<AssistantItem> = {}): AssistantItem {
+  return {
+    kind: "assistant",
+    id: "m2",
+    blocks: [
+      { kind: "text", text: "# Plan\n\n- **one**" },
+      { kind: "text", text: "```ts\nconst a = 1;\n```" },
+    ],
+    ...overrides,
+  };
+}
+
+function stubClipboard(writeText: (text: string) => Promise<void>) {
+  const spy = vi.fn(writeText);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: spy } });
+  return spy;
+}
+
+function copyButton(container: HTMLElement) {
+  return [...container.querySelectorAll("button")].find((b) => b.textContent === "Copy");
+}
+
+describe("AssistantMessage copy", () => {
+  it("copies the Markdown source of every text block, not the rendered text", async () => {
+    const writeText = stubClipboard(async () => {});
+    const container = await render(answer());
+    const button = copyButton(container);
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+    expect(writeText).toHaveBeenCalledWith("# Plan\n\n- **one**\n\n```ts\nconst a = 1;\n```");
+    expect(toast.success).toHaveBeenCalledWith("Message copied");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows the footer for Copy even without a time or usage", async () => {
+    const container = await render(answer());
+    const footer = container.querySelector("[data-slot=message-footer]");
+    expect(footer?.querySelector("time")).toBeNull();
+    expect(copyButton(container)).toBeDefined();
+  });
+
+  it("reveals Copy on hover and on keyboard focus", async () => {
+    const container = await render(answer());
+    const wrapper = copyButton(container)!.parentElement!;
+    expect(wrapper.className).toContain("opacity-0");
+    expect(wrapper.className).toContain("group-hover/message:opacity-100");
+    expect(wrapper.className).toContain("group-focus-within/message:opacity-100");
+    expect(copyButton(container)!.hasAttribute("title")).toBe(false);
+  });
+
+  it("shows an error toast when the clipboard refuses", async () => {
+    stubClipboard(async () => {
+      throw new Error("denied");
+    });
+    const container = await render(answer());
+    await act(async () => copyButton(container)!.click());
+    expect(toast.error).toHaveBeenCalledWith("Could not copy");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("offers no Copy while streaming, when folded into steps, or without text", async () => {
+    for (const item of [
+      answer({ live: true }),
+      // A preamble folded into the thinking row is not the answer.
+      {
+        ...message(),
+        blocks: [{ kind: "thinking", text: "think" }, ...message().blocks],
+      } as AssistantItem,
+      answer({
+        blocks: [{ kind: "image", image: { type: "image", mimeType: "image/png", data: "AA==" } }],
+      }),
+      answer({ blocks: [{ kind: "text", text: "  " }] }),
+    ]) {
+      const container = await render(item);
+      expect(copyButton(container)).toBeUndefined();
+      await act(async () => root!.unmount());
+      root = null;
+      container.remove();
+    }
+  });
+
+  it("labels Copy and its toast in Chinese", async () => {
+    setLocale("zh");
+    stubClipboard(async () => {});
+    const container = await render(answer());
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "复制");
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+    expect(toast.success).toHaveBeenCalledWith("消息已复制");
   });
 });

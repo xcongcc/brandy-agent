@@ -191,6 +191,11 @@ export function mockTranscript(path: string): Transcript {
             type: "text",
             text: "Fixed. A rename now invalidates both the old and new path, so the next lookup misses and reloads from disk.\n\nI added a regression test that renames a cached file and asserts the new path is not served stale.",
           },
+          // A second text block: Copy joins the blocks' Markdown source.
+          {
+            type: "text",
+            text: "**Changed**\n\n- `src/cache/watch.ts`: invalidate `event.path` too\n\n```ts\ninvalidate(event.path)\n```",
+          },
         ],
         stopReason: "stop",
         timestamp: now - 1000 * 60 * 9,
