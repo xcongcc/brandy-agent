@@ -321,10 +321,11 @@ function isMutatingBash(command: string) {
 // The rules above read the raw command text. The parser below splits a
 // command into simple commands and words, so the policy can add what those
 // regexes miss (`\sudo ls`, `git -C . push -f`, `curl … | python3`) and can
-// show that a regex hit is only text (a commit message, an echo argument). It never
-// replaces the regexes: it adds risks, and removes a regex hit only with one
-// of the evidence kinds in `createPolicy`. Static analysis has limits:
-// variables, aliases, functions, and `GIT_*` overrides are not resolved.
+// show that a regex hit is only text (a commit message, an echo or grep
+// argument). It never replaces the regexes: it adds risks, and removes a
+// regex hit only with one of the evidence kinds in `createPolicy`. Static
+// analysis has limits: variables, aliases, functions, and `GIT_*` overrides
+// are not resolved.
 
 type Dialect = "posix" | "powershell" | "cmd";
 
@@ -671,7 +672,9 @@ const PUSH_LONG = new Set([
   "--thin",
   "--no-thin",
 ]);
-const PUSH_DENIED = new Set(["--receive-pack", "--exec", "--push-option"]);
+const PUSH_DENIED = ["--receive-pack", "--exec", "--push-option"];
+// Exact on purpose: git takes a unique prefix of a long option, so an
+// abbreviation (`--det`) is unknown here and asks.
 const CHECKOUT_LONG = new Set([
   "--track",
   "--no-track",
@@ -685,6 +688,31 @@ const CHECKOUT_LONG = new Set([
   "--no-recurse-submodules",
 ]);
 const RESTORE_LONG = new Set(["--quiet", "--progress", "--no-progress", "--ignore-unmerged"]);
+/** `git switch` long options that never discard work; the first three take a value. */
+const SWITCH_VALUES = new Set(["--create", "--force-create", "--orphan"]);
+const SWITCH_LONG = new Set([
+  ...SWITCH_VALUES,
+  "--detach",
+  "--guess",
+  "--no-guess",
+  "--track",
+  "--no-track",
+  "--quiet",
+  "--progress",
+  "--no-progress",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+  "--ignore-other-worktrees",
+]);
+
+/**
+ * True when `opt` names the long option `full` the way git reads it: a git
+ * subcommand accepts any unique prefix (`--har` is `--hard`). Denylists match
+ * by prefix, so an ambiguous prefix, which git rejects, also asks; allowlists
+ * stay exact, so an abbreviation of an allowed option is unknown and asks.
+ */
+const abbrev = (opt: string, full: string) => opt.length > 2 && full.startsWith(opt);
+const longName = (text: string) => text.split("=")[0];
 
 type GitVerdict = {
   sub: string;
@@ -728,9 +756,10 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
       if (text.startsWith("--")) {
         const eq = text.indexOf("=");
         const opt = eq < 0 ? text : text.slice(0, eq);
-        if (opt === "--force" || opt === "--force-with-lease" || opt === "--mirror") force = true;
-        else if (opt === "--delete" || opt === "--prune") destructive = true;
-        else if (PUSH_DENIED.has(opt)) {
+        if (["--force", "--force-with-lease", "--mirror"].some((full) => abbrev(opt, full))) {
+          force = true;
+        } else if (abbrev(opt, "--delete") || abbrev(opt, "--prune")) destructive = true;
+        else if (PUSH_DENIED.some((full) => abbrev(opt, full))) {
           unknown = true;
           if (eq < 0) j++;
         } else if (opt === "--repo") {
@@ -751,9 +780,12 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
       else if (text.startsWith(":")) destructive = true;
     }
   } else if (sub === "checkout") {
-    // Without a branch option `git checkout <opts> <path>` overwrites the path,
-    // so only a checkout that creates, tracks, or detaches a branch is harmless.
+    // Without a branch option `git checkout <opts> <x>` overwrites the path
+    // `x` when no ref of that name exists. The policy cannot see refs or
+    // files, so any positional argument without a branch option asks; only
+    // `-` and `@{-N}` (the previous branch) are never paths.
     let branch = false;
+    let positional = 0;
     for (let j = 0; j < args.length; j++) {
       const text = args[j];
       if (text === "--") destructive = true;
@@ -775,9 +807,30 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
           if (letter === "t") branch = true;
           else if (letter !== "q") destructive = true;
         }
+      } else if (!text.startsWith("-") && !/^@\{-\d+\}$/.test(text)) positional++;
+    }
+    if (!branch && positional > 0) destructive = true;
+    if (!branch) unknown = true;
+  } else if (sub === "switch") {
+    // `-f`, `--discard-changes`, `--merge`, `--conflict`, and every option or
+    // abbreviation not in `SWITCH_LONG` may discard or merge local changes.
+    for (let j = 0; j < args.length; j++) {
+      const text = args[j];
+      if (text.startsWith("--")) {
+        const opt = longName(text);
+        if (!SWITCH_LONG.has(opt)) destructive = true;
+        else if (SWITCH_VALUES.has(opt) && !text.includes("=")) j++;
+      } else if (shortGroup(text)) {
+        for (let i = 1; i < text.length; i++) {
+          const letter = text[i];
+          if (letter === "c" || letter === "C") {
+            if (i === text.length - 1) j++;
+            break;
+          }
+          if (!"dtq".includes(letter)) destructive = true;
+        }
       }
     }
-    if (!branch) unknown = true;
   } else if (sub === "restore") {
     let staged = false;
     let worktree = false;
@@ -789,7 +842,11 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
         else if (opt === "--worktree") worktree = true;
         else if (opt === "--source") {
           if (!text.includes("=")) j++;
-        } else if (!RESTORE_LONG.has(opt)) unknown = true;
+        } else if (!RESTORE_LONG.has(opt)) {
+          // An abbreviation such as `--work` may be `--worktree`.
+          unknown = true;
+          destructive = true;
+        }
       } else if (shortGroup(text)) {
         for (let i = 1; i < text.length; i++) {
           const letter = text[i];
@@ -802,21 +859,26 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
         }
       }
     }
-    destructive = !staged || worktree;
-  } else if (sub === "reset") destructive = args.includes("--hard");
+    destructive ||= !staged || worktree;
+  } else if (sub === "reset") destructive = args.some((text) => abbrev(longName(text), "--hard"));
   else if (sub === "clean") {
     destructive = args.some(
-      (text) => text === "--force" || (shortGroup(text) && text.includes("f")),
+      (text) => abbrev(longName(text), "--force") || (shortGroup(text) && text.includes("f")),
     );
   }
-  const branchDelete =
+  // Plan mode: deleting, force-resetting, renaming, or copying a branch.
+  const branchChange =
     sub === "branch" &&
-    args.some((text) => text === "--delete" || (shortGroup(text) && /[dD]/.test(text)));
+    args.some(
+      (text) =>
+        ["--delete", "--force", "--move", "--copy"].some((full) => abbrev(longName(text), full)) ||
+        (shortGroup(text) && /[dDfmMcC]/.test(text)),
+    );
   return {
     sub,
     force,
     destructive: force || destructive,
-    mutating: GIT_MUTATING.has(sub) || branchDelete,
+    mutating: GIT_MUTATING.has(sub) || branchChange,
     redirected,
     harmless:
       (sub === "push" || sub === "checkout" || sub === "restore") &&
@@ -1440,11 +1502,22 @@ function literalCommand(command: string) {
 const TEXT_COMMANDS = new Set(["echo", "printf", "grep", "rg"]);
 
 /**
+ * `rg` options that run a program: `--pre` and `--pre-glob` (a preprocessor
+ * per file) and `--hostname-bin` (for hyperlinks). rg does not accept
+ * abbreviated long options, so the exact names are complete.
+ */
+const RG_RUNS = ["--pre", "--pre-glob", "--hostname-bin"];
+
+/**
  * Evidence that a regex hit is not a command. It exists only when the whole
  * input is one simple command of literal words with no leading assignment:
  * `git commit|tag` with the hit in its message, `echo`/`printf`/`grep`/`rg`
  * with the hit in an argument (message), or a `git push|checkout|restore`
  * without global options whose options are all known and harmless (git).
+ * A text command never runs its arguments, except `printf -v` (bash
+ * evaluates an array subscript such as `a[$(…)]`) and the `rg` options in
+ * `RG_RUNS`; those get no message evidence. Options are read from the
+ * unquoted word, so `"-v"` counts as `-v`.
  */
 function evidence(a: Analysis, command: string): Evidence | null {
   if (!a.complete || a.cmds.length !== 1 || !literalCommand(command)) return null;
@@ -1458,9 +1531,14 @@ function evidence(a: Analysis, command: string): Evidence | null {
   const out: Evidence = { text: [], git: false };
   const span = (word: Word): [number, number] => [word.start, word.end];
   if (TEXT_COMMANDS.has(name)) {
-    // `rg --pre <command>` runs a command on every file.
-    if (name === "rg" && cmd.args.some((word) => word.text.startsWith("--pre"))) return out;
-    out.text = cmd.args.slice(1).map(span);
+    const rest = cmd.args.slice(1);
+    if (name === "printf" && rest.some((word) => word.text.startsWith("-v"))) return out;
+    const runs = (text: string) =>
+      RG_RUNS.some((opt) => text === opt || text.startsWith(`${opt}=`));
+    if (name === "rg" && rest.some((word) => runs(word.text))) return out;
+    // Every argument is text, so one span covers them all and a hit across
+    // unquoted words (`echo run npm install first`) is text too.
+    if (rest.length) out.text = [[rest[0].start, rest[rest.length - 1].end]];
   } else if (name === "git" && sub) {
     const subName = command.slice(sub.start, sub.end);
     if (subName === "commit" || subName === "tag") out.text = [...textWords(cmd)].map(span);
@@ -1499,9 +1577,11 @@ export type FloorCode =
 export type Classification = { risks: RiskCode[]; floor: FloorCode[] };
 
 /**
- * Why a regex hit was dropped: a commit message, echo text, or search
- * pattern (`message`, privilege only), or a git command the parser reads as
- * not destructive (`git`, destructive_git and force_push only).
+ * Why a regex hit was dropped: a commit message, or an echo, printf, grep, or
+ * rg argument (`message`: privilege, recursive_removal, system,
+ * raw_disk_write, recursive_permission, package_change, package_install), or
+ * a git command the parser reads as not destructive (`git`, destructive_git
+ * and force_push only).
  */
 export type SuppressKind = "message" | "git";
 
@@ -1514,9 +1594,20 @@ const globalCopy = (re: RegExp) =>
 const DANGEROUS_BASH_ALL = DANGEROUS_BASH.map((rule) => globalCopy(rule.re));
 const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
 
-/** Evidence kinds that may explain a hit of each rule id; other rules are never dropped. */
+/**
+ * Evidence kinds that may explain a hit of each rule id; other rules
+ * (`remote_script`, `fork_bomb`) are never dropped. A floor code (`privilege`,
+ * `system`) disappears only through `message` evidence, which exists only for
+ * a single literal text command that runs none of its arguments.
+ */
 const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
   privilege: ["message"],
+  recursive_removal: ["message"],
+  system: ["message"],
+  raw_disk_write: ["message"],
+  recursive_permission: ["message"],
+  package_change: ["message"],
+  package_install: ["message"],
   destructive_git: ["git"],
   force_push: ["git"],
 };
@@ -1525,7 +1616,7 @@ function spansOf(re: RegExp, text: string): [number, number][] {
   return [...text.matchAll(re)].map((m) => [m.index, m.index + m[0].length]);
 }
 
-/** The keyword of a privilege hit, without the separator or space before it. */
+/** The matched keyword of a hit, without the separator or space around it. */
 function keySpan(command: string, [start, end]: [number, number]): [number, number] {
   if (command.startsWith("$(", start)) start += 2;
   while (start < end && /[\s;&|(\x60]/.test(command[start])) start++;

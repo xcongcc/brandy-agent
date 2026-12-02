@@ -109,7 +109,7 @@ Auto is a convenience, not a security boundary. A model can be wrong or misled b
 
 Smart checks:
 
-- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs. Forced Git operations include `git reset --hard`, `git clean -f`, `git checkout -f` (also `--merge`, `--ours`, `--theirs`), `git restore <file>`, and deleting remote branches (`git push --delete`, `git push origin :branch`, `--prune`).
+- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs. Forced Git operations include `git reset --hard`, `git clean -f`, `git checkout -f` (also `--merge`, `--ours`, `--theirs`), `git checkout <file>`, `git restore <file>`, `git switch -f` (also `-m`, `--discard-changes`), and deleting remote branches (`git push --delete`, `git push origin :branch`, `--prune`). Abbreviated options such as `git reset --har` count too. Smart cannot tell a branch name from a file name, so any `git checkout <name>` without a branch option asks, for example `git checkout main`; use `git switch main` to switch branches without a prompt.
 - Shell command paths outside the workspace, including absolute paths, `../` paths, and `$HOME` paths. On Windows, `$env:USERPROFILE`, `${env:USERPROFILE}`, and `%USERPROFILE%` paths count as home paths.
 - Edits or writes to files outside the workspace.
 - Sensitive files, for example `.env`, SSH private keys, npm and PyPI credentials, and `auth.json`, in shell commands, edits, and writes.
@@ -123,10 +123,10 @@ Reads outside the workspace do not ask unless the target is sensitive. pi reads 
 Smart reads a shell command word by word. When the whole command is one plain command, without `;`, `&&`, `|`, redirection, `$`, backticks, comments, globs, or a leading `NAME=value`, some words are known not to run:
 
 - a commit or tag message: `git commit -m 'fix: su bug'`, `git tag -m 'su' v1`;
-- the arguments of `echo`, `printf`, `grep`, and `rg`: `echo sudo`, `grep -rn sudo .`;
+- the arguments of `echo`, `printf`, `grep`, and `rg`: `echo sudo`, `grep -rn shutdown src`, `echo "run npm install first"`. This does not apply to `printf -v` or to `rg` with `--pre`, `--pre-glob`, or `--hostname-bin`, which can run what they are given;
 - the options of a `git push` or `git restore` without Git options before the subcommand, and of a `git checkout` that switches to a branch with `--track`, `-t`, `-b`, `-B`, `--orphan`, or `--detach`: `git push origin feature-fix`, `git push --follow-tags`, `git push --force-if-includes`, `git checkout --track origin/x`, `git restore --staged f`. Any other `git checkout` with options, such as `git checkout --quiet .`, still asks because it can overwrite files.
 
-These do not trigger the privilege and Git checks. Anything else keeps the plain checks, so `git push origin main && ls -f`, `echo sudo | sh`, and `ls # needs sudo` still ask. Other quoted arguments are read as commands, so `bash -c 'sudo ls'` and `ssh host "sudo reboot"` ask. PowerShell commands always keep the plain checks. The other checks, such as recursive deletion, also read quoted text: `git commit -m "rm -rf build"` asks.
+These words do not trigger the privilege, recursive deletion, system and disk, recursive permission, package, and Git checks: `git commit -m "rm -rf build"` runs without asking, while `echo x; rm -rf build` asks. Anything else keeps the plain checks, so `git push origin main && ls -f`, `echo sudo | sh`, and `ls # needs sudo` still ask. Other quoted arguments are read as commands, so `bash -c 'sudo ls'` and `ssh host "sudo reboot"` ask. PowerShell commands always keep the plain checks.
 
 Smart uses heuristics. It does not cover every command. A script interpreter can bypass the command checks, for example:
 
