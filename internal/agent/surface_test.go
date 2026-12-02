@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -41,27 +40,20 @@ func TestBoundAgentSurfaceIsAllowlisted(t *testing.T) {
 	}
 }
 
-// fakePi records its arguments in $FAKE_PI_ARGS and answers get_state. It
-// never loads project resources.
-const fakePi = `#!/bin/sh
-printf '%s\n' "$@" > "$FAKE_PI_ARGS"
-IFS= read -r request || exit 1
-printf '{"type":"response","id":"brandy-agent-1","command":"get_state","success":true,"data":{"sessionId":"%s"}}\n' "$BRANDY_AGENT_SESSION_ID"
-while IFS= read -r input; do :; done
-`
+// argsRecordingPi records its arguments in argsFile and answers get_state.
+// It never loads project resources.
+func argsRecordingPi(argsFile string) piProgram {
+	return piProgram{
+		Startup: []piStep{{Args: argsFile}},
+		Rules:   []piRule{on("get_state", reply(`{"sessionId":"$BRANDY_AGENT_SESSION_ID"}`))},
+	}
+}
 
 func TestStartDerivesApproveFromStoredTrust(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake Pi uses a POSIX shell")
-	}
 	t.Setenv("HOME", t.TempDir())
 	agentDir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
-	exe := filepath.Join(t.TempDir(), "pi")
-	if err := os.WriteFile(exe, []byte(fakePi), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	withExtension := func(t *testing.T) string {
 		dir := t.TempDir()
 		path := filepath.Join(dir, ".pi", "extensions", "tool.ts")
@@ -123,8 +115,7 @@ func TestStartDerivesApproveFromStoredTrust(t *testing.T) {
 			}
 			cwd := tc.setup(t, store)
 			argsFile := filepath.Join(t.TempDir(), "args")
-			t.Setenv("FAKE_PI_ARGS", argsFile)
-			m := NewManager(store, fixedExecutable(exe), func(Event) {})
+			m := NewManager(store, fakePiProgram(t, argsRecordingPi(argsFile)), func(Event) {})
 			t.Cleanup(m.shutdown)
 			m.setBridgePath("bundled-bridge.ts")
 			if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {

@@ -1,11 +1,9 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -43,9 +41,6 @@ func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
 }
 
 func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake Pi uses a POSIX shell")
-	}
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -54,21 +49,29 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe := filepath.Join(t.TempDir(), "pi")
-	if err := os.WriteFile(exe, []byte(`#!/bin/sh
-printf '%s\n' '{"type":"extension_ui_request","id":"startup-notice","method":"notify","message":"Booting"}'
-printf '%s\n' '{"type":"model_select"}'
-if [ -n "$BRANDY_AGENT_COMPANION_ID" ] && [ ! -f no-ack ]; then
-  printf '{"type":"extension_ui_request","method":"setStatus","statusKey":"brandy-agent:companion","statusText":"%s"}\n' "$BRANDY_AGENT_COMPANION_ID"
-fi
-IFS= read -r request || exit 1
-session_id="${BRANDY_AGENT_COMPANION_SESSION_ID:-$BRANDY_AGENT_SESSION_ID}"
-if [ -f wrong-state ]; then session_id=another-session; fi
-printf '{"type":"response","id":"brandy-agent-1","command":"get_state","success":true,"data":{"sessionId":"%s"}}\n' "$session_id"
-while IFS= read -r input; do :; done
-: > process-exited
-`), 0o700); err != nil {
-		t.Fatal(err)
+	// The bridge's startup events, its companion acknowledgement (unless
+	// the case drops it), and a get_state answer naming the session pi was
+	// told to open (unless the case names another one).
+	startupPi := func(companionID, failMode string) piProgram {
+		startup := []piStep{emit(
+			`{"type":"extension_ui_request","id":"startup-notice","method":"notify","message":"Booting"}`,
+			`{"type":"model_select"}`,
+		)}
+		if companionID != "" && failMode != "no-ack" {
+			startup = append(startup, emit(`{"type":"extension_ui_request","method":"setStatus","statusKey":"brandy-agent:companion","statusText":"`+companionID+`"}`))
+		}
+		sessionID := "$BRANDY_AGENT_SESSION_ID"
+		if companionID != "" {
+			sessionID = "$BRANDY_AGENT_COMPANION_SESSION_ID"
+		}
+		if failMode == "wrong-state" {
+			sessionID = "another-session"
+		}
+		return piProgram{
+			Startup: startup,
+			Rules:   []piRule{on("get_state", reply(`{"sessionId":"`+sessionID+`"}`))},
+			OnEOF:   []piStep{marker("process-exited")},
+		}
 	}
 	for _, tc := range []struct {
 		name, companionID, failMode string
@@ -81,13 +84,9 @@ while IFS= read -r input; do :; done
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cwd := t.TempDir()
-			if tc.failMode != "" {
-				if err := os.WriteFile(filepath.Join(cwd, tc.failMode), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			exe := fakePiProgram(t, startupPi(tc.companionID, tc.failMode))
 			events := make(chan Event, 32)
-			m := NewManager(store, fixedExecutable(exe), func(ev Event) { events <- ev })
+			m := NewManager(store, exe, func(ev Event) { events <- ev })
 			t.Cleanup(m.shutdown)
 			m.setBridgePath("bundled-bridge.ts")
 			req := StartRequest{ID: "startup-test", Cwd: cwd, CompanionID: tc.companionID}
@@ -142,9 +141,4 @@ while IFS= read -r input; do :; done
 			}
 		})
 	}
-}
-
-// fixedExecutable resolves every start to path.
-func fixedExecutable(path string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) { return path, nil }
 }

@@ -4,25 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"brandy-agent/internal/settings"
 )
-
-func writeFakePi(t *testing.T, script string) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fake Pi uses a POSIX shell")
-	}
-	exe := filepath.Join(t.TempDir(), "pi")
-	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return exe
-}
 
 func writeSessionFile(t *testing.T, cwd string) string {
 	t.Helper()
@@ -35,27 +22,23 @@ func writeSessionFile(t *testing.T, cwd string) string {
 	return path
 }
 
-// The first fake pi claims the "first" directory and never answers
-// get_state, so its Start stays pending until a second Start stops it. The
-// second records "overlap" if it starts before the first has exited.
-const singleWriterPi = `#!/bin/sh
-if mkdir first 2>/dev/null; then
-  while IFS= read -r input; do :; done
-  : > first-exited
-  exit 0
-fi
-[ -f first-exited ] || : > overlap
-IFS= read -r request || exit 1
-printf '%s\n' '{"type":"response","id":"brandy-agent-1","command":"get_state","success":true,"data":{"sessionId":"second"}}'
-while IFS= read -r input; do :; done
-`
+// The first fake pi never answers get_state, so its Start stays pending
+// until a second Start stops it. The second records "overlap" if it starts
+// before the first has exited.
+var singleWriterPi = piScript{Sequence: []piProgram{
+	{Rules: []piRule{on("get_state", noReply())}, OnEOF: []piStep{marker("first-exited")}},
+	{
+		Startup: []piStep{markIfMissing("first-exited", "overlap")},
+		Rules:   []piRule{on("get_state", reply(`{"sessionId":"second"}`))},
+	},
+}}
 
 func TestStartStopsEarlierProcessOnSameFile(t *testing.T) {
-	exe := writeFakePi(t, singleWriterPi)
+	exe := fakePi(t, singleWriterPi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
 	starting := make(chan string, 4)
-	m := NewManager(nil, fixedExecutable(exe), func(ev Event) {
+	m := NewManager(nil, exe, func(ev Event) {
 		if ev.Kind == "status" && ev.Status == "starting" {
 			starting <- ev.SessionID
 		}
@@ -97,24 +80,17 @@ func TestStartStopsEarlierProcessOnSameFile(t *testing.T) {
 
 // Answers get_state, then refuses fork and clone the way pi does for an
 // unknown entry id.
-const rejectingPi = `#!/bin/sh
-n=0
-while IFS= read -r input; do
-  n=$((n+1))
-  case "$input" in
-    *'"type":"fork"'*|*'"type":"clone"'*)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"fork","success":false,"error":"Invalid entry ID for forking"}\n' "$n" ;;
-    *)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"kept"}}\n' "$n" ;;
-  esac
-done
-`
+var rejectingPi = piProgram{Rules: []piRule{
+	on("fork", reject("Invalid entry ID for forking")),
+	on("clone", reject("Invalid entry ID for forking")),
+	on("get_state", reply(`{"sessionId":"kept"}`)),
+}}
 
 func TestForkAndCloneReportRejectionWithoutDroppingSession(t *testing.T) {
-	exe := writeFakePi(t, rejectingPi)
+	exe := fakePiProgram(t, rejectingPi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	m := NewManager(nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {
@@ -139,28 +115,17 @@ func TestForkAndCloneReportRejectionWithoutDroppingSession(t *testing.T) {
 
 // Reports a name on the first get_state and none after a fork, as pi does
 // when the forked path has no rename.
-const renamedThenForkedPi = `#!/bin/sh
-n=0
-while IFS= read -r input; do
-  n=$((n+1))
-  case "$input" in
-    *'"type":"fork"'*)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"fork","success":true,"data":{}}\n' "$n" ;;
-    *)
-      if [ "$n" -eq 1 ]; then
-        printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"named","sessionName":"Old name"}}\n' "$n"
-      else
-        printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"forked"}}\n' "$n"
-      fi ;;
-  esac
-done
-`
+var renamedThenForkedPi = piProgram{Rules: []piRule{
+	on("fork", reply(`{}`)),
+	onNth("get_state", 1, reply(`{"sessionId":"named","sessionName":"Old name"}`)),
+	on("get_state", reply(`{"sessionId":"forked"}`)),
+}}
 
 func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
-	exe := writeFakePi(t, renamedThenForkedPi)
+	exe := fakePiProgram(t, renamedThenForkedPi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	m := NewManager(nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {
@@ -178,29 +143,38 @@ func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
 	}
 }
 
-// Records the bridge environment in the project directory, then answers
-// get_state.
-const envRecordingPi = `#!/bin/sh
-printf 'gate=%s\nmode=%s\n' "$BRANDY_AGENT_GUARD" "$BRANDY_AGENT_PERMISSION_MODE" > "$BRANDY_AGENT_WORKSPACE/env"
-printf '%s' "$BRANDY_AGENT_AUTO_TITLE" > "$BRANDY_AGENT_WORKSPACE/auto-title"
-IFS= read -r request || exit 1
-printf '%s\n' '{"type":"response","id":"brandy-agent-1","command":"get_state","success":true,"data":{"sessionId":"s"}}'
-while IFS= read -r input; do :; done
-`
+// Records the bridge environment in the project directory (pi's working
+// directory), then answers get_state.
+var envRecordingPi = piProgram{
+	Startup: []piStep{{Env: "env"}},
+	Rules:   []piRule{on("get_state", reply(`{"sessionId":"s"}`))},
+}
+
+// recordedEnv reads the variables envRecordingPi recorded in cwd.
+func recordedEnv(t *testing.T, cwd string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(cwd, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for line := range strings.Lines(string(data)) {
+		key, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		env[key] = value
+	}
+	return env
+}
 
 func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
-	exe := writeFakePi(t, envRecordingPi)
+	exe := fakePiProgram(t, envRecordingPi)
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	readEnv := func(t *testing.T, cwd string) string {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join(cwd, "env"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
+		env := recordedEnv(t, cwd)
+		return "gate=" + env["BRANDY_AGENT_GUARD"] + "\nmode=" + env["BRANDY_AGENT_PERMISSION_MODE"] + "\n"
 	}
 	for _, tc := range []struct {
 		name, gate, defaultMode, requested, want string
@@ -220,7 +194,7 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			m := NewManager(store, fixedExecutable(exe), func(Event) {})
+			m := NewManager(store, exe, func(Event) {})
 			t.Cleanup(m.shutdown)
 			m.setGuardGate(tc.gate)
 			cwd := t.TempDir()
@@ -234,7 +208,7 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 	}
 
 	t.Run("resume uses the default at that moment", func(t *testing.T) {
-		m := NewManager(store, fixedExecutable(exe), func(Event) {})
+		m := NewManager(store, exe, func(Event) {})
 		t.Cleanup(m.shutdown)
 		m.setGuardGate("on")
 		if err := store.Update(func(c *settings.Settings) error {
@@ -255,24 +229,20 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 }
 
 func TestStartPassesAutoTitleSetting(t *testing.T) {
-	exe := writeFakePi(t, envRecordingPi)
+	exe := fakePiProgram(t, envRecordingPi)
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := func(t *testing.T, store *settings.Store) string {
 		t.Helper()
-		m := NewManager(store, fixedExecutable(exe), func(Event) {})
+		m := NewManager(store, exe, func(Event) {})
 		t.Cleanup(m.shutdown)
 		cwd := t.TempDir()
 		if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		data, err := os.ReadFile(filepath.Join(cwd, "auto-title"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
+		return recordedEnv(t, cwd)["BRANDY_AGENT_AUTO_TITLE"]
 	}
 	if got := start(t, store); got != "on" {
 		t.Fatalf("default auto title = %q, want on", got)
@@ -303,27 +273,20 @@ func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
 
 // Answers get_state, returns two queued texts for clear_queue, and records
 // every command it receives in the project directory.
-const queuePi = `#!/bin/sh
-n=0
-while IFS= read -r input; do
-  n=$((n+1))
-  printf '%s\n' "$input" >> commands
-  case "$input" in
-    *'"type":"clear_queue"'*)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"clear_queue","success":true,"data":{"steering":["Change direction"],"followUp":["Summarize when finished"]}}\n' "$n" ;;
-    *'"type":"abort_retry"'*)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"abort_retry","success":true}\n' "$n" ;;
-    *)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"q"}}\n' "$n" ;;
-  esac
-done
-`
+var queuePi = piProgram{
+	Record: "commands",
+	Rules: []piRule{
+		on("clear_queue", reply(`{"steering":["Change direction"],"followUp":["Summarize when finished"]}`)),
+		on("abort_retry", piStep{Respond: &piReply{}}),
+		on("get_state", reply(`{"sessionId":"q"}`)),
+	},
+}
 
 func TestClearQueueReturnsQueuedTextAndAbortRetrySendsItsCommand(t *testing.T) {
-	exe := writeFakePi(t, queuePi)
+	exe := fakePiProgram(t, queuePi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	m := NewManager(nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {
@@ -357,24 +320,16 @@ func TestClearQueueReturnsQueuedTextAndAbortRetrySendsItsCommand(t *testing.T) {
 
 // Answers clear_queue without data, as when nothing is queued in a pi that
 // omits empty fields.
-const emptyQueuePi = `#!/bin/sh
-n=0
-while IFS= read -r input; do
-  n=$((n+1))
-  case "$input" in
-    *'"type":"clear_queue"'*)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"clear_queue","success":true}\n' "$n" ;;
-    *)
-      printf '{"type":"response","id":"brandy-agent-%d","command":"get_state","success":true,"data":{"sessionId":"q"}}\n' "$n" ;;
-  esac
-done
-`
+var emptyQueuePi = piProgram{Rules: []piRule{
+	on("clear_queue", piStep{Respond: &piReply{}}),
+	on("get_state", reply(`{"sessionId":"q"}`)),
+}}
 
 func TestClearQueueReturnsEmptyListsWithoutData(t *testing.T) {
-	exe := writeFakePi(t, emptyQueuePi)
+	exe := fakePiProgram(t, emptyQueuePi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, fixedExecutable(exe), func(Event) {})
+	m := NewManager(nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {

@@ -17,18 +17,6 @@ import (
 	"time"
 )
 
-// The agent tests re-run this test binary as a synthetic pi child. The mode
-// variable selects its behavior; no real pi is started.
-const processModeEnv = "BRANDY_AGENT_TEST_PROCESS_MODE"
-
-func TestMain(m *testing.M) {
-	if mode := os.Getenv(processModeEnv); mode != "" {
-		runProcessFixture(mode)
-		return
-	}
-	os.Exit(m.Run())
-}
-
 func runProcessFixture(mode string) {
 	switch mode {
 	case "respond-exit":
