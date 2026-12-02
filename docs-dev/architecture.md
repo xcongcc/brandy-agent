@@ -176,7 +176,8 @@ Read limits:
 
 - One display read: 128 MB.
 - File search: 2 MB per session.
-- Summary scan: 4 MB per file.
+- Summary scan: a 4 MB prefix per file for the header, the first user message, and the companion marker.
+- Session title: the latest `session_info` record anywhere in the file, as pi's `getSessionName` reads it; an empty name falls back to the first user message. The rest of the file after the prefix is scanned backwards in 64 KB blocks. Only blocks that contain the `"session_info"` token are split into lines; lines over 1 MB and a final line without a newline are skipped. The session list scans tails only for the rows it returns after sorting and limiting.
 - Summary cache: keyed by path, cwd, mtime, and size.
 - Search reads do not change session files.
 

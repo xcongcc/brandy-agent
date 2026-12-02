@@ -304,6 +304,7 @@ defaults and is reported, never silently overwritten.
 | Idle CPU | ~0% |
 | App bundle excluding pi | < 30 MB |
 | Session switch (cached) | < 100 ms |
+| Session list title scan, 64 MB file without a tail rename (warm) | < 50 ms |
 
 Measured on the delivery machine. Regressions are recorded in `testing.md`.
 
