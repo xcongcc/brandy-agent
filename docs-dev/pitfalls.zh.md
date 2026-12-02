@@ -274,7 +274,7 @@ skills，以及 guard/status 扩展。注册我们自己的版本会遮蔽它们
 **现象。** action 版本落后几个大版本。`upload-artifact` v7 和
 `download-artifact` v8 基于 ESM，v8 把 digest 不匹配从警告变成硬错误。
 `action-gh-release` v3 跑在 Node 24 上。
-**规则。** 固定 `checkout@v7` 和 `setup-go@v7`；同一次运行产生的制品要一起用 `upload-artifact@v7` 和 `download-artifact@v8`，保证哈希一致；重跑时保留 `action-gh-release@v3` 的 `draft: true`。Windows 在 Ubuntu 上用 NSIS 构建，macOS 在 macOS 运行器上构建；Linux 运行器不能做临时签名或生成 DMG。
+**规则。** 每个 action 固定到提交 SHA，版本写在注释里（`checkout@<sha> # v7.0.1`），由 `scripts/workflows.test.ts` 检查；同一次运行产生的制品要一起用 `upload-artifact` v7 和 `download-artifact` v8，保证哈希一致；重跑时保留 `action-gh-release@v3` 的 `draft: true`。Windows 在 Ubuntu 上用 NSIS 构建，macOS 在 macOS 运行器上构建；Linux 运行器不能做临时签名或生成 DMG。
 
 ### P-061：PTY 退出可能和最后一次输出读取竞态
 **现象。** pty 登录测试本地通过，Ubuntu CI 失败，报

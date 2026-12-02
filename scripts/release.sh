@@ -11,23 +11,32 @@
 # verify: run the draft asset checks against the release for a version and
 # change nothing.
 #
-# build and upload collect dependency notices before mygo assembles packages.
+# web builds the frontend and collects dependency notices. package has mygo
+# assemble and sign packages from that output, running no npm code, so the
+# Release workflow gives the update key only to package. build runs both.
 # Signing, notarization, and update archives are opt-in.
 set -eu
 
 cd "$(dirname "$0")/.."
+
+# Written by web, packaged by package (through mygo.config.ts).
+release_notices=.cache/release-notices/THIRD_PARTY_NOTICES.md
 
 usage() {
   cat <<'EOF'
 Usage: scripts/release.sh publish [version]
        scripts/release.sh verify [version]
        scripts/release.sh build [mygo build flags]
+       scripts/release.sh web
+       scripts/release.sh package [mygo build flags]
        scripts/release.sh upload <verified-artifacts-directory>  # tagged CI only
 
 publish commits and pushes the selected version, waits for the Release
 workflow, verifies its draft, then publishes.
 verify checks an existing draft without changing it.
-build writes packages locally; it cannot upload.
+build writes packages locally; it cannot upload. It runs web, then package.
+web builds the frontend and writes the third-party notices.
+package builds and signs packages from web's output without running npm code.
 upload assembles and uploads verified assets to a draft in tagged GitHub Actions.
 Set BRANDY_AGENT_VERSION for non-interactive use.
 EOF
@@ -93,7 +102,14 @@ resolve_version() {
   export BRANDY_AGENT_VERSION
 }
 
-build_release() {
+web_release() {
+  echo "release: building the frontend and collecting third-party notices"
+  bun run build:web
+  sh scripts/check-crash-probe.sh
+  bun scripts/release-licenses.ts "$release_notices"
+}
+
+package_release() {
   if [ -n "${MYGO_UPDATER_PRIVATE_KEY_FILE:-}" ]; then
     if [ ! -f "$MYGO_UPDATER_PRIVATE_KEY_FILE" ]; then
       fail "MYGO_UPDATER_PRIVATE_KEY_FILE not found"
@@ -135,12 +151,10 @@ build_release() {
     *) unset BRANDY_AGENT_UPDATE_CHANGELOG ;;
   esac
 
-  echo "release: collecting third-party notices"
-  bun run build:web
-  sh scripts/check-crash-probe.sh
-  BRANDY_AGENT_RELEASE_NOTICES=.cache/release-notices/THIRD_PARTY_NOTICES.md
+  [ -d frontend/dist ] && [ -f "$release_notices" ] ||
+    fail "no frontend build or notices; run 'scripts/release.sh web' first"
+  BRANDY_AGENT_RELEASE_NOTICES=$release_notices
   export BRANDY_AGENT_RELEASE_NOTICES
-  bun scripts/release-licenses.ts "$BRANDY_AGENT_RELEASE_NOTICES"
 
   echo "release: building $BRANDY_AGENT_VERSION"
   exec go tool mygo build -skip-build-command "$@"
@@ -578,7 +592,7 @@ publish_release() {
 
 mode=${1:-}
 case "$mode" in
-  build)
+  build|package)
     shift
     BRANDY_AGENT_VERSION=${BRANDY_AGENT_VERSION:-$(cat VERSION)}
     for arg do
@@ -587,7 +601,13 @@ case "$mode" in
       esac
     done
     resolve_version
-    build_release "$@"
+    if [ "$mode" = build ]; then web_release; fi
+    package_release "$@"
+    ;;
+  web)
+    shift
+    [ "$#" -eq 0 ] || fail "web takes no arguments"
+    web_release
     ;;
   upload)
     shift
@@ -607,6 +627,6 @@ case "$mode" in
     usage
     ;;
   *)
-    fail "choose build, verify, publish, or upload"
+    fail "choose build, web, package, verify, publish, or upload"
     ;;
 esac

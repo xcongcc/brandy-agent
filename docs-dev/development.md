@@ -59,7 +59,7 @@ The full gate `scripts/check.sh` needs Go, bun, and `jq` (the release script tes
 1. Go format check on Git-tracked Go files.
 2. Go module tidiness (`go mod tidy -diff`).
 3. Go build, vet, and test. `go.mod` ignores `node_modules`, where npm packages can ship Go code.
-4. Release script tests (`scripts/test-release-verify.sh`).
+4. Release script tests (`scripts/test-release-verify.sh`), then the release helper and workflow Bun tests (`scripts/release-*.test.ts`, `scripts/workflows.test.ts`). CI's `frontend` job runs the Bun tests as well.
 5. Bun version pin (`scripts/check-bun-version.sh` and its test, `scripts/test-bun-version.sh`).
 6. Vite+ format, lint, and type checks.
 7. bridge Bun tests.
@@ -92,6 +92,8 @@ Dependabot (`.github/dependabot.yml`) opens update PRs:
 
 Releases younger than seven days are skipped (`cooldown`). Commit titles are `build(deps): …`, `build(deps-dev): …`, and `ci(deps): …`.
 
+Workflows pin every action to a full commit SHA, with the version in a comment: `uses: actions/checkout@<40-hex SHA> # v7.0.1`. `scripts/workflows.test.ts` rejects a tag or branch reference. The GitHub Actions update PR changes the SHA and the comment together. To add or change an action by hand, take the SHA from `gh api repos/<owner>/<action>/git/ref/tags/<tag>`; when `.object.type` is `tag`, follow it with `gh api repos/<owner>/<action>/git/tags/<sha>` to the commit.
+
 Review the diff and the linked upstream release notes. Wait for `CI` and `Security` to pass. A Bun group that touches UI libraries (Streamdown, KaTeX, Mermaid, Base UI, Tailwind, xterm, React) also needs the UI checks in [`AGENTS.md`](../AGENTS.md). A Go module group needs `bun run check`, plus a desktop launch when `golang.org/x/sys` or `purego` changes. When a Go module linked into the app changes version, the `package-macos` job and release builds fail with `unreviewed Go module` until its entry in `reviewedGoModules` (`scripts/release-licenses.ts`) is updated. Compare the module's license files between the two versions, update the entry, run `bun run build:web` and `bun scripts/release-licenses.ts <output>`, and record the new digest in `LICENSES/desktop-notices.sha256`. Dependabot cannot do this, so make the same update in a normal PR and close the Dependabot PR. A Bun update that changes the version of a package bundled into the frontend also changes the desktop notices, and `package-macos` fails with `desktop notices changed`. Compare the package's license text between the two versions, run `bun run build:web` and `bun scripts/release-licenses.ts <output>`, and record the new digest in `LICENSES/desktop-notices.sha256`. Some packages have their version pinned in `scripts/release-licenses.ts` (the CSS list, supplemental notices and license special cases); the script fails with `review CSS license for`, `review supplemental notice for` or `missing or unapproved license for` before it reaches the digest, so update that entry's version after comparing the license text. This also needs a normal PR: regenerate `bun.lock` on its branch as in steps 2 and 3 below, and close the Dependabot PR. If one update in a group breaks, comment `@dependabot ignore <dependency> <version>` or fix it in a separate PR. Add a CHANGELOG entry only when the update changes user-visible behavior.
 
 #### Regenerate a Bun update's lockfile before merging
@@ -113,7 +115,7 @@ Dependabot does not cover these:
 
 - **Go toolchain**: the `go` directive in `go.mod`. CI and the release build read it. Raise it when the security scan reports a standard library advisory.
 - **Bun**: `packageManager` in `package.json`. The workflows read it through `bun-version-file`; `scripts/check-bun-version.sh` checks that the workflows and the Bun version in the README, the install guide, and this page follow it. `@types/bun` is a type dependency that Dependabot updates separately.
-- **mygo**: the Go module `github.com/egoist/mygo` and the npm packages `mygo-cli` and `mygo-runtime` are released together, and Dependabot ignores all three. Upgrade them in one change, run `bun run generate`, and check the desktop window.
+- **mygo**: the Go module `github.com/egoist/mygo` and the npm packages `mygo-cli` and `mygo-runtime` are released together, and Dependabot ignores all three. Upgrade them in one change, run `bun run generate`, and check the desktop window. Then run `scripts/release.sh package` in a checkout with an empty `node_modules`, as the release `build` job does ([Release workflow](release.md#release-workflow)), to confirm the release build still needs no npm package.
 - **govulncheck**: the scanner version in `scripts/audit.sh`. The vulnerability database is fetched on every run.
 
 `overrides.katex` in `package.json` is `$katex`, so it follows the direct `katex` dependency and the lockfile keeps one KaTeX version.

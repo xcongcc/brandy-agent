@@ -13,7 +13,7 @@ brandy is a desktop coding assistant. Keep conversations organized by project, r
 
 ## Get started
 
-There is no published installer yet. To run from source, install [Go](https://go.dev/dl/) 1.27.4 or later, [Bun](https://bun.sh/) 1.4.5, and [pi](https://pi.dev) `>= 1.6 < 2`. brandy uses your installed copy of pi and does not bundle it. See [Install and first run](docs-user/en/guide/install.md) for platform requirements.
+Download brandy from [GitHub Releases](https://github.com/xcongcc/brandy-agent/releases/latest); see [Install and first run](docs-user/en/guide/install.md) for each system, including how to open the unsigned installers. To run from source instead, install [Go](https://go.dev/dl/) 1.27.4 or later, [Bun](https://bun.sh/) 1.4.5, and [pi](https://pi.dev) `>= 1.6 < 2`. brandy uses your installed copy of pi and does not bundle it. The same guide lists the platform requirements.
 
 ```sh
 bun install
