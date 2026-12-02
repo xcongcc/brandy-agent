@@ -48,6 +48,16 @@ export interface Bootstrap {
   arch: string;
   dataDir: string;
   settings: Settings;
+  /**
+   * Language is the interface language shown, "en" or "zh": the settings'
+   * preference resolved at launch or at the last language save.
+   */
+  language: string;
+  /**
+   * SystemLanguage is what the System preference resolves to now, for
+   * the Settings label.
+   */
+  systemLanguage: string;
   recents: Workspace[];
   pi: PiStatus;
   guard: GuardStatus;
@@ -197,6 +207,8 @@ export interface Info {
   gitRoot?: string;
   gitCommonDir?: string;
 }
+
+export type Language = string;
 
 /** Listing is the MCP dialog's view of one workspace. */
 export interface Listing {
@@ -455,7 +467,7 @@ export interface Settings {
   codeFontSize: number;
   uiFontSize: number;
   sendOnEnter: boolean;
-  language: string;
+  language: Language;
   piConfigHash?: string;
 }
 

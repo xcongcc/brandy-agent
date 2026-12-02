@@ -159,14 +159,7 @@ export function Sidebar({
       ];
       return { project, chats };
     });
-  }, [
-    activeKey,
-    companionProfiles,
-    openSessions,
-    projectSessions,
-    projects,
-    boot.settings.language,
-  ]);
+  }, [activeKey, companionProfiles, openSessions, projectSessions, projects, boot.language]);
 
   const visibleNodes = useMemo(() => {
     if (!term) return nodes;

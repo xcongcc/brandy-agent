@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { ErrorBoundary, PanelErrorFallback, rootErrorOptions } from "../components/ErrorBoundary";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { getLocale, subscribeLocale } from "../lib/i18n";
+import { getLocale, initShellLocale, subscribeLocale } from "../lib/i18n";
 import { Toaster } from "../lib/toast";
 import { recordUiError } from "../lib/ui-errors";
 import { startAgentEvents } from "../store/chat";
@@ -60,6 +60,8 @@ export function renderRoot(container: HTMLElement) {
   // store while an error fallback replaces the App.
   startAgentEvents();
   installGlobalErrorHandlers();
+  // The splash and every later render start in the shell's language.
+  initShellLocale();
   const root = createRoot(container, rootErrorOptions);
   root.render(
     <StrictMode>

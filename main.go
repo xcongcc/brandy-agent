@@ -75,6 +75,10 @@ func main() {
 	}
 
 	app.ApplyTheme(store.Snapshot().Theme)
+	// The page is written in English and Simplified Chinese. Without this,
+	// mygo assumes English only and App.Locale (the updater window, the
+	// page's mygo-runtime locale) stays English whatever SetLocale chose.
+	mygo.App.SetLanguages("en", "zh-Hans")
 	app.ApplyLanguage(store.Snapshot().Language)
 	// One resolver decides which pi every launcher runs: sessions, sign-in,
 	// and the model list. None of them fall back to another installation.

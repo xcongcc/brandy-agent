@@ -396,3 +396,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-085：状态事件绕过合并器，抢在最后的增量之前送达
 **证据。** #99：`Manager.Start` 让 pi 记录经过合并器排队，却直接发出 `status`（`starting`、`ready`、`exited`）和 `extension-ui` 事件。文本增量要等最多 16 ms 的合并周期，而 `exited` 立即发出，于是运行中途崩溃后，渲染进程先收到 `exited`，再收到最后的文本。聊天 store 收到 `text` 事件会设置 `streaming: true`，崩溃的会话因此又显示为生成中。审批请求同样可能出现在它之前的文本前面。
 **规则。** 每个 manager 只有一条有序的投递路径：所有事件都经过 `coalescer.Push`。非记录事件是刷新点：先发出待合并的增量，再原样发出该事件。不要再加第二条直接发出的路径。由 `TestMidStreamExitReportsInOrder` 和 `TestCoalescerFlushesBeforeStatus` 覆盖。
+
+### P-086：只调用 `SetLocale` 而不调用 `SetLanguages`，应用仍是英文
+**证据。** brandy 调用了 `mygo.App.SetLocale("zh-Hans")`，却从未调用 `SetLanguages`，也没有注册 mygo 语言目录，mygo 因此认为应用只有英文，`App.Locale()` 始终是 `en`。即使选择了中文，更新器窗口和页面的 `mygo-runtime` `locale()` 仍是英文。另外，`App.tsx` 在 `setBoot` 之后的 effect 里才应用保存的语言，启动画面和第一帧启动后的界面都以英文绘制。
+**规则。** 在第一次 `SetLocale` 之前用 `mygo.App.SetLanguages` 声明页面支持的语言。在首次渲染之前应用语言：`renderRoot` 读取外壳的 `locale()`，`load()` 在 `setBoot` 之前调用 `setLocale`，不要放在 effect 里。旧版 brandy 把语言值 `system` 视为无效，下次保存时写入 `en`，所以降级会丢失「跟随系统」的选择。

@@ -44,6 +44,8 @@ function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
       sendOnEnter: true,
       language: "en",
     },
+    language: "en",
+    systemLanguage: "en",
     pi: { found: false, compatible: false, checking: false, ...pi },
     guard: { detected: [], active: false, force: false, disabled: false },
     loginSupported: true,
@@ -289,6 +291,7 @@ describe("session title setting", () => {
     setLocale("zh");
     const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
     boot.settings.language = "zh";
+    boot.language = "zh";
     render(boot);
     await click(button("会话"));
     expect(checkbox("自动生成会话标题")).toBeTruthy();
@@ -374,6 +377,59 @@ describe("when a preference cannot be saved", () => {
 
     await chooseChinese();
     expect(mocks.api.setPreferences).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Language", () => {
+  const languageTrigger = () => {
+    const trigger = document.body.querySelector<HTMLElement>(
+      "[aria-label=Language], [aria-label=语言]",
+    );
+    if (!trigger) throw new Error("no language select");
+    return trigger;
+  };
+  const optionLabels = async () => {
+    await pressWithMouse(languageTrigger());
+    return [...document.body.querySelectorAll<HTMLElement>("[role=option]")].map((el) =>
+      el.textContent?.trim(),
+    );
+  };
+
+  it("offers System, labelled with what the OS resolves to, then English and 中文", async () => {
+    const boot = bootWith({ found: true, compatible: true });
+    boot.settings.language = "system";
+    boot.systemLanguage = "zh";
+    render(boot);
+    expect(languageTrigger().textContent).toContain("System (中文)");
+    expect(await optionLabels()).toEqual(["System (中文)", "English", "中文"]);
+  });
+
+  it("labels System in Chinese", async () => {
+    setLocale("zh");
+    const boot = bootWith({ found: true, compatible: true });
+    boot.settings.language = "system";
+    boot.language = "zh";
+    boot.systemLanguage = "en";
+    render(boot);
+    expect(languageTrigger().textContent).toContain("跟随系统（English）");
+  });
+
+  it("saves System as the preference, not the language it resolves to", async () => {
+    const boot = bootWith({ found: true, compatible: true });
+    boot.systemLanguage = "zh";
+    render(boot);
+    await optionLabels();
+    const option = [...document.body.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
+      el.textContent?.startsWith("System"),
+    );
+    if (!option) throw new Error("no System option");
+    await act(async () => {
+      option.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    expect(mocks.api.setPreferences).toHaveBeenCalledWith({ language: "system" });
   });
 });
 

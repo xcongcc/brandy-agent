@@ -9,7 +9,7 @@ import { platformName } from "../lib/format";
 import { crashCheck } from "../lib/crash-switch";
 import { supportReport } from "../lib/support-report";
 import { uiErrors } from "../lib/ui-errors";
-import { t as tr, type MessageKey } from "../lib/i18n";
+import { localeOf, t as tr, type Locale, type MessageKey } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
 import {
   CODE_FONT_MAX,
@@ -149,6 +149,14 @@ const SECTIONS: SettingsSection[] = [
   { id: "mcp", group: "pi", label: "MCP servers", keywords: [], aliases: ["mcp.json"] },
 ];
 
+/** Language names stay in their own language, so either reader finds theirs. */
+const LANGUAGE_NAMES: Record<Locale, string> = { en: "English", zh: "中文" };
+
+/** The stored language preference as a select value; unknown values show System. */
+function languageChoice(language: string): "system" | "en" | "zh" {
+  return language === "en" || language === "zh" ? language : "system";
+}
+
 const THEMES = ["system", "light", "dark"] as const;
 const themeLabel: Record<(typeof THEMES)[number], MessageKey> = {
   system: "System",
@@ -219,7 +227,7 @@ export function SettingsDialog({
           `${text} ${tr(text)}`.toLowerCase().includes(term),
         ) || entry.aliases?.some((text) => text.toLowerCase().includes(term)),
     );
-  }, [query, boot.settings.language]);
+  }, [query, boot.language]);
 
   useEffect(() => {
     if (open) {
@@ -481,14 +489,20 @@ export function SettingsDialog({
                       <label className="mt-2.5 flex items-center gap-2 text-label text-subtle">
                         <span>{tr("Language")}</span>
                         <Select
-                          value={boot.settings.language === "zh" ? "zh" : "en"}
+                          value={languageChoice(boot.settings.language)}
                           options={[
+                            {
+                              value: "system",
+                              label: tr("System ({language})", {
+                                language: LANGUAGE_NAMES[localeOf([boot.systemLanguage])],
+                              }),
+                            },
                             { value: "en", label: "English" },
                             { value: "zh", label: "中文" },
                           ]}
                           onValueChange={(value) => void savePref({ language: value })}
                           ariaLabel={tr("Language")}
-                          className="w-28"
+                          className="w-40"
                         />
                       </label>
                       <CheckboxField
