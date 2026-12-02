@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale, t } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
 import { TOPBAR_STAGE1_BELOW, TOPBAR_STAGE2_BELOW, TopBar } from "./TopBar";
 
 // jsdom has no layout or ResizeObserver: the test sets the header width and fires the callbacks.
@@ -42,6 +43,7 @@ afterEach(() => {
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   vi.unstubAllGlobals();
   setLocale("en");
+  setPlatform("");
 });
 
 function render(props: { sidebarOpen?: boolean; preview?: boolean } = {}) {
@@ -74,6 +76,20 @@ const commandsLabel = () =>
   [...commands().querySelectorAll("span")].find((s) => s.textContent === t("Commands"))!;
 const actions = () => header().querySelector('[data-slot="topbar-actions"]')!;
 
+describe("TopBar shortcut", () => {
+  it.each([
+    ["darwin", "⌘K"],
+    ["windows", "Ctrl+K"],
+    ["linux", "Ctrl+K"],
+  ])("shows the Commands shortcut for %s", (platform, shortcut) => {
+    setPlatform(platform);
+    render();
+    expect(header().dataset.topbarStage).toBe("0");
+    expect(commands().querySelector("kbd")?.textContent).toBe(shortcut);
+    expect(commands().querySelector("svg.lucide-command")).toBeNull();
+  });
+});
+
 describe("TopBar stages", () => {
   it("collapses by the header's own width", () => {
     render();
@@ -98,8 +114,8 @@ describe("TopBar stages", () => {
     resize(TOPBAR_STAGE2_BELOW - 1);
     expect(header().dataset.topbarStage).toBe("2");
 
-    // 960 px window at UI 22 with the sidebar open.
-    resize(331);
+    // A 344 px browser window at UI 14, the design floor.
+    resize(344);
     expect(header().dataset.topbarStage).toBe("2");
     expect(commandsLabel().classList).toContain("sr-only");
     expect(commands().querySelector("kbd")).toBeNull();

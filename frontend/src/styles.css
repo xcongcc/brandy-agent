@@ -320,57 +320,48 @@
     display: none;
   }
 
-  @media (max-width: 900px) {
-    .sidebar-shell {
-      position: fixed;
-      inset: 0 auto 0 0;
-      z-index: 30;
-      display: block;
-      width: min(var(--sidebar-width), calc(100vw - 48px));
-      background: var(--surface);
-      box-shadow: var(--shadow-dialog);
-    }
-
-    .sidebar-shell > aside {
-      width: 100%;
-      height: 100%;
-    }
-
-    .sidebar-scrim,
-    .right-scrim {
-      position: fixed;
-      inset: 0;
-      z-index: 20;
-      display: block;
-      background: var(--scrim);
-      backdrop-filter: blur(2px);
-    }
+  /* The App root sets data-layout-stage from its own width in zoomed CSS px
+     (lib/panel-layout.ts). Viewport media queries ignore the interface size
+     (P-076). The overlays are positioned against the relative App root and
+     sized in %, because vw units under body zoom differ between engines. */
+  [data-layout-stage="2"] .sidebar-shell {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    display: block;
+    width: min(var(--sidebar-width), calc(100% - 48px));
+    background: var(--surface);
+    box-shadow: var(--shadow-dialog);
   }
 
-  @media (max-width: 1100px) {
-    .right-shell {
-      position: fixed;
-      inset: 0 0 0 auto;
-      z-index: 30;
-      display: block;
-      width: min(380px, calc(100vw - 64px));
-      background: var(--surface);
-      box-shadow: var(--shadow-dialog);
-    }
+  [data-layout-stage="2"] .sidebar-shell > aside {
+    width: 100%;
+    height: 100%;
+  }
 
-    .right-shell > aside {
-      width: 100%;
-      height: 100%;
-    }
+  [data-layout-stage="2"] .sidebar-scrim,
+  :is([data-layout-stage="1"], [data-layout-stage="2"]) .right-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: block;
+    background: var(--scrim);
+    backdrop-filter: blur(2px);
+  }
 
-    .right-scrim {
-      position: fixed;
-      inset: 0;
-      z-index: 20;
-      display: block;
-      background: var(--scrim);
-      backdrop-filter: blur(2px);
-    }
+  :is([data-layout-stage="1"], [data-layout-stage="2"]) .right-shell {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 30;
+    display: block;
+    width: min(380px, calc(100% - 64px));
+    background: var(--surface);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  :is([data-layout-stage="1"], [data-layout-stage="2"]) .right-shell > aside {
+    width: 100%;
+    height: 100%;
   }
 }
 

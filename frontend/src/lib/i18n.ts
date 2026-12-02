@@ -315,7 +315,7 @@ const zh: Record<string, string> = {
   Deny: "拒绝",
   Allow: "允许",
   "Or type your own answer…": "或输入自己的答案…",
-  "⌘Enter to send": "⌘Enter 发送",
+  "{shortcut} to send": "{shortcut} 发送",
   "This request may resolve automatically after {seconds}s.":
     "此请求可能在 {seconds} 秒后自动结束。",
   "Connect a provider": "连接提供商",
@@ -400,8 +400,8 @@ const zh: Record<string, string> = {
   "Code font size": "代码字号",
   "Interface size": "界面大小",
   "Send on Enter": "按 Enter 发送",
-  "Off: ⌘Enter sends and Enter adds a line.": "关闭时：⌘Enter 发送，Enter 换行。",
-  "⌘Enter sends · Enter newline": "⌘Enter 发送 · Enter 换行",
+  "Off: {shortcut} sends and Enter adds a line.": "关闭时：{shortcut} 发送，Enter 换行。",
+  "{shortcut} sends · Enter newline": "{shortcut} 发送 · Enter 换行",
   "Discard uncommitted changes?": "丢弃未提交的更改？",
   "Force remove": "强制移除",
   "Git refused to remove this worktree: {error}\n\nForcing the removal deletes uncommitted files. The branch and committed work remain.":

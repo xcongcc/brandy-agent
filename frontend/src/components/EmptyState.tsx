@@ -3,6 +3,7 @@ import { ArrowUpRight, Bug, FileSearch, GitPullRequest } from "lucide-react";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
 import type { Workspace } from "../lib/types";
+import { useWidthStage } from "../lib/use-width-stage";
 import { BrandMark } from "./BrandMark";
 
 const starters = [
@@ -24,13 +25,30 @@ const starters = [
   },
 ];
 
+/**
+ * Starter grid width, in CSS px, from which the cards sit in three columns:
+ * the grid's `clientWidth` in a 1101 px window at UI 14 with both panels
+ * docked. Below it
+ * the cards stack.
+ */
+export const STARTER_GRID_COLUMNS_AT = 397;
+
+function starterColumns(width: number): 1 | 3 {
+  return width >= STARTER_GRID_COLUMNS_AT ? 3 : 1;
+}
+
 export function EmptyState({
   workspace,
   onStarter,
+  uiFontSize,
 }: {
   workspace: Workspace | null;
   onStarter: (prompt: string) => void;
+  /** Re-measures the starter grid when the interface size changes. */
+  uiFontSize?: number;
 }) {
+  // The grid's width comes from the page, not from its columns.
+  const [gridRef, columns] = useWidthStage<HTMLDivElement, 1 | 3>(starterColumns, 3, uiFontSize);
   return (
     <div className="mx-auto flex min-h-full w-full max-w-empty flex-col justify-center px-8 pb-10 pt-16">
       <div className="mb-5 flex items-center gap-3">
@@ -53,7 +71,10 @@ export function EmptyState({
         )}
       </p>
 
-      <div className="mt-8 grid max-w-[620px] gap-2 sm:grid-cols-3">
+      <div
+        ref={gridRef}
+        className={cn("mt-8 grid max-w-[620px] gap-2", columns === 3 && "grid-cols-3")}
+      >
         {starters.map(({ icon: Icon, label, prompt }) => (
           <button
             key={label}

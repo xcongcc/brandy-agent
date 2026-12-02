@@ -557,7 +557,8 @@ function ChatRow({
         className={cn(
           "min-w-0 flex-1 justify-start gap-2 border-0 px-2 text-left text-inherit hover:bg-transparent hover:text-inherit",
           selecting && id && "pr-8",
-          deletable && "pr-8 sm:pr-2 sm:group-hover/chat:pr-8 sm:group-focus-within/chat:pr-8",
+          deletable &&
+            "pr-8 pointer-fine:pr-2 pointer-fine:group-hover/chat:pr-8 pointer-fine:group-focus-within/chat:pr-8",
         )}
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
@@ -584,7 +585,7 @@ function ChatRow({
           <TooltipTrigger
             render={<Button variant="ghost" size="icon-sm" />}
             onClick={onDelete}
-            className="absolute right-1 text-faint transition-opacity hover:bg-danger/10 hover:text-danger sm:pointer-events-none sm:opacity-0 sm:group-hover/chat:pointer-events-auto sm:group-hover/chat:opacity-100 sm:group-focus-within/chat:pointer-events-auto sm:group-focus-within/chat:opacity-100"
+            className="absolute right-1 text-faint transition-opacity hover:bg-danger/10 hover:text-danger pointer-fine:pointer-events-none pointer-fine:opacity-0 pointer-fine:group-hover/chat:pointer-events-auto pointer-fine:group-hover/chat:opacity-100 pointer-fine:group-focus-within/chat:pointer-events-auto pointer-fine:group-focus-within/chat:opacity-100"
             aria-label={t("Delete {name}", { name: title })}
           >
             <Trash2 size={11} />

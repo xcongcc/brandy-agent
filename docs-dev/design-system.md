@@ -102,10 +102,9 @@ Product-specific surfaces (tool cards, diff, approval dock, extension rail, chan
 
 ## Responsive behavior
 
-- Below 900 px: the sidebar becomes a fixed overlay with a scrim. Selecting a project, session, or Settings closes it.
-- Below 1100 px: the right panel becomes a fixed sheet with a scrim.
-- Dialogs use `calc(100vw - 48px)` widths so they remain inside the window at any interface scale.
-- The top bar collapses by its own `clientWidth`, read in a `ResizeObserver` callback. The interface size zooms the page; media queries ignore that zoom, and WebKit container queries evaluate the unzoomed width ([P-076](pitfalls.md)). Do not use either for size-dependent collapse inside the zoomed UI.
+- Panel docking follows the App root's width in zoomed CSS px, exposed as `data-layout-stage` (`lib/panel-layout.ts`). At 900 px and below the sidebar becomes an overlay with a scrim; selecting a project, session, or Settings closes it. At 1100 px and below the right panel becomes a sheet with a scrim. Both overlays are positioned against the App root and sized in `%`, not `vw`.
+- Dialogs use `calc(100% - 48px)` widths so they remain inside the window at any interface scale.
+- Size-dependent layout inside the zoomed UI reads the element's own `clientWidth` through `useWidthStage` (`lib/use-width-stage.ts`): panel docking, the top bar, the composer toolbar, and the starter and pi configuration grids. The interface size zooms the page; media queries ignore that zoom, and WebKit container queries evaluate the unzoomed width ([P-076](pitfalls.md)). Do not use viewport breakpoints, Tailwind responsive or container variants, or `matchMedia` widths; a test in `use-width-stage.test.ts` rejects them. `pointer-fine:` and `prefers-*` queries describe the device, not its size, and are allowed.
 
 ## Verification
 
