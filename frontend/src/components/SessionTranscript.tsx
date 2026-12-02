@@ -18,10 +18,13 @@ import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 export function SessionTranscript({
   session,
   items,
+  uiFontSize,
   onFork,
 }: {
   session: ChatSession;
   items: ChatItem[];
+  /** The interface size. A change remeasures the visible height (WebKit may not report zoom). */
+  uiFontSize?: number;
   onFork?: (entryId: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -58,6 +61,11 @@ export function SessionTranscript({
       binding.disconnect();
     };
   }, [hasItems]);
+
+  // Not a dependency of the binding: rebinding would resume following.
+  useLayoutEffect(() => {
+    viewportBinding.current?.remeasure();
+  }, [uiFontSize]);
 
   const truncatedNote = (
     <span className="flex items-center gap-1.5 text-label text-subtle">

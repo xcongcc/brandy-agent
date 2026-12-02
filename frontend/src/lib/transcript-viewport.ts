@@ -1,5 +1,16 @@
 const BOTTOM_THRESHOLD = 100;
 
+/**
+ * Keeps the transcript at the latest output while the reader follows it, and
+ * publishes the viewport's visible height as `--transcript-height`.
+ *
+ * The height is `clientHeight`, which is zoomed CSS px in Chrome and WebKit
+ * (P-076), so descendants can size against the visible transcript instead of
+ * viewport units. It is written only when it changes, so streamed content that
+ * resizes the observed content does not touch the style. Call `remeasure()`
+ * after an interface size change: WebKit may not report a zoom-only change to
+ * a ResizeObserver.
+ */
 export function bindTranscriptViewport(
   viewport: HTMLElement,
   content: HTMLElement,
@@ -44,7 +55,16 @@ export function bindTranscriptViewport(
     return false;
   };
 
+  let publishedHeight: number | null = null;
+  const publishHeight = () => {
+    const height = viewport.clientHeight;
+    if (height === publishedHeight) return;
+    publishedHeight = height;
+    viewport.style.setProperty("--transcript-height", `${height}px`);
+  };
+
   const reconcile = () => {
+    publishHeight();
     // A manual scroll may already have moved the viewport before its event arrives.
     sampleScroll();
     selecting = isSelecting();
@@ -91,6 +111,9 @@ export function bindTranscriptViewport(
       sampleScroll();
       write();
       lastTop = viewport.scrollTop;
+    },
+    remeasure() {
+      reconcile();
     },
     scrollToLatest() {
       setFollowing(true);

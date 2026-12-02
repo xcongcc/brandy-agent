@@ -26,11 +26,13 @@ function mountViewport() {
 
   // jsdom has no layout or ResizeObserver deliveries.
   let height = 1000;
+  let visible = 300;
   let notifyResize: (() => void) | undefined;
   Object.defineProperties(viewport, {
-    clientHeight: { value: 300 },
+    clientHeight: { get: () => visible },
     scrollHeight: { get: () => height },
   });
+  const setProperty = vi.spyOn(viewport.style, "setProperty");
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -58,6 +60,10 @@ function mountViewport() {
     outside,
     followingChanged,
     binding,
+    setProperty,
+    setVisible: (next: number) => {
+      visible = next;
+    },
     grow: (change = 150) => {
       height += change;
       notifyResize?.();
@@ -159,5 +165,24 @@ describe("transcript viewport", () => {
     expect(viewport.scrollTop).toBe(850);
     grow();
     expect(viewport.scrollTop).toBe(1000);
+  });
+
+  it("publishes the visible height as --transcript-height only when it changes", () => {
+    const { viewport, binding, grow, setVisible, setProperty } = mountViewport();
+    const published = () => viewport.style.getPropertyValue("--transcript-height");
+    expect(published()).toBe("300px");
+    // Streamed content resizes the observed content, not the viewport.
+    grow();
+    grow();
+    expect(setProperty).toHaveBeenCalledTimes(1);
+    setVisible(420);
+    grow(0);
+    expect(published()).toBe("420px");
+    // A zoom-only change that the observer does not report.
+    setVisible(500);
+    binding.remeasure();
+    expect(published()).toBe("500px");
+    binding.remeasure();
+    expect(setProperty).toHaveBeenCalledTimes(3);
   });
 });

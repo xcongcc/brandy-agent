@@ -1391,6 +1391,7 @@ export function App() {
                     key={active.path || active.key}
                     session={active}
                     items={items}
+                    uiFontSize={boot.settings.uiFontSize}
                     onFork={(entryId) => void handleFork(entryId)}
                   />
                 </ErrorBoundary>

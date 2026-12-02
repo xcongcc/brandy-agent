@@ -582,8 +582,11 @@ global `:focus-visible` rule sits in the base layer, which any utility beats.
 global rule draws the ring. Use them only where focus shows another way (popup
 items with `data-highlighted`, inputs whose border or container shows focus).
 `frontend/src/components/ui/focus-ring.test.ts` checks the shared controls and
-rejects any class string that combines outline removal with a
-`focus-visible:outline-*` utility.
+rejects any class string that combines outline removal, including removal
+behind a variant such as `[button,a]:outline-none`, with a
+`focus-visible:outline-*` or `focus-visible:ring-*` utility, and any translucent
+`focus:`/`focus-within:`/`focus-visible:` ring (`ring-*/NN`). A 50% ring is not a
+substitute: it fell below 3:1 in seven of eight palette and mode combinations.
 
 ### P-076 — Viewport breakpoints and WebKit container queries ignore the interface zoom
 **Evidence.** At a 1000 px window and UI 22, the top bar's right group ended at
@@ -602,6 +605,10 @@ Chrome, while WebKit's `elementFromPoint` takes screen px.
 `clientWidth` from a `ResizeObserver` callback, as the top bar does; do not use
 viewport breakpoints or container queries for it. Set thresholds from widths
 measured in Chrome and WebKit at the smallest and largest interface sizes.
+Viewport units (`vh`, `vw`) are also resolved differently under body zoom by the
+two engines, and refer to the window rather than the region; size against a
+measured `clientHeight` instead (`--transcript-height`, #44). The guard in
+`use-width-stage.test.ts` rejects viewport units as well as breakpoints.
 
 ### P-077 — A failed settings load was overwritten by the next save
 **Evidence.** `settings.Open` returned defaults with an error for an

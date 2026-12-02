@@ -111,7 +111,7 @@ Icons:
 ## Transcript
 
 - Messages use a readable column. User messages are muted bubbles; assistant messages are open text.
-- Tool calls appear as compact single-line cards. Output is hidden until the card is expanded; diff, images, and arguments appear there too. Long output starts at a fixed height with a Show all control; Show less collapses it.
+- Tool calls appear as compact single-line cards. Output is hidden until the card is expanded; diff, images, and arguments appear there too. Long output (more than 900 characters or 12 lines) starts at 12rem with a fade and a Show all control; Show less collapses it. Show all expands to at most 70% of the transcript's visible height, never less than the collapsed 12rem, and longer output scrolls inside the card. The cap follows the transcript, not the window, so the card header and some surrounding context stay on screen at every interface size; only in a transcript shorter than about 17rem does the 12rem floor take over, as it already does for the collapsed output. The content is never truncated.
 - Thinking blocks are collapsed and quiet; the title shows the approximate assistant message duration. Intermediate text that belongs to a tool step folds into the thinking row, so the last answer reads alone. A stopped run shows the stop reason.
 - Question cards page one question at a time when the tool asks more than one.
 - Message footers show local time. Assistant model, token, cost, and duration details appear on hover.
@@ -140,8 +140,8 @@ Icons:
 
 ## Status and notifications
 
-- Extension statuses appear above the composer. brandy caps them at six and strips ANSI.
-- Widgets are off by default.
+- Extension statuses appear above the composer. brandy caps them at six and strips ANSI. They form a list labelled Extension status. Each long status is truncated; the pill is a Tab stop whose tooltip shows the source extension and the full text, and its accessible name is "source: full text". Status changes are not announced, because extension statuses change often.
+- Widgets are off by default. When they are on, the widgets toggle reports `aria-expanded` and points to the open panel.
 - Background task completion appears as a compact transcript notice with its status and error.
 - Background completion sends a system notification only when brandy is not in the foreground.
 - Toasts report short successes and errors. They do not replace an error banner in the session.

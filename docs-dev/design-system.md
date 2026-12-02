@@ -98,6 +98,9 @@ Product-specific surfaces (tool cards, diff, approval dock, extension rail, chan
 - Single-choice buttons expose `aria-pressed`.
 - Global focus: 2 px `--focus-ring` outline with a 2 px offset. Do not remove it.
 - Focusable controls do not add `outline-none` or `outline-hidden`. In Tailwind v4 they set `outline-style: none`, and `focus-visible:outline-2` does not restore it ([P-075](pitfalls.md)). Use them only where focus shows another way: popup items with `data-highlighted`, or inputs whose border or container shows focus. Text controls and the select trigger tighten the offset with `focus-visible:outline-offset-1`.
+- No component draws its own focus indicator with `focus-visible:ring-*`, or a translucent `focus:`/`focus-within:` ring such as `focus-within:ring-ring/50`; a container whose control has focus relies on that control's ring. A 50% `ring-ring/50` measured 2.0–3.0:1 against canvas and surfaces in seven of the eight palette and mode combinations, below the 3:1 floor; the global ring measures 4.3:1 or more everywhere. `focus-ring.test.ts` rejects a class string that removes the outline, including behind a variant such as `[button,a]:`, and adds a `focus-visible:outline-*` or `focus-visible:ring-*`, and any `focus:`, `focus-within:`, or `focus-visible:` ring with an alpha (`ring-*/NN`).
+- The toast viewport (`components/ui/toast.tsx`, `tabIndex=-1`) keeps `outline-none`. F6 moves focus there only on the way to the toasts: the stack expands to show it, and Tab moves on to a toast, which shows the global ring. A ring around the fixed strip would mark nothing.
+- An element is a Tab stop when it is a control, or when a tooltip holds information it does not show (the Auto-approved badge, extension status pills). Decorative or fully visible text is not.
 - Prefer real text over icon-only controls; icon-only buttons need `aria-label` and a shared tooltip.
 
 ## Responsive behavior
@@ -105,6 +108,7 @@ Product-specific surfaces (tool cards, diff, approval dock, extension rail, chan
 - Panel docking follows the App root's width in zoomed CSS px, exposed as `data-layout-stage` (`lib/panel-layout.ts`). At 900 px and below the sidebar becomes an overlay with a scrim; selecting a project, session, or Settings closes it. At 1100 px and below the right panel becomes a sheet with a scrim. Both overlays are positioned against the App root and sized in `%`, not `vw`.
 - Dialogs use `calc(100% - 48px)` widths so they remain inside the window at any interface scale.
 - Size-dependent layout inside the zoomed UI reads the element's own `clientWidth` through `useWidthStage` (`lib/use-width-stage.ts`): panel docking, the top bar, the composer toolbar, and the starter and pi configuration grids. The interface size zooms the page; media queries ignore that zoom, and WebKit container queries evaluate the unzoomed width ([P-076](pitfalls.md)). Do not use viewport breakpoints, Tailwind responsive or container variants, or `matchMedia` widths; a test in `use-width-stage.test.ts` rejects them. `pointer-fine:` and `prefers-*` queries describe the device, not its size, and are allowed.
+- Heights that depend on the window read an element's `clientHeight` instead of viewport units. The transcript scroller publishes its visible height as `--transcript-height` (`lib/transcript-viewport.ts`, written only when it changes and remeasured on an interface size change); the expanded tool output uses `max(12rem, 70%)` of it. The same test rejects viewport units (`vh`, `vw`, `dvh`, …) and Tailwind's `h-screen`/`*-dvh` sizes.
 
 ## Verification
 

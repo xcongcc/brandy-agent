@@ -94,7 +94,7 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
                     "scroll-thin whitespace-pre-wrap break-words rounded-md border border-border bg-canvas px-2.5 py-2 font-mono code-text-dense leading-[1.55] text-subtle",
                     longOutput && !expanded
                       ? "max-h-48 overflow-hidden"
-                      : "max-h-[70vh] overflow-auto",
+                      : "max-h-[max(12rem,calc(var(--transcript-height)*0.7))] overflow-auto",
                   )}
                 >
                   {output}
