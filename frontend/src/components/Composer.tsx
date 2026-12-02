@@ -505,7 +505,8 @@ export function Composer({
               <Tooltip>
                 <TooltipTrigger
                   render={<button type="button" disabled={disabled} />}
-                  aria-label={t("Plan")}
+                  // Only the icon shows at stage 2; elsewhere the visible text names the button.
+                  aria-label={stage === 2 ? t("Plan") : undefined}
                   aria-pressed={externalPlanCommand ? undefined : planMode}
                   onClick={() => {
                     if (disabled) return;

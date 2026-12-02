@@ -213,9 +213,10 @@ describe("Composer width stages", () => {
   it("collapses toolbar labels without losing the Plan toggle at 461 px", () =>
     withComposer({ thinking: "high", builtInPlan: true }, (_input, _onSubmit, container) => {
       const hint = container.querySelector('[role="status"]')!;
-      const plan = container.querySelector<HTMLButtonElement>('[aria-label="Plan"]')!;
+      const plan = find(container, "Plan");
+      expect(plan.hasAttribute("aria-label")).toBe(false);
       expect(hidden(hint)).toBe(false);
-      expect(hidden(find(container, "Plan"))).toBe(false);
+      expect(hidden(plan)).toBe(false);
       expect(hidden(find(container, "high"))).toBe(false);
 
       resize(COMPOSER_HINT_BELOW - 1);
@@ -228,6 +229,8 @@ describe("Composer width stages", () => {
       expect(hidden(find(container, "high"))).toBe(true);
       expect(hidden(plan)).toBe(false);
       expect(plan.textContent?.trim()).toBe("");
+      expect(plan.getAttribute("aria-label")).toBe("Plan");
+      expect(container.querySelector('[aria-label="Plan"]')).toBe(plan);
       expect(plan.getAttribute("aria-pressed")).toBe("false");
       act(() => plan.click());
       expect(plan.getAttribute("aria-pressed")).toBe("true");
@@ -236,6 +239,7 @@ describe("Composer width stages", () => {
 
       resize(COMPOSER_HINT_BELOW);
       expect(hidden(hint)).toBe(false);
-      expect(hidden(find(container, "Plan"))).toBe(false);
+      expect(find(container, "Plan")).toBe(plan);
+      expect(plan.hasAttribute("aria-label")).toBe(false);
     }));
 });

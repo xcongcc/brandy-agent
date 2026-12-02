@@ -134,12 +134,13 @@ const skipped = new Set(["../lib/cn-tables.ts", "../mygo.ts"]);
 const breakpoints: Array<[string, RegExp]> = [
   ["a width or height media query", /@media[^{]*\b(?:min|max)-(?:width|height)\b/],
   ["a width or height matchMedia", /matchMedia\(\s*["'`][^"'`]*\b(?:min|max)-(?:width|height)/],
-  ["a Tailwind responsive variant", /(?<![\w-])(?:max-)?(?:sm|md|lg|xl|2xl):[\w[@!-]/],
+  ["a Tailwind responsive variant", /(?<![\w@-])(?:max-)?(?:sm|md|lg|xl|2xl):[\w[@!-]/],
   [
     "a Tailwind container query",
-    /(?<![\w-])@(?:container\b|\[|(?:3xs|2xs|xs|sm|md|lg|xl|[2-7]xl):)/,
+    /(?<![\w-])@(?:container\b|(?:min-|max-)?(?:\[|(?:3xs|2xs|xs|sm|md|lg|xl|[2-7]xl):))/,
   ],
-  ["an arbitrary Tailwind breakpoint", /(?<![\w-])(?:min|max)-\[/],
+  ["a CSS container", /(?<![\w-])container-(?:type|name)\s*:/],
+  ["an arbitrary Tailwind breakpoint", /(?<![\w@-])(?:min|max)-\[/],
 ];
 
 function findBreakpoints(text: string): string[] {
@@ -154,6 +155,14 @@ describe("the zoomed UI", () => {
     expect(findBreakpoints('"max-md:hidden"')).toEqual(["a Tailwind responsive variant"]);
     expect(findBreakpoints('"@container mx-auto"')).toEqual(["a Tailwind container query"]);
     expect(findBreakpoints('"hidden @[26rem]:inline"')).toEqual(["a Tailwind container query"]);
+    expect(findBreakpoints('"hidden @min-md:inline"')).toEqual(["a Tailwind container query"]);
+    expect(findBreakpoints('"flex @max-lg:hidden"')).toEqual(["a Tailwind container query"]);
+    expect(findBreakpoints('"@min-[475px]:flex"')).toEqual(["a Tailwind container query"]);
+    expect(findBreakpoints('"@max-[30rem]:hidden"')).toEqual(["a Tailwind container query"]);
+    expect(findBreakpoints(".toolbar { container-type: inline-size; }")).toEqual([
+      "a CSS container",
+    ]);
+    expect(findBreakpoints(".toolbar { container-name: bar; }")).toEqual(["a CSS container"]);
     expect(findBreakpoints('"min-[640px]:flex"')).toEqual(["an arbitrary Tailwind breakpoint"]);
     expect(findBreakpoints("@media (max-width: 900px) {")).toEqual([
       "a width or height media query",
@@ -164,6 +173,9 @@ describe("the zoomed UI", () => {
     // Variant keys, input modality, and preference queries are allowed.
     expect(findBreakpoints('sm: "h-7 px-2.5", lg: "h-9"')).toEqual([]);
     expect(findBreakpoints('"pointer-fine:opacity-0 max-w-sm min-h-[64px]"')).toEqual([]);
+    expect(findBreakpoints('"min-w-0 max-w-md max-h-lg"')).toEqual([]);
+    expect(findBreakpoints("const containerRef = useRef(null); container.clientWidth")).toEqual([]);
+    expect(findBreakpoints('{ containerType: "inline-size" }')).toEqual([]);
     expect(findBreakpoints('matchMedia("(prefers-color-scheme: dark)")')).toEqual([]);
     expect(findBreakpoints("@media (prefers-reduced-motion: reduce) {")).toEqual([]);
   });

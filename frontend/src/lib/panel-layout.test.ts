@@ -119,11 +119,11 @@ describe("usePanelLayout", () => {
   });
 
   it.each(["close button", "shortcut"])(
-    "preserves the sidebar when closing the right overlay by %s",
+    "keeps the sidebar hidden after closing the right overlay by %s",
     (source) => {
       start(1280);
       act(() => layout.toggleRight());
-      resize(900);
+      resize(800);
       expect(layout.sidebarOpen).toBe(false);
       expect(layout.rightOpen).toBe(true);
 
@@ -131,14 +131,69 @@ describe("usePanelLayout", () => {
         if (source === "close button") layout.setRightOpen(false);
         else layout.toggleRight();
       });
-      expect(layout.sidebarOpen).toBe(true);
+      expect(layout.sidebarOpen).toBe(false);
       expect(layout.rightOpen).toBe(false);
 
+      // Widening docks the sidebar the narrow layout hid.
       resize(1280);
       expect(layout.sidebarOpen).toBe(true);
       expect(layout.rightOpen).toBe(false);
     },
   );
+
+  it("shows the sidebar the user opens at stage 2 and closes the right overlay", () => {
+    start(1280);
+    act(() => layout.toggleRight());
+    resize(800);
+    act(() => layout.setRightOpen(false));
+    act(() => layout.toggleRight());
+    expect(layout.rightOpen).toBe(true);
+
+    act(() => layout.toggleSidebar());
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.rightOpen).toBe(false);
+
+    resize(1280);
+    expect(layout.sidebarOpen).toBe(true);
+  });
+
+  it("docks the sidebar on widening after it was hidden by the narrow layout", () => {
+    // Hidden at launch because it would overlay.
+    start(611);
+    expect(layout.sidebarOpen).toBe(false);
+    resize(1000);
+    expect(layout.stage).toBe(1);
+    expect(layout.sidebarOpen).toBe(true);
+
+    // Hidden after a choice in the overlay.
+    resize(800);
+    expect(layout.sidebarOpen).toBe(true);
+    act(() => layout.closeSidebarIfOverlay());
+    expect(layout.sidebarOpen).toBe(false);
+    resize(1280);
+    expect(layout.sidebarOpen).toBe(true);
+  });
+
+  it("keeps a sidebar the user closed at stage 2 closed on widening", () => {
+    start(1280);
+    resize(800);
+    expect(layout.sidebarOpen).toBe(true);
+    act(() => layout.toggleSidebar());
+    expect(layout.sidebarOpen).toBe(false);
+    resize(1280);
+    expect(layout.sidebarOpen).toBe(false);
+
+    // Closed through the scrim after the right overlay had hidden it.
+    act(() => layout.toggleSidebar());
+    act(() => layout.toggleRight());
+    resize(800);
+    act(() => layout.setRightOpen(false));
+    act(() => layout.toggleSidebar());
+    expect(layout.sidebarOpen).toBe(true);
+    act(() => layout.setSidebarOpen(false));
+    resize(1280);
+    expect(layout.sidebarOpen).toBe(false);
+  });
 
   it("keeps the sidebar when the right panel opens as a sheet", () => {
     start(1000);
