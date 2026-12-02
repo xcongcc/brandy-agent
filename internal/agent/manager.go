@@ -325,8 +325,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		if startup != nil {
 			startup.discard()
 		}
-		proc.close()
+		// Remove first, as Close does: the exit callback then finds no
+		// session and reports no exited for a start that failed.
 		m.removeSession(id, s)
+		proc.close()
 		return SessionInfo{}, err
 	}
 	m.mu.Lock()
@@ -341,8 +343,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if startup == nil {
 		emit(ready)
 	} else if err := startup.publish(ready); err != nil {
-		proc.close()
 		m.removeSession(id, s)
+		proc.close()
 		return SessionInfo{}, err
 	}
 	return infoOut, nil

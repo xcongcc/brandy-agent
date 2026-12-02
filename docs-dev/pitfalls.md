@@ -760,3 +760,13 @@ first `SetLocale`. Apply the language before the first render: `renderRoot`
 reads the shell's `locale()`, and `load()` calls `setLocale` before `setBoot`,
 never in an effect. An older brandy reads the `system` language as invalid
 and, on its next save, writes `en`, so a downgrade loses the System choice.
+
+### P-087 — A failed start reported `exited` on some runs and not on others
+**Evidence.** #15: `Start`'s failure paths closed pi first and removed the
+session after. `wait()` closes `done` before it runs the exit callback, so
+`Start`'s removal and the callback's removal raced, and the renderer got
+`exited` for a failed or cancelled start in about half of the runs.
+**Rule.** Remove the session before closing the process, as `Close` and
+`closeFile` do, so a failed start never reports `exited`; `Start` returns
+the error itself. `TestStartFailsWhenPiNeverAnswers` and
+`TestAbortDuringStart` pin it.

@@ -36,6 +36,7 @@ bun run check:web
 
 - Go 格式检查。
 - Go build 和 vet。
+- 在竞态检测下运行 Go 测试（`go test -race`，需要 C 编译器）。
 - 发布脚本、发布辅助脚本和工作流测试。
 - Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
@@ -121,7 +122,15 @@ go test ./internal/...
 - `settings`：版本 6 之前的文件把 `autoTitle` 读为开启，版本 6 保留已保存的值，保存的 `ask` 策略按 `smart` 读取、默认值、损坏文件备份（启动时和运行中；修改被拒绝或写入失败时损坏文件留在原处）、拒绝覆盖无法读取的文件及其恢复、同一文件上的两个存储、并发保存、迁移、校验、快照隔离。
 - `trust`：资源检测、祖先 `.agents/skills`、用户全局技能排除、pi 信任记录，没有资源的文件夹、pi 上级目录和资源变化时的 `GitAllowed`，没有资源的文件夹的 pi 资源字段保持不变，以及工作树信任继承。
 - `workspace`：不运行 git 的仓库查找（`.git` 目录和文件、`commondir`、裸仓库、嵌套目录、伪装和无效的层级、HEAD 的各种形式、不可访问的 `objects`），并与 git 创建的仓库对照。
-- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达），以及唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量）。
+- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达）、唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量），以及经 `Manager` 走完的会话生命周期：pi 从不回答 `get_state`；调用超时后迟到、带过期 id 的响应；忽略 stdin EOF 的卡死 pi 在关闭宽限期后被杀；调用等待中 pi 退出；畸形记录和响应；超长记录；退出后和关闭后重新打开同一会话文件；中止启动（取消、`Close`、`CloseByFile`、关闭应用）；取消等待中的调用；流式输出中中止和关闭；以及各阶段会话并存时关闭应用。每个生命周期测试最后都检查：进程已回收、两个读取协程已返回、退出回调已执行、没有写协程仍占着写入槽。
+
+启动进程的 Go 测试分三类，互不混用：
+
+- 交叉编译：CI 的 `cross-build` 任务以 `CGO_ENABLED=0` 构建六个目标，不运行任何东西。
+- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 目前只跑 `internal/auth`（#52）。
+- 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`，从不在 CI 中运行。
+
+`agent` 测试只有一个假 pi：`fakepi_test.go` 以 `pi` 模式重新运行测试二进制，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本规定每条命令的回答、要输出的记录、要写的 stderr、要记录的内容，以及何时退出。没有测试再用 shell 脚本充当 pi，所以 `agent` 测试在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
 `shellpath`、`auth`、`piinfo` 和 `agent` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的分离进程在正常退出、取消和关闭应用后都还在，而忽略关闭事件的控制台子进程和登录进程在取消和关闭应用后都已结束。
 
@@ -261,16 +270,16 @@ bun run dev:web
 
 `.github/workflows/ci.yml` 运行：
 
-- Go 格式、模块整洁、构建、vet、测试。
-- 六个目标的交叉编译。
+- Go 格式、模块整洁、构建、vet，以及 `-race` 下的测试。
+- 六个目标的交叉编译（只构建）。
 - 前端格式、lint、类型检查、bridge 测试、Vitest、发布辅助脚本和工作流测试、构建。
 - 文档站构建。
 - 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）。
-- 在 macOS 上运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi，agent 测试用临时 shell 脚本充当 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
+- 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
 
 `.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。
 
-`.github/workflows/release.yml` 运行发布流程。它先对标签所在提交跑完整个 `ci.yml`，通过前不构建任何产物，见[发布工作流](release.zh.md#发布工作流)。它不会自动发布 draft。
+`.github/workflows/release.yml` 运行发布流程。它先对标签所在提交跑完整个 `ci.yml`（含竞态检测），通过前不构建任何产物，见[发布工作流](release.zh.md#发布工作流)。它不会自动发布 draft。
 
 ## 已知缺口
 

@@ -5,6 +5,7 @@
 ## 环境
 
 - Go 1.27.4 或更新版本。
+- C 编译器（macOS 上是 Xcode Command Line Tools，Linux 上是 gcc 或 clang）。门禁运行 `go test -race`，它需要 cgo；没有编译器时门禁失败。
 - Bun 1.4.5（`package.json` 的 `packageManager`）。
 - 一个可用的 pi，用于真实会话测试。
 - macOS 是主要开发和运行时验证平台。
