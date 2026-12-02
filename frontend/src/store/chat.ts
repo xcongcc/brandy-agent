@@ -469,7 +469,9 @@ export const useChat = create<Store>((set, get) => ({
   async stop(key) {
     const s = get().sessions[key];
     if (!s?.appId) return;
-    if (retryWaiting(s)) markRetryCancelling(key, s.appId, true);
+    // pi's abort also ends a running retry attempt with "Retry cancelled",
+    // so Stop marks the cancel during the wait and during the attempt.
+    if (s.retry) markRetryCancelling(key, s.appId, true);
     // The local queue can lag a prompt pi has just queued, so clear_queue is
     // sent whenever pi is streaming. The abort is sent even if it fails.
     if (s.streaming) await takeQueued(key, s.appId);

@@ -1538,7 +1538,7 @@ describe("queued messages and retries", () => {
     expect(useChat.getState().sessions["retry-fail"]?.error).toBe("Retry cancelled");
   });
 
-  it("does not mark a cancel once the attempt is running", async () => {
+  it("does not send Stop retrying once the attempt is running", async () => {
     await streaming("retry-late");
     useChat
       .getState()
@@ -1546,9 +1546,34 @@ describe("queued messages and retries", () => {
         event("retry-late", { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 0 }),
       );
     await useChat.getState().abortRetry("retry-late");
-    await useChat.getState().stop("retry-late");
     expect(mocks.abortRetry).not.toHaveBeenCalled();
     expect(useChat.getState().sessions["retry-late"]?.retryCancelling).toBeUndefined();
+  });
+
+  it("shows no error when Stop ends a running retry attempt", async () => {
+    await streaming("retry-run-stop");
+    useChat.getState().applyEvent(
+      event("retry-run-stop", {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 0,
+      }),
+    );
+    await useChat.getState().stop("retry-run-stop");
+    expect(mocks.abortSession).toHaveBeenCalledWith("retry-run-stop");
+    expect(useChat.getState().sessions["retry-run-stop"]?.retryCancelling).toBe(true);
+    useChat.getState().applyEvent(
+      event("retry-run-stop", {
+        type: "auto_retry_end",
+        success: false,
+        finalError: "Retry cancelled",
+      }),
+    );
+    expect(useChat.getState().sessions["retry-run-stop"]).toMatchObject({
+      retry: undefined,
+      error: undefined,
+    });
   });
 
   it("drops the queue and the retry when pi exits", async () => {

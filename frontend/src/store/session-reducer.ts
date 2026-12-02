@@ -21,7 +21,8 @@ const now = () => Date.now();
 // pi does not know it, so a fork must use the matching persisted entry.
 export const LIVE_ENTRY_PREFIX = "live-";
 
-// The finalError of pi's auto_retry_end after abort_retry or abort.
+// The finalError pi's _finishCancelledRetry (agent-session.js) sends in
+// auto_retry_end after abort_retry or abort.
 const RETRY_CANCELLED = "Retry cancelled";
 
 export type SessionStatus = "loading" | "ready" | "error" | "exited";
