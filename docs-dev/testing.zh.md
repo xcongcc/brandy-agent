@@ -51,7 +51,8 @@ bun run check:web
 - `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
 - `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。
-- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。
+- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，以及中文计数和标签。
+- `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
 - `app/root.test.ts`：根兜底界面显示期间 pi 事件仍进入 store，重试会重新挂载，事件只订阅一次。`app/App.remount.test.ts` 挂载真实的 App：根的重试之后，设置提示不重复，新对话草稿保留。
@@ -120,7 +121,7 @@ go test ./internal/...
 - `settings`：版本 6 之前的文件把 `autoTitle` 读为开启，版本 6 保留已保存的值，保存的 `ask` 策略按 `smart` 读取、默认值、损坏文件备份（启动时和运行中；修改被拒绝或写入失败时损坏文件留在原处）、拒绝覆盖无法读取的文件及其恢复、同一文件上的两个存储、并发保存、迁移、校验、快照隔离。
 - `trust`：资源检测、祖先 `.agents/skills`、用户全局技能排除、pi 信任记录，没有资源的文件夹、pi 上级目录和资源变化时的 `GitAllowed`，没有资源的文件夹的 pi 资源字段保持不变，以及工作树信任继承。
 - `workspace`：不运行 git 的仓库查找（`.git` 目录和文件、`commondir`、裸仓库、嵌套目录、伪装和无效的层级、HEAD 的各种形式、不可访问的 `objects`），并与 git 创建的仓库对照。
-- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入）。
+- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达），以及唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量）。
 
 `shellpath`、`auth`、`piinfo` 和 `agent` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的分离进程在正常退出、取消和关闭应用后都还在，而忽略关闭事件的控制台子进程和登录进程在取消和关闭应用后都已结束。
 

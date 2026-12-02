@@ -121,7 +121,7 @@ Go behavior:
 - UI requests go to the frontend and do not enter event reduction.
 - Other records go to the manager and the coalescer.
 - A single line is limited to 64 MB. An overlong line is dropped and produces an error event. The reader discards bytes while it reads; it does not buffer the whole line first.
-- stderr keeps the last 200 lines for crash messages. It is not a logging system.
+- stderr keeps the last 200 non-blank lines for crash messages. It is not a logging system. It uses the same line reader with a 64 KiB line limit; a longer line is replaced by `[diagnostic line too long]`, and the pipe keeps being read.
 
 Calls have timeouts. The deadline covers waiting for the write slot, the write itself, and the response. A request whose deadline has passed before it is written is not sent. One frame is written at a time; a later frame waits behind the current one but stops waiting when its own deadline ends. If a write is still blocked when its deadline ends, part of the frame may already be in the pipe: Go kills pi, later writes fail at once, and the exit event says that pi stopped reading input and the session was closed.
 
@@ -135,6 +135,7 @@ The coalescer merges every 16 ms:
 
 - `text_delta` and `thinking_delta` merge by session, type, and content index.
 - A non-delta event flushes pending text first, then forwards in order.
+- Every session event goes through the coalescer: records, extension UI requests, and status events (`starting`, `ready`, `exited`). A non-record event is a flush point, so it never overtakes the records and text before it.
 - Session end, tool call start, and tool call end force a flush.
 
 The frontend receives `text` and `thinking` events with deltas only. The full message arrives in `message_end`.

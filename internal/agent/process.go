@@ -19,6 +19,11 @@ const (
 	commandTimeout = 15 * time.Second
 	closeGrace     = 3 * time.Second
 	stderrLines    = 200
+	// stderrLineBytes caps one diagnostic line. A longer line is replaced by
+	// stderrTooLong in the tail; the pipe keeps being read either way, so pi
+	// never blocks writing diagnostics.
+	stderrLineBytes = 64 << 10
+	stderrTooLong   = "[diagnostic line too long]"
 	// readerDrain bounds how long exit handling waits for stdout and stderr to
 	// reach EOF. A descendant that inherited the pipes can keep them open.
 	readerDrain = 2 * time.Second
@@ -256,21 +261,25 @@ func (p *process) dispatch(raw []byte) {
 
 func (p *process) readStderr() {
 	defer close(p.stderrDone)
-	scanner := bufio.NewScanner(p.stderr)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
-		p.stderrMu.Lock()
-		if p.stderrFrozen {
-			p.stderrMu.Unlock()
-			return
-		}
-		if len(p.stderrTail) == stderrLines {
-			p.stderrTail = p.stderrTail[1:]
-		}
-		p.stderrTail = append(p.stderrTail, line)
-		p.stderrMu.Unlock()
+	readRecords(p.stderr, stderrLineBytes, func(line []byte) {
+		p.addStderr(string(line))
+	}, func() {
+		p.addStderr(stderrTooLong)
+	})
+}
+
+// addStderr appends one line to the diagnostic tail unless exit handling
+// has frozen it.
+func (p *process) addStderr(line string) {
+	p.stderrMu.Lock()
+	defer p.stderrMu.Unlock()
+	if p.stderrFrozen {
+		return
 	}
+	if len(p.stderrTail) == stderrLines {
+		p.stderrTail = p.stderrTail[1:]
+	}
+	p.stderrTail = append(p.stderrTail, line)
 }
 
 // wait reaps pi, lets the readers deliver what pi wrote before exiting, and

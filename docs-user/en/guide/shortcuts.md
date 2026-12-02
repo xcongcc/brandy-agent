@@ -16,12 +16,14 @@ brandy uses native menus and shows `⌘` on macOS and `Ctrl` on Windows and Linu
 | Session tree | `⌘⇧T` | `Ctrl+Shift+T` |
 | Compact context | `⌘⇧C` | `Ctrl+Shift+C` |
 | Model and thinking | `⌘⇧M` | `Ctrl+Shift+M` |
+| Find in chat | `⌘F` | `Ctrl+F` |
 | Stop the current run | `Esc` | `Esc` |
 
 `Esc` stops a run only when:
 
 - The current session is running.
 - No inline dialog is open.
+- Focus is not in the find bar.
 
 Before it stops the run, `Esc` moves the queued messages back to the composer, so pi does not run them afterwards.
 
@@ -40,6 +42,17 @@ Before it stops the run, `Esc` moves the queued messages back to the composer, s
 | Close suggestions | Esc |
 
 While pi runs, Enter adds the message to the current run. The composer hint shows "Enter queues"; the queue appears above the composer (see [Queued messages](./composer.md#queued-messages)).
+
+## Find in chat
+
+| Action | Key |
+|---|---|
+| Next result | Enter |
+| Previous result | Shift+Enter |
+| Select the search text again | `⌘F` / `Ctrl+F` |
+| Close and return focus | Esc |
+
+An Enter that confirms an input method candidate does not move to a result. See [Find in chat](./interface.md#find-in-chat).
 
 ## Command palette
 
