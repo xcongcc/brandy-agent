@@ -91,6 +91,7 @@ jobs:
       - run: bun run test:bridge
       - run: bun run test
       - run: bun run build:web
+      - run: sh scripts/check-crash-probe.sh
       - run: bun run docs:build
 
   package-macos:

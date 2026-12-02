@@ -167,6 +167,18 @@ Common causes:
 
 Expand the tool card to see the full output. After you fix the cause, send the message again.
 
+## Part of the window shows an error
+
+If brandy cannot display part of the window, only that part shows an error. The rest of the window, your drafts, and running chats keep working.
+
+- **Try again** shows the part again. A message or tool card also tries again when new output arrives.
+- A Markdown answer that cannot be formatted is shown as plain text.
+- If an approval request cannot be displayed, **Cancel request** answers it so pi does not keep waiting.
+- If a settings dialog shows the error, a settings file may contain a value brandy cannot show. Check the file, then try again. **Copy details** includes the settings and data paths.
+- If Try again fails again, or the whole window shows the error, use **Reload window**. brandy reopens the last chat from its history.
+
+**Copy details** copies the diagnostics report with a list of recent interface errors: the time, the part of the window, the error type, and component names. Quoted text, file paths, and URLs in error messages are replaced by `…`. It contains no prompts, messages, or configuration values. Errors are kept only while the window is open.
+
 ## Update fails
 
 Check:
@@ -215,6 +227,7 @@ The diagnostics report in Settings contains:
 - pi executable path and version.
 - Settings load error.
 - Damaged settings backup path.
+- Recent interface errors, if any (see [Part of the window shows an error](#part-of-the-window-shows-an-error)).
 
 Check the report for private paths before you send it.
 

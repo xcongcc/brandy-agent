@@ -34,6 +34,7 @@ echo "== frontend tests"
 bun run test
 echo "== frontend build"
 bun run build:web
+sh scripts/check-crash-probe.sh
 echo "== docs-user build"
 bun run docs:build
 echo "== ok"

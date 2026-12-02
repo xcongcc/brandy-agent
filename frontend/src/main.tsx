@@ -1,23 +1,15 @@
-import { StrictMode, useSyncExternalStore } from "react";
-import { createRoot } from "react-dom/client";
-
-import { App } from "./app/App";
-import { TooltipProvider } from "./components/ui/tooltip";
-import { getLocale, subscribeLocale } from "./lib/i18n";
+import { renderRoot } from "./app/root";
+import { insideShell } from "./lib/api";
 import "./styles.css";
-
-function LocaleRoot() {
-  useSyncExternalStore(subscribeLocale, getLocale);
-  return <App />;
-}
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 
-createRoot(root).render(
-  <StrictMode>
-    <TooltipProvider>
-      <LocaleRoot />
-    </TooltipProvider>
-  </StrictMode>,
-);
+// The crash probe exists only in the development preview; the guard keeps it
+// out of production builds (`scripts/check.sh` checks the build for it).
+const probe =
+  import.meta.env.DEV && !insideShell
+    ? import("./lib/crash-probe").then((m) => m.startCrashProbe(window.location.search))
+    : Promise.resolve();
+
+void probe.then(() => renderRoot(root));

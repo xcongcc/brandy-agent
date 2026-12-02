@@ -153,6 +153,10 @@ Icons:
 - No model shows a banner with Connect.
 - A session error shows a dismissible banner with the message.
 - An exited session stays visible with its last content.
+- A render error replaces only the failing region (see [architecture](architecture.md#render-errors)). The fallback says what could not be shown and offers a way back; render errors never use toasts.
+  - Retry (most regions): "Could not display this message" or "This part of the window hit an error." with Try again and Copy details. A Markdown block falls back to its plain text. The approval dock adds Cancel request.
+  - Restart (the root, or a region that fails again right after Try again): "brandy hit an interface error" with Try again (keeps drafts and running chats), Reload window, and Copy details.
+  - Config (Settings, pi configuration, MCP, model picker): says a settings file may hold a value brandy cannot show; Try again and Copy details. Copy details includes the settings and data paths.
 
 ## Keyboard
 

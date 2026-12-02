@@ -5,6 +5,8 @@ import { mermaid } from "@streamdown/mermaid";
 import { memo, useDeferredValue } from "react";
 import { Streamdown } from "streamdown";
 
+import { crashCheck } from "../lib/crash-switch";
+
 const math = createMathPlugin({
   singleDollarTextMath: true,
   errorColor: "var(--danger)",
@@ -13,6 +15,7 @@ const math = createMathPlugin({
 const plugins = { code, math, cjk, mermaid };
 
 function MarkdownText({ text, streaming }: { text: string; streaming?: boolean }) {
+  crashCheck("markdown");
   const value = useDeferredValue(text);
   return (
     <Streamdown

@@ -27,6 +27,7 @@ import type { Workspace } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffDialog } from "./DiffDialog";
 import { FilePreviewDialog } from "./FilePreviewDialog";
+import { crashCheck } from "../lib/crash-switch";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -63,6 +64,7 @@ export function RightPanel({
   /** Opens the trust dialog for the panel's project. */
   onRequestTrust?: () => void;
 }) {
+  crashCheck("right-panel");
   const [tab, setTab] = useState<Tab>("changes");
   return (
     <ProjectPanel

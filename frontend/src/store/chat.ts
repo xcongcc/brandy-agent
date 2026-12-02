@@ -82,10 +82,19 @@ export type ChatSession = {
   startedAt: number;
 };
 
+/** The draft of a chat that has not started yet. */
+export type BlankDraft = { text: string; attachments: Attachment[] };
+
 type Store = {
   sessions: Record<string, ChatSession>;
   activeKey: string | null;
   orphan: Record<string, Event[]>;
+  /** The composer draft before the first message starts a chat. */
+  blankDraft: BlankDraft;
+  setBlankDraft: (next: BlankDraft | ((current: BlankDraft) => BlankDraft)) => void;
+  /** The permission mode picked on the blank composer for the next new chat. */
+  blankMode: PermissionPolicy | undefined;
+  setBlankMode: (mode: PermissionPolicy | undefined) => void;
   setActive: (key: string | null) => void;
   openSummary: (input: { path: string; title: string; cwd: string }) => Promise<void>;
   startNew: (input: {
@@ -218,6 +227,13 @@ export const useChat = create<Store>((set, get) => ({
   sessions: {},
   activeKey: null,
   orphan: {},
+  blankDraft: { text: "", attachments: [] },
+  setBlankDraft: (next) =>
+    set((state) => ({
+      blankDraft: typeof next === "function" ? next(state.blankDraft) : next,
+    })),
+  blankMode: undefined,
+  setBlankMode: (mode) => set({ blankMode: mode }),
 
   setActive: (key) => set({ activeKey: key }),
 
@@ -1092,6 +1108,17 @@ function partialText(result: unknown): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+let agentEvents: (() => void) | null = null;
+
+/**
+ * Subscribes the store to pi events once per page. It lives outside React so
+ * events keep arriving while an error fallback replaces the App.
+ */
+export function startAgentEvents(): () => void {
+  agentEvents ??= api.onAgentEvent((ev) => useChat.getState().applyEvent(ev));
+  return agentEvents;
 }
 
 export function activeItems(): ChatItem[] {
