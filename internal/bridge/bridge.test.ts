@@ -35,7 +35,7 @@ import {
   WINDOWS_OPTIONS,
   windowsCorpus,
 } from "./testdata/policy-corpus";
-import { createPolicy as mainPolicy } from "./testdata/policy-9fa6481";
+import { createPolicy as mainPolicy } from "./testdata/policy-cfa4034";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Handler = (event: any, ctx: any) => any;

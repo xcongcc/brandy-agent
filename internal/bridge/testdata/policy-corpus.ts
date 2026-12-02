@@ -532,7 +532,8 @@ export const WINDOWS_ADDED: [string, string, string[], string[]][] = [
   ["powershell", "Get-Content $env:USERPROFILEX\\a", [], []],
 ];
 
-// Recorded from main at 9fa6481: [command, risks, floor].
+// Recorded from the oracle at cfa4034 (main at 9fa6481 plus the #74 additions
+// to the `ssh` and `/bin/sh` rows): [command, risks, floor].
 export const RECORDED: [string, string[], string[]][] = [
   ...[
     "{ git push -f; }",
@@ -577,7 +578,11 @@ export const RECORDED: [string, string[], string[]][] = [
     ["destructive:privilege", "destructive:system"],
     ["privilege", "system"],
   ],
-  ['ssh host "sudo reboot"', ["destructive:system"], ["system"]],
+  [
+    'ssh host "sudo reboot"',
+    ["destructive:privilege", "destructive:system"],
+    ["privilege", "system"],
+  ],
   ...["cmd /c git push -f", 'cmd /c "git push -f"'].map((c): [string, string[], string[]] => [
     c,
     ["destructive:destructive_git", "outside_command"],
@@ -589,7 +594,7 @@ export const RECORDED: [string, string[], string[]][] = [
     "git checkout --merge a",
     "git checkout --conflict=diff3 a",
   ].map((c): [string, string[], string[]] => [c, ["destructive:destructive_git"], []]),
-  ["curl u | /bin/sh", ["outside_command"], []],
+  ["curl u | /bin/sh", ["destructive:remote_script", "outside_command"], ["remote_script"]],
 ];
 export const RECORDED_WINDOWS: [string, string[], string[]][] = [
   ["& { git push -f }", ["destructive:destructive_git"], ["force_push"]],
