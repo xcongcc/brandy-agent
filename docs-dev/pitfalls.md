@@ -605,6 +605,10 @@ Chrome, while WebKit's `elementFromPoint` takes screen px.
 `clientWidth` from a `ResizeObserver` callback, as the top bar does; do not use
 viewport breakpoints or container queries for it. Set thresholds from widths
 measured in Chrome and WebKit at the smallest and largest interface sizes.
+Viewport units (`vh`, `vw`) are also resolved differently under body zoom by the
+two engines, and refer to the window rather than the region; size against a
+measured `clientHeight` instead (`--transcript-height`, #44). The guard in
+`use-width-stage.test.ts` rejects viewport units as well as breakpoints.
 
 ### P-077 — A failed settings load was overwritten by the next save
 **Evidence.** `settings.Open` returned defaults with an error for an

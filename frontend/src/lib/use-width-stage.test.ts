@@ -126,8 +126,9 @@ describe("useWidthStage", () => {
 });
 
 // The interface size zooms the page. Viewport media queries ignore that zoom, WebKit container
-// queries use the unzoomed width, and WebKit does not zoom rem (P-076). Size-dependent layout
-// reads an element's own clientWidth through useWidthStage instead.
+// queries use the unzoomed width, viewport units resolve differently per engine, and WebKit does
+// not zoom rem (P-076). Size-dependent layout reads an element's own clientWidth or clientHeight
+// instead: useWidthStage, or --transcript-height for heights inside the transcript.
 const sources = frontendSources();
 const skipped = new Set(["../lib/cn-tables.ts", "../mygo.ts"]);
 
@@ -141,6 +142,8 @@ const breakpoints: Array<[string, RegExp]> = [
   ],
   ["a CSS container", /(?<![\w-])container-(?:type|name)\s*:/],
   ["an arbitrary Tailwind breakpoint", /(?<![\w@-])(?:min|max)-\[/],
+  ["a viewport unit", /(?<![\w-])\d*\.?\d+[dsl]?v(?:h|w|min|max)\b/],
+  ["a Tailwind viewport size", /(?<![\w-])(?:(?:min-|max-)?[hw]|size)-(?:screen|[dsl]v[hw])\b/],
 ];
 
 function findBreakpoints(text: string): string[] {
@@ -148,7 +151,7 @@ function findBreakpoints(text: string): string[] {
 }
 
 describe("the zoomed UI", () => {
-  it("recognizes breakpoints and not variant keys", () => {
+  it("recognizes breakpoints and viewport units, not variant keys", () => {
     expect(findBreakpoints('className="grid sm:grid-cols-3"')).toEqual([
       "a Tailwind responsive variant",
     ]);
@@ -170,10 +173,21 @@ describe("the zoomed UI", () => {
     expect(findBreakpoints('window.matchMedia("(max-width: 900px)")')).toEqual([
       "a width or height matchMedia",
     ]);
+    expect(findBreakpoints('"max-h-[70vh] overflow-auto"')).toEqual(["a viewport unit"]);
+    expect(findBreakpoints("height: calc(100dvh - 2rem);")).toEqual(["a viewport unit"]);
+    expect(findBreakpoints("width: .5vmin;")).toEqual(["a viewport unit"]);
+    expect(findBreakpoints('"h-screen"')).toEqual(["a Tailwind viewport size"]);
+    expect(findBreakpoints('"min-h-dvh"')).toEqual(["a Tailwind viewport size"]);
+    expect(findBreakpoints('"size-svw max-w-lvw"')).toEqual(["a Tailwind viewport size"]);
     // Variant keys, input modality, and preference queries are allowed.
     expect(findBreakpoints('sm: "h-7 px-2.5", lg: "h-9"')).toEqual([]);
     expect(findBreakpoints('"pointer-fine:opacity-0 max-w-sm min-h-[64px]"')).toEqual([]);
     expect(findBreakpoints('"min-w-0 max-w-md max-h-lg"')).toEqual([]);
+    expect(
+      findBreakpoints('"max-h-48 max-h-[max(12rem,calc(var(--transcript-height)*0.7))]"'),
+    ).toEqual([]);
+    expect(findBreakpoints("/* vw units under body zoom differ between engines */")).toEqual([]);
+    expect(findBreakpoints("const rev2vh = 1; uuid-4vw")).toEqual([]);
     expect(findBreakpoints("const containerRef = useRef(null); container.clientWidth")).toEqual([]);
     expect(findBreakpoints('{ containerType: "inline-size" }')).toEqual([]);
     expect(findBreakpoints('matchMedia("(prefers-color-scheme: dark)")')).toEqual([]);
@@ -190,13 +204,13 @@ describe("the zoomed UI", () => {
     expect(sources["../styles.css"]).toMatch(/--ui-scale/);
   });
 
-  it("has no viewport or container breakpoints", () => {
+  it("has no viewport or container breakpoints or viewport units", () => {
     const found = Object.entries(sources)
       .filter(([path]) => !skipped.has(path))
       .flatMap(([path, text]) => findBreakpoints(text).map((name) => `${path}: ${name}`));
     expect(
       found,
-      "Breakpoints ignore the interface size (P-076); measure the element with useWidthStage.",
+      "Breakpoints and viewport units ignore the interface size (P-076); measure the element (clientWidth/clientHeight).",
     ).toEqual([]);
   });
 });
