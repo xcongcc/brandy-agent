@@ -13,10 +13,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"brandy-agent/internal/pitest"
 )
 
 // These tests drive Manager through each phase of a pi session with the
-// scripted fake pi (fakepi_test.go). They wait on events and channels only;
+// scripted fake pi (internal/pitest). They wait on events and channels only;
 // every time bound is a failure guard, except the deadlines that are the
 // behavior under test, which target a fake that never answers in time.
 
@@ -35,7 +37,7 @@ func startSession(t *testing.T, m *Manager, id string) (*process, <-chan struct{
 
 // silentPi reports that it read get_state and never answers it, so a test
 // can act while Start awaits that response.
-var silentPi = []piRule{on("get_state", emit(stateSeen), noReply())}
+var silentPi = []pitest.Rule{pitest.On("get_state", pitest.Emit(stateSeen), pitest.NoReply())}
 
 const stateSeen = `{"type":"get_state_seen"}`
 
@@ -89,9 +91,9 @@ func eventsAfter(log *eventLog, id string, i int) []Event {
 }
 
 func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{
 		Rules: silentPi,
-		OnEOF: []piStep{marker("exited")},
+		OnEOF: []pitest.Step{pitest.Marker("exited")},
 	}}})
 	cwd := t.TempDir()
 	// Stands for the caller's deadline; the test fires it once the exit
@@ -122,10 +124,10 @@ func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
 }
 
 func TestCallTimeoutKeepsSessionAndDropsLateResponse(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
-		on("get_state", reply(`{}`)),
-		onNth("get_commands", 1, replyLate(`{"which":"stale"}`)),
-		onNth("get_commands", 2, reply(`{"which":"fresh"}`)),
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{Rules: []pitest.Rule{
+		pitest.On("get_state", pitest.Reply(`{}`)),
+		pitest.OnNth("get_commands", 1, pitest.ReplyLate(`{"which":"stale"}`)),
+		pitest.OnNth("get_commands", 2, pitest.Reply(`{"which":"fresh"}`)),
 	}}}})
 	p, _ := startSession(t, m, "late")
 
@@ -161,8 +163,8 @@ func TestCallTimeoutKeepsSessionAndDropsLateResponse(t *testing.T) {
 }
 
 func TestHungPiIgnoringEOFIsKilledOnClose(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
-		Rules:     []piRule{on("get_state", reply(`{}`))},
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{
+		Rules:     []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
 		IgnoreEOF: true,
 	}}})
 	p, exitRan := startSession(t, m, "hung")
@@ -187,9 +189,9 @@ func TestHungPiIgnoringEOFIsKilledOnClose(t *testing.T) {
 }
 
 func TestExitWhileCallPendingReturnsExitError(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
-		on("get_state", reply(`{}`)),
-		on("get_tree", stderrLine("boom"), exitWith(4)),
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{Rules: []pitest.Rule{
+		pitest.On("get_state", pitest.Reply(`{}`)),
+		pitest.On("get_tree", pitest.Stderr("boom"), pitest.ExitWith(4)),
 	}}}})
 	p, exitRan := startSession(t, m, "crash")
 	_, err := m.GetTree(t.Context(), "crash")
@@ -210,13 +212,13 @@ func TestExitWhileCallPendingReturnsExitError(t *testing.T) {
 }
 
 func TestMalformedFramesAreReportedAndStreamContinues(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
-		on("get_state", reply(`{}`)),
-		on("get_commands",
-			piStep{Malformed: true},
-			piStep{BadResponse: true},
-			emit(`{"type":"agent_settled"}`),
-			reply(`{"commands":[]}`)),
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{Rules: []pitest.Rule{
+		pitest.On("get_state", pitest.Reply(`{}`)),
+		pitest.On("get_commands",
+			pitest.Step{Malformed: true},
+			pitest.Step{BadResponse: true},
+			pitest.Emit(`{"type":"agent_settled"}`),
+			pitest.Reply(`{"commands":[]}`)),
 	}}}})
 	startSession(t, m, "garbled")
 	if _, err := m.GetCommands(t.Context(), "garbled"); err != nil {
@@ -237,14 +239,14 @@ func TestMalformedFramesAreReportedAndStreamContinues(t *testing.T) {
 }
 
 func TestReopenAfterExit(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{
-		{Rules: []piRule{
-			on("get_state", reply(`{}`)),
-			on("prompt", marker("exited-0"), exitWith(1)),
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{
+		{Rules: []pitest.Rule{
+			pitest.On("get_state", pitest.Reply(`{}`)),
+			pitest.On("prompt", pitest.Marker("exited-0"), pitest.ExitWith(1)),
 		}},
 		{
-			Startup: []piStep{markIfMissing("exited-0", "overlap")},
-			Rules:   []piRule{on("get_state", reply(`{}`))},
+			Startup: []pitest.Step{pitest.MarkIfMissing("exited-0", "overlap")},
+			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
 		},
 	}})
 	cwd := t.TempDir()
@@ -281,11 +283,11 @@ func TestReopenAfterExit(t *testing.T) {
 }
 
 func TestReopenAfterClose(t *testing.T) {
-	m, _ := newFakeManager(t, piScript{Sequence: []piProgram{
-		{Rules: []piRule{on("get_state", reply(`{}`))}, OnEOF: []piStep{marker("exited-0")}},
+	m, _ := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{
+		{Rules: []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))}, OnEOF: []pitest.Step{pitest.Marker("exited-0")}},
 		{
-			Startup: []piStep{markIfMissing("exited-0", "overlap")},
-			Rules:   []piRule{on("get_state", reply(`{}`))},
+			Startup: []pitest.Step{pitest.MarkIfMissing("exited-0", "overlap")},
+			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
 		},
 	}})
 	cwd := t.TempDir()
@@ -321,7 +323,7 @@ func TestAbortDuringStart(t *testing.T) {
 		{"shutdown", func(m *Manager, _ context.CancelFunc, _, _ string) { m.shutdown() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+			m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{
 				Rules: silentPi,
 			}}})
 			cwd := t.TempDir()
@@ -362,9 +364,9 @@ func TestAbortDuringStart(t *testing.T) {
 }
 
 func TestAbortWhileAwaitingResponse(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
-		on("get_state", reply(`{}`)),
-		on("compact", emit(`{"type":"compaction_start"}`), noReply()),
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{Rules: []pitest.Rule{
+		pitest.On("get_state", pitest.Reply(`{}`)),
+		pitest.On("compact", pitest.Emit(`{"type":"compaction_start"}`), pitest.NoReply()),
 	}}}})
 	p, _ := startSession(t, m, "compact")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -426,12 +428,12 @@ func gateWrites(t *testing.T, p *process) *gatedWriter {
 }
 
 func TestCancelMidWriteKeepsPiRunning(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{
 		Record: "commands.log",
-		Rules: []piRule{
-			on("get_state", reply(`{}`)),
-			on("set_session_name", reply(`{}`)),
-			on("get_available_thinking_levels", reply(`{"levels":["low"]}`)),
+		Rules: []pitest.Rule{
+			pitest.On("get_state", pitest.Reply(`{}`)),
+			pitest.On("set_session_name", pitest.Reply(`{}`)),
+			pitest.On("get_available_thinking_levels", pitest.Reply(`{"levels":["low"]}`)),
 		},
 	}}})
 	cwd := t.TempDir()
@@ -509,13 +511,13 @@ func TestCancelMidWriteKeepsPiRunning(t *testing.T) {
 }
 
 // streamingPi starts a run on prompt and stays in it.
-var streamingPi = piProgram{Rules: []piRule{
-	on("get_state", reply(`{}`)),
-	on("prompt",
-		reply(`{"disposition":"started"}`),
-		emit(`{"type":"agent_start"}`,
+var streamingPi = pitest.Program{Rules: []pitest.Rule{
+	pitest.On("get_state", pitest.Reply(`{}`)),
+	pitest.On("prompt",
+		pitest.Reply(`{"disposition":"started"}`),
+		pitest.Emit(`{"type":"agent_start"}`,
 			`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"partial"}}`)),
-	on("abort", emit(`{"type":"agent_settled"}`), reply(`{}`)),
+	pitest.On("abort", pitest.Emit(`{"type":"agent_settled"}`), pitest.Reply(`{}`)),
 }}
 
 func startStreaming(t *testing.T, m *Manager, log *eventLog, id string) (*process, <-chan struct{}) {
@@ -530,7 +532,7 @@ func startStreaming(t *testing.T, m *Manager, log *eventLog, id string) (*proces
 }
 
 func TestAbortWhileStreaming(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{streamingPi}})
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{streamingPi}})
 	startStreaming(t, m, log, "stream")
 	if n := RunningCount(m); n != 1 {
 		t.Fatalf("RunningCount = %d while streaming", n)
@@ -554,7 +556,7 @@ func TestAbortWhileStreaming(t *testing.T) {
 }
 
 func TestCloseWhileStreaming(t *testing.T) {
-	m, log := newFakeManager(t, piScript{Sequence: []piProgram{streamingPi}})
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{streamingPi}})
 	p, exitRan := startStreaming(t, m, log, "stream")
 	m.Close("stream")
 	waitProcessGone(t, p, exitRan)
@@ -576,14 +578,14 @@ func TestCloseWhileStreaming(t *testing.T) {
 }
 
 func TestShutdownWithSessionsInEveryPhase(t *testing.T) {
-	answers := piProgram{Rules: streamingPi.Rules}
-	m, log := newFakeManager(t, piScript{Sessions: map[string]piProgram{
+	answers := pitest.Program{Rules: streamingPi.Rules}
+	m, log := newFakeManager(t, pitest.Script{Sessions: map[string]pitest.Program{
 		"starting":  {Rules: silentPi},
 		"idle":      answers,
 		"streaming": answers,
-		"pending": {Rules: []piRule{
-			on("get_state", reply(`{}`)),
-			on("compact", emit(`{"type":"compaction_start"}`), noReply()),
+		"pending": {Rules: []pitest.Rule{
+			pitest.On("get_state", pitest.Reply(`{}`)),
+			pitest.On("compact", pitest.Emit(`{"type":"compaction_start"}`), pitest.NoReply()),
 		}},
 	}})
 	type watched struct {

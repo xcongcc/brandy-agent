@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 )
 
@@ -52,13 +53,13 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 	// The bridge's startup events, its companion acknowledgement (unless
 	// the case drops it), and a get_state answer naming the session pi was
 	// told to open (unless the case names another one).
-	startupPi := func(companionID, failMode string) piProgram {
-		startup := []piStep{emit(
+	startupPi := func(companionID, failMode string) pitest.Program {
+		startup := []pitest.Step{pitest.Emit(
 			`{"type":"extension_ui_request","id":"startup-notice","method":"notify","message":"Booting"}`,
 			`{"type":"model_select"}`,
 		)}
 		if companionID != "" && failMode != "no-ack" {
-			startup = append(startup, emit(`{"type":"extension_ui_request","method":"setStatus","statusKey":"brandy-agent:companion","statusText":"`+companionID+`"}`))
+			startup = append(startup, pitest.Emit(`{"type":"extension_ui_request","method":"setStatus","statusKey":"brandy-agent:companion","statusText":"`+companionID+`"}`))
 		}
 		sessionID := "$BRANDY_AGENT_SESSION_ID"
 		if companionID != "" {
@@ -67,10 +68,10 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 		if failMode == "wrong-state" {
 			sessionID = "another-session"
 		}
-		return piProgram{
+		return pitest.Program{
 			Startup: startup,
-			Rules:   []piRule{on("get_state", reply(`{"sessionId":"`+sessionID+`"}`))},
-			OnEOF:   []piStep{marker("process-exited")},
+			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{"sessionId":"`+sessionID+`"}`))},
+			OnEOF:   []pitest.Step{pitest.Marker("process-exited")},
 		}
 	}
 	for _, tc := range []struct {

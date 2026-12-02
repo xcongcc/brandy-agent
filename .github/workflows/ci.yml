@@ -67,8 +67,8 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
 
-  # Minimal Windows coverage for the ConPTY sign-in terminal (#29); #52
-  # extends it to the rest of the app.
+  # Windows coverage for the ConPTY sign-in terminal (#29) and pi resolution
+  # (#109); #12 extends it to the rest of the Go tests.
   windows-auth:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -78,8 +78,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Go sign-in terminal tests on Windows (ConPTY)
-        run: go test -count=1 -v -timeout 10m ./internal/auth/...
+      - name: Go sign-in terminal and pi resolution tests on Windows
+        run: go test -count=1 -v -timeout 10m ./internal/auth/... ./internal/app/... ./internal/pitest/...
 
   frontend:
     runs-on: ubuntu-latest
@@ -108,7 +108,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Go login shell, PTY, and pi probe tests on macOS (fixtures, race)
-        run: go test -race -count=1 -v ./internal/auth ./internal/shellpath ./internal/piinfo ./internal/agent
+        run: go test -race -count=1 -v ./internal/auth ./internal/shellpath ./internal/piinfo ./internal/agent ./internal/app
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json

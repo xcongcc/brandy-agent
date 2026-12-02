@@ -127,12 +127,12 @@ go test ./internal/...
 启动进程的 Go 测试分三类，互不混用：
 
 - 交叉编译：CI 的 `cross-build` 任务以 `CGO_ENABLED=0` 构建六个目标，不运行任何东西。
-- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 目前只跑 `internal/auth`（#52）。
+- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 运行 `internal/auth` 和 `internal/app`，其余由 #12 跟进。
 - 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`，从不在 CI 中运行。
 
-`agent` 测试只有一个假 pi：`fakepi_test.go` 以 `pi` 模式重新运行测试二进制，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本规定每条命令的回答、要输出的记录、要写的 stderr、要记录的内容，以及何时退出。没有测试再用 shell 脚本充当 pi，所以 `agent` 测试在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
+`agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
-`shellpath`、`auth`、`piinfo` 和 `agent` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的分离进程在正常退出、取消和关闭应用后都还在，而忽略关闭事件的控制台子进程和登录进程在取消和关闭应用后都已结束。
+`shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的分离进程在正常退出、取消和关闭应用后都还在，而忽略关闭事件的控制台子进程和登录进程在取消和关闭应用后都已结束。
 
 Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
 
@@ -274,8 +274,8 @@ bun run dev:web
 - 六个目标的交叉编译（只构建）。
 - 前端格式、lint、类型检查、bridge 测试、Vitest、发布辅助脚本和工作流测试、构建。
 - 文档站构建。
-- 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）。
-- 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
+- 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app` 的 Go 测试（用假 pi 检查 pi 解析）。
+- 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
 
 `.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。
 

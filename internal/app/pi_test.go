@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +11,16 @@ import (
 	"brandy-agent/internal/agent"
 	"brandy-agent/internal/auth"
 	"brandy-agent/internal/piinfo"
+	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 )
 
 const waitLimit = 5 * time.Second
+
+func TestMain(m *testing.M) {
+	pitest.RunChild()
+	os.Exit(m.Run())
+}
 
 // piFixture is a set of fake pi installations and the services that use them.
 type piFixture struct {
@@ -26,18 +31,25 @@ type piFixture struct {
 	mgr   *agent.Manager
 	svc   *Service
 	auth  *auth.Manager
+	// programs holds the fake pi program of every path the test may start.
+	programs map[string]pitest.Program
 }
 
 func newPiFixture(t *testing.T) *piFixture {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fake pi uses a POSIX shell")
-	}
 	dir := t.TempDir()
 	// The login shell probe must not read the host profile. The probe runs
-	// once per process, so it reports a path that no test depends on.
-	shell := filepath.Join(dir, "login-shell")
-	writeScript(t, shell, "#!/bin/sh\nprintf '\\n__BRANDY_AGENT_LOGIN_PATH__/brandy-agent-test/login\\n'\n")
+	// once per process, so it reports a path that no test depends on. The
+	// test binary stands in for the shell; Windows never starts one.
+	shell, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	programs := map[string]pitest.Program{shell: {Startup: []pitest.Step{
+		pitest.Emit("", "__BRANDY_AGENT_LOGIN_PATH__/brandy-agent-test/login"),
+		pitest.ExitWith(0),
+	}}}
+	pitest.Use(t, pitest.Script{Executables: programs})
 	t.Setenv("SHELL", shell)
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
 	t.Setenv("BRANDY_AGENT_PI", "")
@@ -51,25 +63,24 @@ func newPiFixture(t *testing.T) *piFixture {
 	t.Cleanup(func() { agent.Shutdown(mgr) })
 	login := auth.New(pi.Executable, func(auth.Output) {}, func(auth.Exit) {})
 	t.Cleanup(func() { auth.Shutdown(login) })
-	return &piFixture{t: t, dir: dir, store: store, pi: pi, mgr: mgr, svc: New(store, dir, mgr, pi), auth: login}
+	return &piFixture{t: t, dir: dir, store: store, pi: pi, mgr: mgr, svc: New(store, dir, mgr, pi), auth: login, programs: programs}
 }
 
-// install writes a fake pi that reports version and records each RPC launch.
+// install copies the fake pi to <name>/pi (pi.exe on Windows) and returns
+// its path. It reports version and records each RPC launch.
 func (f *piFixture) install(name, version string) string {
 	f.t.Helper()
 	dir := filepath.Join(f.dir, name)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		f.t.Fatal(err)
 	}
-	path := filepath.Join(dir, "pi")
-	writeScript(f.t, path, `#!/bin/sh
-if [ "$1" = "--version" ]; then echo `+version+`; exit 0; fi
-echo launched >> "`+path+`.launches"
-while IFS= read -r line; do
-  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
-  printf '{"type":"response","id":"%s","success":true,"data":{"sessionId":"%s"}}\n' "$id" "$BRANDY_AGENT_SESSION_ID"
-done
-`)
+	path := pitest.Copy(f.t, filepath.Join(dir, "pi"))
+	f.programs[path] = pitest.Program{
+		Version: version,
+		Startup: []pitest.Step{pitest.Append(path+".launches", "launched")},
+		Rules:   []pitest.Rule{pitest.On("*", pitest.Reply(`{"sessionId":"$BRANDY_AGENT_SESSION_ID"}`))},
+	}
+	pitest.Use(f.t, pitest.Script{Executables: f.programs})
 	return path
 }
 
@@ -105,13 +116,6 @@ func (f *piFixture) signIn() error {
 	defer cancel()
 	_, err := f.auth.Start(ctx, "test", false)
 	return err
-}
-
-func writeScript(t *testing.T, path, text string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func wantNotReady(t *testing.T, err error, reason string) {
