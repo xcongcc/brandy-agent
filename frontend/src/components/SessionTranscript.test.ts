@@ -11,6 +11,44 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock("../lib/toast", () => ({ toast }));
 
+// Counts assistant row renders by id. User rows are counted through
+// messageTime, which only UserMessage calls once AssistantMessage is mocked.
+const renders = vi.hoisted(() => ({ assistant: new Map<string, number>(), time: { count: 0 } }));
+
+vi.mock("./AssistantMessage", () => ({
+  AssistantMessage: ({ item }: { item: { id: string } }) => {
+    renders.assistant.set(item.id, (renders.assistant.get(item.id) ?? 0) + 1);
+    return null;
+  },
+  ToolCardBoundary: () => null,
+}));
+
+vi.mock("../lib/format", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../lib/format")>();
+  return {
+    ...real,
+    messageTime: (iso?: string) => {
+      renders.time.count++;
+      return real.messageTime(iso);
+    },
+  };
+});
+
+// Counts searches; the wrapper runs the real search, so find tests keep
+// their behavior.
+const searches = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("../lib/transcript-search", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../lib/transcript-search")>();
+  return {
+    ...real,
+    findInTranscript: (...args: Parameters<typeof real.findInTranscript>) => {
+      searches.count++;
+      return real.findInTranscript(...args);
+    },
+  };
+});
+
 let root: Root | null = null;
 
 beforeEach(() => {
@@ -78,71 +116,74 @@ describe("UserMessage copy", () => {
   });
 });
 
-describe("find in chat", () => {
-  const ROW = 120;
-  const VIEW = 600;
-  const patched: [object, string, PropertyDescriptor | undefined][] = [];
+const ROW = 120;
+const VIEW = 600;
+const patched: [object, string, PropertyDescriptor | undefined][] = [];
 
-  function patch(target: object, key: string, descriptor: PropertyDescriptor) {
-    patched.push([target, key, Object.getOwnPropertyDescriptor(target, key)]);
-    Object.defineProperty(target, key, { configurable: true, ...descriptor });
+function patch(target: object, key: string, descriptor: PropertyDescriptor) {
+  patched.push([target, key, Object.getOwnPropertyDescriptor(target, key)]);
+  Object.defineProperty(target, key, { configurable: true, ...descriptor });
+}
+
+function stubLayout() {
+  // jsdom has no layout: give the scroller and rows sizes and let scrollTo
+  // move the scroller, so the virtualizer renders a window of the rows.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  patch(HTMLElement.prototype, "clientHeight", {
+    get(this: HTMLElement) {
+      return this.classList.contains("overflow-y-auto") ? VIEW : 0;
+    },
+  });
+  patch(HTMLElement.prototype, "scrollHeight", {
+    get(this: HTMLElement) {
+      const content = this.firstElementChild as HTMLElement | null;
+      return Math.max(VIEW, Number.parseFloat(content?.style.height ?? "") || 0);
+    },
+  });
+  patch(HTMLElement.prototype, "offsetHeight", {
+    get(this: HTMLElement) {
+      return this.hasAttribute("data-index") ? ROW : 0;
+    },
+  });
+  patch(HTMLElement.prototype, "scrollTo", {
+    value(this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = options.top ?? this.scrollTop;
+      // Browsers deliver scroll events after the write, not inside it.
+      queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
+    },
+  });
+  patch(Range.prototype, "getBoundingClientRect", { value: () => new DOMRect() });
+  // A registry like CSS.highlights, which jsdom does not have.
+  vi.stubGlobal("CSS", { highlights: new Map<string, { ranges: Range[] }>() });
+  vi.stubGlobal(
+    "Highlight",
+    class {
+      ranges: Range[];
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges;
+      }
+    },
+  );
+}
+
+function restoreLayout() {
+  for (const [target, key, descriptor] of patched.reverse()) {
+    if (descriptor) Object.defineProperty(target, key, descriptor);
+    else Reflect.deleteProperty(target, key);
   }
+  patched.length = 0;
+}
 
-  beforeEach(() => {
-    // jsdom has no layout: give the scroller and rows sizes and let scrollTo
-    // move the scroller, so the virtualizer renders a window of the rows.
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-    patch(HTMLElement.prototype, "clientHeight", {
-      get(this: HTMLElement) {
-        return this.classList.contains("overflow-y-auto") ? VIEW : 0;
-      },
-    });
-    patch(HTMLElement.prototype, "scrollHeight", {
-      get(this: HTMLElement) {
-        const content = this.firstElementChild as HTMLElement | null;
-        return Math.max(VIEW, Number.parseFloat(content?.style.height ?? "") || 0);
-      },
-    });
-    patch(HTMLElement.prototype, "offsetHeight", {
-      get(this: HTMLElement) {
-        return this.hasAttribute("data-index") ? ROW : 0;
-      },
-    });
-    patch(HTMLElement.prototype, "scrollTo", {
-      value(this: HTMLElement, options: ScrollToOptions) {
-        this.scrollTop = options.top ?? this.scrollTop;
-        // Browsers deliver scroll events after the write, not inside it.
-        queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
-      },
-    });
-    patch(Range.prototype, "getBoundingClientRect", { value: () => new DOMRect() });
-    // A registry like CSS.highlights, which jsdom does not have.
-    vi.stubGlobal("CSS", { highlights: new Map<string, { ranges: Range[] }>() });
-    vi.stubGlobal(
-      "Highlight",
-      class {
-        ranges: Range[];
-        constructor(...ranges: Range[]) {
-          this.ranges = ranges;
-        }
-      },
-    );
-  });
-
-  afterEach(() => {
-    for (const [target, key, descriptor] of patched.reverse()) {
-      if (descriptor) Object.defineProperty(target, key, descriptor);
-      else Reflect.deleteProperty(target, key);
-    }
-    patched.length = 0;
-  });
+describe("find in chat", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
 
   const session = { status: "ready", truncated: false } as unknown as ChatSession;
 
@@ -297,6 +338,18 @@ describe("find in chat", () => {
     expect(bubble.innerHTML).toBe(before);
   });
 
+  it("searches once per keystroke on a long transcript", async () => {
+    const items = transcript(2000, { 5: "answer", 1500: "another answer" });
+    await renderTranscript(items, 0);
+    await renderTranscript(items, 1);
+    searches.count = 0;
+    await type("a");
+    await type("an");
+    await type("ans");
+    expect(status()).toBe("1 of 2");
+    expect(searches.count).toBe(3);
+  });
+
   it("shows the counter and controls in Chinese", async () => {
     setLocale("zh");
     const items = transcript(5, { 1: "缓存失效", 3: "缓存命中" });
@@ -309,5 +362,111 @@ describe("find in chat", () => {
     expect(document.querySelector('[aria-label="下一个结果"]')).not.toBeNull();
     await type("没有", field!);
     expect(status()).toBe("无结果");
+  });
+});
+
+describe("transcript rows", () => {
+  beforeEach(() => {
+    stubLayout();
+    renders.assistant.clear();
+    renders.time.count = 0;
+  });
+  afterEach(restoreLayout);
+
+  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const user: ChatItem = {
+    kind: "user",
+    id: "u1",
+    text: "Run it",
+    images: [],
+    timestamp: "2026-01-01T09:30:00Z",
+  };
+  const assistant = (id: string, text: string): ChatItem => ({
+    kind: "assistant",
+    id,
+    blocks: [{ kind: "text", text }],
+  });
+  const compaction: ChatItem = { kind: "compaction", id: "c1", summary: "Earlier work" };
+  const notification: ChatItem = {
+    kind: "notification",
+    id: "n1",
+    name: "build",
+    status: "completed",
+  };
+  const onFork = () => {};
+
+  async function renderRows(items: ChatItem[]) {
+    if (!root) {
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+    }
+    await act(async () =>
+      root!.render(createElement(SessionTranscript, { session, items, onFork })),
+    );
+  }
+
+  it("renders again only the rows whose object changed", async () => {
+    const settled = assistant("a1", "Settled");
+    await renderRows([user, settled, assistant("a2", "Partial")]);
+    expect(renders.assistant.get("a1")).toBe(1);
+    expect(renders.assistant.get("a2")).toBe(1);
+    expect(renders.time.count).toBe(1);
+
+    // A new array that keeps the settled rows and replaces a2.
+    await renderRows([user, settled, assistant("a2", "Partial and more")]);
+    expect(renders.assistant.get("a1")).toBe(1);
+    expect(renders.assistant.get("a2")).toBe(2);
+    expect(renders.time.count).toBe(1);
+  });
+
+  it("renders settled rows again in the new language", async () => {
+    const items = [user, assistant("a1", "Settled"), compaction, notification];
+    await renderRows(items);
+    expect(document.body.textContent).toContain("Context compacted");
+    expect(document.body.textContent).toContain("Background task");
+    expect(renders.time.count).toBe(1);
+
+    await act(async () => setLocale("zh"));
+    expect(document.body.textContent).toContain("上下文已压缩");
+    expect(document.body.textContent).toContain("后台任务");
+    expect(document.body.textContent).not.toContain("Context compacted");
+    expect(renders.assistant.get("a1")).toBe(2);
+    // The user row renders again, so its footer time uses the new language.
+    expect(renders.time.count).toBe(2);
+  });
+});
+
+describe("long transcript", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
+
+  // Mirrors the overscan passed to useVirtualizer in SessionTranscript.
+  const OVERSCAN = 8;
+  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+
+  async function mountedRows(count: number) {
+    const items: ChatItem[] = Array.from({ length: count }, (_, i) => ({
+      kind: "assistant",
+      id: `a${i}`,
+      blocks: [{ kind: "text", text: `Answer ${i}` }],
+    }));
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(SessionTranscript, { session, items })));
+    const mounted = document.querySelectorAll("[data-index]").length;
+    await act(async () => root!.unmount());
+    root = null;
+    container.remove();
+    return mounted;
+  }
+
+  it("mounts the same bounded window for 200 and 2,000 rows", async () => {
+    const small = await mountedRows(200);
+    const large = await mountedRows(2000);
+    expect(large).toBe(small);
+    expect(large).toBeGreaterThan(0);
+    expect(large).toBeLessThanOrEqual(Math.ceil(VIEW / ROW) + 2 * OVERSCAN);
   });
 });
