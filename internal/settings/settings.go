@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the current settings schema version.
-const Version = 5
+const Version = 6
 
 // Theme is the application appearance.
 type Theme string
@@ -97,10 +97,13 @@ type Settings struct {
 	PiPath         string            `json:"piPath,omitempty"`
 	ShowWidgets    bool              `json:"showWidgets"`
 	Notifications  bool              `json:"notifications"`
-	CodeFontSize   int               `json:"codeFontSize"`
-	UIFontSize     int               `json:"uiFontSize"`
-	SendOnEnter    bool              `json:"sendOnEnter"`
-	Language       string            `json:"language"`
+	// AutoTitle lets new sessions ask their model for a title after the
+	// first exchange. Each session reads it once when it starts.
+	AutoTitle    bool   `json:"autoTitle"`
+	CodeFontSize int    `json:"codeFontSize"`
+	UIFontSize   int    `json:"uiFontSize"`
+	SendOnEnter  bool   `json:"sendOnEnter"`
+	Language     string `json:"language"`
 	// PiConfigHash records the pi configuration the user confirmed. An empty
 	// value means pi's configuration was not reviewed yet.
 	PiConfigHash string `json:"piConfigHash,omitempty"`
@@ -129,6 +132,7 @@ func Defaults() Settings {
 		Permissions:    Permissions{Policy: PolicySmart},
 		ShowWidgets:    false,
 		Notifications:  true,
+		AutoTitle:      true,
 		CodeFontSize:   13,
 		UIFontSize:     14,
 		SendOnEnter:    true,
@@ -262,6 +266,11 @@ func merge(def, cfg Settings) Settings {
 		// at their next use instead of prompting again.
 		if cfg.Version < 5 {
 			cfg.TrustSnapshots = map[string]string{}
+		}
+		// autoTitle arrived in version 6; older files get the default (on)
+		// instead of the zero value.
+		if cfg.Version < 6 {
+			cfg.AutoTitle = def.AutoTitle
 		}
 		cfg.Version = Version
 	}

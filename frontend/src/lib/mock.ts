@@ -38,6 +38,7 @@ let settings: Settings = {
   permissions: { policy: "smart", disabled: false, force: false },
   showWidgets: false,
   notifications: true,
+  autoTitle: true,
   codeFontSize: 13,
   uiFontSize: 14,
   sendOnEnter: true,
@@ -49,6 +50,7 @@ export function setMockPreferences(p: Preferences): void {
   if (p.language) settings.language = p.language === "zh" ? "zh" : "en";
   if (typeof p.showWidgets === "boolean") settings.showWidgets = p.showWidgets;
   if (typeof p.notifications === "boolean") settings.notifications = p.notifications;
+  if (typeof p.autoTitle === "boolean") settings.autoTitle = p.autoTitle;
   if (p.palette) settings.palette = p.palette;
   if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
   if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;
@@ -60,6 +62,24 @@ export function setMockPreferences(p: Preferences): void {
 }
 
 const mockModes = new Map<string, PermissionPolicy>();
+
+/** New mock sessions that still get a generated title, as the bridge decides at start. */
+const mockTitleEligible = new Set<string>();
+
+export function mockTrackTitle(id: string, isNew: boolean): void {
+  if (isNew && settings.autoTitle) mockTitleEligible.add(id);
+}
+
+/** A rename always wins, so the session is never titled afterwards. */
+export function mockNamed(id: string): void {
+  mockTitleEligible.delete(id);
+}
+
+/** The canned title for the first settled run of an eligible session, once. */
+export function mockTakeTitle(id: string): string | undefined {
+  if (!mockTitleEligible.delete(id)) return undefined;
+  return settings.language === "zh" ? "修复重命名时的缓存" : "Fix cache on rename";
+}
 
 /**
  * The bridge's guard status for a mock session, as the real bridge reports

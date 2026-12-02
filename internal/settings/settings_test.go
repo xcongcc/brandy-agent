@@ -502,3 +502,53 @@ func TestTrustSnapshotsMigrateFromVersion4(t *testing.T) {
 		t.Fatalf("snapshot round trip = %q", got)
 	}
 }
+
+func TestAutoTitleDefaultsOnForOlderFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		want       bool
+	}{
+		{"missing file", "", true},
+		{"version 5 without the key", `{"version":5,"theme":"dark"}`, true},
+		{"version 5 with false", `{"version":5,"autoTitle":false}`, true},
+		{"version 6 with false", `{"version":6,"autoTitle":false}`, false},
+		{"version 6 with true", `{"version":6,"autoTitle":true}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.Snapshot().AutoTitle; got != tc.want {
+				t.Fatalf("AutoTitle = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutoTitleRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *Settings) error {
+		c.AutoTitle = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Snapshot().AutoTitle {
+		t.Fatal("a saved false must load as false")
+	}
+}

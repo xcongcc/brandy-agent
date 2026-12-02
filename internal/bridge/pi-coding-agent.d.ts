@@ -8,5 +8,6 @@ declare module "@earendil-works/pi-coding-agent" {
     getActiveTools(): string[] | null;
     setActiveTools(tools: string[]): void;
     appendEntry(customType: string, data: unknown): void;
+    setSessionName(name: string): void;
   }
 }

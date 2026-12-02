@@ -147,3 +147,37 @@ func TestSetPreferencesPermissionPolicy(t *testing.T) {
 		t.Fatalf("bootstrap = %+v / %+v", boot.Guard, boot.Settings.Permissions)
 	}
 }
+
+func TestSetPreferencesAutoTitle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(dir, "agent"))
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := NewPiResolver(store)
+	pi.started = true // Keep pi discovery out of this test.
+	s := New(store, dir, nil, pi)
+	flag := func(v bool) *bool { return &v }
+	if !store.Snapshot().AutoTitle {
+		t.Fatal("auto titles must default to on")
+	}
+	if err := s.SetPreferences(Preferences{AutoTitle: flag(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if store.Snapshot().AutoTitle {
+		t.Fatal("SetPreferences did not turn auto titles off")
+	}
+	if err := s.SetPreferences(Preferences{Notifications: flag(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if store.Snapshot().AutoTitle {
+		t.Fatal("an unrelated preference changed auto titles")
+	}
+	if err := s.SetPreferences(Preferences{AutoTitle: flag(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Snapshot().AutoTitle {
+		t.Fatal("SetPreferences did not turn auto titles on")
+	}
+}

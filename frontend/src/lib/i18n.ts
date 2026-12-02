@@ -142,6 +142,11 @@ const zh: Record<string, string> = {
   "Notify when a background run finishes. The setting is off if the system does not allow notifications.":
     "后台运行结束时通知。系统不允许通知时此设置不会生效。",
   "Test notification": "测试通知",
+  Sessions: "会话",
+  "Changes apply to sessions started afterwards.": "更改只对之后新开的会话生效。",
+  "Generate session titles": "自动生成会话标题",
+  "After the first reply, the session's model writes a short title. This sends the first message and reply to your provider again, and that usage is not shown in the session's usage.":
+    "第一次回复后，由会话所用的模型写一个简短标题。第一条消息和回复会再发给你的模型提供方一次，这部分用量不计入会话的用量显示。",
   "Notifications are working.": "通知工作正常。",
   "Show raw extension widgets": "显示原始扩展组件",
   "TUI widgets are off by default because they are designed for a terminal, not this layout.":

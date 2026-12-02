@@ -709,3 +709,42 @@ dependency review (unavailable on this plan); govulncheck as a `tool` in
 unrelated local commit, and the scan needs the network); scanning only
 production npm dependencies (dev tools also run on developer machines and in
 CI).
+
+## ADR-025 — One-off model calls in the bridge
+
+**Context.** Generating a session title (#68), and later judging an approval
+(#50), needs a single model request outside the conversation. Go holds no
+provider credentials and pi's RPC has no completion command. pi has no title
+feature; its own one-off calls (compaction and branch summaries) run inside
+the pi process through the model registry.
+
+**Decision.** One-off calls run in the bridge through
+`ctx.modelRegistry.streamSimple`, behind one helper, `callModelOnce` in
+`internal/bridge/bridge.ts`. It uses the session's current model, so the
+user's provider pays. Its rules follow pi's one-off calls: one attempt and
+no retry, `cacheRetention: "none"`, a fresh `sessionId`, `reasoning:
+"minimal"` with 1,536 extra output tokens for reasoning models, an own
+timeout combined with the caller's signal, and a `length` stop counts as a
+failure because the answer is incomplete. It returns a typed failure (`no_model`,
+`timeout`, `aborted`, `error`, `length`, `empty`) instead of throwing, and
+never logs prompts, replies, or error text. Each user sends only the text it
+needs, capped. Generated session titles are the first user: one attempt per
+new session after its first settled run, the first user and final assistant
+text capped at 1,500 code points each, a rename always wins, and a failure
+leaves the first message as the title. Settings → Sessions turns titles off;
+it is on by default and applies to sessions started afterwards.
+
+**Consequences.** The calls are billed by the user's provider and are not
+counted in the session's usage; the user guide and data page say so. Some
+reasoning models ignore `minimal` and spend the headroom thinking; their
+calls fail with `length` and the feature is skipped. A pi without
+`modelRegistry.streamSimple` returns `no_model`. A new user of the helper
+documents what it sends in the user guide.
+
+**Alternatives.** Calls from Go (needs credentials Go must not hold); a new
+RPC command (pi has none, and brandy does not patch pi); pi's
+`retryAssistantCall` (a background extra must not repeat a paid request);
+generating titles on `agent_end` or `turn_end` (not final: pi may still
+retry, compact, or continue); backfilling resumed sessions (spends tokens on
+history the user did not just write); cutting long titles (a cut title reads
+worse than the first message).

@@ -30,6 +30,14 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 测试：`frontend/src/store/chat.test.ts` 覆盖启动中关闭；删除复用现有会话服务。
 
+## 自动生成会话标题
+
+新会话第一次运行结束后，bridge 用会话的模型生成标题（`internal/bridge/bridge.ts` 的 `startTitle` 和 `callModelOnce`，见[一次性模型调用](architecture.zh.md#一次性模型调用)）。标题通过 `pi.setSessionName` 写入，现有的 `session_info_changed` 路径（`internal/agent/manager.go` 和 `frontend/src/store/chat.ts`）负责显示，关闭的会话从文件读取。除设置外，Go 和前端没有标题相关代码。
+
+设置是 `settings.AutoTitle`（版本 6，默认开启），在「设置 → 会话」中经 `SetPreferences`（`autoTitle`）修改。`Manager.Start` 以 `BRANDY_AGENT_AUTO_TITLE` 传给 bridge，所以修改只对之后启动的会话生效。浏览器预览在设置开启时，于新对话的第一次模拟回复后发出一个固定的 `session_info_changed`。
+
+测试：`internal/bridge/bridge.test.ts`（适用判定、输入、取消、失败、`cleanTitle`、`callModelOnce`）、`internal/settings/settings_test.go`、`internal/app/service_test.go`、`internal/agent/manager_test.go`（环境变量）、`TestAutoTitleRealPi`（可选的真实 pi，配合假提供商）、`frontend/src/components/SettingsDialog.test.ts`。
+
 ## 伙伴
 
 `CompanionSection` 以展开列表或紧凑的头像视图显示保存的角色提示词。选择伙伴会在项目中新建对话，不会发送消息。侧边栏和对话顶栏都能打开伙伴编辑器。提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。

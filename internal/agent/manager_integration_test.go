@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,4 +259,177 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 	if strings.Count(string(data), `"customType":"brandy-agent-permissions"`) < 2 {
 		t.Fatalf("the clone did not record its carried mode:\n%s", data)
 	}
+}
+
+// fakeCompletions serves pi's openai-completions API. It answers the bridge's
+// title request with titleReply and every other request with "Hello", and
+// sends each request body to bodies.
+func fakeCompletions(t *testing.T, titleReply string, bodies chan<- string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies <- string(body)
+		reply := "Hello"
+		if strings.Contains(string(body), "You name chat sessions") {
+			reply = titleReply
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk := func(delta map[string]any, finish any, usage any) {
+			data, _ := json.Marshal(map[string]any{
+				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": "fake-model",
+				"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
+				"usage":   usage,
+			})
+			fmt.Fprintf(w, "data: %s\n\n", data)
+		}
+		chunk(map[string]any{"role": "assistant", "content": reply}, nil, nil)
+		chunk(map[string]any{}, "stop", map[string]any{"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAutoTitleRealPi runs the bundled bridge in a real pi against a local
+// fake provider, so it spends no model tokens.
+func TestAutoTitleRealPi(t *testing.T) {
+	if os.Getenv("BRANDY_AGENT_INTEGRATION") != "1" {
+		t.Skip("set BRANDY_AGENT_INTEGRATION=1 to run against the installed pi")
+	}
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	t.Setenv("PI_OFFLINE", "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	st := piinfo.Discover(ctx, os.Getenv("BRANDY_AGENT_PI"))
+	if !st.Found || !st.Compatible {
+		t.Fatalf("pi is not usable: %+v", st)
+	}
+	bodies := make(chan string, 64)
+	srv := fakeCompletions(t, "Greeting test.", bodies)
+	models := fmt.Sprintf(`{"providers":{"fake":{"baseUrl":%q,"api":"openai-completions","apiKey":"test","models":[{"id":"fake-model"}]}}}`, srv.URL+"/v1")
+	if err := os.WriteFile(filepath.Join(agentDir, "models.json"), []byte(models), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"defaultProvider":"fake","defaultModel":"fake-model"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	store, err := settings.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridgePath, err := bridge.Ensure(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type piEvent struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	}
+	events := make(chan piEvent, 256)
+	m := NewManager(store, fixedExecutable(st.Path), func(ev Event) {
+		var raw piEvent
+		if ev.Kind == "event" && json.Unmarshal(ev.Raw, &raw) == nil {
+			events <- raw
+		}
+	})
+	t.Cleanup(m.shutdown)
+	m.setBridgePath(bridgePath)
+	waitEvent := func(kind string) piEvent {
+		t.Helper()
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type == kind {
+					return ev
+				}
+			case <-ctx.Done():
+				t.Fatalf("no %s event", kind)
+			}
+		}
+	}
+	drain := func() []string {
+		var out []string
+		for {
+			select {
+			case body := <-bodies:
+				out = append(out, body)
+			default:
+				return out
+			}
+		}
+	}
+	prompt := func(id, text string) {
+		t.Helper()
+		if _, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: text}); err != nil {
+			t.Fatalf("prompt: %v", err)
+		}
+		waitEvent("agent_settled")
+	}
+
+	t.Run("titles a new session and keeps the name after a restart", func(t *testing.T) {
+		info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		prompt(info.ID, "hi")
+		if got := waitEvent("session_info_changed").Name; got != "Greeting test" {
+			t.Fatalf("generated name = %q", got)
+		}
+		sent := drain()
+		if len(sent) != 2 || !strings.Contains(sent[1], "You name chat sessions") ||
+			!strings.Contains(sent[1], "<user_message>\\nhi\\n</user_message>") {
+			t.Fatalf("requests = %q", sent)
+		}
+		state, err := m.fetchState(ctx, info.ID, 15*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Close(info.ID)
+		again, err := m.Start(ctx, StartRequest{Path: state.SessionFile})
+		if err != nil {
+			t.Fatalf("restart: %v", err)
+		}
+		if again.Name != "Greeting test" {
+			t.Fatalf("restarted name = %q", again.Name)
+		}
+		prompt(again.ID, "more")
+		prompt(again.ID, "again")
+		for _, body := range drain() {
+			if strings.Contains(body, "You name chat sessions") {
+				t.Fatal("a resumed session asked for a title")
+			}
+		}
+		m.Close(again.ID)
+	})
+
+	t.Run("a session renamed before its first message is never titled", func(t *testing.T) {
+		info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if err := m.SetName(ctx, info.ID, "Mine"); err != nil {
+			t.Fatal(err)
+		}
+		prompt(info.ID, "hi")
+		// A title request would start right after the first run settles,
+		// before the second run's request.
+		prompt(info.ID, "again")
+		sent := drain()
+		if len(sent) != 2 {
+			t.Fatalf("requests = %q", sent)
+		}
+		for _, body := range sent {
+			if strings.Contains(body, "You name chat sessions") {
+				t.Fatal("a renamed session asked for a title")
+			}
+		}
+		state, err := m.fetchState(ctx, info.ID, 15*time.Second)
+		if err != nil || state.SessionName != "Mine" {
+			t.Fatalf("state = %+v, %v", state, err)
+		}
+		m.Close(info.ID)
+	})
 }

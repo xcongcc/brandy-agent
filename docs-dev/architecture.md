@@ -26,7 +26,7 @@ flowchart LR
 | `internal/agent` | pi processes, RPC commands, events, delta coalescing |
 | `internal/app` | Projects, settings, session service, menu events |
 | `internal/auth` | Terminal for `pi auth login`: a pty on macOS and Linux, ConPTY on Windows; unavailable on Windows before 10 1809 (`auth.Supported`) |
-| `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, and companion prompts |
+| `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, companion prompts, and generated session titles |
 | `internal/sessions` | Session JSONL reads, summaries, search |
 | `internal/files` | File list, search, read-only preview; git only for trusted repositories |
 | `internal/gitx` | Git status, diff, revert, worktrees; the only place that starts git |
@@ -72,7 +72,7 @@ Start arguments:
 
 - New session: `--session-id <id>`, optional `--name`, `--approve`, `-e <bridge>`.
 - Resume: `--session <path>`.
-- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart` or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, `BRANDY_AGENT_SETTINGS_PATH`, the companion variables, and the profile paths below.
+- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart` or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, `BRANDY_AGENT_SETTINGS_PATH`, the companion variables, `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), and the profile paths below.
 
 The agent manager maps a session id to its process. When a session closes, Go closes stdin, waits 3 seconds, then kills the process.
 
@@ -306,6 +306,23 @@ Plan mode:
 - Stores state in a `brandy-agent-plan` custom entry.
 
 Plan mode is a rule guard. Interpreter commands and unknown extension tools can bypass the checks. ADR-009 and ADR-010 record this boundary.
+
+## One-off model calls
+
+Go holds no provider credentials and pi's RPC has no completion command, so the bridge makes one-off model calls itself through `ctx.modelRegistry.streamSimple` (ADR-025). `callModelOnce` in `bridge.ts` is the only entry point:
+
+- It uses the session's current model, so the user's provider pays. Without a model or registry it returns `no_model` and makes no call.
+- One attempt, no retry. `cacheRetention: "none"`, a fresh `sessionId`, and for reasoning models `reasoning: "minimal"` with 1,536 extra output tokens.
+- Its own timeout and the caller's signal are combined; the call stops on either even if the provider ignores the signal.
+- `stopReason` `error`, `aborted`, or `length`, an `errorMessage`, a throw, or an answer without text is a failure. Only text blocks count.
+- It never logs prompts, replies, or error text. The usage is not part of the session's usage.
+
+Generated session titles are its first user:
+
+- `session_start` decides once whether a session is eligible: `BRANDY_AGENT_AUTO_TITLE=on`, not a fork or clone, and no `message` or `session_info` entry yet (a cleared, empty name counts as named).
+- `agent_settled` with `aborted: false` starts the call without awaiting it. The input is the first user text and the final assistant text of the branch, 1,500 code points each; images, thinking, tool calls, tool results, and the companion prompt are left out. A run without both texts leaves the session eligible.
+- `session_info_changed` and `session_shutdown` abort the call and end eligibility. Right before writing, the bridge checks again that no `session_info` entry exists, then calls `pi.setSessionName`. Go and the frontend follow the resulting `session_info_changed` as they do for a manual rename.
+- Failures are silent: no notification, entry, or log. The first message stays the title.
 
 ## Security boundaries
 

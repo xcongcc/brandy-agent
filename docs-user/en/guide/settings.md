@@ -54,6 +54,10 @@ Notifications controls system notifications when a background run finishes.
 - The switch has no effect when the system does not allow notifications.
 - brandy sends a completion notification only when brandy is not in the foreground.
 
+## Sessions
+
+**Generate session titles** is on by default. After the first reply in a new chat, the chat's model writes a short title. The first message and reply, up to 1,500 characters each, go to your provider once more, and that usage is not shown in the session's usage. Turn it off to keep the first message as the title. The switch applies to chats started after the change. See [Generated titles](/guide/sessions#generated-titles).
+
 ## Text and input
 
 Code font size affects:

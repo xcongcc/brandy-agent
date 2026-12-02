@@ -73,6 +73,12 @@ const SECTIONS: SettingsSection[] = [
     keywords: ["Desktop notifications", "Test notification", "background run"],
   },
   {
+    id: "sessions",
+    group: "general",
+    label: "Sessions",
+    keywords: ["Generate session titles", "title", "name", "provider"],
+  },
+  {
     id: "text",
     group: "general",
     label: "Text and input",
@@ -544,6 +550,30 @@ export function SettingsDialog({
                       >
                         {tr("Test notification")}
                       </Button>
+                    </FormSection>
+                  ) : null}
+
+                  {section === "sessions" ? (
+                    <FormSection
+                      title={tr("Sessions")}
+                      description={tr("Changes apply to sessions started afterwards.")}
+                    >
+                      <CheckboxField
+                        checked={boot.settings.autoTitle}
+                        onCheckedChange={(checked) => void savePref({ autoTitle: checked })}
+                        className="flex items-start gap-2 text-label leading-4 text-subtle"
+                        checkboxClassName="mt-0.5"
+                        ariaLabel={tr("Generate session titles")}
+                      >
+                        <span>
+                          {tr("Generate session titles")}
+                          <span className="block text-micro text-faint">
+                            {tr(
+                              "After the first reply, the session's model writes a short title. This sends the first message and reply to your provider again, and that usage is not shown in the session's usage.",
+                            )}
+                          </span>
+                        </span>
+                      </CheckboxField>
                     </FormSection>
                   ) : null}
 

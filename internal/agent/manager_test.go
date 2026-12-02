@@ -181,6 +181,7 @@ func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
 // get_state.
 const envRecordingPi = `#!/bin/sh
 printf 'gate=%s\nmode=%s\n' "$BRANDY_AGENT_GUARD" "$BRANDY_AGENT_PERMISSION_MODE" > "$BRANDY_AGENT_WORKSPACE/env"
+printf '%s' "$BRANDY_AGENT_AUTO_TITLE" > "$BRANDY_AGENT_WORKSPACE/auto-title"
 IFS= read -r request || exit 1
 printf '%s\n' '{"type":"response","id":"brandy-agent-1","command":"get_state","success":true,"data":{"sessionId":"s"}}'
 while IFS= read -r input; do :; done
@@ -248,6 +249,40 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 			t.Fatalf("env = %q", got)
 		}
 	})
+}
+
+func TestStartPassesAutoTitleSetting(t *testing.T) {
+	exe := writeFakePi(t, envRecordingPi)
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(t *testing.T, store *settings.Store) string {
+		t.Helper()
+		m := NewManager(store, fixedExecutable(exe), func(Event) {})
+		t.Cleanup(m.shutdown)
+		cwd := t.TempDir()
+		if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(cwd, "auto-title"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if got := start(t, store); got != "on" {
+		t.Fatalf("default auto title = %q, want on", got)
+	}
+	if err := store.Update(func(c *settings.Settings) error {
+		c.AutoTitle = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := start(t, store); got != "off" {
+		t.Fatalf("auto title after turning it off = %q, want off", got)
+	}
 }
 
 func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {

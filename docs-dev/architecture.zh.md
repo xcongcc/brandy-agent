@@ -26,7 +26,7 @@ flowchart LR
 | `internal/agent` | pi 进程、RPC 命令、事件、增量合并 |
 | `internal/app` | 项目、设置、会话服务、菜单事件 |
 | `internal/auth` | `pi auth login` 的终端：macOS 和 Linux 用 pty，Windows 用 ConPTY；Windows 10 1809 之前不可用（`auth.Supported`） |
-| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批和伙伴提示词 |
+| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批、伙伴提示词和自动生成的会话标题 |
 | `internal/sessions` | 会话 JSONL 读取、摘要、搜索 |
 | `internal/files` | 文件列表、搜索、只读预览；只在受信仓库中使用 git |
 | `internal/gitx` | Git 状态、diff、还原、工作树；唯一启动 git 的位置 |
@@ -71,7 +71,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 - 新会话：`--session-id <id>`，可选 `--name`、`--approve`、`-e <bridge>`。
 - 恢复会话：`--session <path>`。
-- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、`BRANDY_AGENT_SETTINGS_PATH`、伙伴相关变量，以及下文所述的档案路径。
+- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、`BRANDY_AGENT_SETTINGS_PATH`、伙伴相关变量、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理），以及下文所述的档案路径。
 
 `Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
 
@@ -305,6 +305,23 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 - 状态保存在 `brandy-agent-plan` 自定义条目中。
 
 计划模式是规则保护。解释器命令和未知扩展工具可能绕过检查。ADR-009 和 ADR-010 记录了这个边界。
+
+## 一次性模型调用
+
+Go 不持有提供商凭据，pi 的 RPC 也没有补全命令，所以一次性模型调用由 bridge 通过 `ctx.modelRegistry.streamSimple` 发起（ADR-025）。`bridge.ts` 的 `callModelOnce` 是唯一入口：
+
+- 使用会话当前的模型，费用由用户的提供商承担。没有模型或模型注册表时返回 `no_model`，不发请求。
+- 只请求一次，不重试。`cacheRetention: "none"`，每次新的 `sessionId`；推理模型用 `reasoning: "minimal"`，并多给 1,536 个输出 token。
+- 自身超时与调用方的信号合并；任一触发即停止，即使提供商不理会信号。
+- `stopReason` 为 `error`、`aborted` 或 `length`、带 `errorMessage`、抛出异常或回答没有文字，都算失败。只取文字块。
+- 不记录提示、回答或错误文字。这部分用量不计入会话用量。
+
+自动生成会话标题是它的第一个使用者：
+
+- `session_start` 一次性判定会话是否适用：`BRANDY_AGENT_AUTO_TITLE=on`，不是分叉或克隆，且还没有 `message` 或 `session_info` 条目（被清空的空名称也算命名过）。
+- `agent_settled` 且 `aborted: false` 时发起调用，不等待它完成。输入是当前分支第一条用户文字和最后一条助手文字，各至多 1,500 个码点；图片、思考、工具调用、工具结果和伙伴提示词都不发送。两段文字不全时会话保持适用。
+- `session_info_changed` 和 `session_shutdown` 会中止调用并结束适用状态。写入前，bridge 再确认没有 `session_info` 条目，然后调用 `pi.setSessionName`。Go 和前端像处理手动改名一样跟随随后的 `session_info_changed`。
+- 失败不提示：不通知、不写条目、不记日志。标题保持为第一条消息。
 
 ## 安全边界
 
