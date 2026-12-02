@@ -184,6 +184,17 @@ describe("AssistantMessage copy", () => {
     }
   });
 
+  it("keeps the time flush with the answer when there is no Copy", async () => {
+    // A streaming or folded message has a time but no ghost Copy button, which is
+    // what the shared footer's padding reset keys on.
+    const container = await render(answer({ live: true, timestamp: "2026-12-02T09:30:00Z" }));
+    const footer = container.querySelector("[data-slot=message-footer]")!;
+    expect(copyButton(container)).toBeUndefined();
+    expect(footer.firstElementChild!.tagName).toBe("TIME");
+    expect(footer.className.split(" ")).toContain("px-0");
+    expect(footer.className.split(" ")).not.toContain("px-3");
+  });
+
   it("shows an error toast when the clipboard refuses", async () => {
     stubClipboard(async () => {
       throw new Error("denied");
