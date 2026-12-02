@@ -33,31 +33,11 @@ brandy 支持 `pi >= 1.6 < 2`。
 
 ## macOS 提示无法打开
 
-当前构建使用 ad-hoc 签名。
-
-处理步骤：
-
-1. 打开「系统设置」。
-2. 进入「隐私与安全性」。
-3. 找到 brandy，点击「仍要打开」。
-
-也可以执行：
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/brandy.app"
-```
-
-只对来自本仓库 Release 的文件这样做。
+这个版本没有做代码签名和公证，应用只有 ad-hoc 签名。在「系统设置 → 隐私与安全性」中点击「仍要打开」放行一次。具体步骤和终端替代方式见[打开未签名的安装包](/guide/install#open-an-unsigned-installer)。
 
 ## Windows 提示未知发布者
 
-当前安装器没有代码签名。
-
-1. 点击「更多信息」。
-2. 点击「仍要运行」。
-3. 完成安装。
-
-确认下载来源和校验值。安全策略禁止未签名程序时，使用有签名的构建或自行构建。
+安装包没有代码签名。在 SmartScreen 提示中点击「更多信息」，再点击「仍要运行」。见[打开未签名的安装包](/guide/install#open-an-unsigned-installer)。先用 `SHA256SUMS` 核对下载文件（见[核对下载文件](/guide/install#check-a-download)）。安全策略禁止未签名程序时，请[从源码运行 brandy](/guide/install#run-from-source)。
 
 ## 登录失败
 

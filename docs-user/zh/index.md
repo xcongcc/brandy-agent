@@ -6,7 +6,7 @@ hero:
   tagline: 按项目整理对话、查看代码改动，决定哪些操作需要批准。
   actions:
     - theme: brand
-      text: 从源码运行 brandy
+      text: 安装 brandy
       link: /guide/install
     - theme: alt
       text: 认识界面
@@ -17,7 +17,7 @@ hero:
 
 ## 开始使用
 
-1. [从源码运行 brandy](/guide/install)。项目暂未发布安装包。
+1. [安装 brandy](/guide/install)：安装发布版本，或从源码运行。
 2. [打开项目](/guide/projects)。如果信任对话框列出项目资源，先检查这些资源。
 3. 开始会话前[登录或配置模型](/guide/models)。应用不导入其他安装的登录状态。
 
