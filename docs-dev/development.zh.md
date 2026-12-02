@@ -290,7 +290,7 @@ CI 工作流本身不会阻止合并。上述规则要由仓库管理员完成�
    - 要求状态检查通过，勾选「Require branches to be up to date before merging」，并添加上面列出的十个检查（`go`、`frontend`、`windows-auth`、`package-macos` 和六个 `cross-build (…)`）。不要添加 `audit`；
    - 禁止强制推送和删除 `main`。
 
-`scripts/release.sh` 直接把发布提交和标签推送到 `main`（见[发布](release.zh.md)）。如果规则集要求 pull request，需要为执行发布的维护者添加绕过。
+`scripts/release.sh` 直接把发布提交和标签推送到 `main`（见[发布](release.zh.md)）。由于规则集要求 pull request 和状态检查，需要为执行发布的维护者添加绕过。
 
 ## 构建本地应用
 

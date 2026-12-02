@@ -291,7 +291,7 @@ A CI workflow does not by itself stop a merge. The rules above are enforced only
    - require status checks to pass, with "Require branches to be up to date before merging", and add the ten checks listed above (`go`, `frontend`, `windows-auth`, `package-macos`, and the six `cross-build (…)` checks). Do not add `audit`;
    - block force pushes and deletion of `main`.
 
-`scripts/release.sh` pushes the release commit and tag directly to `main` (see [release](release.md)). If the ruleset requires pull requests, add a bypass for the maintainer who runs releases.
+`scripts/release.sh` pushes the release commit and tag directly to `main` (see [release](release.md)). Because the ruleset requires pull requests and status checks, add a bypass for the maintainer who runs releases.
 
 ## Build the local app
 

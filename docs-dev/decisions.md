@@ -216,22 +216,24 @@ never is unsafe.
 
 **Decision.** Each session has a permission mode: Default (`smart`), Auto
 (`auto`, an AI check may approve flagged calls; ADR-026), or Full access
-(`allow`, no built-in approvals). Settings hold only the mode new
-sessions start with; a session saves its own mode in its file and keeps it
-across restarts, forks, and clones (#50). Ask all was removed; a stored `ask`
-loads as `smart`. Use brandy approvals and guard detection form a separate
-gate (`on`/`off`) fixed at spawn; Full access is a mode, not a gate. A change to
-Use brandy approvals applies to sessions started afterwards and is never pushed
-to a running session; a running session is adjusted through its own mode (#24). Switching a
+(`allow`, no built-in approvals). Settings hold only the mode new sessions start
+with; a session saves its own mode in its file and keeps it across restarts,
+forks, and clones (#50). Ask all was removed; a stored `ask` loads as `smart`.
+Use brandy approvals and guard detection form a separate gate (`on`/`off`) fixed
+at spawn; Full access is a mode, not a gate. A change to Use brandy approvals
+applies to sessions started afterwards and is never pushed to a running session
+(#24). The permission mode applies only in sessions started with approvals on;
+to turn approvals on for an open session, close and reopen it. Switching a
 session to Full access, or making it the default, asks for confirmation every
-time. Smart auto-allows edits/writes inside the workspace and read-only tools unless
-their path or `grep` glob targets a sensitive file or credential directory;
-asks for destructive/out-of-workspace/privileged bash, out-of-workspace
-edits/writes, sensitive paths, and unknown risky tools. Reads outside the
-workspace do not ask, because pi loads skills and docs from there. Requests stay pending until answered (no auto-deny; the Auto check only allows or asks). Grants can be
-once or for the session. Detect known guard extensions and offer to disable our
-guard for that setup. The policy is enforced by `brandy-agent-bridge` in pi, not by the
-renderer.
+time. Smart auto-allows edits/writes inside the workspace and read-only tools
+unless their path or `grep` glob targets a sensitive file or credential
+directory; asks for destructive/out-of-workspace/privileged bash,
+out-of-workspace edits/writes, sensitive paths, and unknown risky tools. Reads
+outside the workspace do not ask, because pi loads skills and docs from there.
+Requests stay pending until answered (no auto-deny; the Auto check only allows
+or asks). Grants can be once or for the session. Detect known guard extensions
+and offer to disable our guard for that setup. The policy is enforced by
+`brandy-agent-bridge` in pi, not by the renderer.
 
 **Consequences.** Useful safety without constant prompts. Heuristics are not a
 sandbox; document that clearly. Users can opt out. We must not double-prompt
