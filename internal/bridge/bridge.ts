@@ -742,11 +742,6 @@ export function lastUserText(branch: any[]) {
 }
 
 /**
- * The AI check's user message, or undefined when the tool-call field is too
- * long to be judged whole. The user message and workspace are context and
- * are cut instead.
- */
-/**
  * The tool-call field the AI check judges: the command of a shell tool, the
  * whole input as JSON for any other tool. AI allows are keyed on it, so an
  * allow never covers an input the check did not see.
@@ -756,6 +751,11 @@ export function judgeField(tool: string, input: Record<string, unknown>) {
   return typeof input.command === "string" ? input.command : "";
 }
 
+/**
+ * The AI check's user message, or undefined when the tool-call field is too
+ * long to be judged whole. The user message and workspace are context and
+ * are cut instead.
+ */
 export function judgeInput(call: {
   tool: string;
   input: Record<string, unknown>;
