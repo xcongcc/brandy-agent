@@ -20,6 +20,9 @@ Status: implemented
 - **包管理器。** 一律用只读子命令的允许表：npm（接受缩写）、pnpm、pip、go、cargo、uv、poetry、deno、ruff、biome。yarn 和 bun 列出全部内置命令（`otherSubs: "run"`）：不是内置命令的单词是脚本或文件，与 main 一样运行（协调者决定 3、4）；脚本名之前有表外选项时按写入处理，因为它可能带值，`bun --cwd d install` 因此拦截。
 - **解释器的界线。** 计划模式拦截命令行或 stdin 给出的代码（`-c`、`-e`、`-r`、`eval`、`-Command`、`-`、管道或 here-doc 进入解释器、不带参数的解释器），不拦截按路径运行的程序（`python3 x.py`、`npm test`、`go build`、`make`）。`python -m` 只对 `venv`、`ensurepip`、`compileall`、`pip`、`zipfile`/`tarfile` 的写入选项拦截，其他模块与 main 一样运行。
 - **搜索词。** `Cmd.term`：从「普通」父命令（命令单词中没有 shell、`su`、`eval`、`cmd`，且这个带引号的单词不是父命令的命令单词）的带引号参数重新读取、不在替换中的命令。这样的命令只有一个单词时是搜索词，不查写入表（`find . -name "python3"`、`git log -S "yarn"`、`ssh host "yarn"`）。`env "yarn"`、`watch "yarn"`、`find . -exec "yarn" ;`、`bash -c "yarn"`、`echo $(yarn)` 仍按命令拦截。`FILE_COMMANDS` 保持原规则。
+- **子命令前的选项。** 带 `subs` 的行列出各工具在子命令前的取值选项（npm `-w`/`--workspace`/`--prefix`/`-C`/`--loglevel`，pnpm `--filter`/`-F`/`--dir`/`-C`，go `-C`，cargo 的 `+工具链` 单词与 `--manifest-path`/`--config`/`-Z`，uv `--directory`/`--project`/`--python`，poetry `-C`/`--directory`/`-P`/`--project`）；子命令前出现行中未列出、且没有用 `=` 带值的选项时一律按写入处理，否则 `npm -w docs install` 会把 `docs` 读成子命令。
+- **脚本运行器。** yarn、pnpm、bun 及其 `run` 子命令遇到非内置名称时，若该名称有写入行就按那一行读取剩余参数（`yarn prettier --write .` 拦截，`yarn prettier --check .` 运行），文件命令带参数时拦截，其余名称是脚本，照常运行。pnpm 与 yarn 一致使用 `otherSubs: "run"`。
+- **git 的只读形式。** `tag` 列出模式、`stash list`/`show`、`apply --check`/`--stat`/`--numstat`/`--summary` 在计划模式下运行：`gitPlanReads` 把它们从 `gitVerdict().mutating` 中排除；`git_change` 正则命中只在整条输入是一个这样的 git 命令（`planGitRead`：唯一顶层命令、命令单词就是 `git`、无重定向/展开/替换）时才解释掉。这是计划模式相对 main 唯一放宽的地方。另加 `hash-object -w`、`write-tree`、`mktree`、`mktag`、`commit-tree`、`filter-branch`、`fast-import`、`unpack-objects`、`index-pack`、`pack-refs`、`lfs`（列出类除外）、`rerere`（`status`/`diff` 除外）和 `script`。
 - 写入表只进入 `shellAdditions().mutating`，默认权限、自动授权、底线、风险代码和对照文件都不变。版本号 15 → 16。
 
 ## Alternatives considered
@@ -36,4 +39,4 @@ Status: implemented
 - 仍会运行（文档「计划模式的边界」和 ADR-026 列出）：编码或间接的代码、通过配置或选项运行的程序（`git -c core.fsmonitor=…`、`rsync -e`、`~/.curlrc`）、`curl -T`、`curl -w '%output{f}'`、`wget -b`、按路径运行的脚本与工具（`make`、`go build`、`cargo build`、会同步环境的 `uv run`）、`eslint --cache`。
 - 写文件的 PowerShell cmdlet（`Set-Content`、`Remove-Item`、`New-Item` 等）在计划模式下仍会运行，需要单独的 cmdlet 动词表，已另开 M4 issue。
 - Windows 上 Git Bash 的查找规则（大小写、`.cmd`/`.bat`/`.com`）来自 MSYS2 的行为，未在 Windows 上实测；折叠只增加询问，最坏情况是对不会运行的写法误询问。
-- `bun scripts/policy-diff.ts` 对旧对照和 main 的 `bridge.ts` 都是 0 处丢失代码，对照文件保留（P-081）；计划模式与 main 相比在三种运行上都没有放宽的输入。
+- `bun scripts/policy-diff.ts` 对旧对照和 main 的 `bridge.ts` 都是 0 处丢失代码，对照文件保留（P-081）；计划模式与 main 相比，只有上面列出的 git 只读形式放宽。

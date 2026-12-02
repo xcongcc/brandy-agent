@@ -197,10 +197,13 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
   - 不只是检查的格式化和修复工具：`gofmt -w`、`go fmt`、`prettier --write`、`eslint --fix`（以及 `eslint -o <文件>`）、`stylelint --fix`、`black`（`--check`/`--diff` 除外）、`ruff check --fix`、`ruff format`（`--check` 除外）、`rustfmt`、`cargo fmt`（`--check` 除外）、`clang-format -i`、`biome … --write`、`deno fmt` 和 `bun fmt`（`--check` 除外）；
   - 读取和运行脚本之外的包管理命令：`npm i`、`npm exec`、`npx`、`pnpm add`、不带参数的 `yarn`、`yarn add`/`dedupe`/`pack`/`version`/`link`/`publish`/`npm publish`/`import`/`patch`/`create`/`cache clean`/`global add`/`constraints --fix`/`dlx`/`exec`、`bun add`/`exec`/`publish`/`patch`/`upgrade`/`unlink`/`repl`/`x`/`dedupe`/`prune`、`bun build --outdir`/`--outfile`；
   - 工具链变更：`pip install`、`python -m venv`/`pip`/`ensurepip`/`compileall`、`go get`、`go mod tidy`、`go install`、`cargo add`/`install`/`fix`/`update`、`uv add`/`sync`/`lock`/`pip install`、`uvx`、`poetry add`/`install`/`lock`；
-  - 会写入的 Git 命令：`init`、`clone`、`config <键> <值>`、`branch <名称>`、`worktree add`、`remote add`、写入本地分支的 `fetch`、`bundle create`、`gc` 等；
+  - 通过包管理器运行的格式化或修复工具：`yarn prettier --write .`、`yarn run eslint --fix .`、`bun run prettier --write .`、`npx prettier --write .`；
+  - 子命令前带有 brandy 不认识的选项的包管理命令，因为这个选项可能把子命令当作自己的值（`npm --foo test`）；`npm -w docs install`、`pnpm --dir d install`、`go -C d mod tidy` 这类已知选项照常读取；
+  - 会写入的 Git 命令：`init`、`clone`、`config <键> <值>`、`branch <名称>`、`worktree add`、`remote add`、写入本地分支的 `fetch`、`bundle create`、`gc`、`hash-object -w`、`write-tree`、`filter-branch`、`fast-import`、`lfs pull`/`install`/`track` 等、`rerere` 等；
+  - `script <文件>`；
   - 通过命令行或 stdin 交给解释器的代码：`python3 -c`、`node -e`、`perl -e`、`pwsh -Command`、`cat x.py | python3`。
 
-  仍然允许：`sed -n`、`tar -t`、`unzip -l`、`gzip -c`、不带 `-o` 的 `sort`、`git config --get`、`git branch`、`git fetch`、`npm ls`/`view`，以及与之前一样的脚本运行命令：`npm test`/`npm run`、`yarn <脚本>`/`yarn run`、`bun <脚本或文件>`/`bun run`/`bun test`、`go test`/`run`/`vet`/`build`、`cargo build`/`test`/`run`/`check`/`clippy`、`uv run`、`poetry run`、`make`。它们仍可能写文件，见[计划模式的边界](#计划模式的边界)。
+  仍然允许：`sed -n`、`tar -t`、`unzip -l`、`gzip -c`、不带 `-o` 的 `sort`、`git config --get`、`git branch`、`git fetch`、`git tag -l`、`git stash list`/`show`、`git apply --check`/`--stat`、`npm ls`/`view`、`yarn prettier --check .`，以及与之前一样的脚本运行命令：`npm test`/`npm run`、`yarn <脚本>`/`yarn run`、`pnpm <脚本>`/`pnpm run`、`bun <脚本或文件>`/`bun run`/`bun test`、`go test`/`run`/`vet`/`build`、`cargo build`/`test`/`run`/`check`/`clippy`、`uv run`、`poetry run`、`make`。它们仍可能写文件，见[计划模式的边界](#计划模式的边界)。
 - 在 Windows 上按 Smart 的方式读取命令名：`git.exe push`、`TOUCH f`、`sed.exe -i` 会被阻止。
 - 允许按 Smart 的文字读取方式（见 [Smart 检查什么](#smart-检查什么)）命中只在文字中的 `grep`、`rg`、`echo` 或 `printf` 命令，例如 `grep -rn "rm -rf" src`、`echo "rm -rf x"`，以及带引号的搜索词只是一个文件命令名的搜索，例如 `git log -S "rm"`、`find . -name "cp"`。其他带引号的参数按命令读取，所以 `git log -S "touch f"` 会被阻止。带重定向（`grep x src > out`、`echo x >| f`）或位于复合命令中时会被阻止。
 - 让模型先输出计划。
@@ -220,6 +223,7 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 - **传输和附带文件：** `curl -T file u` 上传（`-T`、`file:` 地址）；`curl --ssl-sessions f`、`curl -w '%output{f}'`；`wget -b`（写入 `wget-log`）、`wget --hsts-file f`。
 - **按路径运行的脚本和工具：** `python3 x.py`、`npm test`、`npm run build`、`make`、`go test`、`go build`、`cargo build`，以及会先同步环境（写入 `uv.lock` 和 `.venv`）的 `uv run`。`eslint --cache` 会写入 `.eslintcache`。计划模式只阻止通过命令行或 stdin 给出的代码。
 - **写文件的 PowerShell cmdlet，** 例如 `Set-Content` 和 `Remove-Item`。
+- **不在表中的其他程序，** 例如 `git pack-objects`，以及由 `RIPGREP_CONFIG_PATH` 这类配置重定向的输出。
 
 需要严格只读时，使用只读文件系统、容器或受限账户。
 

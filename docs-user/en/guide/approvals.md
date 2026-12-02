@@ -197,10 +197,13 @@ Plan mode:
   - formatters and fixers unless they only check: `gofmt -w`, `go fmt`, `prettier --write`, `eslint --fix` (and `eslint -o <file>`), `stylelint --fix`, `black` (except `--check`/`--diff`), `ruff check --fix`, `ruff format` (except `--check`), `rustfmt`, `cargo fmt` (except `--check`), `clang-format -i`, `biome … --write`, `deno fmt` and `bun fmt` (except `--check`);
   - package commands other than reading and running scripts: `npm i`, `npm exec`, `npx`, `pnpm add`, bare `yarn`, `yarn add`/`dedupe`/`pack`/`version`/`link`/`publish`/`npm publish`/`import`/`patch`/`create`/`cache clean`/`global add`/`constraints --fix`/`dlx`/`exec`, `bun add`/`exec`/`publish`/`patch`/`upgrade`/`unlink`/`repl`/`x`/`dedupe`/`prune`, `bun build --outdir`/`--outfile`;
   - toolchain changes: `pip install`, `python -m venv`/`pip`/`ensurepip`/`compileall`, `go get`, `go mod tidy`, `go install`, `cargo add`/`install`/`fix`/`update`, `uv add`/`sync`/`lock`/`pip install`, `uvx`, `poetry add`/`install`/`lock`;
-  - the Git commands that write: `init`, `clone`, `config <key> <value>`, `branch <name>`, `worktree add`, `remote add`, `fetch` into a local branch, `bundle create`, `gc`, and others;
+  - a formatter or fixer run through a package manager: `yarn prettier --write .`, `yarn run eslint --fix .`, `bun run prettier --write .`, `npx prettier --write .`;
+  - a package command with an option before the subcommand that brandy does not know, because it may take the subcommand as its value (`npm --foo test`); known ones such as `npm -w docs install`, `pnpm --dir d install`, and `go -C d mod tidy` are read normally;
+  - the Git commands that write: `init`, `clone`, `config <key> <value>`, `branch <name>`, `worktree add`, `remote add`, `fetch` into a local branch, `bundle create`, `gc`, `hash-object -w`, `write-tree`, `filter-branch`, `fast-import`, `lfs pull`/`install`/`track`/…, `rerere`, and others;
+  - `script <file>`;
   - code given to an interpreter on the command line or through stdin: `python3 -c`, `node -e`, `perl -e`, `pwsh -Command`, `cat x.py | python3`.
 
-  Still allowed: `sed -n`, `tar -t`, `unzip -l`, `gzip -c`, `sort` without `-o`, `git config --get`, `git branch`, `git fetch`, `npm ls`/`view`, and script runners as before: `npm test`/`npm run`, `yarn <script>`/`yarn run`, `bun <script or file>`/`bun run`/`bun test`, `go test`/`run`/`vet`/`build`, `cargo build`/`test`/`run`/`check`/`clippy`, `uv run`, `poetry run`, `make`. These can still write; see [Limits of plan mode](#limits-of-plan-mode).
+  Still allowed: `sed -n`, `tar -t`, `unzip -l`, `gzip -c`, `sort` without `-o`, `git config --get`, `git branch`, `git fetch`, `git tag -l`, `git stash list`/`show`, `git apply --check`/`--stat`, `npm ls`/`view`, `yarn prettier --check .`, and script runners as before: `npm test`/`npm run`, `yarn <script>`/`yarn run`, `pnpm <script>`/`pnpm run`, `bun <script or file>`/`bun run`/`bun test`, `go test`/`run`/`vet`/`build`, `cargo build`/`test`/`run`/`check`/`clippy`, `uv run`, `poetry run`, `make`. These can still write; see [Limits of plan mode](#limits-of-plan-mode).
 - On Windows, reads command names as Smart does: `git.exe push`, `TOUCH f`, and `sed.exe -i` are blocked.
 - Runs a `grep`, `rg`, `echo`, or `printf` command whose match is only in its text as Smart reads it (see [What Smart checks](#what-smart-checks)), such as `grep -rn "rm -rf" src` or `echo "rm -rf x"`, and a search whose quoted term is only the name of a file command, such as `git log -S "rm"` or `find . -name "cp"`. Other quoted arguments are read as commands, so `git log -S "touch f"` is blocked. With a redirection (`grep x src > out`, `echo x >| f`) or in a compound command it is blocked.
 - Makes the model write a plan first.
@@ -220,6 +223,7 @@ The command checks use rules, and unknown extension tools can bypass them. Plan 
 - **Transfers and side files:** `curl -T file u` uploads (`-T`, `file:` URLs); `curl --ssl-sessions f`, `curl -w '%output{f}'`; `wget -b` (writes `wget-log`), `wget --hsts-file f`.
 - **Scripts and tools named by path:** `python3 x.py`, `npm test`, `npm run build`, `make`, `go test`, `go build`, `cargo build`, and `uv run`, which syncs the environment first (writes `uv.lock` and `.venv`). `eslint --cache` writes `.eslintcache`. Plan mode blocks only code given on the command line or through stdin.
 - **PowerShell cmdlets that write files,** such as `Set-Content` and `Remove-Item`.
+- **Other programs that are not in the table,** for example `git pack-objects`, and output redirected by configuration such as `RIPGREP_CONFIG_PATH`.
 
 Use a read-only file system, a container, or a restricted account when you need strict read-only behavior.
 

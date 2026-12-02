@@ -913,11 +913,16 @@ list/test/print, `zip`, `cpio` except `-t`, `rsync` except list and dry runs,
 (`gofmt -w`, `prettier --write`, `eslint --fix`, `black`, `ruff format`,
 `rustfmt`, `cargo fmt`, `clang-format -i`, `biome … --write`, `deno fmt`,
 `bun fmt`); package and toolchain changes by allowlists of read subcommands
-(npm takes abbreviations; `yarn <script>` and `bun <file>` run a script, as on
-main), `pip install`, `python -m venv`, `go get`, `cargo add`, `uv sync`,
+(npm takes abbreviations; `yarn <script>`, `pnpm <script>`, and `bun <file>`
+run a script, as on main, unless the name has a write row:
+`yarn prettier --write .` blocks; an option before the subcommand that a row
+does not list blocks, because it may take the subcommand as its value), `pip install`, `python -m venv`, `go get`, `cargo add`, `uv sync`,
 `uvx`, `poetry add`; the git subcommands that write (`init`, `clone`, `config`
 with a value, `worktree add`, `branch <name>`, `fetch` into a local ref, `gc`,
-`--output`, …); and interpreters given code with `-c`/`-e`/`-r`, `-Command`,
+`--output`, `hash-object -w`, object plumbing, `filter-branch`, `lfs` other
+than its listings, `rerere` other than `status`/`diff`, …; `tag -l`,
+`stash list`/`show`, and `apply --check`/`--stat` alone run, as plan mode
+reads the whole input as one such git command); `script <file>`; and interpreters given code with `-c`/`-e`/`-r`, `-Command`,
 or on stdin (`python3 -c`, `node -e`, `perl -e`, `cat x | python3`). A write
 option of a program that takes abbreviations matches by prefix, and an option
 that allows matches exactly. A quoted bare name re-read from a plain command's
@@ -949,7 +954,9 @@ programs run through configuration or options (`git -c core.fsmonitor=…`,
 side files (`curl -T`, `curl --ssl-sessions`, `curl -w '%output{f}'`,
 `wget -b`, `wget --hsts-file`), scripts and tools named by path (`make`,
 `go build`, `cargo build`, `uv run`, which syncs first), `eslint --cache`, and
-PowerShell cmdlets that write (`Set-Content`, `Remove-Item`) all still run.
+PowerShell cmdlets that write (`Set-Content`, `Remove-Item`), programs not in
+the table (`git pack-objects`), and output redirected by configuration
+(`RIPGREP_CONFIG_PATH`) all still run.
 
 The check goes through `callModelOnce` with the session's model, 512 output
 tokens, and an 8 s timeout linked to `ctx.signal`. Its input is one JSON

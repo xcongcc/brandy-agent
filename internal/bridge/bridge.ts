@@ -485,6 +485,8 @@ type WrapperSpec = {
    * an abbreviation (`tar --list` is not `--listed-incremental`).
    */
   abbrev?: boolean;
+  /** A `+word` before the subcommand picks a toolchain (`cargo +nightly test`). */
+  plusWords?: boolean;
   /** `--` does not end the options: the words after it are read too (`cargo fmt -- --check`). */
   passThrough?: boolean;
   /** Options that give code to run. */
@@ -979,7 +981,8 @@ const longName = (text: string) => text.split("=")[0];
 const GIT_PLAN_WRITES = new Set(
   (
     "init clone gc prune repack maintenance update-ref update-index unbundle checkout-index " +
-    "read-tree"
+    "read-tree write-tree mktree mktag commit-tree filter-branch fast-import unpack-objects " +
+    "index-pack pack-refs"
   ).split(" "),
 );
 /**
@@ -995,6 +998,8 @@ const GIT_READ_FIRST: Record<string, string[]> = {
   reflog: ["", "show", "exists"],
   bisect: ["log", "view", "visualize", "help"],
   bundle: ["verify", "list-heads"],
+  lfs: ["", "ls-files", "status", "env", "version", "logs", "ext", "help"],
+  rerere: ["status", "diff"],
 };
 /** `git config` options that only pick a scope or a format; the first five take a value. */
 const CONFIG_VALUES = new Set(["--file", "-f", "--blob", "--type", "--default"]);
@@ -1114,6 +1119,58 @@ function gitBranchWrites(args: string[]) {
   return operands > 0 && !list;
 }
 
+/** `git tag` options that only list; the value options take the next word without `=`. */
+const TAG_VALUES = new Set(["--sort", "--format", "--points-at"]);
+const TAG_COMMITS = new Set(["--contains", "--no-contains", "--merged", "--no-merged"]);
+const TAG_READS = new Set([
+  ...TAG_VALUES,
+  ...TAG_COMMITS,
+  "--list",
+  "--ignore-case",
+  "--column",
+  "--no-column",
+  "--color",
+  "--no-color",
+  "--omit-empty",
+]);
+
+/**
+ * Plan mode: forms of `GIT_MUTATING` subcommands that only read: `tag` in list
+ * mode, `stash list`/`show` (git reads the stash subcommand from the first
+ * argument), and `apply` with `--check`, `--stat`, `--numstat`, or
+ * `--summary` and without `--apply` or `--build-fake-ancestor`.
+ */
+function gitPlanReads(sub: string, args: string[]) {
+  if (sub === "stash") return args[0] === "list" || args[0] === "show";
+  if (sub === "apply") {
+    const names = args.map(longName);
+    return (
+      names.some((name) => ["--check", "--stat", "--numstat", "--summary"].includes(name)) &&
+      !names.some((name) => name === "--apply" || name === "--build-fake-ancestor")
+    );
+  }
+  if (sub !== "tag") return false;
+  let list = false;
+  for (let j = 0; j < args.length; j++) {
+    const text = args[j];
+    if (text === "--") break;
+    if (text.startsWith("--")) {
+      const opt = longName(text);
+      if (!TAG_READS.has(opt)) return false;
+      if (opt === "--list" || TAG_COMMITS.has(opt) || opt === "--points-at") list = true;
+      if (TAG_VALUES.has(opt) && !text.includes("=")) j++;
+      else if (TAG_COMMITS.has(opt) && args[j + 1] && !args[j + 1].startsWith("-")) j++;
+    } else if (/^-n\d*$/.test(text)) list = true;
+    else if (text.length > 1 && text.startsWith("-")) {
+      for (const letter of text.slice(1)) {
+        if (letter !== "l" && letter !== "i") return false;
+        if (letter === "l") list = true;
+      }
+    }
+  }
+  return list;
+}
+
 /** Plan mode: a git subcommand with these arguments writes files, refs, or objects. */
 function gitPlanWrites(sub: string, args: string[]) {
   const operands = args.filter((text) => !text.startsWith("-"));
@@ -1142,6 +1199,8 @@ function gitPlanWrites(sub: string, args: string[]) {
       return !has("-p", "--stdout");
     case "symbolic-ref":
       return operands.length > 1 || has("-d", "--delete");
+    case "hash-object":
+      return has("-w");
     default:
       return false;
   }
@@ -1316,7 +1375,10 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
     sub,
     force,
     destructive: force || destructive,
-    mutating: GIT_MUTATING.has(sub) || branchChange || gitPlanWrites(sub, args),
+    mutating:
+      (GIT_MUTATING.has(sub) && !gitPlanReads(sub, args)) ||
+      branchChange ||
+      gitPlanWrites(sub, args),
     redirected,
     harmless:
       (sub === "push" || sub === "checkout" || sub === "restore") &&
@@ -1996,6 +2058,7 @@ function readArgs(args: string[], spec: WrapperSpec) {
       if (k + 1 < args.length) operands.push(args[k + 1]);
       return done(k + 2, false);
     }
+    if (spec.plusWords && !operands.length && text.startsWith("+")) continue;
     if (text === "-" || !text.startsWith("-")) {
       operands.push(text);
       if (stops) return done(k + 1, false);
@@ -2083,15 +2146,20 @@ function specWrites(spec: WrapperSpec, args: string[], windows: boolean): boolea
     }
   }
   if (spec.subs && operands.length) {
+    // An option before the subcommand that the row does not know may take a
+    // value, and the word read as the subcommand would then be that value.
+    if (options.some((o) => !known(o.name) && o.value === undefined)) return true;
     const sub = operands[0];
     if (Object.hasOwn(spec.subs, sub)) {
       const row = spec.subs[sub];
       return typeof row === "boolean" ? !row : specWrites(row, rest, windows);
     }
     if (spec.otherSubs !== "run") return true;
-    // A script or file runs. An option the row does not know may take a
-    // value, and the word read as the script would then be that value.
-    return options.some((o) => !known(o.name) && o.value === undefined);
+    // A script or a package binary runs. A program with a write row is read
+    // by that row (`yarn prettier --write .`), as are the file commands.
+    const row = writeSpec(sub);
+    if (row) return specWrites(row, rest, windows);
+    return FILE_COMMANDS.has(sub) && rest.length > 0;
   }
   if (spec.stdin && !ended && (!operands.length || operands[0] === "-")) return true;
   if (spec.by === "always") {
@@ -2336,6 +2404,18 @@ const NODE: WrapperSpec = {
 };
 
 const PIP: WrapperSpec = {
+  flags: "qv",
+  longFlags: [
+    "--quiet",
+    "--verbose",
+    "--isolated",
+    "--no-input",
+    "--no-cache-dir",
+    "--disable-pip-version-check",
+    "--require-virtualenv",
+    "--no-color",
+  ],
+  longValues: ["--python", "--cache-dir", "--log", "--proxy", "--timeout", "--retries"],
   subs: Object.fromEntries(
     "list show freeze check help search inspect index debug".split(" ").map((sub) => [sub, true]),
   ),
@@ -2411,6 +2491,53 @@ const TAR: WrapperSpec = {
 };
 const ALWAYS: WrapperSpec = { by: "always" };
 
+/** Options before the subcommand, shared by a package manager's row and its `run` row. */
+const PNPM_GLOBALS: WrapperSpec = {
+  flags: "rsw",
+  values: "FC",
+  longFlags: ["--recursive", "--silent", "--workspace-root", "--if-present", "--parallel"],
+  longValues: ["--filter", "--dir", "--reporter", "--loglevel", "--workspace-concurrency"],
+};
+const YARN_GLOBALS: WrapperSpec = {
+  flags: "s",
+  longFlags: [
+    "--silent",
+    "--verbose",
+    "--offline",
+    "--json",
+    "--frozen-lockfile",
+    "--non-interactive",
+    "--no-progress",
+  ],
+  longValues: ["--cwd"],
+};
+const BUN_GLOBALS: WrapperSpec = {
+  flags: "b",
+  longFlags: [
+    "--bun",
+    "--watch",
+    "--hot",
+    "--smol",
+    "--silent",
+    "--no-install",
+    "--no-env-file",
+    "--prefer-offline",
+    "--prefer-latest",
+    "--if-present",
+  ],
+  values: "rc",
+  longValues: [
+    "--cwd",
+    "--config",
+    "--env-file",
+    "--preload",
+    "--require",
+    "--import",
+    "--tsconfig-override",
+    "--filter",
+  ],
+};
+
 const WRITERS: Record<string, WrapperSpec> = {
   sed: { check: sedWrites },
   ...Object.fromEntries(
@@ -2429,7 +2556,7 @@ const WRITERS: Record<string, WrapperSpec> = {
   unzip: { values: "dxP", reads: ["-l", "-v", "-t", "-p", "-c", "-z", "-Z"], by: "always" },
   ...Object.fromEntries(
     (
-      "zip split csplit install chmod chown chgrp mkfifo mknod shred unlink rmdir " +
+      "zip split csplit install chmod chown chgrp mkfifo mknod shred unlink rmdir script " +
       "npx pnpx bunx uvx"
     )
       .split(" ")
@@ -2562,6 +2689,33 @@ const WRITERS: Record<string, WrapperSpec> = {
   ),
   pip: PIP,
   npm: {
+    flags: "gsqdy",
+    values: "wC",
+    longFlags: [
+      "--global",
+      "--silent",
+      "--quiet",
+      "--json",
+      "--verbose",
+      "--yes",
+      "--offline",
+      "--workspaces",
+      "--include-workspace-root",
+      "--no-audit",
+      "--no-fund",
+      "--no-color",
+      "--if-present",
+    ],
+    longValues: [
+      "--workspace",
+      "--prefix",
+      "--loglevel",
+      "--registry",
+      "--userconfig",
+      "--globalconfig",
+      "--cache",
+      "--tag",
+    ],
     subs: {
       ...readSubs(
         "test t tst run run-script rum urn start stop restart ls list ll la view v info show " +
@@ -2575,29 +2729,35 @@ const WRITERS: Record<string, WrapperSpec> = {
     exits: EXITS,
   },
   pnpm: {
+    ...PNPM_GLOBALS,
     subs: {
-      ...readSubs("test t run start ls list ll la outdated why view info help root bin licenses"),
+      ...readSubs(
+        "test t start ls list ll la outdated why view info help root bin licenses search " +
+          "doctor sbom ignored-builds",
+      ),
+      ...writeSubs(
+        "install i add update up upgrade remove rm uninstall un unlink dislink link ln import " +
+          "prune dedupe rebuild rb patch patch-commit patch-remove dlx create init publish pack " +
+          "env setup self-update store fetch install-test it exec deploy approve-builds " +
+          "recursive m multi server cache completion version",
+      ),
+      run: { ...PNPM_GLOBALS, subs: {}, otherSubs: "run" },
+      "run-script": { ...PNPM_GLOBALS, subs: {}, otherSubs: "run" },
       audit: { writes: ["--fix"] },
+      config: { subs: readSubs("get list") },
+      c: { subs: readSubs("get list") },
     },
+    otherSubs: "run",
     exits: EXITS,
   },
   yarn: {
-    flags: "s",
-    longFlags: [
-      "--silent",
-      "--verbose",
-      "--offline",
-      "--json",
-      "--frozen-lockfile",
-      "--non-interactive",
-      "--no-progress",
-    ],
-    longValues: ["--cwd"],
+    ...YARN_GLOBALS,
     subs: {
       ...readSubs(
-        "bin check explain generate-lock-entry help info licenses list outdated run test " +
-          "versions why audit",
+        "bin check explain generate-lock-entry help info licenses list outdated test versions " +
+          "why audit",
       ),
+      run: { ...YARN_GLOBALS, subs: {}, otherSubs: "run" },
       ...writeSubs(
         "add autoclean create dlx exec import init install link login logout pack patch " +
           "patch-commit publish rebuild remove set stage unlink unplug up upgrade " +
@@ -2622,31 +2782,11 @@ const WRITERS: Record<string, WrapperSpec> = {
     exits: EXITS,
   },
   bun: {
-    flags: "b",
-    longFlags: [
-      "--bun",
-      "--watch",
-      "--hot",
-      "--smol",
-      "--silent",
-      "--no-install",
-      "--no-env-file",
-      "--prefer-offline",
-      "--prefer-latest",
-    ],
-    values: "rc",
-    longValues: [
-      "--cwd",
-      "--config",
-      "--env-file",
-      "--preload",
-      "--require",
-      "--import",
-      "--tsconfig-override",
-    ],
+    ...BUN_GLOBALS,
     code: ["-e", "-p", "--eval", "--print"],
     subs: {
-      ...readSubs("run test outdated info audit why help discord getcompletes check"),
+      ...readSubs("test outdated info audit why help discord getcompletes check"),
+      run: { ...BUN_GLOBALS, subs: {}, otherSubs: "run" },
       ...writeSubs(
         "x repl exec install i add a remove rm update link unlink init create c publish patch " +
           "patch-commit upgrade completions dedupe prune",
@@ -2716,6 +2856,7 @@ const WRITERS: Record<string, WrapperSpec> = {
     exits: EXITS,
   },
   go: {
+    values: "C",
     subs: {
       ...readSubs("test run vet build list version doc help"),
       env: { singleDash: true, writes: ["-w", "-u", "--w", "--u"] },
@@ -2723,6 +2864,11 @@ const WRITERS: Record<string, WrapperSpec> = {
     },
   },
   cargo: {
+    plusWords: true,
+    flags: "qv",
+    values: "Z",
+    longFlags: ["--quiet", "--verbose", "--locked", "--frozen", "--offline"],
+    longValues: ["--manifest-path", "--config", "--color"],
     subs: {
       ...readSubs(
         "build b test t run r check c doc d tree metadata bench search version help " +
@@ -2734,6 +2880,9 @@ const WRITERS: Record<string, WrapperSpec> = {
     exits: EXITS,
   },
   uv: {
+    flags: "qvn",
+    longFlags: ["--quiet", "--verbose", "--offline", "--no-cache", "--native-tls", "--no-progress"],
+    longValues: ["--directory", "--project", "--python", "--cache-dir", "--config-file"],
     subs: {
       ...readSubs("run tree help"),
       pip: { subs: readSubs("list show freeze check tree") },
@@ -2744,6 +2893,10 @@ const WRITERS: Record<string, WrapperSpec> = {
     exits: EXITS,
   },
   poetry: {
+    flags: "qvn",
+    values: "CP",
+    longFlags: ["--quiet", "--verbose", "--no-interaction", "--ansi", "--no-ansi"],
+    longValues: ["--directory", "--project"],
     subs: {
       ...readSubs("run show check help list about search"),
       env: { subs: readSubs("info list") },
@@ -2837,9 +2990,35 @@ function isMutatingShell(command: string, dialect: Dialect, windows = false) {
   const analysis = analyzeShell(command, dialect, windows);
   const ev = dialect === "posix" ? evidence(analysis, command) : null;
   const folded = foldedNames(analysis, command);
-  if (planWrites(command, ev) || (folded !== null && planWrites(folded, null))) return true;
+  const gitRead = planGitRead(analysis, command);
+  if (planWrites(command, ev, gitRead) || (folded !== null && planWrites(folded, null, gitRead))) {
+    return true;
+  }
   const added = shellAdditions(analysis);
   return added.mutating || added.risks.size > 0;
+}
+
+/**
+ * Plan mode: the input is one git command, written as `git` without a
+ * redirection, expansion, or substitution, that only reads although its
+ * subcommand is in `git_change` (`git tag -l 'v*'`, `git stash list`,
+ * `git apply --check x.diff`). Other commands come only from its quoted
+ * words, and the parser still reads those as code.
+ */
+function planGitRead(a: Analysis, command: string) {
+  const tops = a.cmds.filter((cmd) => cmd.top);
+  if (!a.complete || tops.length !== 1) return false;
+  const [cmd] = tops;
+  if (cmd.dialect !== "posix" || cmd.redirected || !cmd.walk.simple || cmd.walk.cands[0] !== 0) {
+    return false;
+  }
+  if (cmd.words.some((word) => word.redirect || word.expand || word.subFrom >= 0)) return false;
+  const head = cmd.args[0];
+  if (command.slice(head.start, head.end) !== "git") return false;
+  const verdict = gitVerdict(cmd.args, 0);
+  return (
+    ["tag", "stash", "apply"].includes(verdict.sub) && !verdict.redirected && !verdict.mutating
+  );
 }
 
 /**
@@ -3018,13 +3197,16 @@ const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
 /**
  * True when a `MUTATING_BASH` rule hits outside message text. Plan mode only:
  * each rule keeps its own evidence kinds from `EVIDENCE_OF_RULE`, limited to
- * `message`, so plan mode and Default read text alike. The outside-path floor
- * reads the raw patterns (`isMutatingBash`).
+ * `message`, so plan mode and Default read text alike. A `git_change` hit is
+ * also explained when the input is one git command that only reads
+ * (`planGitRead`). The outside-path floor reads the raw patterns
+ * (`isMutatingBash`).
  */
-function planWrites(command: string, ev: Evidence | null) {
+function planWrites(command: string, ev: Evidence | null, gitRead = false) {
   return MUTATING_BASH_ALL.some(({ re, id }) => {
     const spans = spansOf(re, command);
     if (!spans.length) return false;
+    if (id === "git_change" && gitRead) return false;
     const kinds = (EVIDENCE_OF_RULE[id] ?? []).filter((kind) => kind === "message");
     return !ev || explainHit(command, spans, kinds, ev) !== "message";
   });
