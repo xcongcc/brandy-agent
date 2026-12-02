@@ -107,6 +107,17 @@ func runProcessFixture(mode string) {
 		}
 		fmt.Fprintln(os.Stderr, "crash")
 		os.Exit(3)
+	case "oversize":
+		// Writes one record a byte over oversizeLimit, then a valid record,
+		// then answers the command.
+		id := readCommandID()
+		if _, err := os.Stdout.WriteString(strings.Repeat("x", oversizeLimit+1) + "\n"); err != nil {
+			os.Exit(40)
+		}
+		fmt.Fprintln(os.Stdout, `{"type":"agent_settled"}`)
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true}`+"\n", id)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	case "no-read":
 		// Never reads stdin; the host kills it.
 		time.Sleep(time.Minute)
@@ -115,6 +126,9 @@ func runProcessFixture(mode string) {
 		os.Exit(2)
 	}
 }
+
+// oversizeLimit is the record limit the oversize fixture runs against.
+const oversizeLimit = 1 << 20
 
 // streamExitDeltas is the text the stream-exit fixture writes before it
 // crashes.
@@ -161,10 +175,11 @@ type fixture struct {
 	proc    *process
 	log     *fixtureLog
 	exited  chan fixtureExit
+	exitRan chan struct{}
 	records chan []byte
 }
 
-func startFixture(t *testing.T, mode string) *fixture {
+func startFixture(t *testing.T, mode string, options ...func(*processOptions)) *fixture {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -173,10 +188,11 @@ func startFixture(t *testing.T, mode string) *fixture {
 	f := &fixture{
 		log:     &fixtureLog{},
 		exited:  make(chan fixtureExit, 1),
+		exitRan: make(chan struct{}),
 		records: make(chan []byte, 16),
 	}
 	env := append(os.Environ(), processModeEnv+"="+mode, "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
-	proc, err := startProcess(processOptions{
+	opts := processOptions{
 		executable: self,
 		cwd:        t.TempDir(),
 		env:        env,
@@ -190,8 +206,13 @@ func startFixture(t *testing.T, mode string) *fixture {
 		onExit: func(err error, tail string) {
 			f.log.add("exit")
 			f.exited <- fixtureExit{err: err, tail: tail}
+			close(f.exitRan)
 		},
-	})
+	}
+	for _, option := range options {
+		option(&opts)
+	}
+	proc, err := startProcess(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,6 +355,8 @@ func TestStalledWriteHonorsCancellationAndClosesSession(t *testing.T) {
 	if !errors.Is(err, errInputStalled) {
 		t.Fatalf("write after a torn frame = %v", err)
 	}
+	// The torn write's goroutine returned once the kill broke the pipe.
+	waitProcessGone(t, f.proc, f.exitRan)
 }
 
 func TestExpiredRequestIsNeverSent(t *testing.T) {
@@ -349,6 +372,8 @@ func TestExpiredRequestIsNeverSent(t *testing.T) {
 		t.Fatal("an expired request was written")
 	default:
 	}
+	f.proc.kill(errors.New("test finished"))
+	waitProcessGone(t, f.proc, f.exitRan)
 }
 
 // enteredWriter reports when the first Write starts.
@@ -412,6 +437,27 @@ func TestQueuedWriteHonorsItsOwnDeadline(t *testing.T) {
 	if ex := f.waitExit(t, 10*time.Second); !errors.Is(ex.err, errInputStalled) {
 		t.Fatalf("exit report error = %v", ex.err)
 	}
+	waitProcessGone(t, f.proc, f.exitRan)
+}
+
+func TestOversizedRecordIsSkipped(t *testing.T) {
+	f := startFixture(t, "oversize", func(o *processOptions) { o.recordLimit = oversizeLimit })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := f.proc.call(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatalf("call after an oversized record: %v", err)
+	}
+	// The reader delivers records before it dispatches the response that
+	// follows them, so both are logged by now.
+	want := []string{
+		`record {"type":"error","error":"pi record exceeded limit"}`,
+		`record {"type":"agent_settled"}`,
+	}
+	if got := f.log.snapshot(); !slices.Equal(got, want) {
+		t.Fatalf("delivered = %.200q, want %q", got, want)
+	}
+	f.proc.close()
+	waitProcessGone(t, f.proc, f.exitRan)
 }
 
 func TestStderrFloodDoesNotStallPi(t *testing.T) {

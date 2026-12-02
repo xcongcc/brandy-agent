@@ -42,6 +42,9 @@ type processOptions struct {
 	onRecord   func(raw []byte)
 	onUI       func(raw []byte)
 	onExit     func(error, string)
+	// recordLimit bounds one stdout record; zero means maxRecordBytes. Only
+	// tests set it.
+	recordLimit int
 }
 
 type process struct {
@@ -142,7 +145,11 @@ func startProcess(opts processOptions) (*process, error) {
 
 func (p *process) readStdout() {
 	defer close(p.stdoutDone)
-	readRecords(p.stdout, maxRecordBytes, func(line []byte) {
+	limit := p.opts.recordLimit
+	if limit == 0 {
+		limit = maxRecordBytes
+	}
+	readRecords(p.stdout, limit, func(line []byte) {
 		p.dispatch(line)
 	}, func() {
 		p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))

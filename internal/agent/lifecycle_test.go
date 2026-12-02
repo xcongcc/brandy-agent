@@ -1,0 +1,529 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// These tests drive Manager through each phase of a pi session with the
+// scripted fake pi (fakepi_test.go). They wait on events and channels only;
+// every time bound is a failure guard, except the deadlines that are the
+// behavior under test, which target a fake that never answers in time.
+
+// startSession starts a new session with a known id and returns its process
+// with the exit callback watched.
+func startSession(t *testing.T, m *Manager, id string) (*process, <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := m.Start(ctx, StartRequest{ID: id, Cwd: t.TempDir()}); err != nil {
+		t.Fatalf("Start %s: %v", id, err)
+	}
+	p := sessionProcess(t, m, id)
+	return p, watchExit(t, p)
+}
+
+// silentPi reports that it read get_state and never answers it. Tests abort
+// a start only after that record, so the abort never meets the get_state
+// write still in flight.
+var silentPi = []piRule{on("get_state", emit(stateSeen), noReply())}
+
+const stateSeen = `{"type":"get_state_seen"}`
+
+// startAsync runs Start in the background, waits until the session is
+// registered and reported as starting, and watches its exit callback.
+func startAsync(t *testing.T, ctx context.Context, m *Manager, log *eventLog, req StartRequest) (string, *process, <-chan struct{}, <-chan error) {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() {
+		_, err := m.Start(ctx, req)
+		result <- err
+	}()
+	// The session is registered before starting is pushed.
+	_, ev := log.waitFor(t, "starting status", func(ev Event) bool {
+		return ev.Kind == "status" && ev.Status == "starting" && (req.ID == "" || ev.SessionID == req.ID)
+	})
+	p := sessionProcess(t, m, ev.SessionID)
+	return ev.SessionID, p, watchExit(t, p), result
+}
+
+func waitResult(t *testing.T, what string, ch <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not return within 10s", what)
+		return nil
+	}
+}
+
+func countStatus(statuses []string, status string) int {
+	n := 0
+	for _, s := range statuses {
+		if s == status {
+			n++
+		}
+	}
+	return n
+}
+
+// eventsAfter returns the events for id after index i.
+func eventsAfter(log *eventLog, id string, i int) []Event {
+	var out []Event
+	for _, ev := range log.snapshot()[i+1:] {
+		if ev.SessionID == id {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+		Rules: silentPi,
+		OnEOF: []piStep{marker("exited")},
+	}}})
+	cwd := t.TempDir()
+	// Stands for the caller's deadline; the test fires it once the exit
+	// callback is watched, so machine speed cannot change the outcome.
+	ctx, expire := context.WithCancelCause(t.Context())
+	defer expire(nil)
+	id, p, exitRan, result := startAsync(t, ctx, m, log, StartRequest{ID: "silent", Cwd: cwd})
+	// Expire once get_state has been written, not while it is in flight.
+	log.waitFor(t, "get_state read", isRecord(id, stateSeen))
+	expire(context.DeadlineExceeded)
+	if err := waitResult(t, "Start", result); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start error = %v, want the deadline", err)
+	}
+	if m.info(id).ID != "" {
+		t.Fatal("a failed start left a registered session")
+	}
+	// Start closed stdin, so the fake ended in order rather than by a kill.
+	if !fileExists(t, filepath.Join(cwd, "exited")) {
+		t.Fatal("the fake pi was not closed through stdin EOF")
+	}
+	waitProcessGone(t, p, exitRan)
+	log.settle(t, m)
+	// Start's cleanup and the exit callback both try to remove the session;
+	// whichever wins decides whether exited is reported, so it is optional.
+	statuses := log.statuses(id)
+	if !slices.Equal(statuses, []string{"starting"}) && !slices.Equal(statuses, []string{"starting", "exited"}) {
+		t.Fatalf("statuses = %v, want starting and at most one exited", statuses)
+	}
+}
+
+func TestCallTimeoutKeepsSessionAndDropsLateResponse(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
+		on("get_state", reply(`{}`)),
+		onNth("get_commands", 1, replyLate(`{"which":"stale"}`)),
+		onNth("get_commands", 2, reply(`{"which":"fresh"}`)),
+	}}}})
+	p, _ := startSession(t, m, "late")
+
+	// The fake answers the first call only after the next command, so the
+	// short deadline always expires first.
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	_, err := m.GetCommands(ctx, "late")
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first call error = %v, want its deadline", err)
+	}
+	if n := pendingCount(p); n != 0 {
+		t.Fatalf("%d pending calls after a timeout", n)
+	}
+	got, err := m.GetCommands(t.Context(), "late")
+	if err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if string(got) != `{"which":"fresh"}` {
+		t.Fatalf("second call = %s, want its own answer", got)
+	}
+	if m.info("late").ID != "late" {
+		t.Fatal("a timed-out call dropped the session")
+	}
+	// The stale response was read before the fresh one; settle so anything
+	// it produced has been emitted.
+	log.settle(t, m)
+	for _, raw := range log.records("late") {
+		if strings.Contains(raw, `"type":"response"`) {
+			t.Fatalf("a stale response was emitted as an event: %s", raw)
+		}
+	}
+}
+
+func TestHungPiIgnoringEOFIsKilledOnClose(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+		Rules:     []piRule{on("get_state", reply(`{}`))},
+		IgnoreEOF: true,
+	}}})
+	p, exitRan := startSession(t, m, "hung")
+	closed := make(chan error, 1)
+	go func() {
+		m.Close("hung")
+		closed <- nil
+	}()
+	select {
+	case <-closed:
+	case <-time.After(closeGrace + 5*time.Second):
+		t.Fatal("Close did not return after the grace period")
+	}
+	waitProcessGone(t, p, exitRan)
+	if m.info("hung").ID != "" {
+		t.Fatal("the closed session is still registered")
+	}
+	log.settle(t, m)
+	if n := countStatus(log.statuses("hung"), "exited"); n != 0 {
+		t.Fatalf("a user close reported %d exited statuses", n)
+	}
+}
+
+func TestExitWhileCallPendingReturnsExitError(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
+		on("get_state", reply(`{}`)),
+		on("get_tree", stderrLine("boom"), exitWith(4)),
+	}}}})
+	p, exitRan := startSession(t, m, "crash")
+	_, err := m.GetTree(t.Context(), "crash")
+	if err == nil || !strings.Contains(err.Error(), "pi exited") || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("GetTree error = %v, want the exit with its diagnostics", err)
+	}
+	if n := pendingCount(p); n != 0 {
+		t.Fatalf("%d pending calls after the exit", n)
+	}
+	waitProcessGone(t, p, exitRan)
+	log.settle(t, m)
+	if n := countStatus(log.statuses("crash"), "exited"); n != 1 {
+		t.Fatalf("%d exited statuses, want 1", n)
+	}
+	if m.info("crash").ID != "" {
+		t.Fatal("the exited session is still registered")
+	}
+}
+
+func TestMalformedFramesAreReportedAndStreamContinues(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
+		on("get_state", reply(`{}`)),
+		on("get_commands",
+			piStep{Malformed: true},
+			piStep{BadResponse: true},
+			emit(`{"type":"agent_settled"}`),
+			reply(`{"commands":[]}`)),
+	}}}})
+	startSession(t, m, "garbled")
+	if _, err := m.GetCommands(t.Context(), "garbled"); err != nil {
+		t.Fatalf("GetCommands after malformed frames: %v", err)
+	}
+	log.waitFor(t, "agent_settled", isRecord("garbled", `{"type":"agent_settled"}`))
+	want := []string{
+		`{"type":"error","error":"malformed pi record"}`,
+		`{"type":"error","error":"malformed pi response"}`,
+		`{"type":"agent_settled"}`,
+	}
+	if got := log.records("garbled"); !slices.Equal(got, want) {
+		t.Fatalf("records = %q, want %q", got, want)
+	}
+	if _, err := m.fetchState(t.Context(), "garbled", commandTimeout); err != nil {
+		t.Fatalf("the session should stay usable: %v", err)
+	}
+}
+
+func TestReopenAfterExit(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{
+		{Rules: []piRule{
+			on("get_state", reply(`{}`)),
+			on("prompt", marker("exited-0"), exitWith(1)),
+		}},
+		{
+			Startup: []piStep{markIfMissing("exited-0", "overlap")},
+			Rules:   []piRule{on("get_state", reply(`{}`))},
+		},
+	}})
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	first, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("first Start: %v", err)
+	}
+	p := sessionProcess(t, m, first.ID)
+	exitRan := watchExit(t, p)
+	if _, err := m.Prompt(t.Context(), PromptRequest{SessionID: first.ID, Message: "hi"}); err == nil {
+		t.Fatal("a prompt that made pi exit succeeded")
+	}
+	exitedAt, _ := log.waitFor(t, "exited status", isStatus(first.ID, "exited"))
+	waitProcessGone(t, p, exitRan)
+	if m.info(first.ID).ID != "" {
+		t.Fatal("the exited session is still registered")
+	}
+
+	second, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	if second.ID == first.ID || m.info(second.ID).ID != second.ID {
+		t.Fatalf("second session = %+v, first id %s", second, first.ID)
+	}
+	if fileExists(t, filepath.Join(cwd, "overlap")) {
+		t.Fatal("the second pi started while the first was still running")
+	}
+	log.settle(t, m)
+	if after := eventsAfter(log, first.ID, exitedAt); len(after) != 0 {
+		t.Fatalf("events for the exited session after exited: %+v", after)
+	}
+}
+
+func TestReopenAfterClose(t *testing.T) {
+	m, _ := newFakeManager(t, piScript{Sequence: []piProgram{
+		{Rules: []piRule{on("get_state", reply(`{}`))}, OnEOF: []piStep{marker("exited-0")}},
+		{
+			Startup: []piStep{markIfMissing("exited-0", "overlap")},
+			Rules:   []piRule{on("get_state", reply(`{}`))},
+		},
+	}})
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	first, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("first Start: %v", err)
+	}
+	p := sessionProcess(t, m, first.ID)
+	exitRan := watchExit(t, p)
+	m.Close(first.ID)
+	second, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	if second.ID == first.ID || m.info(second.ID).ID != second.ID || m.info(first.ID).ID != "" {
+		t.Fatalf("sessions after reopen: first %s, second %+v", first.ID, second)
+	}
+	if fileExists(t, filepath.Join(cwd, "overlap")) {
+		t.Fatal("the second pi started before the first had exited")
+	}
+	waitProcessGone(t, p, exitRan)
+}
+
+func TestAbortDuringStart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		abort func(m *Manager, cancel context.CancelFunc, id, path string)
+	}{
+		{"cancel", func(_ *Manager, cancel context.CancelFunc, _, _ string) { cancel() }},
+		{"close", func(m *Manager, _ context.CancelFunc, id, _ string) { m.Close(id) }},
+		{"close by file", func(m *Manager, _ context.CancelFunc, _, path string) { CloseByFile(m, path) }},
+		{"shutdown", func(m *Manager, _ context.CancelFunc, _, _ string) { m.shutdown() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+				Rules: silentPi,
+			}}})
+			cwd := t.TempDir()
+			path := writeSessionFile(t, cwd)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			id, p, exitRan, result := startAsync(t, ctx, m, log, StartRequest{Path: path})
+			log.waitFor(t, "get_state read", isRecord(id, stateSeen))
+			tc.abort(m, cancel, id, path)
+			err := waitResult(t, "Start", result)
+			if err == nil {
+				t.Fatal("an aborted Start succeeded")
+			}
+			if tc.name == "cancel" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("Start error = %v, want context.Canceled", err)
+			}
+			if tc.name != "cancel" && !errors.Is(err, ErrNoSession) && !strings.Contains(err.Error(), "pi exited") {
+				t.Fatalf("Start error = %v, want ErrNoSession or the exit", err)
+			}
+			if m.info(id).ID != "" {
+				t.Fatal("an aborted start left a registered session")
+			}
+			waitProcessGone(t, p, exitRan)
+			if tc.name != "shutdown" {
+				log.settle(t, m)
+			}
+			statuses := log.statuses(id)
+			if slices.Contains(statuses, "ready") {
+				t.Fatalf("an aborted start reported ready: %v", statuses)
+			}
+			// A user close removes the session first, so its exit is not
+			// reported. After a cancel, Start's cleanup races the exit
+			// callback for the removal (see TestStartFailsWhenPiNeverAnswers).
+			maxExited := 0
+			if tc.name == "cancel" {
+				maxExited = 1
+			}
+			if n := countStatus(statuses, "exited"); n > maxExited {
+				t.Fatalf("statuses = %v, want at most %d exited", statuses, maxExited)
+			}
+		})
+	}
+}
+
+func TestAbortWhileAwaitingResponse(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{Rules: []piRule{
+		on("get_state", reply(`{}`)),
+		on("compact", emit(`{"type":"compaction_start"}`), noReply()),
+	}}}})
+	p, _ := startSession(t, m, "compact")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := m.Compact(ctx, "compact")
+		result <- err
+	}()
+	// The fake reports the command before ignoring it, so the call is
+	// pending once this record arrives.
+	log.waitFor(t, "compaction_start", isRecord("compact", `{"type":"compaction_start"}`))
+	cancel()
+	if err := waitResult(t, "Compact", result); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Compact error = %v, want context.Canceled", err)
+	}
+	if n := pendingCount(p); n != 0 {
+		t.Fatalf("%d pending calls after the cancel", n)
+	}
+	if _, err := m.fetchState(t.Context(), "compact", commandTimeout); err != nil {
+		t.Fatalf("the next call failed: %v", err)
+	}
+}
+
+// streamingPi starts a run on prompt and stays in it.
+var streamingPi = piProgram{Rules: []piRule{
+	on("get_state", reply(`{}`)),
+	on("prompt",
+		reply(`{"disposition":"started"}`),
+		emit(`{"type":"agent_start"}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"partial"}}`)),
+	on("abort", emit(`{"type":"agent_settled"}`), reply(`{}`)),
+}}
+
+func startStreaming(t *testing.T, m *Manager, log *eventLog, id string) (*process, <-chan struct{}) {
+	t.Helper()
+	p, exitRan := startSession(t, m, id)
+	res, err := m.Prompt(t.Context(), PromptRequest{SessionID: id, Message: "go"})
+	if err != nil || res.Disposition != "started" {
+		t.Fatalf("Prompt = %+v, %v", res, err)
+	}
+	log.waitFor(t, "streamed text", func(ev Event) bool { return ev.SessionID == id && ev.Kind == "text" })
+	return p, exitRan
+}
+
+func TestAbortWhileStreaming(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{streamingPi}})
+	startStreaming(t, m, log, "stream")
+	if n := RunningCount(m); n != 1 {
+		t.Fatalf("RunningCount = %d while streaming", n)
+	}
+	if err := m.Abort(t.Context(), "stream"); err != nil {
+		t.Fatalf("Abort: %v", err)
+	}
+	// agent_settled was observed before the abort response was dispatched.
+	if n := RunningCount(m); n != 0 {
+		t.Fatalf("RunningCount = %d after the run settled", n)
+	}
+	settledAt, _ := log.waitFor(t, "agent_settled", isRecord("stream", `{"type":"agent_settled"}`))
+	startAt, _ := log.waitFor(t, "agent_start", isRecord("stream", `{"type":"agent_start"}`))
+	textAt, _ := log.waitFor(t, "text", func(ev Event) bool { return ev.SessionID == "stream" && ev.Kind == "text" })
+	if !(startAt < textAt && textAt < settledAt) {
+		t.Fatalf("order: agent_start %d, text %d, agent_settled %d", startAt, textAt, settledAt)
+	}
+	if m.info("stream").ID != "stream" {
+		t.Fatal("Abort dropped the session")
+	}
+}
+
+func TestCloseWhileStreaming(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{streamingPi}})
+	p, exitRan := startStreaming(t, m, log, "stream")
+	m.Close("stream")
+	waitProcessGone(t, p, exitRan)
+	if m.info("stream").ID != "" {
+		t.Fatal("the closed session is still registered")
+	}
+	if n := RunningCount(m); n != 0 {
+		t.Fatalf("RunningCount = %d after Close", n)
+	}
+	// Events queued before Close may still be flushed before the sentinel;
+	// nothing for the session may follow it.
+	at := log.settle(t, m)
+	if n := countStatus(log.statuses("stream"), "exited"); n != 0 {
+		t.Fatalf("a user close reported %d exited statuses", n)
+	}
+	if after := eventsAfter(log, "stream", at); len(after) != 0 {
+		t.Fatalf("events after the sentinel: %+v", after)
+	}
+}
+
+func TestShutdownWithSessionsInEveryPhase(t *testing.T) {
+	answers := piProgram{Rules: streamingPi.Rules}
+	m, log := newFakeManager(t, piScript{Sessions: map[string]piProgram{
+		"starting":  {Rules: silentPi},
+		"idle":      answers,
+		"streaming": answers,
+		"pending": {Rules: []piRule{
+			on("get_state", reply(`{}`)),
+			on("compact", emit(`{"type":"compaction_start"}`), noReply()),
+		}},
+	}})
+	type watched struct {
+		p       *process
+		exitRan <-chan struct{}
+	}
+	procs := map[string]watched{}
+
+	_, startingProc, startingExit, startResult := startAsync(t, t.Context(), m, log, StartRequest{ID: "starting", Cwd: t.TempDir()})
+	procs["starting"] = watched{startingProc, startingExit}
+	log.waitFor(t, "get_state read", isRecord("starting", stateSeen))
+	p, exitRan := startSession(t, m, "idle")
+	procs["idle"] = watched{p, exitRan}
+	p, exitRan = startStreaming(t, m, log, "streaming")
+	procs["streaming"] = watched{p, exitRan}
+	p, exitRan = startSession(t, m, "pending")
+	procs["pending"] = watched{p, exitRan}
+	callResult := make(chan error, 1)
+	go func() {
+		_, err := m.Compact(t.Context(), "pending")
+		callResult <- err
+	}()
+	log.waitFor(t, "compaction_start", isRecord("pending", `{"type":"compaction_start"}`))
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		m.shutdown()
+		shutdownDone <- nil
+	}()
+	waitResult(t, "shutdown", shutdownDone)
+	if err := waitResult(t, "the starting session's Start", startResult); err == nil {
+		t.Fatal("Start succeeded during shutdown")
+	}
+	if err := waitResult(t, "the pending call", callResult); err == nil {
+		t.Fatal("a pending call succeeded during shutdown")
+	}
+	for id, w := range procs {
+		t.Run(id, func(t *testing.T) { waitProcessGone(t, w.p, w.exitRan) })
+		if m.info(id).ID != "" {
+			t.Fatalf("session %s is still registered", id)
+		}
+	}
+	select {
+	case <-m.coalesce.done:
+	default:
+		t.Fatal("shutdown returned before the event queue stopped")
+	}
+	pushed := make(chan struct{})
+	go func() {
+		defer close(pushed)
+		for range 2 * cap(m.coalesce.in) {
+			m.coalesce.Push(Event{SessionID: "late", Kind: "status", Status: "exited"})
+		}
+	}()
+	select {
+	case <-pushed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Push blocked after shutdown")
+	}
+}
