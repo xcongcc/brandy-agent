@@ -47,17 +47,21 @@ func (p Palette) Valid() bool {
 	return false
 }
 
-// PermissionPolicy selects how the bridge extension treats tool calls.
+// PermissionPolicy is a session's permission mode. The setting holds the
+// mode new sessions start with; each session keeps its own mode afterwards.
 type PermissionPolicy string
 
 const (
-	// PolicySmart asks only for risky or out-of-workspace actions.
+	// PolicySmart ("Default") asks only for risky or out-of-workspace actions.
 	PolicySmart PermissionPolicy = "smart"
-	// PolicyAsk asks for every tool call.
-	PolicyAsk PermissionPolicy = "ask"
-	// PolicyAllow allows everything; the bridge still asks nothing.
+	// PolicyAllow ("Full access") shows no built-in approvals.
 	PolicyAllow PermissionPolicy = "allow"
 )
+
+// Valid reports whether p is a known permission mode.
+func (p PermissionPolicy) Valid() bool {
+	return p == PolicySmart || p == PolicyAllow
+}
 
 // Recent is a project the user opened before.
 type Recent struct {
@@ -104,6 +108,7 @@ type Settings struct {
 
 // Permissions configures the bundled bridge guard.
 type Permissions struct {
+	// Policy is the permission mode for new sessions.
 	Policy PermissionPolicy `json:"policy"`
 	// Disabled lets a user rely on another guard extension.
 	Disabled bool `json:"disabled"`
@@ -266,7 +271,8 @@ func merge(def, cfg Settings) Settings {
 	if !cfg.Palette.Valid() {
 		cfg.Palette = def.Palette
 	}
-	if cfg.Permissions.Policy != PolicyAsk && cfg.Permissions.Policy != PolicyAllow {
+	// Unknown modes, including the removed "ask", load as the default.
+	if !cfg.Permissions.Policy.Valid() {
 		cfg.Permissions.Policy = def.Permissions.Policy
 	}
 	// Font size bounds match CODE_FONT_MIN/MAX and UI_SIZE_MIN/MAX in

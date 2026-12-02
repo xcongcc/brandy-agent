@@ -2,12 +2,13 @@
  * brandy's bridge into pi's RPC mode.
  *
  * Loaded with `-e` for every session. It only fills gaps in the RPC protocol:
- * session-tree navigation, companions, plan mode, and optional smart approvals. It never
+ * session-tree navigation, companions, plan mode, and approvals. It never
  * registers a generic tool or command name that can collide with a user
  * extension. All commands are namespaced `brandy-agent-*`.
  *
  * Env:
- *   BRANDY_AGENT_GUARD                 off | smart | ask | allow (default off)
+ *   BRANDY_AGENT_GUARD                 on | off: built-in approvals (default off)
+ *   BRANDY_AGENT_PERMISSION_MODE       smart | allow: mode when the session has none saved
  *   BRANDY_AGENT_WORKSPACE             absolute project directory
  *   BRANDY_AGENT_SETTINGS_PATH         absolute path to brandy settings.json
  *   BRANDY_AGENT_COMPANION_ID          initial companion for a new brandy session
@@ -22,6 +23,15 @@ import { fileURLToPath } from "node:url";
 
 const PLAN_STATUS = "brandy-agent:plan";
 const GUARD_STATUS = "brandy-agent:guard";
+/** Custom entry holding the session's permission mode. */
+const MODE_KEY = "brandy-agent-permissions";
+const MODES = new Set(["smart", "allow"]);
+/**
+ * Process-global record of the last session file and its mode. Fork and clone
+ * replace the extension instance inside the same pi process, so the new
+ * instance reads the mode of the session it came from here.
+ */
+const CARRY = Symbol.for("brandy-agent.permission-mode");
 const COMPANION_KEY = "brandy-agent:companion";
 const COMPANION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -269,7 +279,12 @@ function readCompanionPrompt(path: string, id: string | undefined): string | und
 }
 
 export default function (pi: ExtensionAPI) {
-  const policy = process.env.BRANDY_AGENT_GUARD || "off";
+  const gate = process.env.BRANDY_AGENT_GUARD === "on";
+  const envMode = process.env.BRANDY_AGENT_PERMISSION_MODE || "";
+  const defaultMode = MODES.has(envMode) ? envMode : "smart";
+  let mode = defaultMode;
+  // False until the session file holds a mode entry.
+  let modeSaved = false;
   const workspace = process.env.BRANDY_AGENT_WORKSPACE || process.cwd();
   const settingsPath = process.env.BRANDY_AGENT_SETTINGS_PATH || "";
   const initialCompanion = process.env.BRANDY_AGENT_COMPANION_ID || "";
@@ -409,6 +424,13 @@ export default function (pi: ExtensionAPI) {
     pi.appendEntry("brandy-agent-plan", { plan });
   };
 
+  const carry = globalThis as { [CARRY]?: { file?: string; mode: string } };
+
+  const publishMode = (ctx: any) => {
+    carry[CARRY] = { file: ctx.sessionManager?.getSessionFile?.(), mode };
+    ctx.ui.setStatus(GUARD_STATUS, gate ? mode : undefined);
+  };
+
   pi.registerCommand("brandy-agent-navigate", {
     description: "Internal: move within the session tree (used by brandy)",
     handler: async (args: string, ctx: any) => {
@@ -434,9 +456,49 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // Runs immediately, even during a run, so the next tool call of the
+  // current turn already uses the new mode. Invalid values and a closed gate
+  // change nothing.
+  pi.registerCommand(MODE_KEY, {
+    description: "Set this session's permission mode (used by brandy)",
+    handler: async (args: string, ctx: any) => {
+      const next = args.trim();
+      if (gate && MODES.has(next)) {
+        mode = next;
+        pi.appendEntry(MODE_KEY, { mode });
+        modeSaved = true;
+      }
+      publishMode(ctx);
+    },
+  });
+
   pi.on("session_start", (event: any, ctx: any) => {
     runPrompt = undefined;
     const manager = ctx.sessionManager;
+    // The mode belongs to the whole session, not to a branch: tree navigation
+    // keeps it. A fork or clone continues with the mode of its source.
+    const saved = manager
+      .getEntries()
+      .findLast((item: any) => item.type === "custom" && item.customType === MODE_KEY);
+    const carried = carry[CARRY];
+    if (
+      event.reason === "fork" &&
+      carried &&
+      event.previousSessionFile &&
+      carried.file === event.previousSessionFile &&
+      MODES.has(carried.mode)
+    ) {
+      mode = carried.mode;
+      pi.appendEntry(MODE_KEY, { mode });
+      modeSaved = true;
+    } else if (MODES.has(saved?.data?.mode)) {
+      mode = saved.data.mode;
+      modeSaved = true;
+    } else {
+      mode = defaultMode;
+      modeSaved = false;
+    }
+    publishMode(ctx);
     const entry = manager
       .getEntries()
       .findLast((item: any) => item.type === "custom" && item.customType === COMPANION_KEY);
@@ -456,7 +518,6 @@ export default function (pi: ExtensionAPI) {
     }
     reportedCompanion = readCompanionPrompt(settingsPath, companion) ? companion : undefined;
     ctx.ui.setStatus(COMPANION_KEY, reportedCompanion);
-    ctx.ui.setStatus(GUARD_STATUS, policy === "off" ? undefined : policy);
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
     const last = [...entries]
       .reverse()
@@ -464,7 +525,17 @@ export default function (pi: ExtensionAPI) {
     if (last?.data?.plan) setPlan(true, ctx, false);
   });
 
+  pi.on("session_tree", (_event: any, ctx: any) => {
+    publishMode(ctx);
+  });
+
   pi.on("before_agent_start", (event: any, ctx: any) => {
+    // Saved with the first prompt rather than on open, so opening a session
+    // does not touch its file.
+    if (!modeSaved) {
+      pi.appendEntry(MODE_KEY, { mode });
+      modeSaved = true;
+    }
     const prompt = readCompanionPrompt(settingsPath, companion);
     runPrompt = prompt
       ? `<brandy-agent-companion>\n${prompt}\n</brandy-agent-companion>`
@@ -522,24 +593,20 @@ export default function (pi: ExtensionAPI) {
       };
     }
 
-    if (policy === "off" || policy === "allow") return;
+    if (!gate || mode === "allow") return;
     const key = grantKey(name, input);
     if (grants.has(key)) return;
 
     let reason: string | null = null;
-    if (policy === "ask") {
-      reason = "approval policy asks for every tool call";
-    } else {
-      if (name === "bash" || name === "powershell") {
-        reason = bashRisk(typeof input.command === "string" ? input.command : "");
-      } else if (name === "edit" || name === "write" || name === "multi_edit") {
-        reason = pathRisk(typeof input.path === "string" ? input.path : "");
-      } else if (READ_TOOLS.has(name)) {
-        reason = readRisk(name, input);
-      } else if (!["todo", "ask_user_question"].includes(name)) {
-        if (/delete|remove|write|edit|exec|deploy|publish|shell|bash/i.test(name)) {
-          reason = "tool may modify the environment";
-        }
+    if (name === "bash" || name === "powershell") {
+      reason = bashRisk(typeof input.command === "string" ? input.command : "");
+    } else if (name === "edit" || name === "write" || name === "multi_edit") {
+      reason = pathRisk(typeof input.path === "string" ? input.path : "");
+    } else if (READ_TOOLS.has(name)) {
+      reason = readRisk(name, input);
+    } else if (!["todo", "ask_user_question"].includes(name)) {
+      if (/delete|remove|write|edit|exec|deploy|publish|shell|bash/i.test(name)) {
+        reason = "tool may modify the environment";
       }
     }
     if (!reason) return;

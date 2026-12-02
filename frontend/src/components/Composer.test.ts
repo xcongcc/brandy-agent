@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../lib/i18n";
 import { setPlatform } from "../lib/platform";
-import { COMPOSER_HINT_BELOW, Composer } from "./Composer";
+import type { PermissionPolicy } from "../lib/types";
+import { COMPOSER_HINT_BELOW, COMPOSER_TOOLS_BELOW, Composer } from "./Composer";
+import type { PermissionOff } from "../lib/permission-mode";
 
 vi.mock("../lib/api", () => ({
   api: { searchFiles: async () => [{ path: "package.json", name: "package.json" }] },
@@ -53,6 +55,9 @@ async function withComposer(
     disabled?: boolean;
     thinking?: string;
     builtInPlan?: boolean;
+    permissionMode?: PermissionPolicy;
+    permissionOff?: PermissionOff;
+    onPermissionMode?: (mode: PermissionPolicy) => void;
   },
   check: (
     input: HTMLTextAreaElement,
@@ -66,6 +71,7 @@ async function withComposer(
   function Harness() {
     const [draft, setDraft] = useState(options.draft ?? "检查 api");
     const [planMode, setPlanMode] = useState(false);
+    const [mode, setMode] = useState(options.permissionMode);
     return createElement(Composer, {
       draft,
       onDraft: setDraft,
@@ -80,6 +86,14 @@ async function withComposer(
       sendOnEnter: options.sendOnEnter,
       workspace: options.workspace,
       thinking: options.thinking,
+      permissionMode: mode,
+      permissionOff: options.permissionOff,
+      onPermissionMode: options.onPermissionMode
+        ? (next: PermissionPolicy) => {
+            options.onPermissionMode!(next);
+            setMode(next);
+          }
+        : undefined,
     });
   }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -219,7 +233,7 @@ describe("Composer width stages", () => {
       expect(hidden(plan)).toBe(false);
       expect(hidden(find(container, "high"))).toBe(false);
 
-      resize(COMPOSER_HINT_BELOW - 1);
+      resize(COMPOSER_HINT_BELOW.quiet - 1);
       expect(hidden(hint)).toBe(true);
       expect(hidden(find(container, "Plan"))).toBe(false);
       expect(hidden(find(container, "high"))).toBe(false);
@@ -237,9 +251,127 @@ describe("Composer width stages", () => {
       act(() => plan.click());
       expect(plan.getAttribute("aria-pressed")).toBe("false");
 
-      resize(COMPOSER_HINT_BELOW);
+      resize(COMPOSER_HINT_BELOW.quiet);
       expect(hidden(hint)).toBe(false);
       expect(find(container, "Plan")).toBe(plan);
       expect(plan.hasAttribute("aria-label")).toBe(false);
     }));
+});
+
+describe("Composer permission chip", () => {
+  const chip = (container: HTMLElement) =>
+    container.querySelector<HTMLButtonElement>("[data-permission-mode]");
+  const menuItem = (name: string) =>
+    [...document.body.querySelectorAll<HTMLElement>('[data-slot="menu-item"]')].find((el) =>
+      el.textContent?.startsWith(name),
+    )!;
+  const dialogButton = (name: string) =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find(
+      (el) => el.textContent?.trim() === name,
+    )!;
+  const open = async (el: HTMLElement) => {
+    await act(async () => {
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      el.click();
+    });
+  };
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("names Full access until the tools stage and hides the send hint earlier for it", () =>
+    withComposer(
+      { permissionMode: "allow", onPermissionMode: () => {}, thinking: "high" },
+      (_input, _onSubmit, container) => {
+        const hint = container.querySelector('[role="status"]')!;
+        for (const [width, text, label, hintShown] of [
+          [COMPOSER_HINT_BELOW.full, "Full access", null, true],
+          [COMPOSER_HINT_BELOW.full - 1, "Full access", null, false],
+          [COMPOSER_HINT_BELOW.quiet, "Full access", null, false],
+          [COMPOSER_TOOLS_BELOW, "Full access", null, false],
+          [COMPOSER_TOOLS_BELOW - 1, "", "Full access", false],
+          [300, "", "Full access", false],
+        ] as const) {
+          resize(width);
+          const el = chip(container)!;
+          expect(el, `${width}`).not.toBeNull();
+          expect(el.classList.contains("hidden"), `${width}`).toBe(false);
+          expect(el.textContent?.trim(), `${width}`).toBe(text);
+          expect(el.getAttribute("aria-label"), `${width}`).toBe(label);
+          expect(el.getAttribute("data-permission-mode")).toBe("allow");
+          expect(hint.classList.contains("hidden"), `${width}`).toBe(!hintShown);
+        }
+      },
+    ));
+
+  it("shows Default as a named shield at every width and keeps the send hint longer", () =>
+    withComposer(
+      { permissionMode: "smart", onPermissionMode: () => {}, thinking: "high" },
+      (_input, _onSubmit, container) => {
+        const hint = container.querySelector('[role="status"]')!;
+        for (const [width, hintShown] of [
+          [1200, true],
+          [COMPOSER_HINT_BELOW.quiet, true],
+          [COMPOSER_HINT_BELOW.quiet - 1, false],
+          [COMPOSER_TOOLS_BELOW - 1, false],
+          [300, false],
+        ] as const) {
+          resize(width);
+          const el = chip(container)!;
+          expect(el.classList.contains("hidden"), `${width}`).toBe(false);
+          expect(el.textContent?.trim(), `${width}`).toBe("");
+          expect(el.getAttribute("aria-label"), `${width}`).toBe("Default");
+          expect(el.getAttribute("data-permission-mode")).toBe("smart");
+          expect(hint.classList.contains("hidden"), `${width}`).toBe(!hintShown);
+        }
+      },
+    ));
+
+  it.each([
+    ["disabled", "Approvals off"],
+    ["other-guard", "Other guard"],
+  ] as const)("explains approvals that are off (%s) without a menu", (off, text) =>
+    withComposer({ permissionOff: off }, (_input, _onSubmit, container) => {
+      expect(chip(container)).toBeNull();
+      const el = container.querySelector<HTMLButtonElement>(`[aria-label="${text}"]`)!;
+      expect(el.getAttribute("aria-disabled")).toBe("true");
+      expect(el.textContent?.trim()).toBe("");
+      resize(300);
+      expect(container.querySelector(`[aria-label="${text}"]`)).toBe(el);
+    }),
+  );
+
+  it("switches to Default at once and to Full access only after confirmation", async () => {
+    const onPermissionMode = vi.fn();
+    await withComposer({ permissionMode: "smart", onPermissionMode }, async (_i, _s, container) => {
+      expect(chip(container)!.getAttribute("aria-label")).toBe("Default");
+      await open(chip(container)!);
+      await act(async () => menuItem("Full access").click());
+      expect(document.body.textContent).toContain("This is not a sandbox");
+      expect(onPermissionMode).not.toHaveBeenCalled();
+      await act(async () => dialogButton("Cancel").click());
+      expect(onPermissionMode).not.toHaveBeenCalled();
+      expect(chip(container)!.getAttribute("data-permission-mode")).toBe("smart");
+
+      await open(chip(container)!);
+      await act(async () => menuItem("Full access").click());
+      await act(async () => dialogButton("Use Full access").click());
+      expect(onPermissionMode.mock.calls).toEqual([["allow"]]);
+      expect(chip(container)!.getAttribute("data-permission-mode")).toBe("allow");
+
+      await open(chip(container)!);
+      await act(async () => menuItem("Default").click());
+      expect(onPermissionMode.mock.calls).toEqual([["allow"], ["smart"]]);
+      expect(document.body.querySelector("[role=dialog]")).toBeNull();
+    });
+  });
+
+  it("cannot be changed without a handler or while the composer is disabled", () =>
+    withComposer(
+      { permissionMode: "smart", disabled: true, onPermissionMode: () => {} },
+      (_i, _s, c) => {
+        expect(chip(c)!.disabled).toBe(true);
+      },
+    ));
 });

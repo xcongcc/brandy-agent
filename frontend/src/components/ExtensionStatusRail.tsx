@@ -6,6 +6,9 @@ import { t } from "../lib/i18n";
 const ANSI =
   /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g;
 
+/** Statuses that brandy shows in its own controls instead of the rail. */
+const OWN_STATUSES = new Set(["brandy-agent:guard"]);
+
 function clean(text: string): string {
   return text.replace(ANSI, "").replace(/\s+/g, " ").trim();
 }
@@ -21,6 +24,7 @@ export function ExtensionStatusRail({
 }) {
   const [openWidgets, setOpenWidgets] = useState(false);
   const items = Object.entries(statuses)
+    .filter(([key]) => !OWN_STATUSES.has(key))
     .map(([key, value]) => ({ key, value: clean(value) }))
     .filter((item) => item.value.length > 0)
     .slice(0, 6);

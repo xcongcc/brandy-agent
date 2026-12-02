@@ -30,26 +30,39 @@ import type { ContextBreakdown } from "../mygo";
 import type { Attachment, CommandInfo } from "../lib/pi-types";
 import { formatShortcut } from "../lib/platform";
 import { useWidthStage } from "../lib/use-width-stage";
+import type { PermissionPolicy } from "../lib/types";
+import type { PermissionOff } from "../lib/permission-mode";
+import { PermissionChip } from "./PermissionChip";
 
 /**
  * Composer widths, in CSS px, below which the toolbar drops items. The width
  * is the composer's own `clientWidth` (P-076). Each threshold is the widest
  * toolbar the previous stage needs with the model label at 96 px: WebKit at
  * UI 11, where rem lengths are not zoomed, English, the longest send hint, a
- * thinking level, and the Plan button. The measured numbers are in the
- * composer notes in docs-dev/ux.md.
+ * thinking level, and the Plan button. The permission chip names only Full
+ * access; every other state is a bare shield, so the send hint can stay
+ * longer there. The tools threshold is measured with "Full access" and holds
+ * for every chip. The measured numbers are in the composer notes in
+ * docs-dev/ux.md.
  */
-export const COMPOSER_HINT_BELOW = 674;
-export const COMPOSER_TOOLS_BELOW = 470;
+export const COMPOSER_HINT_BELOW = { full: 784, quiet: 711 } as const;
+export const COMPOSER_TOOLS_BELOW = 580;
 
 export type ComposerStage = 0 | 1 | 2;
 
-/** 0: everything shows. 1: the send hint hides. 2: the thinking level and Plan button also hide. */
-export function composerStage(width: number): ComposerStage {
-  if (width >= COMPOSER_HINT_BELOW) return 0;
+/**
+ * 0: everything shows. 1: the send hint hides. 2: the thinking level hides,
+ * and the Plan button and permission chip show only their icons.
+ */
+export function composerStage(width: number, hintBelow: number): ComposerStage {
+  if (width >= hintBelow) return 0;
   if (width >= COMPOSER_TOOLS_BELOW) return 1;
   return 2;
 }
+
+// Module-level so their identity is stable for useWidthStage.
+const fullStage = (width: number) => composerStage(width, COMPOSER_HINT_BELOW.full);
+const quietStage = (width: number) => composerStage(width, COMPOSER_HINT_BELOW.quiet);
 
 export function Composer({
   draft,
@@ -75,6 +88,9 @@ export function Composer({
   planMode,
   externalPlanCommand,
   onTogglePlan,
+  permissionMode,
+  permissionOff,
+  onPermissionMode,
   sendOnEnter = true,
   loginSupported = true,
   uiFontSize,
@@ -106,6 +122,12 @@ export function Composer({
   planMode?: boolean;
   externalPlanCommand?: string;
   onTogglePlan?: () => void;
+  /** The session's permission mode; absent while built-in approvals are off. */
+  permissionMode?: PermissionPolicy;
+  /** Why built-in approvals are off, when there is no mode. */
+  permissionOff?: PermissionOff;
+  /** Absent while the mode cannot be changed, for example during startup. */
+  onPermissionMode?: (mode: PermissionPolicy) => void;
   sendOnEnter?: boolean;
   /** False on platforms where the in-app login terminal cannot run. */
   loginSupported?: boolean;
@@ -121,7 +143,7 @@ export function Composer({
   const fileInput = useRef<HTMLInputElement>(null);
   // The wrapper's width comes from the page, not from the toolbar.
   const [widthRef, stage] = useWidthStage<HTMLDivElement, ComposerStage>(
-    composerStage,
+    permissionMode === "allow" ? fullStage : quietStage,
     0,
     uiFontSize,
   );
@@ -541,6 +563,13 @@ export function Composer({
                     : t("Plan mode: read-only until you approve")}
                 </TooltipContent>
               </Tooltip>
+              <PermissionChip
+                mode={permissionMode}
+                off={permissionOff}
+                disabled={disabled || !onPermissionMode}
+                stage={stage}
+                onChange={onPermissionMode}
+              />
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2">

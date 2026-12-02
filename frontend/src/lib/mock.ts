@@ -11,7 +11,9 @@ import {
   type Diagnostics,
   type PiStatus,
   type Preferences,
+  type PermissionPolicy,
   type Settings,
+  permissionModeOf,
 } from "./types";
 
 const now = Date.now();
@@ -51,11 +53,35 @@ export function setMockPreferences(p: Preferences): void {
   if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
   if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;
   if (typeof p.sendOnEnter === "boolean") settings.sendOnEnter = p.sendOnEnter;
-  if (p.policy === "smart" || p.policy === "ask" || p.policy === "allow") {
-    settings.permissions.policy = p.policy;
-  }
+  const policy = permissionModeOf(p.policy);
+  if (policy) settings.permissions.policy = policy;
   if (typeof p.guardDisabled === "boolean") settings.permissions.disabled = p.guardDisabled;
   if (typeof p.guardForce === "boolean") settings.permissions.force = p.guardForce;
+}
+
+const mockModes = new Map<string, PermissionPolicy>();
+
+/**
+ * The bridge's guard status for a mock session, as the real bridge reports
+ * it: the session's saved mode, else the requested or default mode, and
+ * nothing while built-in approvals are off.
+ */
+export function mockPermissionMode(id: string, requested?: string): PermissionPolicy | undefined {
+  if (settings.permissions.disabled) return undefined;
+  const mode =
+    mockModes.get(id) ??
+    permissionModeOf(requested) ??
+    permissionModeOf(settings.permissions.policy) ??
+    "smart";
+  mockModes.set(id, mode);
+  return mode;
+}
+
+/** Applies `/brandy-agent-permissions <mode>`; returns the mode to report. */
+export function mockSetPermissionMode(id: string, value: string): PermissionPolicy | undefined {
+  const mode = permissionModeOf(value);
+  if (mode && !settings.permissions.disabled) mockModes.set(id, mode);
+  return mockPermissionMode(id);
 }
 
 export function mockSaveCompanion(
@@ -281,9 +307,8 @@ export function mockBootstrap(): Bootstrap {
     recents,
     pi,
     guard: {
-      policy: settings.permissions.disabled ? "off" : settings.permissions.policy,
       detected: [],
-      active: !settings.permissions.disabled && settings.permissions.policy !== "allow",
+      active: !settings.permissions.disabled,
       force: settings.permissions.force,
       disabled: settings.permissions.disabled,
     },

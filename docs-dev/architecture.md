@@ -60,7 +60,7 @@ mygo provides the system WebView, window, menus, notifications, and IPC. Go serv
 
 Every exported Go method appears on the IPC surface. Before you export a method, confirm that the page needs to call it. A compromised renderer can call every exported method.
 
-Process configuration and lifecycle are not bound. `agent.SetBridgePath`, `agent.SetGuardPolicy`, `agent.Shutdown`, `agent.RunningCount`, `agent.CloseByFile`, `agent.ExportHtml`, and `auth.Shutdown` are package functions over unexported methods; `main.go` and the app services call them. `internal/agent/surface_test.go` and `internal/auth/surface_test.go` compare the bound `Agent` and `Auth` method sets with an explicit allowlist, so a new exported method fails the test until it is reviewed. `Agent.Start` takes no trust flag or extension path: it always loads the bundled bridge and derives `--approve` from the stored trust decision.
+Process configuration and lifecycle are not bound. `agent.SetBridgePath`, `agent.SetGuardGate`, `agent.Shutdown`, `agent.RunningCount`, `agent.CloseByFile`, `agent.ExportHtml`, and `auth.Shutdown` are package functions over unexported methods; `main.go` and the app services call them. `internal/agent/surface_test.go` and `internal/auth/surface_test.go` compare the bound `Agent` and `Auth` method sets with an explicit allowlist, so a new exported method fails the test until it is reviewed. `Agent.Start` takes no trust flag or extension path: it always loads the bundled bridge and derives `--approve` from the stored trust decision.
 
 Threat model: a compromised renderer already equals local code execution. Legitimate IPC lets it run code: `Agent.Start` plus a prompt lets pi run bash, and `Desktop.SetPiPath` runs a chosen executable. Narrowing the IPC surface therefore does not isolate the renderer. It has two goals: remove process-configuration and lifecycle capabilities that have no product use, and have the backend, not the page, make trust decisions. For the same reason, validating every parameter of every bound method (for example, rejecting arbitrary workspace paths) is not a goal.
 
@@ -72,7 +72,7 @@ Start arguments:
 
 - New session: `--session-id <id>`, optional `--name`, `--approve`, `-e <bridge>`.
 - Resume: `--session <path>`.
-- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD`, `BRANDY_AGENT_WORKSPACE`, and the profile paths below.
+- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart` or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, `BRANDY_AGENT_SETTINGS_PATH`, the companion variables, and the profile paths below.
 
 The agent manager maps a session id to its process. When a session closes, Go closes stdin, waits 3 seconds, then kills the process.
 
@@ -293,7 +293,8 @@ git before 2.36 reads `core.fsmonitor=false` as the hook command `false`, which 
 Approvals:
 
 - The `tool_call` event checks the tool name and arguments.
-- Smart checks destructive shell, sensitive files, outside-workspace paths, and change tools.
+- The gate (on or off) is fixed when the process starts. The permission mode belongs to the session: Default (`smart`) or Full access (`allow`), saved as a `brandy-agent-permissions` custom entry and switched by the `/brandy-agent-permissions` command. The global setting is only the default for new sessions and never reaches a running one.
+- In Default, Smart checks destructive shell, sensitive files, outside-workspace paths, and change tools. Full access and a closed gate run every call that plan mode allows.
 - Each approval creates a grant key. Session grants stay in memory.
 - Calls are refused when no UI is available, so unattended runs do not execute.
 

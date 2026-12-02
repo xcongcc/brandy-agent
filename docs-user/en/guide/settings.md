@@ -144,7 +144,7 @@ When the path does not run, brandy shows the error for that path and does not sw
 
 ## Approvals
 
-There are three approval policies: Smart, Ask all, and Allow all.
+Default for new sessions sets the permission mode new sessions start with: Default or Full access. Choosing Full access asks for confirmation. Existing sessions keep their own mode; change it with the shield button next to Plan in the composer.
 
 Use brandy approvals controls built-in approvals:
 
@@ -152,7 +152,7 @@ Use brandy approvals controls built-in approvals:
 - When it is off, brandy turns built-in approvals off. This is useful when you use another guard.
 - When another guard is present, built-in approvals are off by default.
 
-Allow all also turns off built-in approvals.
+The checkbox applies to sessions opened after the change.
 
 See [Trust, approvals, and plan mode](/guide/approvals).
 

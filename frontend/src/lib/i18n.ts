@@ -164,9 +164,31 @@ const zh: Record<string, string> = {
   Approvals: "审批",
   "brandy can ask before destructive or out-of-workspace actions. It never replaces an existing guard unless you enable it here.":
     "brandy 可在破坏性或工作区外操作前询问。除非你在此启用，否则不会替换已有防护。",
-  Smart: "智能",
-  "Ask all": "全部询问",
-  "Allow all": "全部允许",
+  Default: "默认权限",
+  "Full access": "完全权限",
+  "Default for new sessions": "新会话的默认模式",
+  "Each session keeps its own mode; change it with the shield button next to Plan in the composer.":
+    "每个会话保留自己的模式，可用输入框中「计划」旁的盾牌按钮切换。",
+  "No built-in approval prompts.": "不弹出内置审批。",
+  "Asks before risky commands, sensitive files, and changes outside the project.":
+    "在执行高风险命令、访问敏感文件和修改项目外内容前询问。",
+  "brandy will not ask before shell commands, file edits, or reads of credential files.":
+    "brandy 不会在执行 shell 命令、编辑文件或读取凭据文件前询问。",
+  "Plan mode and project trust stay as they are.": "计划模式和项目信任保持不变。",
+  "This is not a sandbox: tools run with your account's permissions.":
+    "这不是沙箱：工具以你的账户权限运行。",
+  "Start new sessions with Full access?": "以完全权限启动新会话？",
+  "New sessions will start with Full access.": "新会话将以完全权限启动。",
+  "Use Full access in this session?": "在此会话中使用完全权限？",
+  "Tool calls in this session will run without asking.": "此会话中的工具调用将直接运行，不再询问。",
+  "Use Full access": "使用完全权限",
+  "Permissions for this session": "此会话的权限",
+  "Approvals off": "审批已关闭",
+  "Other guard": "其他防护",
+  "Another guard handles approvals. Change this in Settings → Approvals.":
+    "由另一个防护处理审批。可在设置 → 审批中更改。",
+  "Built-in approvals are off. Change this in Settings → Approvals.":
+    "内置审批已关闭。可在设置 → 审批中更改。",
   "Use brandy approvals": "使用 brandy 审批",
   "Another guard is present (cc-safety-net); built-in approvals stay off unless enabled.":
     "检测到另一个防护（cc-safety-net）；除非启用，否则内置审批保持关闭。",

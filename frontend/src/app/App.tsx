@@ -67,10 +67,12 @@ import { settingsNotices } from "../lib/settings-notices";
 import { foldEntries, liveItem } from "../lib/transcript";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import type { Attachment } from "../lib/pi-types";
+import { composerPermission } from "../lib/permission-mode";
 import { useChat } from "../store/chat";
 import {
   paletteOf,
   type Bootstrap,
+  type PermissionPolicy,
   type MenuCommand,
   type Palette,
   type Settings,
@@ -97,6 +99,8 @@ export function App() {
     text: "",
     attachments: [],
   });
+  // The permission mode picked on the blank composer for the next new chat.
+  const [blankMode, setBlankMode] = useState<PermissionPolicy | undefined>();
   const selectedPath = useRef(selected?.path);
   useLayoutEffect(() => {
     selectedPath.current = selected?.path;
@@ -564,10 +568,13 @@ export function App() {
       }
       if (!decided) return;
       setBlankDraft({ text: "", attachments: [] });
-      await useChat.getState().startNew({ cwd: workspace.path, companionId });
+      setBlankMode(undefined);
+      await useChat
+        .getState()
+        .startNew({ cwd: workspace.path, companionId, permissionMode: blankMode });
       void refreshProjectSessions();
     },
-    [boot?.pi, selected, ensureTrust, handleOpenProject, refreshProjectSessions],
+    [boot?.pi, selected, blankMode, ensureTrust, handleOpenProject, refreshProjectSessions],
   );
 
   const saveCompanion = async (name: string, prompt: string, avatar: string) => {
@@ -657,8 +664,10 @@ export function App() {
           cwd: selected.path,
           draft: text,
           attachments,
+          permissionMode: blankMode,
         });
         if (!key) return;
+        setBlankMode(undefined);
         setBlankDraft((current) =>
           current === blankDraft ? { text: "", attachments: [] } : current,
         );
@@ -668,7 +677,7 @@ export function App() {
       }
     }
     void refreshProjectSessions();
-  }, [activeKey, boot, blankDraft, selected, ensureTrust, refreshProjectSessions]);
+  }, [activeKey, boot, blankDraft, blankMode, selected, ensureTrust, refreshProjectSessions]);
 
   const stop = useCallback(() => {
     const key = useChat.getState().activeKey;
@@ -1171,6 +1180,21 @@ export function App() {
             ? "error"
             : "idle";
   const running = Boolean(active?.streaming);
+  const permission = composerPermission({
+    session: active ?? undefined,
+    guard: boot.guard,
+    defaultPolicy: boot.settings.permissions.policy,
+    blankMode,
+  });
+  const onPermissionMode = !active
+    ? setBlankMode
+    : permission.editable
+      ? (mode: PermissionPolicy) =>
+          void useChat
+            .getState()
+            .setPermissionMode(active.key, mode)
+            .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
+      : undefined;
   const composerDraft = active ? active.draft : blankDraft.text;
   const setComposerDraft = (text: string) => {
     if (activeKey) useChat.getState().setDraft(activeKey, text);
@@ -1446,6 +1470,9 @@ export function App() {
                   }));
               }}
               planMode={active?.statuses["brandy-agent:plan"] === "plan"}
+              permissionMode={permission.mode}
+              permissionOff={permission.off}
+              onPermissionMode={onPermissionMode}
               externalPlanCommand={
                 active?.commands.find((c) => /^plan(-mode)?$/i.test(c.name))?.name
               }

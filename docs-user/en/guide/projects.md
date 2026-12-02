@@ -70,7 +70,7 @@ See [Worktrees](/guide/worktrees) for the full use.
 
 brandy reads project files. It does not replace project files and does not create hidden directories in the project.
 
-pi can run commands and change files in the project. The result depends on the tools you allow and the approval policy.
+pi can run commands and change files in the project. The result depends on the tools you allow and the session's permission mode.
 
 ## Next
 

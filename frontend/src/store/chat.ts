@@ -3,6 +3,7 @@ import { create } from "zustand";
 
 import type { ContextBreakdown, Entry, Event, Model, SessionInfo, Transcript } from "../mygo";
 import { api } from "../lib/api";
+import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
 import { oneLineTitle, userText } from "../lib/session-title";
 import {
@@ -32,6 +33,9 @@ export type ChatSession = {
   appId?: string;
   companionId?: string;
   replacement?: { companionId?: string };
+  // The permission mode a new chat was started with, shown until the bridge
+  // reports the session's own mode.
+  requestedMode?: PermissionPolicy;
   path?: string;
   // The session file exists on disk: opened from history, produced by a
   // fork or clone, or written by pi after the first assistant message.
@@ -88,6 +92,8 @@ type Store = {
     companionId?: string;
     draft?: string;
     attachments?: Attachment[];
+    /** The mode chosen on the blank composer; empty uses the default. */
+    permissionMode?: PermissionPolicy;
   }) => Promise<string | undefined>;
   close: (key: string) => Promise<void>;
   send: (key: string, text: string, behavior?: "steer" | "followUp") => Promise<void>;
@@ -113,6 +119,8 @@ type Store = {
   chooseThinking: (key: string, level: string) => Promise<void>;
   setAutoCompaction: (key: string, enabled: boolean) => Promise<void>;
   togglePlan: (key: string) => Promise<void>;
+  /** Switches a live session's permission mode; the bridge saves it in the session. */
+  setPermissionMode: (key: string, mode: PermissionPolicy) => Promise<void>;
   applyEvent: (ev: Event) => void;
   items: (key: string) => ChatItem[];
   activeSession: () => ChatSession | null;
@@ -335,7 +343,7 @@ export const useChat = create<Store>((set, get) => ({
     }
   },
 
-  async startNew({ cwd, companionId, draft, attachments }) {
+  async startNew({ cwd, companionId, draft, attachments, permissionMode }) {
     const tempKey = `new:${++nextProvisionalSession}`;
     set((state) => ({
       sessions: {
@@ -343,6 +351,7 @@ export const useChat = create<Store>((set, get) => ({
         [tempKey]: {
           ...emptySession({ key: tempKey, cwd }),
           companionId,
+          requestedMode: permissionMode,
           draft: draft ?? "",
           attachments: attachments ?? [],
           status: "loading",
@@ -352,7 +361,7 @@ export const useChat = create<Store>((set, get) => ({
     }));
     pendingStarts++;
     try {
-      const info = await api.startSession({ cwd, companionId });
+      const info = await api.startSession({ cwd, companionId, permissionMode });
       let kept = false;
       set((state) => {
         const s = state.sessions[tempKey];
@@ -693,6 +702,12 @@ export const useChat = create<Store>((set, get) => ({
     if (!s?.appId) return;
     const on = s.statuses["brandy-agent:plan"] !== "plan";
     await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan ${on ? "on" : "off"}` });
+  },
+
+  async setPermissionMode(key, mode) {
+    const s = get().sessions[key];
+    if (!s?.appId) return;
+    await api.prompt({ sessionId: s.appId, message: `/brandy-agent-permissions ${mode}` });
   },
 
   async setAutoCompaction(key, enabled) {

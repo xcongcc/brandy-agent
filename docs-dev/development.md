@@ -145,7 +145,7 @@ These variables are for development and debugging:
 | `BRANDY_AGENT_OPEN` | Open a project at startup in development mode |
 | `BRANDY_AGENT_OPEN_SESSION` | Open a session file at startup in development mode |
 | `BRANDY_AGENT_DEV_PROMPT` | Send a prompt after the deep-linked session opens |
-| `BRANDY_AGENT_GUARD_OVERRIDE` | Force the approval policy: `off`, `smart`, `ask`, or `allow` |
+| `BRANDY_AGENT_GUARD_OVERRIDE` | Force the approval gate for new sessions: `on` or `off` |
 | `BRANDY_AGENT_INTEGRATION` | Set to `1` to run the real pi integration test |
 
 Except for `BRANDY_AGENT_PI` and the test variable, these variables work only in development mode. Do not put them in the user guide.

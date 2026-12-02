@@ -27,14 +27,14 @@ type session struct {
 
 // Manager owns one pi RPC process per open session.
 type Manager struct {
-	mu          sync.Mutex
-	sessions    map[string]*session
-	resolve     func(context.Context) (string, error)
-	bridgePath  string
-	guardPolicy string
-	settings    *settings.Store
-	emit        func(Event)
-	coalesce    *coalescer
+	mu         sync.Mutex
+	sessions   map[string]*session
+	resolve    func(context.Context) (string, error)
+	bridgePath string
+	guardGate  string
+	settings   *settings.Store
+	emit       func(Event)
+	coalesce   *coalescer
 }
 
 // NewManager creates a manager. resolve returns the pi executable for a new
@@ -56,8 +56,8 @@ func NewManager(store *settings.Store, resolve func(context.Context) (string, er
 // binding, so process configuration and lifecycle stay unexported. main.go and
 // the app services reach them through the package functions below.
 
-// SetGuardPolicy sets the bridge approval policy for new sessions.
-func SetGuardPolicy(m *Manager, policy string) { m.setGuardPolicy(policy) }
+// SetGuardGate turns the bridge approvals "on" or "off" for new sessions.
+func SetGuardGate(m *Manager, gate string) { m.setGuardGate(gate) }
 
 // SetBridgePath sets the bundled extension loaded into every new session.
 func SetBridgePath(m *Manager, path string) { m.setBridgePath(path) }
@@ -76,14 +76,12 @@ func ExportHtml(ctx context.Context, m *Manager, path string) (string, error) {
 	return m.exportHtml(ctx, path)
 }
 
-func (m *Manager) setGuardPolicy(policy string) {
-	switch policy {
-	case "smart", "ask", "allow", "off":
-	default:
-		policy = "off"
+func (m *Manager) setGuardGate(gate string) {
+	if gate != "on" {
+		gate = "off"
 	}
 	m.mu.Lock()
-	m.guardPolicy = policy
+	m.guardGate = gate
 	m.mu.Unlock()
 }
 
@@ -110,6 +108,21 @@ func (m *Manager) shutdown() {
 // Start opens a pi session and waits until its state is readable.
 func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, error) {
 	path := strings.TrimSpace(req.Path)
+	mode := settings.PermissionPolicy(req.PermissionMode)
+	if mode != "" {
+		if path != "" {
+			return SessionInfo{}, errors.New("a permission mode can only be set on a new session")
+		}
+		if !mode.Valid() {
+			return SessionInfo{}, fmt.Errorf("unknown permission mode %q", req.PermissionMode)
+		}
+	} else if m.settings != nil {
+		// The default at this moment. The bridge uses it only when the
+		// session file has no saved mode, and saves it with the next prompt.
+		mode = m.settings.Snapshot().Permissions.Policy
+	} else {
+		mode = settings.Defaults().Permissions.Policy
+	}
 	if req.CompanionID != "" {
 		if path != "" {
 			return SessionInfo{}, errors.New("a companion can only be set on a new session")
@@ -127,7 +140,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	}
 	m.mu.Lock()
 	bridgePath := m.bridgePath
-	guardPolicy := m.guardPolicy
+	guardGate := m.guardGate
 	m.mu.Unlock()
 	if req.CompanionID != "" && bridgePath == "" {
 		return SessionInfo{}, errors.New("the companion bridge is not available")
@@ -212,8 +225,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if bridgePath != "" {
 		args = append(args, "-e", bridgePath)
 	}
-	if guardPolicy == "" {
-		guardPolicy = "off"
+	if guardGate == "" {
+		guardGate = "off"
 	}
 	var settingsPath string
 	if m.settings != nil {
@@ -222,7 +235,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	env := append(os.Environ(),
 		"BRANDY_AGENT=1",
 		"BRANDY_AGENT_SESSION_ID="+id,
-		"BRANDY_AGENT_GUARD="+guardPolicy,
+		"BRANDY_AGENT_GUARD="+guardGate,
+		"BRANDY_AGENT_PERMISSION_MODE="+string(mode),
 		"BRANDY_AGENT_WORKSPACE="+cwd,
 		"BRANDY_AGENT_SETTINGS_PATH="+settingsPath,
 		"BRANDY_AGENT_COMPANION_ID="+req.CompanionID,

@@ -27,6 +27,16 @@ export function paletteOf(value: string | undefined | null): Palette {
   return PALETTES.includes(value as Palette) ? (value as Palette) : "amber";
 }
 
-export type PermissionPolicy = "smart" | "ask" | "allow";
+/** A session's permission mode: "smart" is Default, "allow" is Full access. */
+export type PermissionPolicy = "smart" | "allow";
+
+export const PERMISSION_MODES: readonly PermissionPolicy[] = ["smart", "allow"];
+
+/** Narrows a status or setting to a permission mode, or undefined. */
+export function permissionModeOf(value: string | undefined | null): PermissionPolicy | undefined {
+  return PERMISSION_MODES.includes(value as PermissionPolicy)
+    ? (value as PermissionPolicy)
+    : undefined;
+}
 
 export type RunState = "idle" | "working" | "needs-input" | "error" | "sleeping";

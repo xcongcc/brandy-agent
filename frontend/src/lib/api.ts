@@ -238,7 +238,19 @@ export const api = {
   },
   async startSession(req: StartRequest): Promise<SessionInfo> {
     if (!insideShell && MOCK) {
-      const info = (await loadMock()).mockStart(req);
+      const mock = await loadMock();
+      const info = mock.mockStart(req);
+      mockEmit({
+        sessionId: info.id,
+        kind: "extension-ui",
+        raw: {
+          type: "extension_ui_request",
+          id: "guard-status",
+          method: "setStatus",
+          statusKey: "brandy-agent:guard",
+          statusText: mock.mockPermissionMode(info.id, req.permissionMode),
+        },
+      });
       if (req.companionId) {
         mockEmit({
           sessionId: info.id,
@@ -279,6 +291,21 @@ export const api = {
   async prompt(req: PromptRequest): Promise<{ disposition: string }> {
     if (!insideShell) {
       if (!MOCK) throw new Error("mock mode is only available in development");
+      const mode = /^\/brandy-agent-permissions (\S*)$/.exec(req.message);
+      if (mode) {
+        mockEmit({
+          sessionId: req.sessionId,
+          kind: "extension-ui",
+          raw: {
+            type: "extension_ui_request",
+            id: `mock-permissions-${Date.now()}`,
+            method: "setStatus",
+            statusKey: "brandy-agent:guard",
+            statusText: (await loadMock()).mockSetPermissionMode(req.sessionId, mode[1]!),
+          },
+        });
+        return { disposition: "handled" };
+      }
       return mockPrompt(req, mockEmit);
     }
     return Agent.prompt(req);

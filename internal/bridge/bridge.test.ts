@@ -29,7 +29,8 @@ function loadBridge(overrides: Record<string, string> = {}) {
     },
   };
   const env = {
-    BRANDY_AGENT_GUARD: "smart",
+    BRANDY_AGENT_GUARD: "on",
+    BRANDY_AGENT_PERMISSION_MODE: "smart",
     BRANDY_AGENT_WORKSPACE: "/tmp",
     BRANDY_AGENT_SETTINGS_PATH: "",
     BRANDY_AGENT_COMPANION_ID: "",
@@ -50,7 +51,12 @@ function loadBridge(overrides: Record<string, string> = {}) {
   return { handlers, commands, activeTools, entries };
 }
 
-function context(prompt: (title: string) => void, entries: Entry[] = [], id = "session-1") {
+function context(
+  prompt: (title: string) => void,
+  entries: Entry[] = [],
+  id = "session-1",
+  file = `/sessions/${id}.jsonl`,
+) {
   const statuses = new Map<string, string | undefined>();
   return {
     hasUI: true,
@@ -63,7 +69,12 @@ function context(prompt: (title: string) => void, entries: Entry[] = [], id = "s
         return "Deny";
       },
     },
-    sessionManager: { getBranch: () => entries, getEntries: () => entries, getSessionId: () => id },
+    sessionManager: {
+      getBranch: () => entries,
+      getEntries: () => entries,
+      getSessionId: () => id,
+      getSessionFile: () => file,
+    },
     waitForIdle: async () => {},
   };
 }
@@ -428,7 +439,8 @@ describe("bridge companions", () => {
       handlers.get("before_agent_start")!(event, ctx);
       expect(decorate(request, ctx)).toBeUndefined();
       expect(ctx.statuses.get(companionStatus)).toBeUndefined();
-      expect(entries).toEqual([marker]);
+      // The first prompt also saves the session's permission mode.
+      expect(entries).toEqual([marker, modeEntry("smart")]);
     });
   });
 
@@ -530,6 +542,247 @@ describe("bridge companions", () => {
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+const guardStatus = "brandy-agent:guard";
+const modeEntry = (mode: string): Entry => ({
+  type: "custom",
+  customType: "brandy-agent-permissions",
+  data: { mode },
+});
+const flagged = { toolName: "bash", input: { command: "rm -rf build" } };
+const silent = { toolName: "read", input: { path: "src/a.ts" } };
+
+function resetCarry() {
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("brandy-agent.permission-mode")];
+}
+
+/** Runs a tool call and reports whether the user was asked and the result. */
+async function decide(handlers: Map<string, Handler>, ctx: any, call: object) {
+  let asked = false;
+  const select = ctx.ui.select;
+  ctx.ui.select = async (title: string) => {
+    asked = true;
+    return select(title);
+  };
+  try {
+    const result = await handlers.get("tool_call")!(call, ctx);
+    return { asked, result };
+  } finally {
+    ctx.ui.select = select;
+  }
+}
+
+describe("bridge permission modes", () => {
+  it("restores a saved mode and otherwise uses the env default", () => {
+    const cases: [string, Entry[], string, string][] = [
+      ["no entry, default smart", [], "smart", "smart"],
+      ["no entry, default allow", [], "allow", "allow"],
+      ["saved allow over default smart", [modeEntry("allow")], "smart", "allow"],
+      ["saved smart over default allow", [modeEntry("smart")], "allow", "smart"],
+      ["latest entry wins", [modeEntry("allow"), modeEntry("smart")], "allow", "smart"],
+      ["invalid saved mode", [modeEntry("ask")], "allow", "allow"],
+      ["invalid env mode", [], "ask", "smart"],
+    ];
+    for (const [name, saved, envMode, want] of cases) {
+      for (const reason of ["startup", "resume", "reload"]) {
+        resetCarry();
+        const { handlers, entries } = loadBridge({ BRANDY_AGENT_PERMISSION_MODE: envMode });
+        const ctx = context(() => {}, saved);
+        handlers.get("session_start")!({ reason }, ctx);
+        expect(ctx.statuses.get(guardStatus), `${name} (${reason})`).toBe(want);
+        expect(entries, `${name} (${reason})`).toEqual([]);
+      }
+    }
+  });
+
+  it("saves the mode with the first prompt only, never on open", () => {
+    for (const [saved, appended] of [
+      [[], [modeEntry("smart")]],
+      [[modeEntry("allow")], []],
+    ] as [Entry[], Entry[]][]) {
+      resetCarry();
+      const { handlers, entries } = loadBridge();
+      const ctx = context(() => {}, saved);
+      handlers.get("session_start")!({ reason: "startup" }, ctx);
+      expect(entries).toEqual([]);
+      handlers.get("before_agent_start")!({ systemPrompt: "System" }, ctx);
+      handlers.get("before_agent_start")!({ systemPrompt: "System" }, ctx);
+      expect(entries).toEqual(appended);
+    }
+  });
+
+  it("switches with the command and saves the choice", async () => {
+    resetCarry();
+    const { handlers, commands, entries } = loadBridge();
+    const ctx = context(() => {}, entries);
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    expect((await decide(handlers, ctx, flagged)).asked).toBe(true);
+    await commands.get("brandy-agent-permissions")!("allow", ctx);
+    expect(ctx.statuses.get(guardStatus)).toBe("allow");
+    expect(entries).toEqual([modeEntry("allow")]);
+    expect(await decide(handlers, ctx, flagged)).toEqual({ asked: false, result: undefined });
+    // Already saved: the first prompt adds nothing.
+    handlers.get("before_agent_start")!({ systemPrompt: "System" }, ctx);
+    expect(entries).toEqual([modeEntry("allow")]);
+    await commands.get("brandy-agent-permissions")!("smart", ctx);
+    expect(ctx.statuses.get(guardStatus)).toBe("smart");
+    expect(entries).toEqual([modeEntry("allow"), modeEntry("smart")]);
+    expect((await decide(handlers, ctx, flagged)).asked).toBe(true);
+  });
+
+  it("ignores invalid values and a closed gate", async () => {
+    for (const [gate, value] of [
+      ["on", "ask"],
+      ["on", "auto"],
+      ["on", ""],
+      ["off", "allow"],
+      ["off", "smart"],
+    ]) {
+      resetCarry();
+      const { handlers, commands, entries } = loadBridge({ BRANDY_AGENT_GUARD: gate });
+      const ctx = context(() => {}, entries);
+      handlers.get("session_start")!({ reason: "startup" }, ctx);
+      await commands.get("brandy-agent-permissions")!(value, ctx);
+      expect(entries, `${gate} ${value}`).toEqual([]);
+      expect(ctx.statuses.get(guardStatus), `${gate} ${value}`).toBe(
+        gate === "on" ? "smart" : undefined,
+      );
+    }
+  });
+
+  it("applies a switch made during a run to the next tool call", async () => {
+    resetCarry();
+    const { handlers, commands, entries } = loadBridge();
+    let answer: (choice: string) => void = () => {};
+    let asked = 0;
+    const ctx = context(() => {}, entries);
+    ctx.ui.select = (async () => {
+      asked++;
+      return new Promise<string>((resolve) => {
+        answer = resolve;
+      });
+    }) as typeof ctx.ui.select;
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    handlers.get("before_agent_start")!({ systemPrompt: "System" }, ctx);
+    const pending = handlers.get("tool_call")!(flagged, ctx);
+    await Promise.resolve();
+    expect(asked).toBe(1);
+    // The open dialog keeps its question; its answer still decides this call.
+    await commands.get("brandy-agent-permissions")!("allow", ctx);
+    answer("Deny");
+    expect(await pending).toEqual({ block: true, reason: "Denied by the user." });
+    expect(await handlers.get("tool_call")!(flagged, ctx)).toBeUndefined();
+    expect(asked).toBe(1);
+  });
+
+  it("keeps the mode across tree navigation", async () => {
+    resetCarry();
+    const { handlers, commands, entries } = loadBridge();
+    const ctx = context(() => {}, entries);
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    await commands.get("brandy-agent-permissions")!("allow", ctx);
+    ctx.statuses.clear();
+    handlers.get("session_tree")!({ newLeafId: "a", oldLeafId: "b" }, ctx);
+    expect(ctx.statuses.get(guardStatus)).toBe("allow");
+    expect(await decide(handlers, ctx, flagged)).toEqual({ asked: false, result: undefined });
+  });
+
+  it("carries the source mode into a fork or clone", async () => {
+    for (const copied of [[], [modeEntry("smart")]] as Entry[][]) {
+      resetCarry();
+      const source = loadBridge();
+      const sourceCtx = context(() => {}, source.entries, "source", "/sessions/source.jsonl");
+      source.handlers.get("session_start")!({ reason: "startup" }, sourceCtx);
+      await source.commands.get("brandy-agent-permissions")!("allow", sourceCtx);
+      // pi replaces the extension instance; the env still names the default.
+      const fork = loadBridge();
+      const forkCtx = context(() => {}, [...copied], "fork", "/sessions/fork.jsonl");
+      fork.handlers.get("session_start")!(
+        { reason: "fork", previousSessionFile: "/sessions/source.jsonl" },
+        forkCtx,
+      );
+      expect(forkCtx.statuses.get(guardStatus)).toBe("allow");
+      expect(fork.entries).toEqual([modeEntry("allow")]);
+      fork.handlers.get("before_agent_start")!({ systemPrompt: "System" }, forkCtx);
+      expect(fork.entries).toEqual([modeEntry("allow")]);
+      expect(await decide(fork.handlers, forkCtx, flagged)).toEqual({
+        asked: false,
+        result: undefined,
+      });
+    }
+  });
+
+  it("does not carry a mode from another session file", () => {
+    resetCarry();
+    const source = loadBridge();
+    const sourceCtx = context(() => {}, [modeEntry("allow")], "source", "/sessions/source.jsonl");
+    source.handlers.get("session_start")!({ reason: "startup" }, sourceCtx);
+    const fork = loadBridge();
+    const forkCtx = context(() => {}, [], "fork", "/sessions/fork.jsonl");
+    fork.handlers.get("session_start")!(
+      { reason: "fork", previousSessionFile: "/sessions/elsewhere.jsonl" },
+      forkCtx,
+    );
+    expect(forkCtx.statuses.get(guardStatus)).toBe("smart");
+    expect(fork.entries).toEqual([]);
+  });
+
+  it("runs every call in Full access, but plan mode still blocks", async () => {
+    resetCarry();
+    const { handlers, commands } = loadBridge({ BRANDY_AGENT_PERMISSION_MODE: "allow" });
+    for (const hasUI of [true, false]) {
+      const ctx = { ...context(() => {}), hasUI };
+      handlers.get("session_start")!({ reason: "startup" }, ctx);
+      for (const call of [
+        flagged,
+        silent,
+        { toolName: "read", input: { path: "~/.ssh/id_rsa" } },
+        { toolName: "write", input: { path: "/etc/hosts" } },
+        { toolName: "deploy_app", input: {} },
+      ]) {
+        expect(await decide(handlers, ctx, call)).toEqual({ asked: false, result: undefined });
+      }
+    }
+    const ctx = context(() => {});
+    await commands.get("brandy-agent-plan")!("on", ctx);
+    for (const call of [
+      { toolName: "bash", input: { command: "mkdir out" } },
+      { toolName: "write", input: { path: "a.ts" } },
+    ]) {
+      const { asked, result } = await decide(handlers, ctx, call);
+      expect(asked).toBe(false);
+      expect(result).toMatchObject({ block: true, reason: expect.stringContaining("Plan mode") });
+    }
+  });
+
+  it("never asks with the gate off, in any mode", async () => {
+    for (const mode of ["smart", "allow"]) {
+      resetCarry();
+      const { handlers } = loadBridge({
+        BRANDY_AGENT_GUARD: "off",
+        BRANDY_AGENT_PERMISSION_MODE: mode,
+      });
+      const ctx = context(() => {});
+      handlers.get("session_start")!({ reason: "startup" }, ctx);
+      expect(ctx.statuses.has(guardStatus)).toBe(true);
+      expect(ctx.statuses.get(guardStatus)).toBeUndefined();
+      expect(await decide(handlers, ctx, flagged)).toEqual({ asked: false, result: undefined });
+    }
+  });
+
+  it("treats a removed or unknown gate value as off", async () => {
+    for (const value of ["smart", "ask", "allow", ""]) {
+      resetCarry();
+      const { handlers } = loadBridge({ BRANDY_AGENT_GUARD: value });
+      const ctx = context(() => {});
+      handlers.get("session_start")!({ reason: "startup" }, ctx);
+      expect(await decide(handlers, ctx, flagged), value).toEqual({
+        asked: false,
+        result: undefined,
+      });
     }
   });
 });
