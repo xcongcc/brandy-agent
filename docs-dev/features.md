@@ -75,7 +75,7 @@ Thinking rows show the assistant message `durationMs` as an approximate
 duration; pi records no separate thinking timer. Intermediate text that
 accompanies a tool call folds into that segment's thinking row, so the final
 answer reads alone. Each message footer shows its local wall-clock time;
-assistant model, token, cost, and duration metadata appear on hover. A run that
+assistant model, token, cost, and duration metadata appear on hover or when focus is inside the message. A run that
 stops early shows its stop reason.
 
 Markdown is lazy. `Markdown.tsx` configures Streamdown with code, math, CJK, and Mermaid plugins. The code font size comes from a CSS variable.

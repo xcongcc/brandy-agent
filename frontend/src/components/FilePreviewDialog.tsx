@@ -3,8 +3,8 @@ import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dial
 import { Button } from "@/components/ui/button";
 import { Clipboard, FolderOpen, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { copyText } from "../lib/clipboard";
 import { t } from "../lib/i18n";
-import { toast } from "../lib/toast";
 
 import { api } from "../lib/api";
 import { revealFile } from "../lib/reveal";
@@ -66,14 +66,7 @@ export function FilePreviewDialog({
                 <Button
                   variant="outline"
                   size="xs"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(text);
-                      toast.success(t("File contents copied"));
-                    } catch {
-                      toast.error(t("Could not copy"));
-                    }
-                  }}
+                  onClick={() => void copyText(text, "File contents copied")}
                 >
                   <Clipboard size={11} />
                   {t("Copy")}
