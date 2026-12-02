@@ -1,11 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -28,9 +33,8 @@ func startSession(t *testing.T, m *Manager, id string) (*process, <-chan struct{
 	return p, watchExit(t, p)
 }
 
-// silentPi reports that it read get_state and never answers it. Tests abort
-// a start only after that record, so the abort never meets the get_state
-// write still in flight.
+// silentPi reports that it read get_state and never answers it, so a test
+// can act while Start awaits that response.
 var silentPi = []piRule{on("get_state", emit(stateSeen), noReply())}
 
 const stateSeen = `{"type":"get_state_seen"}`
@@ -95,7 +99,7 @@ func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
 	ctx, expire := context.WithCancelCause(t.Context())
 	defer expire(nil)
 	id, p, exitRan, result := startAsync(t, ctx, m, log, StartRequest{ID: "silent", Cwd: cwd})
-	// Expire once get_state has been written, not while it is in flight.
+	// Expire while Start awaits the get_state response.
 	log.waitFor(t, "get_state read", isRecord(id, stateSeen))
 	expire(context.DeadlineExceeded)
 	if err := waitResult(t, "Start", result); !errors.Is(err, context.DeadlineExceeded) {
@@ -383,6 +387,125 @@ func TestAbortWhileAwaitingResponse(t *testing.T) {
 	if _, err := m.fetchState(t.Context(), "compact", commandTimeout); err != nil {
 		t.Fatalf("the next call failed: %v", err)
 	}
+}
+
+// gatedWriter holds the first Write until release is closed: entered is
+// closed when that Write starts, so a test can act while a frame is in
+// flight.
+type gatedWriter struct {
+	io.WriteCloser
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+	opened  sync.Once
+}
+
+func (w *gatedWriter) open() { w.opened.Do(func() { close(w.release) }) }
+
+func (w *gatedWriter) Write(b []byte) (int, error) {
+	first := false
+	w.once.Do(func() {
+		first = true
+		close(w.entered)
+	})
+	if first {
+		<-w.release
+	}
+	return w.WriteCloser.Write(b)
+}
+
+// gateWrites wraps a started process's stdin; nothing writes to it between
+// Start returning and the test's next call. The gate opens at cleanup at
+// the latest.
+func gateWrites(t *testing.T, p *process) *gatedWriter {
+	t.Helper()
+	w := &gatedWriter{WriteCloser: p.stdin, entered: make(chan struct{}), release: make(chan struct{})}
+	p.stdin = w
+	t.Cleanup(w.open)
+	return w
+}
+
+func TestCancelMidWriteKeepsPiRunning(t *testing.T) {
+	m, log := newFakeManager(t, piScript{Sequence: []piProgram{{
+		Record: "commands.log",
+		Rules: []piRule{
+			on("get_state", reply(`{}`)),
+			on("set_session_name", reply(`{}`)),
+			on("get_available_thinking_levels", reply(`{"levels":["low"]}`)),
+		},
+	}}})
+	cwd := t.TempDir()
+	startCtx, cancelStart := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelStart()
+	if _, err := m.Start(startCtx, StartRequest{ID: "midwrite", Cwd: cwd}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	p := sessionProcess(t, m, "midwrite")
+	exitRan := watchExit(t, p)
+	gate := gateWrites(t, p)
+
+	// The deadline leaves the gate open long before it under -race.
+	const firstTimeout = 2 * time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// call sets its deadline after this, so the deadline is no earlier.
+	firstDeadline := time.Now().Add(firstTimeout)
+	first := make(chan error, 1)
+	go func() {
+		_, err := p.call(ctx, map[string]any{"type": "set_session_name", "name": "x", "_timeout": firstTimeout})
+		first <- err
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first write never started")
+	}
+	cancel()
+	if err := waitResult(t, "the cancelled call", first); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled call = %v, want context.Canceled", err)
+	}
+
+	// The next call queues behind the frame still in flight.
+	second := make(chan error, 1)
+	go func() {
+		_, err := p.call(t.Context(), map[string]any{"type": "get_available_thinking_levels"})
+		second <- err
+	}()
+	gate.open()
+	if err := waitResult(t, "the queued call", second); err != nil {
+		t.Fatalf("queued call after a cancel: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cwd, "commands.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		var cmd struct{ Type string }
+		if err := json.Unmarshal(line, &cmd); err != nil {
+			t.Fatalf("pi got a torn frame %q: %v", line, err)
+		}
+		types = append(types, cmd.Type)
+	}
+	want := []string{"get_state", "set_session_name", "get_available_thinking_levels"}
+	if !slices.Equal(types, want) {
+		t.Fatalf("pi got %v, want %v", types, want)
+	}
+
+	// A deliberate wait, not an ordering sleep: past the cancelled frame's
+	// deadline, a stall timer left armed would have killed pi.
+	past, cancelPast := context.WithDeadline(t.Context(), firstDeadline.Add(500*time.Millisecond))
+	defer cancelPast()
+	<-past.Done()
+	if _, err := p.call(t.Context(), map[string]any{"type": "get_available_thinking_levels"}); err != nil {
+		t.Fatalf("call after the cancelled frame's deadline: %v", err)
+	}
+	log.settle(t, m)
+	if n := countStatus(log.statuses("midwrite"), "exited"); n != 0 {
+		t.Fatalf("a cancel mid-write reported %d exited statuses", n)
+	}
+	m.Close("midwrite")
+	waitProcessGone(t, p, exitRan)
 }
 
 // streamingPi starts a run on prompt and stays in it.

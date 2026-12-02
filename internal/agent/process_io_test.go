@@ -321,37 +321,28 @@ func largeCommand() map[string]any {
 	return map[string]any{"type": "prompt", "message": strings.Repeat("x", 2<<20)}
 }
 
-func TestStalledWriteHonorsCancellationAndClosesSession(t *testing.T) {
+func TestStalledWriteClosesSessionAtItsDeadline(t *testing.T) {
 	f := startFixture(t, "no-read")
 	entered := f.watchWrites()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	result := make(chan error, 1)
-	go func() {
-		_, err := f.proc.call(ctx, largeCommand())
-		result <- err
-	}()
+	command := largeCommand()
+	command["_timeout"] = 300 * time.Millisecond
+	// The child never reads, so the write blocks on a full pipe until the
+	// command's deadline.
+	_, err := f.proc.call(t.Context(), command)
+	if !errors.Is(err, errInputStalled) {
+		t.Fatalf("stalled write error = %v", err)
+	}
 	select {
 	case <-entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the write never started")
-	}
-	// The child never reads, so the write is blocked on a full pipe.
-	cancel()
-	select {
-	case err := <-result:
-		if !errors.Is(err, errInputStalled) {
-			t.Fatalf("stalled write error = %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a cancelled write stayed blocked")
 	}
 	ex := f.waitExit(t, 10*time.Second)
 	if !errors.Is(ex.err, errInputStalled) {
 		t.Fatalf("exit report error = %v, want the stall reason", ex.err)
 	}
 	// The broken stream rejects later frames instead of queueing them.
-	_, err := f.proc.call(t.Context(), map[string]any{"type": "abort"})
+	_, err = f.proc.call(t.Context(), map[string]any{"type": "abort"})
 	if !errors.Is(err, errInputStalled) {
 		t.Fatalf("write after a torn frame = %v", err)
 	}
@@ -400,11 +391,18 @@ func TestQueuedWriteHonorsItsOwnDeadline(t *testing.T) {
 	f := startFixture(t, "no-read")
 	entered := f.watchWrites()
 
+	// The first command's deadline is the stall deadline under test; the
+	// queued call's own deadline is shorter, so it ends first.
+	const firstTimeout = 2 * time.Second
 	firstCtx, cancelFirst := context.WithCancel(t.Context())
 	defer cancelFirst()
+	command := largeCommand()
+	command["_timeout"] = firstTimeout
+	// call sets its deadline after this, so the stall cannot come earlier.
+	stallNotBefore := time.Now().Add(firstTimeout)
 	first := make(chan error, 1)
 	go func() {
-		_, err := f.proc.call(firstCtx, largeCommand())
+		_, err := f.proc.call(firstCtx, command)
 		first <- err
 	}()
 	select {
@@ -425,17 +423,27 @@ func TestQueuedWriteHonorsItsOwnDeadline(t *testing.T) {
 	default:
 	}
 
+	// Cancelling stops the caller waiting but leaves the frame in flight.
 	cancelFirst()
 	select {
 	case err := <-first:
-		if !errors.Is(err, errInputStalled) {
-			t.Fatalf("cancelled stalled write = %v", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled write = %v, want context.Canceled", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancelled write did not return")
 	}
-	if ex := f.waitExit(t, 10*time.Second); !errors.Is(ex.err, errInputStalled) {
+	// The child still never reads, so the frame stalls and pi is killed at
+	// the first command's deadline, not at the cancel.
+	ex := f.waitExit(t, 10*time.Second)
+	if !errors.Is(ex.err, errInputStalled) {
 		t.Fatalf("exit report error = %v", ex.err)
+	}
+	if time.Now().Before(stallNotBefore) {
+		t.Fatal("pi was killed before the stalled command's deadline")
+	}
+	if _, err := f.proc.call(t.Context(), map[string]any{"type": "abort"}); !errors.Is(err, errInputStalled) {
+		t.Fatalf("write after a torn frame = %v", err)
 	}
 	waitProcessGone(t, f.proc, f.exitRan)
 }
