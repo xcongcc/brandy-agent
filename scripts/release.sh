@@ -118,6 +118,7 @@ build_release() {
 
   echo "release: collecting third-party notices"
   bun run build:web
+  sh scripts/check-crash-probe.sh
   BRANDY_AGENT_RELEASE_NOTICES=.cache/release-notices/THIRD_PARTY_NOTICES.md
   export BRANDY_AGENT_RELEASE_NOTICES
   bun scripts/release-licenses.ts "$BRANDY_AGENT_RELEASE_NOTICES"

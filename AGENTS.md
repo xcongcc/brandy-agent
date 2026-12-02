@@ -23,7 +23,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - Web only: `bun run dev:web` (mock data; not a real pi test).
 - User docs: `bun run docs:dev`.
 - Format: `bun run format`.
-- Full gate: `bun run check` (= `scripts/check.sh`: gofmt, go mod tidy, Go build/vet/test, release script tests, Vite+ format/lint/typecheck, bridge tests, Vitest, frontend build, docs build).
+- Full gate: `bun run check` (= `scripts/check.sh`: gofmt, go mod tidy, Go build/vet/test, release script tests, Bun version pin, Vite+ format/lint/typecheck, bridge tests, Vitest, frontend build, docs build).
 - Focused checks: `bun run check:web`, `bun run test`, `bun run test:bridge`, `go test ./internal/... .`.
 - UI changes: after every UI edit, verify the changed surface without being asked. First run `bun run dev:web` and operate the surface with the `ego-browser` skill (screenshots plus DOM checks). Then run the real desktop window with `bun run dev` and inspect the same surface. `bun run dev:web` is a layout preview; it does not test the shipped mygo window. Do not report a UI change until both checks are done; if a surface cannot be reached in the desktop window, say which check is missing.
 - Vulnerability scan: `bun run audit` (`scripts/audit.sh`: govulncheck for linux/darwin/windows, `bun audit`; needs network). CI runs it in `security.yml` on PRs that change dependencies, on main, and weekly; it blocks. Acknowledge an advisory that cannot be fixed only in `scripts/audit-allow.txt`, with a tracking issue.
@@ -56,6 +56,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 - Render shortcut hints with `formatShortcut` from `frontend/src/lib/platform.ts` so the displayed modifiers match the operating system.
 - Use the shared primitives in `frontend/src/components/ui/`: Button, DialogSurface/DialogHeader, Field/TextInput, Kbd, SectionLabel, StatusPill, Tooltip, and Popover. Import `cn` from `frontend/src/lib/cn.ts`, never from the `cn` package directly.
 - Do not add native browser UI. Use the shadcn-style Base UI primitives in `frontend/src/components/ui/` for tooltips (`title=` is not allowed), selects, checkboxes, menus, popovers, and dialogs; do not use `window.confirm`/`alert`/`prompt`. If a primitive is missing, add a Base UI wrapper under `ui/`. Convert native controls in a component when you touch it.
+- Wrap new top-level regions and dialogs in `ErrorBoundary` (`DialogBoundary` for dialogs) from `frontend/src/components/ErrorBoundary.tsx`; fallbacks use tokens and `t()`, and keep any action pi waits for.
 - All user-facing copy goes through `t()` in `frontend/src/lib/i18n.ts`, including accessible names, `alt` text, and placeholders. Add the Chinese entry in the same change and keep the English source string stable. A missing entry is a type error (`t` takes a `MessageKey`); an unused entry fails `lib/i18n-coverage.test.ts`. Map values from pi or Go to keys with a table and show unknown values as is.
 - Show a project or file name with `pathName` from `frontend/src/lib/paths.ts`, never by splitting on `/`; it handles Windows separators and roots.
 - Follow the existing naming: PascalCase for component files, kebab-case for `lib/` and `store/` modules. Tests live next to the code as `*.test.ts` and mock the IPC boundary.

@@ -6,6 +6,9 @@ import { toast } from "../lib/toast";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { platformName } from "../lib/format";
+import { crashCheck } from "../lib/crash-switch";
+import { supportReport } from "../lib/support-report";
+import { uiErrors } from "../lib/ui-errors";
 import { t as tr, type MessageKey } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
 import {
@@ -189,6 +192,7 @@ export function SettingsDialog({
   confirmedHash: string;
   onConfirmed: (hash: string) => void;
 }) {
+  if (open) crashCheck("settings");
   // An explicit path wins; otherwise show the pi that discovery found (P-052).
   const knownPath = boot.settings.piPath ?? boot.pi.path ?? "";
   const [path, setPath] = useState(knownPath);
@@ -319,18 +323,7 @@ export function SettingsDialog({
 
   const copyReport = async () => {
     if (!diag) return;
-    const report = [
-      `brandy ${diag.appVersion}`,
-      `${platformName(diag.platform)} ${diag.arch}`,
-      `data: ${diag.dataDir}`,
-      `settings: ${diag.settings}`,
-      `pi: ${diag.pi.path ?? "not found"} ${diag.pi.version ?? ""}`,
-      diag.settingsError ? `settings error: ${diag.settingsError}` : "",
-      diag.settingsBackup ? `settings backup: ${diag.settingsBackup}` : "",
-      ...diag.notes,
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const report = supportReport(diag, uiErrors());
     try {
       await navigator.clipboard.writeText(report);
       toast.success(tr("Support report copied"));

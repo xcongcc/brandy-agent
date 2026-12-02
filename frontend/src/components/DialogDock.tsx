@@ -1,6 +1,7 @@
 import { ArrowRight, CircleAlert, HelpCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import {
@@ -11,23 +12,27 @@ import {
   riskLabel,
   type ApprovalRequest,
 } from "../lib/approval";
+import { crashCheck } from "../lib/crash-switch";
 import { t } from "../lib/i18n";
 import { formatShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
+import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 
-export function DialogDock({
-  dialog,
-  pending,
-  onRespond,
-  onTimeout,
-}: {
+type DockProps = {
   dialog: ExtensionDialog;
   pending: number;
   onRespond: (response: Omit<ExtensionUIResponse, "id">) => void;
   onTimeout?: () => void;
-}) {
-  const [text, setText] = useState(dialog.prefill ?? "");
+};
+
+/**
+ * The dock behind an error boundary. pi waits for an answer, so the fallback
+ * keeps a way to answer: Cancel request.
+ */
+export function DialogDockBoundary({ onTimeout, ...props }: DockProps) {
+  const { dialog } = props;
   // pi resolves a dialog with a timeout on its own; the dock must not linger.
+  // The timer lives here so it also runs while the fallback is shown.
   const expired = useRef(onTimeout);
   useEffect(() => {
     expired.current = onTimeout;
@@ -37,6 +42,38 @@ export function DialogDock({
     const timer = setTimeout(() => expired.current?.(), dialog.timeout);
     return () => clearTimeout(timer);
   }, [dialog.id, dialog.timeout]);
+  return (
+    <ErrorBoundary
+      region="dialog-dock"
+      resetKeys={[props.dialog.id]}
+      fallback={({ reset, repeated }) => (
+        <div className="mx-auto w-full max-w-chat px-5 pb-2">
+          <InlineErrorFallback
+            message={t("Could not display this request")}
+            reset={reset}
+            repeated={repeated}
+          />
+          <div className="-mt-1 flex justify-end">
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => props.onRespond({ cancelled: true })}
+            >
+              {t("Cancel request")}
+            </Button>
+          </div>
+        </div>
+      )}
+    >
+      <DialogDock {...props} />
+    </ErrorBoundary>
+  );
+}
+
+/** Only the dock UI; `DialogDockBoundary` owns the timeout and the error boundary. */
+export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTimeout">) {
+  crashCheck("approval");
+  const [text, setText] = useState(dialog.prefill ?? "");
   const options = (dialog.options ?? []).filter(
     (option) => !/type something\.?$/i.test(option.trim()),
   );

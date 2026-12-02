@@ -5,7 +5,7 @@
 ## 环境
 
 - Go 1.27.4 或更新版本。
-- Bun 1.4.5。
+- Bun 1.4.5（`package.json` 的 `packageManager`）。
 - 一个可用的 pi，用于真实会话测试。
 - macOS 是主要开发和运行时验证平台。
 
@@ -60,11 +60,12 @@ bun run dev:web
 2. Go 模块整洁检查（`go mod tidy -diff`）。
 3. Go build、vet、test。`go.mod` 忽略 `node_modules`，npm 包可能带有 Go 代码。
 4. 发布脚本测试（`scripts/test-release-verify.sh`）。
-5. Vite+ 格式、lint、类型检查。
-6. bridge Bun 测试。
-7. 前端 Vitest。
-8. 生产前端构建。
-9. 用户文档构建。
+5. Bun 版本固定检查（`scripts/check-bun-version.sh` 及其测试 `scripts/test-bun-version.sh`）。
+6. Vite+ 格式、lint、类型检查。
+7. bridge Bun 测试。
+8. 前端 Vitest。
+9. 生产前端构建。
+10. 用户文档构建。
 
 提交前运行：
 
@@ -98,7 +99,7 @@ Dependabot（`.github/dependabot.yml`）提交更新 PR：
 Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致无关条目变化，例如 Linux 原生包的 `libc` 元数据被移除。Bun 更新修改了 `package.json` 时，按以下步骤处理：
 
 1. 评论 `@dependabot rebase`，拉取更新后的分支，并确认它基于当前 `origin/main`。
-2. 在更新分支保留 `package.json` 的变更，只从 `origin/main` 恢复 `bun.lock`，然后用 [CI 固定的 Bun 版本](../.github/workflows/ci.yml)运行 `bun install --lockfile-only`。
+2. 在更新分支保留 `package.json` 的变更，只从 `origin/main` 恢复 `bun.lock`，然后用 [固定的 Bun 版本](../package.json)（`packageManager`）运行 `bun install --lockfile-only`。
 3. 把 `package.json` 和 `bun.lock` 与 `origin/main` 对照，确认目标版本和必要的传递依赖已更新，无关条目及平台元数据不变。
 4. 重新生成后如有变化，把锁文件修正作为 Dependabot 分支的最后一笔提交，只推送这个文件的改动。等该提交的检查通过后再合并。
 
@@ -111,7 +112,7 @@ Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致
 以下内容不由 Dependabot 维护：
 
 - **Go 工具链**：`go.mod` 的 `go` 指令。CI 和发布构建都读取它。安全扫描报告标准库漏洞时提高它。
-- **Bun**：`.github/workflows/*.yml` 中的 `bun-version`、本页的版本和 `@types/bun`。
+- **Bun**：`package.json` 的 `packageManager`。工作流通过 `bun-version-file` 读取它；`scripts/check-bun-version.sh` 检查工作流以及 README、安装指南和本页写明的 Bun 版本与它一致。`@types/bun` 是类型依赖，由 Dependabot 单独更新。
 - **mygo**：Go 模块 `github.com/egoist/mygo` 与 npm 包 `mygo-cli`、`mygo-runtime` 同步发布，Dependabot 忽略这三个依赖。在同一个变更中升级它们，运行 `bun run generate`，并检查桌面窗口。
 - **govulncheck**：`scripts/audit.sh` 中的扫描器版本。漏洞数据库每次运行时在线获取。
 

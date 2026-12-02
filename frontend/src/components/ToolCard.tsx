@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ApprovalBadge } from "../lib/approval";
 import { cn } from "../lib/cn";
+import { crashCheck } from "../lib/crash-switch";
 import { t, type MessageKey } from "../lib/i18n";
 import { parseAnswers, parseQuestions, type Question } from "../lib/questions";
 import type { AssistantBlock, ToolBlock, ToolResultView } from "../lib/transcript";
@@ -26,6 +27,7 @@ import { toolTarget } from "../lib/transcript";
 import { DiffView } from "./DiffView";
 
 export function ToolCard({ tool }: { tool: ToolBlock }) {
+  crashCheck("tool", tool.id);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const questions = tool.name === "ask_user_question" ? parseQuestions(tool.args) : [];
@@ -133,10 +135,6 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
       ) : null}
     </div>
   );
-}
-
-export function StandaloneTool({ tool }: { tool: ToolBlock }) {
-  return <ToolCard tool={tool} />;
 }
 
 function QuestionCard({ tool, questions }: { tool: ToolBlock; questions: Question[] }) {

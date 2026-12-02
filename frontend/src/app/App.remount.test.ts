@@ -1,0 +1,107 @@
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { installCrashProbe } from "../lib/crash-switch";
+import { mockBootstrap } from "../lib/mock";
+import { toast } from "../lib/toast";
+import { useChat } from "../store/chat";
+import { renderRoot } from "./root";
+
+// Every IPC call resolves to nothing unless set here; subscriptions return an
+// unsubscribe function.
+const overrides = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => unknown>);
+vi.mock("../lib/api", () => ({
+  insideShell: false,
+  api: new Proxy(
+    {},
+    {
+      get: (_, name: string) =>
+        overrides[name] ?? (name.startsWith("on") ? () => () => {} : async () => undefined),
+    },
+  ),
+}));
+vi.mock("../lib/toast", () => ({
+  Toaster: () => null,
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    promise: vi.fn(),
+  }),
+}));
+
+let root: Root | null = null;
+let consoleError: ReturnType<typeof vi.spyOn>;
+
+// jsdom has no layout observers or media queries.
+class StubResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  overrides.bootstrap = async () => ({
+    ...mockBootstrap(),
+    settingsRecovery: { backup: "/data/settings.json.corrupt-1", reason: "parse" },
+  });
+  overrides.listSessions = async () => [];
+});
+
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = null;
+  installCrashProbe(null);
+  document.body.innerHTML = "";
+  consoleError.mockRestore();
+  vi.unstubAllGlobals();
+});
+
+function button(name: string) {
+  const found = [...document.querySelectorAll("button")].find(
+    (item) => item.textContent?.trim() === name,
+  );
+  if (!found) throw new Error(`missing button ${name}`);
+  return found;
+}
+
+describe("App after the root fallback's Try again", () => {
+  it("does not repeat the settings notice and keeps the new-chat draft", async () => {
+    let armed = false;
+    installCrashProbe({
+      check: (region) => {
+        if (armed && region === "root") throw new Error("App failed");
+      },
+      reset: () => {
+        armed = false;
+      },
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    await act(async () => {
+      root = renderRoot(container);
+    });
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(consoleError).not.toHaveBeenCalled();
+
+    act(() => useChat.getState().setBlankDraft({ text: "unsent idea", attachments: [] }));
+    armed = true;
+    await act(async () => useChat.setState({ sessions: {} }));
+    expect(container.textContent).toContain("brandy hit an interface error");
+
+    await act(async () => button("Try again").click());
+    expect(container.textContent).not.toContain("brandy hit an interface error");
+    expect(container.querySelector("textarea")?.value).toBe("unsent idea");
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+  });
+});

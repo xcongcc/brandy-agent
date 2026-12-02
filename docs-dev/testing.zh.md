@@ -26,6 +26,7 @@ bun run check:web
 | bridge | `bun run test:bridge` | 审批规则、计划模式、路径检查 |
 | Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程 |
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查 |
+| Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |
 
@@ -34,6 +35,7 @@ bun run check:web
 - Go 格式检查。
 - Go build 和 vet。
 - 发布脚本测试。
+- Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
 - 生产前端构建。
 - 用户文档构建。
@@ -44,7 +46,12 @@ bun run check:web
 
 现有测试覆盖：
 
-- `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消。
+- `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。
+- `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
+- `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。
+- `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭。
+- `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
+- `app/root.test.ts`：根兜底界面显示期间 pi 事件仍进入 store，重试会重新挂载，事件只订阅一次。`app/App.remount.test.ts` 挂载真实的 App：根的重试之后，设置提示不重复，新对话草稿保留。
 - `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。
 - `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
@@ -203,6 +210,8 @@ bun run dev:web
    「设置 → 会话」在两种语言下都显示「自动生成会话标题」开关；开启时，新对话的第一次模拟回复后，标题从第一条消息换成固定标题。
 9. 顶栏宽度，在 Chrome 和 WebKit（Playwright）中各测一次：侧边栏展开时的 960、1000、1280 px 窗口，以及 344 px 窗口，每种都在界面字号 11、12、14、16、22 下，中英文各一次，分别使用每个状态标签（就绪、运行中、需要输入、休眠、错误），并有当前伙伴；另用 `?platform=windows` 测一次更宽的 `Ctrl+K` 提示。记录顶栏的 `clientWidth` 和收起级别（`data-topbar-stage`）。直到 344 px 设计下限，没有内容超出顶栏，「命令」和右侧面板按钮的中心点可以命中，清空标题后右侧按钮组至少留出 16 px。在 WebKit 中，把 `getBoundingClientRect` 的坐标乘以缩放比例后再传给 `elementFromPoint`（P-076）。
 10. 按界面字号检查布局，在 Chrome 和 WebKit（Playwright）中各测一次，使用 `?ui=N`：960 px 窗口在字号 11、14、16、22 下，1280 px 窗口在字号 18、22 下，各在加载后和打开右侧面板后记录；字号 14 下的 900、901、1100、1101 px 窗口；以及字号 14 下的 344 px 窗口。记录根元素的 `clientWidth` 和 `data-layout-stage`、会话记录 `<section>` 的宽度、顶栏和输入框的级别、每个面板是静态停靠还是带遮罩的浮层，以及是否横向溢出。预期：宽于 1100 px 为级别 0，宽于 900 px 为级别 1，其余为级别 2；只停靠侧边栏时会话记录宽于 620 px，两个面板都停靠时宽于 460 px；没有溢出。960 px 窗口、`?ui=22` 启动时侧边栏隐藏且没有遮罩；打开后覆盖会话记录，选择对话后关闭。不调整窗口、只在设置中修改界面字号，级别会随之变化。输入框在完全权限时窄于 784 px、默认权限时窄于 711 px 隐藏发送提示，两个边界各在 ±1 px 处检查。默认权限和自动授权按钮在任何宽度下都只显示盾牌，提示框和 `aria-label` 为模式名称。窄于 580 px 时隐藏思考级别，「计划」按钮和完全权限按钮只显示图标；验证此时仍能进入和退出计划模式，并能在默认权限、自动授权和完全权限之间切换。打开两个面板后缩至级别 2，只显示右侧浮层；加宽后恢复两个已打开的面板。再分别通过调整窗口和在设置中修改界面字号缩至级别 2，分别点击浮层以外区域和按 `Ctrl+Shift+G` 关闭右侧浮层：侧边栏保持隐藏且没有遮罩；打开后显示，加宽后停靠。
+
+11. 错误兜底界面：`?crash=<区域>`（仅开发预览）让该区域在渲染时抛错。区域有 `root`、`message`、`tool`、`markdown`、`settings`（打开设置）、`approval`（打开审批面板预览）和 `right-panel`；`message` 和 `tool` 只让第一项出错。检查每个兜底界面、同级内容照常渲染、「重试」（会解除探针）以及「复制详情」：复制的文本有「Recent interface errors」一节，含区域名，不含路径或 URL。再用 `?lang=zh` 检查一遍。生产构建中出现探针标记时，`scripts/check-crash-probe.sh`（由 `scripts/check.sh`、CI 的 frontend 任务和 `scripts/release.sh build` 调用）会失败。
 
 浏览器模式使用 mock 数据，不能代替真实 pi 测试。
 
