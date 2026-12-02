@@ -82,13 +82,15 @@ These calls always ask you in Auto, without the AI check:
 
 | Always asks | Examples |
 |---|---|
-| Elevated privileges | `sudo`, `doas`, `su`, `pkexec`, `run0`, `runas`, `gsudo`, also written `\sudo`, `"sudo"`, or `/usr/bin/sudo`; PowerShell `Start-Process -Verb RunAs` |
+| Elevated privileges | `sudo`, `doas`, `su`, `pkexec`, `run0`, `runas`, `gsudo`, also written `\sudo`, `"sudo"`, or `/usr/bin/sudo`, or run by `rg --pre sudo`; PowerShell `Start-Process -Verb RunAs` |
 | Downloaded scripts | `curl … \| sh`, `curl … \| python3` and other interpreters, `sh -c "$(curl …)"`, `bash <(curl …)`, `. <(curl …)`, `eval "$(curl …)"`, PowerShell `iex (irm …)` |
 | System and disk commands | `mkfs`, `shutdown`, `reboot`, `dd if=` |
 | Fork bombs | `:(){ :\|:& };:` |
 | Force pushes | `git push --force`, `--force-with-lease`, `-f`, `git push origin +main`, `git push --mirror`, also with Git options first (`git -C <dir> push -f`) |
 | Credentials and secrets | Any sensitive file or credential folder in a command, edit, read, or search |
 | Changes outside the project | Edits and writes outside the workspace, shell commands that change files with a path outside it, and any PowerShell command with a path outside it |
+
+In Auto, a search that names a path outside the project still asks you directly, for example `grep -rn rm /etc`.
 
 So the AI check only sees flagged shell commands and extension tools; edits and file contents never reach it.
 
@@ -109,7 +111,9 @@ Auto is a convenience, not a security boundary. A model can be wrong or misled b
 
 Smart checks:
 
-- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs. Forced Git operations include `git reset --hard`, `git clean -f`, `git checkout -f` (also `--merge`, `--ours`, `--theirs`), `git checkout <file>`, `git restore <file>`, `git switch -f` (also `-m`, `--discard-changes`), and deleting remote branches (`git push --delete`, `git push origin :branch`, `--prune`). Abbreviated options such as `git reset --har` count too. Smart cannot tell a branch name from a file name, so any `git checkout <name>` without a branch option asks, for example `git checkout main`; use `git switch main` to switch branches without a prompt.
+- Destructive shell commands, for example recursive deletion, forced Git operations, system changes, and package installs. Forced Git operations include `git reset --hard`, `git clean -f`, `git checkout -f` (also `--merge`, `--ours`, `--theirs`), `git checkout <file>`, `git restore <file>`, `git switch -f` (also `-m`, `--discard-changes`), deleting remote branches (`git push --delete`, `git push origin :branch`, `--prune`), and `git stash drop` and `git stash clear`. Abbreviated options such as `git reset --har` count too. Smart cannot tell a branch name from a file name, so any `git checkout <name>` without a branch option asks, for example `git checkout main`; use `git switch main` to switch branches without a prompt.
+  Rewriting or deleting local history does not ask: `git rebase`, `git commit --amend`, `git branch -D`/`-f`, and `git tag -d` can be undone from `git reflog` or from the id Git prints, and `git stash pop` keeps the stash when it cannot apply cleanly. Dropped or cleared stashes cannot be listed again, so those ask.
+- Commands whose options run another program: `rg` with `--pre`, `--pre-glob`, or `--hostname-bin`.
 - Shell command paths outside the workspace, including absolute paths, `../` paths, and `$HOME` paths. On Windows, `$env:USERPROFILE`, `${env:USERPROFILE}`, and `%USERPROFILE%` paths count as home paths.
 - Edits or writes to files outside the workspace.
 - Sensitive files, for example `.env`, SSH private keys, npm and PyPI credentials, and `auth.json`, in shell commands, edits, and writes.
@@ -183,7 +187,8 @@ Plan mode:
 
 - Limits pi to read-only tools.
 - Blocks file edits and writes.
-- Blocks common mutating shell commands, for example `git push` (also `git -C <dir> push`), `git stash`, `git rm`, `mv`, and `cp`, and every command that Smart flags as privileged, a downloaded script, or a destructive Git operation.
+- Blocks common mutating shell commands, for example `git push` (also `git -C <dir> push`), `git stash`, `git rm`, `mv`, and `cp`, also inside another command (`echo $(touch f)`) or written as `/bin/mv`, output redirections to a file, and every command that Smart flags as destructive. `rg --pre` is blocked.
+- Runs a search or `echo` whose match is only in its text, such as `grep -rn "rm -rf" src` or `echo "rm -rf x"`. With a redirection (`grep x src > out`, `echo x >| f`) or in a compound command it is blocked.
 - Makes the model write a plan first.
 
 After you turn plan mode off, pi restores the original tool set.

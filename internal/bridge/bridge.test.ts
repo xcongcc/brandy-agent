@@ -25,11 +25,14 @@ import {
   HARMLESS,
   INVERSES,
   KEEP,
+  PLAN_BLOCKS,
+  PLAN_READS,
   POSIX_OPTIONS,
   RECORDED,
   RECORDED_WINDOWS,
   REVIEW,
   SILENT,
+  TEXT_OUTSIDE,
   WINDOWS_ADDED,
   WINDOWS_GAPS,
   WINDOWS_OPTIONS,
@@ -1553,6 +1556,38 @@ describe("shell word rules", () => {
     }
   });
 
+  it("asks directly in Auto for a text command with an outside path", async () => {
+    const session = autoSession();
+    const result = await session.call("bash", { command: "grep -rn rm /etc" });
+    expect(result).toEqual({ block: true, reason: "Denied by the user." });
+    expect(session.fake.calls).toHaveLength(0);
+    const request = approval(session.titles[0]!);
+    expect(request.floor).toEqual(["outside_write"]);
+    expect(request.judge).toBeUndefined();
+  });
+
+  it("asks directly in Auto when rg runs a privilege program", async () => {
+    for (const command of ["rg --pre=doas x .", "rg --pre sudo x ."]) {
+      const session = autoSession();
+      const result = await session.call("bash", { command });
+      expect(result, command).toEqual({ block: true, reason: "Denied by the user." });
+      expect(session.fake.calls, command).toHaveLength(0);
+      const request = approval(session.titles[0]!);
+      expect(request.floor, command).toContain("privilege");
+      expect(request.judge, command).toBeUndefined();
+    }
+  });
+
+  it("judges an rg that runs another program in Auto", async () => {
+    const session = autoSession();
+    const pending = session.call("bash", { command: "rg --pre sh x ." });
+    await settleTasks();
+    expect(session.fake.calls).toHaveLength(1);
+    session.fake.calls[0].resolve(allowReply);
+    expect(await pending).toBeUndefined();
+    expect(session.titles).toEqual([]);
+  });
+
   it("runs a search for a system command name in Auto without any check", async () => {
     const session = autoSession();
     expect(await session.call("bash", { command: 'grep -rn "shutdown" src' })).toBeUndefined();
@@ -1624,9 +1659,21 @@ describe("shell word rules", () => {
         'git commit -m "rm -rf build"',
         [{ code: "destructive:recursive_removal", kind: "message" }],
       ],
+      ['echo "rm -rf x" /tmp', [{ code: "destructive:recursive_removal", kind: "message" }]],
     ];
     for (const [command, suppressed] of cases) {
       expect(posix.explain("bash", { command }).suppressed, command).toEqual(suppressed);
+    }
+  });
+
+  it("keeps the outside-write floor for text commands with an outside path", () => {
+    for (const [command, risks, floor, suppressed] of TEXT_OUTSIDE) {
+      const got = posix.explain("bash", { command });
+      expect([...got.risks].sort(), command).toEqual([...risks].sort());
+      expect([...got.floor].sort() as string[], command).toEqual([...floor].sort());
+      expect(got.suppressed.map((item) => item.code).sort(), command).toEqual(
+        [...suppressed].sort(),
+      );
     }
   });
 
@@ -1699,6 +1746,39 @@ describe("shell word rules", () => {
       windows.explain("powershell", { command });
     }
     expect(posix.classify("bash", { command: ":(){ :|:& };:" }).floor).toContain("fork_bomb");
+  });
+
+  /** A bridge with plan mode on; `run` returns the plan-mode block reason, if any. */
+  const planBridge = async () => {
+    const { handlers, commands } = loadBridge();
+    const ctx = context(() => {});
+    await commands.get("brandy-agent-plan")!("on", ctx);
+    return async (command: string) => {
+      const result = await handlers.get("tool_call")!(
+        { toolName: "bash", input: { command } },
+        ctx,
+      );
+      return result?.block && String(result.reason).startsWith("Plan mode") ? result : undefined;
+    };
+  };
+
+  it("blocks writes and unvouched text in plan mode", async () => {
+    const run = await planBridge();
+    for (const command of PLAN_BLOCKS) expect(await run(command), command).toBeDefined();
+  });
+
+  it("allows text commands in plan mode", async () => {
+    const run = await planBridge();
+    for (const command of PLAN_READS) expect(await run(command), command).toBeUndefined();
+  });
+
+  it("plan mode never allows what Default flags as destructive", async () => {
+    const run = await planBridge();
+    for (const command of bashCorpus()) {
+      const { risks } = posix.classify("bash", { command });
+      if (!risks.some((code) => code.startsWith("destructive:"))) continue;
+      expect(await run(command), command).toBeDefined();
+    }
   });
 
   it("blocks parser findings and git subcommands in plan mode", async () => {

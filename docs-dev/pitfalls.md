@@ -688,6 +688,13 @@ compared whole names: `git reset --har`, `git clean --for`,
 thing, and `git push --force-w` lost the `force_push` floor. Once the oracle is
 the post-change policy it no longer asks for the commands the PR made silent,
 so a test that derives the expected suppressed codes from the oracle fails.
+#111: plan mode ran the raw patterns without the policy's evidence, so it
+blocked `grep -rn shutdown src` while Default ran it. Its redirect pattern
+missed `echo x >|f` and `echo x >&f`, and its file-command pattern, anchored
+on `(^|\s)` like P-080, missed `echo $(touch f)`, `/bin/mv a b`, and
+`ls|tee f`; plan mode allowed all of them. #113: `rg --pre <program>` had no
+ask of its own, only no evidence, so `rg --pre sh x .` was silent, and the
+program it names escaped the privilege floor (`rg --pre=doas x .`).
 See P-080 for the earlier word-boundary fix.
 **Rule.** Shell parsing only adds risks; main's regex rules keep running on
 the raw text. A main ask is removed only with parser evidence of a listed
@@ -698,7 +705,11 @@ program that can run text. Match command names and git options on
 split, unquoted words; treat quoted arguments as code unless they are a known
 text argument. Check a text command's own options before treating its
 arguments as text. Never compare a git long option with `===` in a denylist:
-match destructive options by prefix and keep allowlists exact. Add each case to the `shell word rules` tests and keep the
+match destructive options by prefix and keep allowlists exact. Plan mode
+uses `writes()` with the policy's message evidence; the outside-path floor
+keeps the raw patterns. An option that runs a program needs its own ask, not
+only a lack of evidence. Read redirections from the parser's operators, not
+a regex. Add each case to the `shell word rules` tests and keep the
 `no regression from main` oracle test green. `internal/bridge/testdata/policy-<sha>.ts`
 is never edited in place. A PR that intentionally removes or narrows an ask
 adds a new oracle copied from its own post-change rules, named after that
