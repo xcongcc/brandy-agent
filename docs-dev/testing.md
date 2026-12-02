@@ -27,6 +27,7 @@ bun run check:web
 | Go unit | `go test ./internal/... .` | Settings, trust, sessions, MCP, pi configuration, files, Git, auth, process |
 | Release script | `sh scripts/test-release-verify.sh` | Draft asset checks in `scripts/release.sh` against synthetic drafts and a stub `gh`; release candidate versions in `publish` and the suggested version |
 | Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, release asset staging and assembly, release candidate update notes |
+| Workflows | `bun test scripts/workflows.test.ts` | Actions pinned to commit SHAs; the release waits for the full CI; the update key only in the npm-free `package` step. Built-in failing examples show each rule catches its regression |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
 | Real pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC start, state, commands, real session |
 | Manual QA | `bun run dev` | Interface, tools, approvals, layout, and cross-platform behavior |
@@ -35,7 +36,7 @@ bun run check:web
 
 - Go format check.
 - Go build and vet.
-- Release script tests.
+- Release script, release helper, and workflow tests.
 - Bun version pin check and its test.
 - Vite+ format, lint, and type checks.
 - Production frontend build.
@@ -120,7 +121,7 @@ Coverage:
 - `settings`: `autoTitle` loads as on from a file older than version 6 and keeps a saved value from version 6, a stored `ask` policy loads as `smart`, defaults, damaged file backup (at startup and while running; a refused change or failed write leaves the damaged file in place), unreadable file refusal and recovery, two stores on one file, concurrent saves, migration, validation, snapshot isolation.
 - `trust`: resource detection, ancestor `.agents/skills`, user global skill exclusion, pi trust record, `GitAllowed` for folders without resources, pi ancestors, and changed resources, unchanged pi-resource fields for folders without resources, and worktree trust inheritance.
 - `workspace`: repository discovery without git (`.git` directory and file, `commondir`, bare, nested, decoy and invalid levels, HEAD forms, non-searchable `objects`), checked against repositories git creates.
-- `agent`: the bridge environment (`BRANDY_AGENT_GUARD` gate, `BRANDY_AGENT_PERMISSION_MODE` from the request or the settings default, and `BRANDY_AGENT_AUTO_TITLE` from the setting), a mode refused for a resumed session or an unknown value, delta coalescing, record read limit, process I/O (response and diagnostics before exit, exit with a descendant holding the pipes, stalled and queued writes).
+- `agent`: the bridge environment (`BRANDY_AGENT_GUARD` gate, `BRANDY_AGENT_PERMISSION_MODE` from the request or the settings default, and `BRANDY_AGENT_AUTO_TITLE` from the setting), a mode refused for a resumed session or an unknown value, delta coalescing, record read limit, process I/O (response and diagnostics before exit, exit with a descendant holding the pipes, stalled and queued writes, a stderr flood with an over-long line that must not stall pi, and a mid-stream crash whose last text arrives before `exited`), and one ordered event path (pending deltas flushed before a status or extension UI event).
 
 The `shellpath`, `auth`, `piinfo`, and `agent` process tests re-run their Go test binaries as login shell or pi fixtures. They exercise real process starts without relying on the host's login scripts or pi installation. For the model list, version, and login shell probes on macOS and Linux, the fixture passes the actual stdout descriptor to a separate process. The test checks the probe result before releasing and reaping that process. The PTY test waits for output and exit events and includes cleanup while the child is waiting for input. On Windows it also runs through a `pi.cmd` wrapper in a directory whose name contains a space, and a process-tree test checks that a detached stand-in for the browser survives a normal exit, Cancel, and shutdown, while a console-attached child and a login process that both ignore the close event are gone after Cancel and shutdown.
 
@@ -217,7 +218,7 @@ Check:
 9. Top bar widths, in Chrome and in WebKit (Playwright): windows of 960, 1000, and 1280 px with the sidebar open, and 344 px, each at UI 11, 12, 14, 16, and 22, in English and Chinese, with each state label (Ready, Working, Needs input, Sleeping, Error) and an active companion, once with `?platform=windows` for the wider `Ctrl+K` hint. Record the header's `clientWidth` and stage (`data-topbar-stage`). Down to the 344 px design floor, nothing overflows the header, the Commands and right panel buttons are hit-testable at their centers, and with the title emptied the right group leaves at least 16 px. In WebKit, multiply `getBoundingClientRect` coordinates by the zoom before `elementFromPoint` (P-076).
 10. Layout by interface size, in Chrome and in WebKit (Playwright), with `?ui=N`: a 960 px window at UI 11, 14, 16, and 22 and a 1280 px window at UI 18 and 22, each on load and with the right panel open; windows of 900, 901, 1100, and 1101 px at UI 14; and 344 px at UI 14. Record the root's `clientWidth` and `data-layout-stage`, the transcript `<section>` width, the header and composer stages, whether each panel is static or an overlay with a scrim, and horizontal overflow. Expect stage 0 above 1100 px, 1 above 900 px, and 2 otherwise; a transcript of more than 620 px with only the sidebar docked and more than 460 px with both docked; and no overflow. A 960 px window at `?ui=22` starts with the sidebar hidden and no scrim; opening it overlays the transcript, and choosing a chat closes it. Changing the interface size in Settings without resizing the window moves the stage. The composer hides its send hint below 784 px in Full access and below 711 px in Default; check both edges at ±1 px. The Default and Auto chips are shields without text at every width, with the mode name in their tooltip and `aria-label`. Below 580 px the composer hides the thinking level and shows the Plan icon and the Full access shield without text; check that you can enter and leave Plan mode and switch between Default, Auto, and Full access at this width. With both panels open, shrink to stage 2 and verify that only the right overlay is visible; widening restores both open panels. Shrink again, once by resizing and once through the interface size in Settings, and close the right overlay by clicking outside it and by `Ctrl+Shift+G`: the sidebar stays hidden with no scrim; opening it shows it, and widening docks it.
 
-11. Error fallbacks: `?crash=<region>` (development preview only) makes a region throw while it renders. Regions are `root`, `message`, `tool`, `markdown`, `settings` (open Settings), `approval` (open the approval dock preview), and `right-panel`; `message` and `tool` crash only the first item. Check each fallback, that siblings keep rendering, Try again (it disarms the probe), and Copy details: the copied text has the "Recent interface errors" section with the region and no path or URL. Repeat with `?lang=zh`. `scripts/check-crash-probe.sh` (run by `scripts/check.sh`, the CI frontend job, and `scripts/release.sh build`) fails if the probe's marker reaches the production build.
+11. Error fallbacks: `?crash=<region>` (development preview only) makes a region throw while it renders. Regions are `root`, `message`, `tool`, `markdown`, `settings` (open Settings), `approval` (open the approval dock preview), and `right-panel`; `message` and `tool` crash only the first item. Check each fallback, that siblings keep rendering, Try again (it disarms the probe), and Copy details: the copied text has the "Recent interface errors" section with the region and no path or URL. Repeat with `?lang=zh`. `scripts/check-crash-probe.sh` (run by `scripts/check.sh`, the CI frontend job, and `scripts/release.sh web` and `build`) fails if the probe's marker reaches the production build.
 12. Tool output height, in Chrome and in WebKit (Playwright): with `?ui=11`, `?ui=14`, and `?ui=22`, and once in a short window (about 600 px tall), expand a tool card with long output (in the mock, the `bun add` card) and click Show all. The output's height is at most 70% of the transcript scroller's `clientHeight` (and at least 12rem), it scrolls inside the card, and the card header stays visible unless the 12rem floor applies (UI 22 in a 600 px window in Chrome). Docking and undocking the right panel and changing the interface size in Settings while expanded move the cap with the transcript. While a run streams with an unchanged window, `--transcript-height` on the scroller is not rewritten.
 
 Browser mode uses mock data. It does not replace a real pi test.
@@ -261,14 +262,14 @@ Recorded measurements:
 
 - Go format, module tidiness, build, vet, and tests.
 - Six cross-compile targets.
-- Frontend format, lint, type checks, bridge tests, Vitest, and build.
+- Frontend format, lint, type checks, bridge tests, Vitest, release helper and workflow tests, and build.
 - Documentation build.
 - Windows Go tests for `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown).
 - macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, and `internal/agent`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi, and the agent tests use a temporary shell script as pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
 
 `.github/workflows/security.yml` runs govulncheck (symbol level, GOOS linux, darwin, and windows) and `bun audit` on PRs that change dependencies, on `main`, and weekly. It blocks; acknowledgements are in `scripts/audit-allow.txt`. See [Dependencies](development.md#dependencies).
 
-`.github/workflows/release.yml` runs the release flow. It does not publish a draft.
+`.github/workflows/release.yml` runs the release flow. It first runs all of `ci.yml` on the tagged commit and builds nothing until that passes; see [Release workflow](release.md#release-workflow). It does not publish a draft.
 
 ## Known gaps
 

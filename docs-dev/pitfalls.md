@@ -422,8 +422,10 @@ catches them, but remove stale ranges rather than renaming one copy.
 **Symptom.** The action versions were several majors behind. `upload-artifact`
 v7 and `download-artifact` v8 are ESM-based, and v8 makes a digest mismatch a
 hard error instead of a warning. `action-gh-release` v3 runs on Node 24.
-**Rule.** Pin `checkout@v7` and `setup-go@v7`, keep `upload-artifact@v7` and
-`download-artifact@v8` on artifacts produced in the same run so hashes match,
+**Rule.** Pin every action to a commit SHA with its version in a comment
+(`checkout@<sha> # v7.0.1`); `scripts/workflows.test.ts` enforces it. Keep the
+`upload-artifact` v7 and `download-artifact` v8 lines on artifacts produced in
+the same run so hashes match,
 and keep `action-gh-release@v3`'s `draft: true` on re-runs. Build Windows on
 Ubuntu with NSIS and macOS on a macOS runner; a Linux runner cannot ad-hoc sign
 or create a DMG.
@@ -718,3 +720,30 @@ it closed and the menu item lookup failed (PR #79, `Composer.test.ts`).
 `frontend/src/lib/test-press.ts`. It sends the browser's event order and
 waits inside `act` for the frame the trigger opens on, so no state change is
 left for a later step.
+
+### P-084 — A stderr line over the scanner limit stopped the reader and stalled pi
+**Evidence.** #98: pi's stderr was read with a `bufio.Scanner` capped at 1 MiB.
+A longer diagnostic line made `Scan` fail with `bufio.ErrTooLong`, the loop
+ended, and nothing read the pipe again. pi kept writing diagnostics, the pipe
+buffer filled, pi blocked in `write(2)`, and every later RPC call timed out
+while the session looked hung.
+**Rule.** Never stop reading a child's pipe because one line is bad. stderr
+uses the same `readRecords` framing as stdout, with a 64 KiB line cap: a
+longer line is skipped without being buffered and the tail gets the marker
+`[diagnostic line too long]`. Blank stderr lines are dropped from the
+200-line crash tail. `TestStderrFloodDoesNotStallPi` and
+`TestStderrTailSkipsOverlongLine` cover it.
+
+### P-085 — Status events bypassed the coalescer and overtook the last deltas
+**Evidence.** #99: `Manager.Start` queued pi records through the coalescer
+but emitted `status` (`starting`, `ready`, `exited`) and `extension-ui`
+events directly. Text deltas wait up to 16 ms for the coalescer tick, while
+`exited` went out at once, so after a mid-stream crash the renderer received
+`exited` before the last text. A `text` event sets `streaming: true` in the
+chat store, so the crashed session showed as streaming again. An approval
+request could likewise appear before the text that preceded it.
+**Rule.** A manager has one ordered delivery path: every event goes through
+`coalescer.Push`. Non-record events are flush points: pending deltas are
+emitted first, then the event as is. Do not add a second, direct emit path.
+`TestMidStreamExitReportsInOrder` and `TestCoalescerFlushesBeforeStatus`
+cover it.

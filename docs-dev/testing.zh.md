@@ -27,6 +27,7 @@ bun run check:web
 | Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程 |
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
 | 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、发布资产的暂存与汇总、候选版本的更新说明 |
+| 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |
@@ -35,7 +36,7 @@ bun run check:web
 
 - Go 格式检查。
 - Go build 和 vet。
-- 发布脚本测试。
+- 发布脚本、发布辅助脚本和工作流测试。
 - Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
 - 生产前端构建。
@@ -120,7 +121,7 @@ go test ./internal/...
 - `settings`：版本 6 之前的文件把 `autoTitle` 读为开启，版本 6 保留已保存的值，保存的 `ask` 策略按 `smart` 读取、默认值、损坏文件备份（启动时和运行中；修改被拒绝或写入失败时损坏文件留在原处）、拒绝覆盖无法读取的文件及其恢复、同一文件上的两个存储、并发保存、迁移、校验、快照隔离。
 - `trust`：资源检测、祖先 `.agents/skills`、用户全局技能排除、pi 信任记录，没有资源的文件夹、pi 上级目录和资源变化时的 `GitAllowed`，没有资源的文件夹的 pi 资源字段保持不变，以及工作树信任继承。
 - `workspace`：不运行 git 的仓库查找（`.git` 目录和文件、`commondir`、裸仓库、嵌套目录、伪装和无效的层级、HEAD 的各种形式、不可访问的 `objects`），并与 git 创建的仓库对照。
-- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入）。
+- `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞和排队写入、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达），以及唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量）。
 
 `shellpath`、`auth`、`piinfo` 和 `agent` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的分离进程在正常退出、取消和关闭应用后都还在，而忽略关闭事件的控制台子进程和登录进程在取消和关闭应用后都已结束。
 
@@ -217,7 +218,7 @@ bun run dev:web
 9. 顶栏宽度，在 Chrome 和 WebKit（Playwright）中各测一次：侧边栏展开时的 960、1000、1280 px 窗口，以及 344 px 窗口，每种都在界面字号 11、12、14、16、22 下，中英文各一次，分别使用每个状态标签（就绪、运行中、需要输入、休眠、错误），并有当前伙伴；另用 `?platform=windows` 测一次更宽的 `Ctrl+K` 提示。记录顶栏的 `clientWidth` 和收起级别（`data-topbar-stage`）。直到 344 px 设计下限，没有内容超出顶栏，「命令」和右侧面板按钮的中心点可以命中，清空标题后右侧按钮组至少留出 16 px。在 WebKit 中，把 `getBoundingClientRect` 的坐标乘以缩放比例后再传给 `elementFromPoint`（P-076）。
 10. 按界面字号检查布局，在 Chrome 和 WebKit（Playwright）中各测一次，使用 `?ui=N`：960 px 窗口在字号 11、14、16、22 下，1280 px 窗口在字号 18、22 下，各在加载后和打开右侧面板后记录；字号 14 下的 900、901、1100、1101 px 窗口；以及字号 14 下的 344 px 窗口。记录根元素的 `clientWidth` 和 `data-layout-stage`、会话记录 `<section>` 的宽度、顶栏和输入框的级别、每个面板是静态停靠还是带遮罩的浮层，以及是否横向溢出。预期：宽于 1100 px 为级别 0，宽于 900 px 为级别 1，其余为级别 2；只停靠侧边栏时会话记录宽于 620 px，两个面板都停靠时宽于 460 px；没有溢出。960 px 窗口、`?ui=22` 启动时侧边栏隐藏且没有遮罩；打开后覆盖会话记录，选择对话后关闭。不调整窗口、只在设置中修改界面字号，级别会随之变化。输入框在完全权限时窄于 784 px、默认权限时窄于 711 px 隐藏发送提示，两个边界各在 ±1 px 处检查。默认权限和自动授权按钮在任何宽度下都只显示盾牌，提示框和 `aria-label` 为模式名称。窄于 580 px 时隐藏思考级别，「计划」按钮和完全权限按钮只显示图标；验证此时仍能进入和退出计划模式，并能在默认权限、自动授权和完全权限之间切换。打开两个面板后缩至级别 2，只显示右侧浮层；加宽后恢复两个已打开的面板。再分别通过调整窗口和在设置中修改界面字号缩至级别 2，分别点击浮层以外区域和按 `Ctrl+Shift+G` 关闭右侧浮层：侧边栏保持隐藏且没有遮罩；打开后显示，加宽后停靠。
 
-11. 错误兜底界面：`?crash=<区域>`（仅开发预览）让该区域在渲染时抛错。区域有 `root`、`message`、`tool`、`markdown`、`settings`（打开设置）、`approval`（打开审批面板预览）和 `right-panel`；`message` 和 `tool` 只让第一项出错。检查每个兜底界面、同级内容照常渲染、「重试」（会解除探针）以及「复制详情」：复制的文本有「Recent interface errors」一节，含区域名，不含路径或 URL。再用 `?lang=zh` 检查一遍。生产构建中出现探针标记时，`scripts/check-crash-probe.sh`（由 `scripts/check.sh`、CI 的 frontend 任务和 `scripts/release.sh build` 调用）会失败。
+11. 错误兜底界面：`?crash=<区域>`（仅开发预览）让该区域在渲染时抛错。区域有 `root`、`message`、`tool`、`markdown`、`settings`（打开设置）、`approval`（打开审批面板预览）和 `right-panel`；`message` 和 `tool` 只让第一项出错。检查每个兜底界面、同级内容照常渲染、「重试」（会解除探针）以及「复制详情」：复制的文本有「Recent interface errors」一节，含区域名，不含路径或 URL。再用 `?lang=zh` 检查一遍。生产构建中出现探针标记时，`scripts/check-crash-probe.sh`（由 `scripts/check.sh`、CI 的 frontend 任务以及 `scripts/release.sh web` 和 `build` 调用）会失败。
 12. 工具输出高度，在 Chrome 和 WebKit（Playwright）中各测一次：分别用 `?ui=11`、`?ui=14`、`?ui=22`，以及一个较矮的窗口（约 600 px 高），展开一张长输出的工具卡（mock 中为 `bun add` 卡片）并点击「展开全部」。输出高度不超过会话记录滚动区 `clientHeight` 的 70%（且不低于 12rem），在卡片内滚动；除非 12rem 下限生效（Chrome 中 600 px 窗口、字号 22），卡片标题保持可见。展开状态下停靠和取消停靠右侧面板、在设置中修改界面字号，上限随会话区变化。窗口不变、运行持续输出时，滚动区上的 `--transcript-height` 不被重写。
 
 浏览器模式使用 mock 数据，不能代替真实 pi 测试。
@@ -261,14 +262,14 @@ bun run dev:web
 
 - Go 格式、模块整洁、构建、vet、测试。
 - 六个目标的交叉编译。
-- 前端格式、lint、类型检查、bridge 测试、Vitest、构建。
+- 前端格式、lint、类型检查、bridge 测试、Vitest、发布辅助脚本和工作流测试、构建。
 - 文档站构建。
 - 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）。
 - 在 macOS 上运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi，agent 测试用临时 shell 脚本充当 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
 
 `.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。
 
-`.github/workflows/release.yml` 运行发布流程。它不会自动发布 draft。
+`.github/workflows/release.yml` 运行发布流程。它先对标签所在提交跑完整个 `ci.yml`，通过前不构建任何产物，见[发布工作流](release.zh.md#发布工作流)。它不会自动发布 draft。
 
 ## 已知缺口
 

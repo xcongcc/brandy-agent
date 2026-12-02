@@ -59,7 +59,7 @@ bun run dev:web
 1. Go 格式检查。范围是 Git 跟踪的 Go 文件。
 2. Go 模块整洁检查（`go mod tidy -diff`）。
 3. Go build、vet、test。`go.mod` 忽略 `node_modules`，npm 包可能带有 Go 代码。
-4. 发布脚本测试（`scripts/test-release-verify.sh`）。
+4. 发布脚本测试（`scripts/test-release-verify.sh`），然后是发布辅助脚本和工作流的 Bun 测试（`scripts/release-*.test.ts`、`scripts/workflows.test.ts`）。CI 的 `frontend` 任务也运行这些 Bun 测试。
 5. Bun 版本固定检查（`scripts/check-bun-version.sh` 及其测试 `scripts/test-bun-version.sh`）。
 6. Vite+ 格式、lint、类型检查。
 7. bridge Bun 测试。
@@ -92,6 +92,8 @@ Dependabot（`.github/dependabot.yml`）提交更新 PR：
 
 发布不满七天的版本会跳过（`cooldown`）。提交标题是 `build(deps): …`、`build(deps-dev): …` 和 `ci(deps): …`。
 
+工作流把每个 action 固定到完整的提交 SHA，版本写在注释里：`uses: actions/checkout@<40 位 SHA> # v7.0.1`。`scripts/workflows.test.ts` 拒绝标签或分支引用。GitHub Actions 的更新 PR 会同时改 SHA 和注释。手动新增或更换 action 时，用 `gh api repos/<owner>/<action>/git/ref/tags/<tag>` 取 SHA；`.object.type` 为 `tag` 时，再用 `gh api repos/<owner>/<action>/git/tags/<sha>` 取到它指向的提交。
+
 核对改动和链接指向的上游发布说明，等待 `CI` 和 `Security` 通过。涉及 UI 库（Streamdown、KaTeX、Mermaid、Base UI、Tailwind、xterm、React）的 Bun 分组还需要做 [`AGENTS.md`](../AGENTS.md) 中的 UI 检查。Go 模块分组需要运行 `bun run check`；`golang.org/x/sys` 或 `purego` 有变化时还要启动一次桌面应用。链接进应用的 Go 模块版本变化后，`package-macos` 作业和发版构建会报 `unreviewed Go module`，直到更新 `scripts/release-licenses.ts` 中 `reviewedGoModules` 的对应条目。对照两个版本的许可证文件，更新条目，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。Dependabot 无法完成这些步骤，因此在普通 PR 中做同样的更新，并关闭 Dependabot 的 PR。Bun 更新改变了打包进前端的包的版本时，桌面应用的第三方声明也会变化，`package-macos` 会报 `desktop notices changed`。对照该包新旧版本的许可证文本，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。部分包的版本固定写在 `scripts/release-licenses.ts` 中（CSS 列表、补充声明和许可证特例）：脚本会先报 `review CSS license for`、`review supplemental notice for` 或 `missing or unapproved license for`，到不了摘要这一步，对照许可证文本后更新对应条目的版本。这同样要用普通 PR 完成：在它的分支上按下文第 2、3 步重新生成 `bun.lock`，并关闭 Dependabot 的 PR。分组中的某个更新出问题时，评论 `@dependabot ignore <dependency> <version>`，或另开普通 PR 修复。只有更新改变了用户可见行为时才写 CHANGELOG。
 
 #### 合并 Bun 更新前重新生成锁文件
@@ -113,7 +115,7 @@ Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致
 
 - **Go 工具链**：`go.mod` 的 `go` 指令。CI 和发布构建都读取它。安全扫描报告标准库漏洞时提高它。
 - **Bun**：`package.json` 的 `packageManager`。工作流通过 `bun-version-file` 读取它；`scripts/check-bun-version.sh` 检查工作流以及 README、安装指南和本页写明的 Bun 版本与它一致。`@types/bun` 是类型依赖，由 Dependabot 单独更新。
-- **mygo**：Go 模块 `github.com/egoist/mygo` 与 npm 包 `mygo-cli`、`mygo-runtime` 同步发布，Dependabot 忽略这三个依赖。在同一个变更中升级它们，运行 `bun run generate`，并检查桌面窗口。
+- **mygo**：Go 模块 `github.com/egoist/mygo` 与 npm 包 `mygo-cli`、`mygo-runtime` 同步发布，Dependabot 忽略这三个依赖。在同一个变更中升级它们，运行 `bun run generate`，并检查桌面窗口。然后像发布的 `build` 任务那样，在 `node_modules` 为空的检出中运行 `scripts/release.sh package`（见[发布工作流](release.zh.md#发布工作流)），确认发布构建仍不需要任何 npm 包。
 - **govulncheck**：`scripts/audit.sh` 中的扫描器版本。漏洞数据库每次运行时在线获取。
 
 `package.json` 的 `overrides.katex` 是 `$katex`，跟随直接依赖 `katex`，lockfile 中只保留一个 KaTeX 版本。

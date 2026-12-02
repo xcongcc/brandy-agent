@@ -12,7 +12,7 @@ bun run check
 BRANDY_AGENT_VERSION=$(cat VERSION) ./scripts/release.sh build
 ```
 
-产物位于 `build/`。本地构建不能上传。`bun run build` 使用同一套检查，为当前平台打包。检查安装包内的名称、应用标识、版本、可执行文件和许可声明。用空档案和兼容的 pi 启动。通过一次源码构建不代表所有安装器和架构都已验证。
+产物位于 `build/`。本地构建不能上传。`bun run build` 使用同一套检查，为当前平台打包。`build` 由两步组成，两步也可以单独运行：`release.sh web` 构建前端、检查崩溃探针并生成许可声明；`release.sh package [mygo build 参数]` 让 mygo 用这些产物打包并签名，不运行 npm 代码，缺少 `web` 的产物时报错退出。检查安装包内的名称、应用标识、版本、可执行文件和许可声明。用空档案和兼容的 pi 启动。通过一次源码构建不代表所有安装器和架构都已验证。
 
 打包脚本在签名前生成 `THIRD_PARTY_NOTICES.md`，包括 Vite 打入应用的依赖、CSS 和素材声明，以及各桌面目标用到的 Go 依赖。缺少许可文本，或遇到未经审查的许可类型、Go 模块时，打包会停止。更新依赖时，核对实际许可条款和需要附带的声明，不要只为通过构建而加例外。
 
@@ -31,7 +31,7 @@ BRANDY_AGENT_VERSION=$(cat VERSION) ./scripts/release.sh build
 3. 需要下一个候选版本时，先修好 `main`，再推送下一个编号。不要移动或复用候选标签。
 4. 正式发布时在 `main` 上显式指定版本：`BRANDY_AGENT_VERSION=0.1.0 ./scripts/release.sh publish`。`publish` 拒绝候选版本。候选标签不算发布，建议版本和变更日志范围都忽略它们，但仍应显式指定版本。
 
-候选版本的更新说明由 `scripts/release.sh build` 处理。mygo 把与版本号完全一致的变更日志段落签入每份更新清单，因此遇到带 `-` 后缀的版本时，脚本把基础版本的段落写到 `.cache/release-notes/CHANGELOG.md`，标题换成候选版本，再通过 `BRANDY_AGENT_UPDATE_CHANGELOG` 交给 `mygo.config.ts`。`CHANGELOG.md` 没有基础版本段落时，构建停止。正式版本直接使用 `CHANGELOG.md`。
+候选版本的更新说明由 `scripts/release.sh package`（因而也由 `build`）处理。mygo 把与版本号完全一致的变更日志段落签入每份更新清单，因此遇到带 `-` 后缀的版本时，脚本把基础版本的段落写到 `.cache/release-notes/CHANGELOG.md`，标题换成候选版本，再通过 `BRANDY_AGENT_UPDATE_CHANGELOG` 交给 `mygo.config.ts`。`CHANGELOG.md` 没有基础版本段落时，构建停止。正式版本直接使用 `CHANGELOG.md`。
 
 mygo 用包管理器的版本格式命名 Linux 安装包（`brandy-agent_0.1.0~rc.2_amd64.deb`、`brandy-agent-0.1.0~rc.2-1.x86_64.rpm`）。发布暂存步骤把它们复制成下载表链接的 SemVer 文件名。Windows 文件版本资源只保留数字部分（`0.1.0.0`），版本字符串保留完整的候选版本号。
 
@@ -42,6 +42,24 @@ mygo 用包管理器的版本格式命名 Linux 安装包（`brandy-agent_0.1.0~
 3. 只在获准推送和发布时运行 `./scripts/release.sh publish <版本>`。脚本执行完整检查，推送 `main` 和标签，等待对应工作流，检查该标签的草稿产物，再发布。
 4. `./scripts/release.sh verify <版本>` 只核对已有草稿，不做修改。它校验资产摘要，并检查每份更新清单是否指向对应平台和架构的归档。
 
-工作流先构建各平台产物，不上传到 Releases。它核对包内的许可声明是否与源文件和生成文件一致，并用项目公钥验签。上传任务检查产物的版本、提交和摘要，再生成一份涵盖更新清单的 `SHA256SUMS`。远端标签必须指向已验证的提交，上传只写入已核验的草稿。刚创建的草稿在 GitHub 上可能短暂返回 404 或尚未出现在列表中，因此上传任务新建草稿后会对这两种情况重试，总计约 15 秒；其他错误或已有草稿返回 404 都立即失败。已上传的同内容资产会保留；内容不同时，使用新版本或经授权更正草稿。这些检查不能证明安装器或更新在目标机器上运行成功。
+工作流先构建各平台产物，不上传到 Releases（见[发布工作流](#发布工作流)）。它核对包内的许可声明是否与源文件和生成文件一致，并用项目公钥验签。上传任务检查产物的版本、提交和摘要，再生成一份涵盖更新清单的 `SHA256SUMS`。远端标签必须指向已验证的提交，上传只写入已核验的草稿。刚创建的草稿在 GitHub 上可能短暂返回 404 或尚未出现在列表中，因此上传任务新建草稿后会对这两种情况重试，总计约 15 秒；其他错误或已有草稿返回 404 都立即失败。已上传的同内容资产会保留；内容不同时，使用新版本或经授权更正草稿。这些检查不能证明安装器或更新在目标机器上运行成功。
 
 下载表在 [scripts/release-notes-header.md](../scripts/release-notes-header.md)，链接必须与 mygo 的实际产物一致。发布前逐个目标检查安装包、应用内的更新源和公钥，以及随包分发的许可证。
+
+## 发布工作流
+
+`.github/workflows/release.yml` 在推送 `v*` 标签或从标签手动运行时执行。各任务如下：
+
+1. `guard` 拦下不是从版本标签启动的运行。在分支上手动运行会在这里失败，后续任务全部跳过。
+2. `quality` 以只读权限、不带任何 secret 调用标签所在提交的 `ci.yml`。全部 CI 任务（包括 `package-macos`）通过后 `build` 才开始。发布提交不经 PR 检查直接进入 `main`，候选版本标签也可能打在任意提交上，这一步覆盖了这两种情况。
+3. `web` 与 `quality` 并行。它安装 npm 依赖并运行 `release.sh web`，不带 secret，只把 `frontend/dist` 和 `THIRD_PARTY_NOTICES.md` 作为 `brandy-web` 制品交给下一步。
+4. `build` 依赖 `quality` 和 `web`，每个平台运行一次。只有它持有更新私钥，所以它不运行 npm 代码：不安装依赖，不执行 `bun run`，不恢复 Go 或 Bun 缓存。它从 `brandy-web` 只复制 `frontend/dist` 和许可声明文件，建一个空的 `node_modules`，让 Bun 无法在导入时安装包，然后运行 `release.sh package`。只有这一步拿到 `MYGO_UPDATER_PRIVATE_KEY`。
+5. `upload` 依赖 `build`，是唯一能写仓库的任务。
+
+`scripts/workflows.test.ts`（由 `bun run check` 和 CI 运行）在以下情况失败：有 action 没有固定到提交 SHA；`build` 不再依赖 `quality` 和 `web`；私钥出现在别处；`build` 加入了 npm 代码或缓存恢复。不要给 `build` 加安装或依赖步骤。
+
+私钥在场时仍会运行的内容：mygo、Go 工具链、本仓库的 Go 代码及其 Go 模块依赖（mygo 会运行应用来生成 TypeScript 客户端）、解析 `mygo.config.ts` 的 Bun，以及各平台的签名和打包工具。因此 `mygo.config.ts` 只从 `mygo-cli` 导入类型；运行时导入 npm 包会让发布构建以 `Cannot find package` 失败。Go 依赖由 `go.sum` 锁定，并由 `bun run audit` 扫描。mygo 把整个环境（包括私钥）传给这些子进程，上游修改见 [#95](https://github.com/xcongcc/brandy-agent/issues/95)。
+
+不要在发布标签上手动启动 CI（`gh workflow run ci.yml --ref v…`）。它与发布中 `quality` 的调用共用并发组，会把后者取消；随后 `build` 和 `upload` 跳过，草稿不变。等这次多余的运行结束后，用 `gh run rerun <id>` 或 `./scripts/release.sh publish`（它会重跑被取消的运行）重新发布。
+
+发布运行比单独的 CI 慢：它先跑完整个 CI，`build` 也不使用 Go 缓存编译。

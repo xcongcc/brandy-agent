@@ -274,7 +274,7 @@ skills，以及 guard/status 扩展。注册我们自己的版本会遮蔽它们
 **现象。** action 版本落后几个大版本。`upload-artifact` v7 和
 `download-artifact` v8 基于 ESM，v8 把 digest 不匹配从警告变成硬错误。
 `action-gh-release` v3 跑在 Node 24 上。
-**规则。** 固定 `checkout@v7` 和 `setup-go@v7`；同一次运行产生的制品要一起用 `upload-artifact@v7` 和 `download-artifact@v8`，保证哈希一致；重跑时保留 `action-gh-release@v3` 的 `draft: true`。Windows 在 Ubuntu 上用 NSIS 构建，macOS 在 macOS 运行器上构建；Linux 运行器不能做临时签名或生成 DMG。
+**规则。** 每个 action 固定到提交 SHA，版本写在注释里（`checkout@<sha> # v7.0.1`），由 `scripts/workflows.test.ts` 检查；同一次运行产生的制品要一起用 `upload-artifact` v7 和 `download-artifact` v8，保证哈希一致；重跑时保留 `action-gh-release@v3` 的 `draft: true`。Windows 在 Ubuntu 上用 NSIS 构建，macOS 在 macOS 运行器上构建；Linux 运行器不能做临时签名或生成 DMG。
 
 ### P-061：PTY 退出可能和最后一次输出读取竞态
 **现象。** pty 登录测试本地通过，Ubuntu CI 失败，报
@@ -388,3 +388,11 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-083：测试按压缺少 `pointerdown` 会让 Base UI 菜单打开两次
 **证据。** Base UI 的菜单和选择框在鼠标 `mousedown` 之后的下一个动画帧打开，并忽略同一次按压结尾的 `click`；这个忽略依赖浏览器先发出的 `pointerdown`。测试辅助函数只派发 `mousedown`、`mouseup` 和 `click`，菜单由 `click` 立即打开，那一帧仍在排队。CI 机器较慢时，这一帧在下一步关闭菜单之后才执行，把菜单重新打开，于是后一次按压把它切换为关闭，菜单项查找失败（PR #79，`Composer.test.ts`）。
 **规则。** 测试中按压 Base UI 触发器一律使用 `frontend/src/lib/test-press.ts` 的 `pressWithMouse`。它按浏览器的事件顺序派发，并在 `act` 内等待触发器打开所依赖的那一帧，不给后续步骤留下待执行的状态变更。
+
+### P-084：超过扫描上限的 stderr 行让读取停止，pi 随之卡住
+**证据。** #98：pi 的 stderr 用上限 1 MiB 的 `bufio.Scanner` 读取。更长的诊断行让 `Scan` 以 `bufio.ErrTooLong` 失败，循环结束，之后再没有代码读这个管道。pi 继续写诊断，管道缓冲区写满，pi 阻塞在 `write(2)`，之后每个 RPC 调用都超时，会话看起来卡死。
+**规则。** 不要因为某一行有问题就停止读取子进程的管道。stderr 使用与 stdout 相同的 `readRecords` 分帧，单行上限 64 KiB：更长的行不缓冲、直接跳过，尾部记录标记行 `[diagnostic line too long]`。空白的 stderr 行不进入 200 行的崩溃尾部。由 `TestStderrFloodDoesNotStallPi` 和 `TestStderrTailSkipsOverlongLine` 覆盖。
+
+### P-085：状态事件绕过合并器，抢在最后的增量之前送达
+**证据。** #99：`Manager.Start` 让 pi 记录经过合并器排队，却直接发出 `status`（`starting`、`ready`、`exited`）和 `extension-ui` 事件。文本增量要等最多 16 ms 的合并周期，而 `exited` 立即发出，于是运行中途崩溃后，渲染进程先收到 `exited`，再收到最后的文本。聊天 store 收到 `text` 事件会设置 `streaming: true`，崩溃的会话因此又显示为生成中。审批请求同样可能出现在它之前的文本前面。
+**规则。** 每个 manager 只有一条有序的投递路径：所有事件都经过 `coalescer.Push`。非记录事件是刷新点：先发出待合并的增量，再原样发出该事件。不要再加第二条直接发出的路径。由 `TestMidStreamExitReportsInOrder` 和 `TestCoalescerFlushesBeforeStatus` 覆盖。
