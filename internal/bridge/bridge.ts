@@ -751,25 +751,33 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
       else if (text.startsWith(":")) destructive = true;
     }
   } else if (sub === "checkout") {
+    // Without a branch option `git checkout <opts> <path>` overwrites the path,
+    // so only a checkout that creates, tracks, or detaches a branch is harmless.
+    let branch = false;
     for (let j = 0; j < args.length; j++) {
       const text = args[j];
       if (text === "--") destructive = true;
       else if (text.startsWith("--")) {
         const opt = text.split("=")[0];
+        if (opt === "--track" || opt === "--detach") branch = true;
         if (opt === "--orphan") {
+          branch = true;
           if (!text.includes("=")) j++;
         } else if (!CHECKOUT_LONG.has(opt)) destructive = true;
       } else if (shortGroup(text)) {
         for (let i = 1; i < text.length; i++) {
           const letter = text[i];
           if (letter === "b" || letter === "B") {
+            branch = true;
             if (i === text.length - 1) j++;
             break;
           }
-          if (letter !== "t" && letter !== "q") destructive = true;
+          if (letter === "t") branch = true;
+          else if (letter !== "q") destructive = true;
         }
       }
     }
+    if (!branch) unknown = true;
   } else if (sub === "restore") {
     let staged = false;
     let worktree = false;

@@ -829,7 +829,9 @@ in the `-m`/`--message` value, or the command word is literally `echo`,
 arguments; **git** (`destructive_git`, `force_push`) — the command word is
 literally `git` with no global options, the subcommand is `push`, `checkout`,
 or `restore`, and every option is in that subcommand's table and not
-destructive. Every other hit keeps main's ask, including hits in comments
+destructive; a `checkout` also needs `--track`, `-t`, `-b`, `-B`, `--orphan`,
+or `--detach`, because without one its arguments may be paths it overwrites
+(`git checkout --quiet .`). Every other hit keeps main's ask, including hits in comments
 and in compound commands (`git push origin main && ls -f`). PowerShell is
 never dropped. The invariant is risks ⊇ main and floor ⊇ main except for
 codes listed in `explain().suppressed`. The test `no regression from main`

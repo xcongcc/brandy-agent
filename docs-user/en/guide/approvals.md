@@ -124,7 +124,7 @@ Smart reads a shell command word by word. When the whole command is one plain co
 
 - a commit or tag message: `git commit -m 'fix: su bug'`, `git tag -m 'su' v1`;
 - the arguments of `echo`, `printf`, `grep`, and `rg`: `echo sudo`, `grep -rn sudo .`;
-- the options of a `git push`, `git checkout`, or `git restore` without Git options before the subcommand: `git push origin feature-fix`, `git push --follow-tags`, `git push --force-if-includes`, `git checkout --track origin/x`, `git restore --staged f`.
+- the options of a `git push` or `git restore` without Git options before the subcommand, and of a `git checkout` that switches to a branch with `--track`, `-t`, `-b`, `-B`, `--orphan`, or `--detach`: `git push origin feature-fix`, `git push --follow-tags`, `git push --force-if-includes`, `git checkout --track origin/x`, `git restore --staged f`. Any other `git checkout` with options, such as `git checkout --quiet .`, still asks because it can overwrite files.
 
 These do not trigger the privilege and Git checks. Anything else keeps the plain checks, so `git push origin main && ls -f`, `echo sudo | sh`, and `ls # needs sudo` still ask. Other quoted arguments are read as commands, so `bash -c 'sudo ls'` and `ssh host "sudo reboot"` ask. PowerShell commands always keep the plain checks. The other checks, such as recursive deletion, also read quoted text: `git commit -m "rm -rf build"` asks.
 

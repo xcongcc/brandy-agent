@@ -124,7 +124,7 @@ Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（�
 
 - 提交或标签说明：`git commit -m 'fix: su bug'`、`git tag -m 'su' v1`；
 - `echo`、`printf`、`grep`、`rg` 的参数：`echo sudo`、`grep -rn sudo .`；
-- 子命令前没有 Git 选项的 `git push`、`git checkout`、`git restore` 的选项：`git push origin feature-fix`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`。
+- 子命令前没有 Git 选项的 `git push`、`git restore` 的选项，以及用 `--track`、`-t`、`-b`、`-B`、`--orphan` 或 `--detach` 切换分支的 `git checkout` 的选项：`git push origin feature-fix`、`git push --follow-tags`、`git push --force-if-includes`、`git checkout --track origin/x`、`git restore --staged f`。其他带选项的 `git checkout`（例如 `git checkout --quiet .`）可能覆盖文件，仍然询问。
 
 这些不触发提权和 Git 检查。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。其他检查（例如递归删除）同样读取引号中的文字：`git commit -m "rm -rf build"` 会询问。
 

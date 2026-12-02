@@ -1647,6 +1647,15 @@ const REVIEW = [
   "GIT_DIR=x git push --follow-tags",
   "env GIT_SSH_COMMAND=x git push origin feature-fix",
   "git push origin feature-fix; git status",
+  // A checkout without a branch option overwrites the path.
+  "git checkout --quiet .",
+  "git checkout --progress f",
+  "git checkout --no-progress .",
+  "git checkout --no-guess src/a.ts",
+  "git checkout --guess README.md",
+  "git checkout --no-track f",
+  "git checkout --recurse-submodules .",
+  "git checkout --no-recurse-submodules f",
 ];
 
 // Main asks for these, and no evidence may drop the ask.
