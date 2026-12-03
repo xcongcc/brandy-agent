@@ -4,6 +4,7 @@ import type { PermissionPolicy } from "../lib/types";
 import { oneLineTitle, userText } from "../lib/session-title";
 import {
   normalizeUsage,
+  sameUsage,
   type Attachment,
   type CommandInfo,
   type ExtensionDialog,
@@ -100,6 +101,11 @@ export type ChatSession = {
   statuses: Record<string, string>;
   widgets: Record<string, string[]>;
   extensionTitle?: string;
+  /**
+   * Events pi sent for this session before the page knew its id, beyond
+   * what the page keeps for that time. The chat shows a notice when set.
+   */
+  droppedEarlyEvents?: number;
   startedAt: number;
 };
 
@@ -218,6 +224,15 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
     }
     case "message_update": {
       const chunk = event.assistantMessageEvent;
+      // The page does not show tool-call arguments while they stream, so a
+      // tool-call delta changes the session only through a new usage.
+      if (
+        chunk.type === "toolcall_delta" &&
+        cur.live &&
+        (event.usage === undefined || sameUsage(event.usage, cur.live.usage))
+      ) {
+        return cur;
+      }
       const live = ensureLive(cur);
       const next: LiveAssistant = {
         ...live,

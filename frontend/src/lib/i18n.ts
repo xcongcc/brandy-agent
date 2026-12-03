@@ -620,6 +620,8 @@ export const zh = {
   "Earlier messages are not loaded.": "更早的消息尚未加载。",
   "Could not load earlier messages": "无法加载更早的消息",
   "The session file changed. Showing its latest messages.": "会话文件已变化，现显示其最新消息。",
+  "Some updates from pi were lost while this chat started, so what is shown may be incomplete.":
+    "此对话启动时丢失了部分来自 pi 的更新，显示的内容可能不完整。",
   "Redacted thinking": "已隐藏的思考",
   Shell: "终端",
   Read: "读取",

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -93,8 +94,9 @@ func runProcessFixture(mode string) {
 		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true}`+"\n", id)
 		_, _ = io.Copy(io.Discard, in)
 		os.Exit(0)
-	case "stream-exit":
-		// Starts a run and crashes in the middle of its text.
+	case "stream-exit", "stream-approval-exit":
+		// Starts a run and crashes in the middle of its text, after asking
+		// for an approval in stream-approval-exit.
 		in := bufio.NewReader(os.Stdin)
 		fmt.Fprintln(os.Stdout, pitest.HandshakeFrame())
 		id := readCommandFrom(in)
@@ -105,8 +107,46 @@ func runProcessFixture(mode string) {
 		for _, delta := range streamExitDeltas {
 			fmt.Fprintf(os.Stdout, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":%q}}`+"\n", delta)
 		}
+		if mode == "stream-approval-exit" {
+			fmt.Fprintln(os.Stdout, streamApproval)
+		}
 		fmt.Fprintln(os.Stderr, "crash")
 		os.Exit(3)
+	case "flood-or-text":
+		// Behaves by prompt: "flood" streams floodDeltas as tool-call
+		// arguments, asks for an approval, and then waits for an answer that
+		// never comes; anything else streams streamExitDeltas as text and
+		// settles.
+		in := bufio.NewReader(os.Stdin)
+		fmt.Fprintln(os.Stdout, pitest.HandshakeFrame())
+		id := readCommandFrom(in)
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true,"data":{}}`+"\n", id)
+		line, _ := in.ReadBytes('\n')
+		var prompt struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(line, &prompt)
+		out := bufio.NewWriter(os.Stdout)
+		fmt.Fprintf(out, `{"type":"response","id":%q,"command":"prompt","success":true,"data":{"disposition":"started"}}`+"\n", prompt.ID)
+		fmt.Fprintln(out, `{"type":"agent_start"}`)
+		if prompt.Message == "flood" {
+			fmt.Fprintln(out, `{"type":"message_update","usage":{"output":0},"assistantMessageEvent":{"type":"toolcall_start","contentIndex":0,"id":"t1","toolName":"write"}}`)
+			for i, delta := range floodDeltas() {
+				fmt.Fprintf(out, `{"type":"message_update","usage":{"output":%d},"assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":%q}}`+"\n", i, delta)
+			}
+			fmt.Fprintln(out, streamApproval)
+		} else {
+			for _, delta := range streamExitDeltas {
+				fmt.Fprintf(out, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":%q}}`+"\n", delta)
+			}
+			fmt.Fprintln(out, `{"type":"agent_settled","aborted":false}`)
+		}
+		if err := out.Flush(); err != nil {
+			os.Exit(50)
+		}
+		_, _ = io.Copy(io.Discard, in)
+		os.Exit(0)
 	case "frames-respond":
 		// Writes a status and a record, then the response, then another
 		// status, and waits for stdin to close.
@@ -144,6 +184,20 @@ const oversizeLimit = 1 << 20
 // streamExitDeltas is the text the stream-exit fixture writes before it
 // crashes.
 var streamExitDeltas = []string{"one ", "two ", "three"}
+
+// streamApproval is the approval request the fixtures write after their
+// deltas.
+const streamApproval = `{"type":"extension_ui_request","id":"a1","method":"confirm","title":"Allow?","message":"write"}`
+
+// floodDeltas are the tool-call argument deltas of the flood-or-text
+// fixture's "flood" prompt.
+func floodDeltas() []string {
+	deltas := make([]string, 5000)
+	for i := range deltas {
+		deltas[i] = strconv.Itoa(i) + ","
+	}
+	return deltas
+}
 
 func readCommandID() string {
 	return readCommandFrom(bufio.NewReader(os.Stdin))
@@ -611,11 +665,18 @@ func TestStderrFloodDoesNotStallPi(t *testing.T) {
 }
 
 func TestMidStreamExitReportsInOrder(t *testing.T) {
+	t.Run("text then exit", func(t *testing.T) { checkMidStreamExit(t, "stream-exit") })
+	// The page shows the approval only after all text before it, and the
+	// exit after the approval.
+	t.Run("text then approval then exit", func(t *testing.T) { checkMidStreamExit(t, "stream-approval-exit") })
+}
+
+func checkMidStreamExit(t *testing.T, mode string) {
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(processModeEnv, "stream-exit")
+	t.Setenv(processModeEnv, mode)
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	events := make(chan Event, 256)
 	m := newTestManager(t, nil, fixedExecutable(self), func(ev Event) { events <- ev })
@@ -671,7 +732,7 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 
 	var statuses []string
 	var text strings.Builder
-	agentStart, firstText, exitedAt := -1, -1, -1
+	agentStart, firstText, lastText, approval, exitedAt := -1, -1, -1, -1, -1
 	for i, ev := range got {
 		if ev.SessionID != info.ID {
 			continue
@@ -699,7 +760,13 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 			if firstText < 0 {
 				firstText = i
 			}
+			lastText = i
 			text.WriteString(ev.Delta)
+		case "extension-ui":
+			if string(ev.Raw) != streamApproval || approval >= 0 {
+				t.Fatalf("unexpected extension UI event: %+v", ev)
+			}
+			approval = i
 		}
 	}
 	if !slices.Equal(statuses, []string{"starting", "ready", "exited"}) {
@@ -710,6 +777,101 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 	}
 	if want := strings.Join(streamExitDeltas, ""); text.String() != want {
 		t.Fatalf("text = %q, want %q", text.String(), want)
+	}
+	if mode == "stream-approval-exit" && (approval < lastText || approval > exitedAt) {
+		t.Fatalf("approval at %d, last text at %d, exited at %d: %+v", approval, lastText, exitedAt, got)
+	}
+	if mode == "stream-exit" && approval >= 0 {
+		t.Fatalf("approval without a request: %+v", got)
+	}
+}
+
+// A session stalled on an approval, after flooding tool-call arguments,
+// holds up no other session: B runs to the end while A still waits. A's
+// argument deltas join back to what it wrote, and its approval comes after
+// all of them.
+func TestStalledSessionDoesNotHoldAnother(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(processModeEnv, "flood-or-text")
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	events := make(chan Event, 8192)
+	m := newTestManager(t, nil, fixedExecutable(self), func(ev Event) { events <- ev })
+	t.Cleanup(m.shutdown)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	start := func(prompt string) string {
+		t.Helper()
+		info, err := m.Start(ctx, StartRequest{Cwd: workDir(t, m)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: prompt})
+		if err != nil || res.Disposition != "started" {
+			t.Fatalf("prompt = %+v, %v", res, err)
+		}
+		return info.ID
+	}
+	var got []Event
+	waitFor := func(what string, pred func(Event) bool) {
+		t.Helper()
+		for {
+			select {
+			case ev := <-events:
+				got = append(got, ev)
+				if pred(ev) {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatalf("no %s; events so far: %d", what, len(got))
+			}
+		}
+	}
+
+	a := start("flood")
+	waitFor("approval from A", func(ev Event) bool { return ev.SessionID == a && ev.Kind == "extension-ui" })
+	b := start("hi")
+	waitFor("agent_settled from B", func(ev Event) bool {
+		return ev.SessionID == b && ev.Kind == "event" && strings.Contains(string(ev.Raw), `"agent_settled"`)
+	})
+	if m.info(a).ID == "" {
+		t.Fatal("A is no longer running")
+	}
+
+	var args, text strings.Builder
+	lastDelta, approval := -1, -1
+	for i, ev := range got {
+		switch {
+		case ev.SessionID == b && ev.Kind == "text":
+			text.WriteString(ev.Delta)
+		case ev.SessionID != a:
+		case ev.Kind == "status" && ev.Status == "exited":
+			t.Fatalf("A exited: %+v", ev)
+		case ev.Kind == "extension-ui":
+			approval = i
+		case ev.Kind == "event" && strings.Contains(string(ev.Raw), `"toolcall_delta"`):
+			var rec struct {
+				AssistantMessageEvent struct {
+					Delta string `json:"delta"`
+				} `json:"assistantMessageEvent"`
+			}
+			if err := json.Unmarshal(ev.Raw, &rec); err != nil {
+				t.Fatal(err)
+			}
+			args.WriteString(rec.AssistantMessageEvent.Delta)
+			lastDelta = i
+		}
+	}
+	if want := strings.Join(floodDeltas(), ""); args.String() != want {
+		t.Fatalf("A's arguments joined to %d bytes, want %d", args.Len(), len(want))
+	}
+	if approval < lastDelta {
+		t.Fatalf("A's approval at %d, before its delta at %d", approval, lastDelta)
+	}
+	if want := strings.Join(streamExitDeltas, ""); text.String() != want {
+		t.Fatalf("B's text = %q, want %q", text.String(), want)
 	}
 }
 

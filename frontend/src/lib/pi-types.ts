@@ -207,6 +207,25 @@ export type ExtensionUIResponse = {
   cancelled?: boolean;
 };
 
+/** Whether two usage objects hold the same numbers once normalized. */
+export function sameUsage(a: unknown, b: unknown): boolean {
+  const x = normalizeUsage(a);
+  const y = normalizeUsage(b);
+  if (!x || !y) return x === y;
+  return (
+    x.input === y.input &&
+    x.output === y.output &&
+    x.cacheRead === y.cacheRead &&
+    x.cacheWrite === y.cacheWrite &&
+    x.totalTokens === y.totalTokens &&
+    x.cost.input === y.cost.input &&
+    x.cost.output === y.cost.output &&
+    x.cost.cacheRead === y.cost.cacheRead &&
+    x.cost.cacheWrite === y.cost.cacheWrite &&
+    x.cost.total === y.cost.total
+  );
+}
+
 /** Normalizes a provider usage object; agents and older sessions vary. */
 export function normalizeUsage(raw: unknown): Usage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
