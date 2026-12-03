@@ -205,6 +205,9 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 
   仍然允许：`sed -n`、`tar -t`、`unzip -l`、`gzip -c`、不带 `-o` 的 `sort`、`git config --get`、`git branch`、`git fetch`、`git tag -l`、`git stash list`/`show`、`git apply --check`/`--stat`、`npm ls`/`view`、`yarn prettier --check .`，以及与之前一样的脚本运行命令：`npm test`/`npm run`、`yarn <脚本>`/`yarn run`、`pnpm <脚本>`/`pnpm run`、`bun <脚本或文件>`/`bun run`/`bun test`、`go test`/`run`/`vet`/`build`、`cargo build`/`test`/`run`/`check`/`clippy`、`uv run`、`poetry run`、`make`。它们仍可能写文件，见[计划模式的边界](#计划模式的边界)。
 - 在 Windows 上按 Smart 的方式读取命令名：`git.exe push`、`TOUCH f`、`sed.exe -i` 会被阻止。
+- 在 PowerShell 中，阻止修改文件或系统状态的 cmdlet：`Set-Content`、`Add-Content`、`Out-File`、`Clear-Content`、`Remove-Item`、`New-Item`、`Copy-Item`、`Move-Item`、`Rename-Item`、`Set-ItemProperty`/`New-ItemProperty`（包括注册表）、`Export-Csv`、`Expand-Archive`、`Invoke-WebRequest -OutFile`、`Start-Process`，以及动词表示修改的任何 cmdlet（`Set-`、`New-`、`Remove-`、`Install-`、`Stop-` 等），连同它们的别名（`del`、`ri`、`ni`、`md`、`copy`、`move`、`ren`、`sc`、`sp`、`start` 等），出现在 `$x =` 之后、`{ … }` 中或 `&` 之后也一样。还会阻止 `ForEach-Object Delete`（`% Delete`、`MoveTo`、`CopyTo` 等）；`[IO.File]::WriteAllText` 以及其他 `[IO.File]`/`[IO.Directory]` 写操作，和 `[IO.Compression.ZipFile]::ExtractToDirectory`；以及 `cmd /c del` 和其他 `cmd` 文件命令。带 `-WhatIf` 的 cmdlet 可以运行。`Get-*`、`Select-String`、`Test-Path`、`Measure-Object`、`Format-*`、`Out-String`、`Write-Output`、`Set-Location` 可以运行。
+- 在所有 shell 中阻止只读形式以外的 Windows 程序：`reg`（`reg query` 除外）、带修改的 `icacls`、`cipher`（不带参数或 `/c` 除外）、`bcdedit`（`/enum`、`/v` 除外）、`schtasks`（`/query` 除外；`/run` 和 `/end` 也会被阻止）、`sc.exe`（`query`、`qc`、`queryex` 等除外）、`fsutil`（查询形式和 `fsinfo` 除外）、`robocopy`（只带 `/l` 时除外）、`xcopy`（`/l` 除外）、`attrib +x`/`-x`、`setx`、`takeown`、`mklink`、`format`、`diskpart`、`msiexec`、list/search/info 以外的 `winget`/`choco`/`scoop`，以及 `certutil -urlcache`/`-decode`/`-encode`。
+- 重定向到 `/dev/null`，或在 PowerShell 中重定向到 `$null` 或 `NUL`，不写文件，可以运行（`ls 2>/dev/null`、`Get-Item x 2>$null`）。打印的文字可以运行：bash 中的 `echo "rm -rf x"` 和 PowerShell 中的 `Write-Host "rm x"`。
 - 允许按 Smart 的文字读取方式（见 [Smart 检查什么](#smart-检查什么)）命中只在文字中的 `grep`、`rg`、`echo` 或 `printf` 命令，例如 `grep -rn "rm -rf" src`、`echo "rm -rf x"`，以及带引号的搜索词只是一个文件命令名的搜索，例如 `git log -S "rm"`、`find . -name "cp"`。其他带引号的参数按命令读取，所以 `git log -S "touch f"` 会被阻止。带重定向（`grep x src > out`、`echo x >| f`）或位于复合命令中时会被阻止。
 - 让模型先输出计划。
 
@@ -222,7 +225,7 @@ brandy 无法判断列出的 guard 是否已在运行中的会话里生效。
 - **通过配置或选项运行的程序：** `git -c core.fsmonitor='touch f' status`、`git fetch --upload-pack='touch f' origin`、`git grep -O'sh -c "touch f"' x`、Git 别名（`git co`）；`rsync -e 'sh -c …'`、`--rsh`、`--rsync-path`；`~/.curlrc`、`~/.wgetrc`。
 - **传输和附带文件：** `curl -T file u` 上传（`-T`、`file:` 地址）；`curl --ssl-sessions f`、`curl -w '%output{f}'`；`wget -b`（写入 `wget-log`）、`wget --hsts-file f`。
 - **按路径运行的脚本和工具：** `python3 x.py`、`npm test`、`npm run build`、`make`、`go test`、`go build`、`cargo build`，以及会先同步环境（写入 `uv.lock` 和 `.venv`）的 `uv run`。`eslint --cache` 会写入 `.eslintcache`。计划模式只阻止通过命令行或 stdin 给出的代码。
-- **写文件的 PowerShell cmdlet，** 例如 `Set-Content` 和 `Remove-Item`。
+- **计划模式不读取的 PowerShell 代码：** 实例方法（`(Get-Item f).Delete()`、`$sw.WriteLine()`）、`Add-Type` 的 C# 代码、COM 对象、`Invoke-CimMethod`/`Invoke-WmiMethod`、存放在变量中的命令或脚本块（`& $cmd`），以及运行时拼出来交给 `Invoke-Expression` 的字符串。
 - **不在表中的其他程序，** 例如 `git pack-objects`，以及由 `RIPGREP_CONFIG_PATH` 这类配置重定向的输出。
 
 需要严格只读时，使用只读文件系统、容器或受限账户。

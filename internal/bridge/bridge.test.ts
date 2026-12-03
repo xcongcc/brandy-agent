@@ -25,10 +25,15 @@ import {
   HARMLESS,
   INVERSES,
   KEEP,
+  NULL_SINK_BLOCKS,
+  NULL_SINK_READS,
   PLAN_BLOCKS,
   PLAN_READS,
   POSIX_NAMES,
   POSIX_OPTIONS,
+  POWERSHELL_PLAN_BLOCKS,
+  POWERSHELL_PLAN_READS,
+  POWERSHELL_PREFIXES,
   RECORDED,
   RECORDED_WINDOWS,
   REVIEW,
@@ -1413,10 +1418,14 @@ describe("approval policy", () => {
   });
 
   it("runs in-workspace PowerShell writes silently, off the floor", () => {
-    expect(posix.classify("powershell", { command: "Set-Content ./out.txt 'x'" })).toEqual({
-      risks: [],
-      floor: [],
-    });
+    for (const command of [
+      "Set-Content ./out.txt 'x'",
+      "Remove-Item f",
+      "New-Item d",
+      "$null = New-Item d",
+    ]) {
+      expect(posix.classify("powershell", { command }), command).toEqual({ risks: [], floor: [] });
+    }
   });
 
   describe("Windows paths", () => {
@@ -1777,7 +1786,10 @@ describe("shell word rules", () => {
    * A bridge with plan mode on; `run` returns the plan-mode block reason, if
    * any. With `windows` the bridge runs with the Windows platform.
    */
-  const planBridge = async ({ windows = false }: { windows?: boolean } = {}) => {
+  const planBridge = async ({
+    windows = false,
+    tool = "bash",
+  }: { windows?: boolean; tool?: string } = {}) => {
     const { handlers, commands } = windows
       ? loadBridge(
           { BRANDY_AGENT_WORKSPACE: "C:\\work\\project" },
@@ -1787,13 +1799,44 @@ describe("shell word rules", () => {
     const ctx = context(() => {});
     await commands.get("brandy-agent-plan")!("on", ctx);
     return async (command: string) => {
-      const result = await handlers.get("tool_call")!(
-        { toolName: "bash", input: { command } },
-        ctx,
-      );
+      const result = await handlers.get("tool_call")!({ toolName: tool, input: { command } }, ctx);
       return result?.block && String(result.reason).startsWith("Plan mode") ? result : undefined;
     };
   };
+
+  it("blocks PowerShell writes in plan mode, under every PowerShell prefix", async () => {
+    const run = await planBridge({ windows: true, tool: "powershell" });
+    for (const [open, close] of POWERSHELL_PREFIXES) {
+      for (const row of POWERSHELL_PLAN_BLOCKS) {
+        const command = `${open}${row}${close}`;
+        expect(await run(command), command).toBeDefined();
+      }
+    }
+  });
+
+  it("allows PowerShell reads, text, and null sinks in plan mode", async () => {
+    const run = await planBridge({ windows: true, tool: "powershell" });
+    for (const command of POWERSHELL_PLAN_READS) {
+      expect(await run(command), command).toBeUndefined();
+    }
+  });
+
+  it("allows bash null sinks and blocks other redirections in plan mode", async () => {
+    for (const windows of [false, true]) {
+      const run = await planBridge({ windows });
+      for (const command of NULL_SINK_READS) expect(await run(command), command).toBeUndefined();
+      for (const command of NULL_SINK_BLOCKS) expect(await run(command), command).toBeDefined();
+    }
+  });
+
+  it("keeps Default and the floor for plan-only text and null sinks", () => {
+    expect(windows.classify("powershell", { command: 'Write-Host "sudo ls"' })).toEqual({
+      risks: ["destructive:privilege"],
+      floor: ["privilege"],
+    });
+    const sink = posix.classify("bash", { command: "echo x >|/dev/null" });
+    expect(sink.floor).toContain("outside_write");
+  });
 
   it("blocks writes and unvouched text in plan mode", async () => {
     const run = await planBridge();
