@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
+import { noteOf, withoutField, type FetchNote, type ParamField } from "../lib/fetched-params";
 import { t, type MessageKey } from "../lib/i18n";
 import { isImeEnter } from "../lib/ime";
 import { thinkingLevelLabel, validateLevels } from "../lib/thinking-levels";
@@ -33,6 +34,7 @@ import { useWidthStage } from "../lib/use-width-stage";
 import type {
   AvailableModel,
   ConfiguredModel,
+  ListedModel,
   Provider,
   ProviderInput,
   ProviderModel,
@@ -41,7 +43,7 @@ import type {
 } from "../mygo";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoginUnsupportedNote } from "./LoginUnsupported";
-import { ProviderModelFetch } from "./ProviderModelFetch";
+import { ProviderModelFetch, requestKeyOf } from "./ProviderModelFetch";
 import { ProviderModelRow } from "./ProviderModelRow";
 
 const THINKING_LEVELS = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -1130,8 +1132,34 @@ export function ProviderForm({
   // The grid's width comes from the dialog, not from its columns.
   const [grid, columns] = useWidthStage<HTMLDivElement, 1 | 2>(providerColumns, 2);
   const patch = (next: Partial<ProviderInput>) => onChange({ ...input, ...next });
+  // Notes on rows added from a fetched list, by model id. They belong to that
+  // list: a change of the inputs it was fetched with drops them.
+  const requestKey = requestKeyOf(input);
+  const [fetchNotes, setFetchNotes] = useState<{ key: string; byId: Map<string, FetchNote> }>();
+  const notes = fetchNotes?.key === requestKey ? fetchNotes.byId : undefined;
   const patchModel = (index: number, next: Partial<ProviderModel>) => {
     const models = input.models.map((m, i) => (i === index ? { ...m, ...next } : m));
+    const id = input.models[index]?.id.trim() ?? "";
+    let note = notes?.get(id);
+    for (const field of ["contextWindow", "maxTokens", "reasoning"] as ParamField[]) {
+      if (note && field in next) note = withoutField(note, field);
+    }
+    if (notes && note !== notes.get(id)) {
+      const byId = new Map(notes);
+      if (note) byId.set(id, note);
+      else byId.delete(id);
+      setFetchNotes({ key: requestKey, byId });
+    }
+    patch({ models });
+  };
+  const addFetchedModels = (models: ProviderModel[], added: ListedModel[]) => {
+    const byId = new Map(notes);
+    for (const model of added) {
+      const note = noteOf(model);
+      if (note) byId.set(model.id, note);
+      else byId.delete(model.id);
+    }
+    setFetchNotes({ key: requestKey, byId });
     patch({ models });
   };
   return (
@@ -1219,17 +1247,14 @@ export function ProviderForm({
       ) : null}
 
       <div className="mt-3 border-t border-border pt-2.5">
-        <ProviderModelFetch
-          input={input}
-          busy={busy}
-          onModelsChange={(models) => patch({ models })}
-        />
+        <ProviderModelFetch input={input} busy={busy} onModelsChange={addFetchedModels} />
         <div className="mt-1.5 space-y-1.5">
           {input.models.map((model, index) => (
             <ProviderModelRow
               key={index}
               model={model}
               loaded={loadedModel(loaded, model)}
+              note={notes?.get(model.id.trim())}
               busy={busy}
               onChange={(next) => patchModel(index, next)}
               onRemove={() => patch({ models: input.models.filter((_, i) => i !== index) })}

@@ -2,6 +2,7 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setLocale, t } from "../lib/i18n";
 import { pressWithMouse } from "../lib/test-press";
 import type { ListModelsRequest, ListModelsResult, ProviderInput } from "../mygo";
 import { ProviderForm } from "./PiConfigDialog";
@@ -54,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -337,5 +339,136 @@ describe("ProviderModelFetch", () => {
     await fetchModels();
     act(() => root.render(createElement("div")));
     expect(calls[0]!.signal.aborted).toBe(true);
+  });
+  const listed = [
+    { id: "a-1", contextWindow: 999 },
+    { id: "b-2", name: "B Two", contextWindow: 128000, maxTokens: 8000, reasoning: true },
+    {
+      id: "c-3",
+      maxTokens: 4096,
+      issues: [
+        { field: "contextWindow", source: "context_length", code: "not_positive", value: "-1" },
+      ],
+    },
+    { id: "d-4" },
+  ];
+  // The row of a model: its id input sits in the row's first line.
+  const row = (id: string) =>
+    [...host.querySelectorAll<HTMLInputElement>(`input[aria-label="${t("Model id")}"]`)].find(
+      (el) => el.value === id,
+    )!.parentElement!.parentElement!;
+  const numberInputs = (el: HTMLElement) => [
+    ...el.querySelectorAll<HTMLInputElement>("input[type=number]"),
+  ];
+
+  it("adds every fetched model with the parameters it declares and keeps existing rows", async () => {
+    const manual = { id: "a-1", name: "Mine", contextWindow: 5000, reasoning: false };
+    renderForm(draft({ models: [manual] }));
+    await fetchModels();
+    await answer({ models: listed });
+    expect(option("b-2").textContent).toContain("B Two · 128K context · 8K output · reasoning");
+    expect(option("c-3").textContent).toContain("4.1K output · Needs manual check");
+    // Not preselected: the count is what the button would add.
+    expect(status()).toContain("4 models found · 1 added");
+    await act(async () => buttonNamed("Add all (3)")!.click());
+    expect(latest.models).toEqual([
+      manual,
+      {
+        id: "b-2",
+        name: "B Two",
+        contextWindow: 128000,
+        maxTokens: 8000,
+        reasoning: true,
+      },
+      { id: "c-3", name: "", maxTokens: 4096, reasoning: false },
+      { id: "d-4", name: "", reasoning: false },
+    ]);
+    expect(buttonNamed("Add all (0)")).toBeUndefined();
+    expect(status()).toContain("4 models found · 4 added");
+
+    // An invalid value is flagged and left empty; undeclared ones are labelled.
+    expect(row("c-3").textContent).toContain("Needs manual check");
+    expect(row("c-3").textContent).toContain("context_length (-1) is not a positive number.");
+    expect(numberInputs(row("c-3"))[0]!.value).toBe("");
+    expect(numberInputs(row("c-3"))[0]!.placeholder).toBe("128000");
+    expect(numberInputs(row("d-4")).map((el) => el.placeholder)).toEqual([
+      "Not declared",
+      "Not declared",
+    ]);
+    expect(row("d-4").textContent).toContain(
+      "Not declared by the provider: Context, Max output. Left empty, pi uses its default.",
+    );
+    expect(row("b-2").textContent).not.toContain("Not declared");
+    expect(row("a-1").textContent).not.toContain("Not declared");
+
+    // Editing a field drops what the note said about it.
+    const context = numberInputs(row("c-3"))[0]!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        context,
+        "32000",
+      );
+      context.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(latest.models[2]!.contextWindow).toBe(32000);
+    expect(row("c-3").textContent).not.toContain("Needs manual check");
+
+    // A single pick also prefills; deselecting and picking again keeps notes.
+    await pressWithMouse(option("d-4"));
+    await pressWithMouse(option("d-4"));
+    expect(row("d-4").textContent).toContain("Not declared by the provider");
+    // The notes belong to the list: a new base URL drops both.
+    edit({ baseUrl: "https://other.example/v1" });
+    expect(row("d-4").textContent).not.toContain("Not declared");
+    expect(numberInputs(row("d-4"))[0]!.placeholder).toBe("128000");
+  });
+
+  it("caps Add all at 500 models and says how many it skipped", async () => {
+    latest = draft({
+      models: Array.from({ length: 498 }, (_, i) => ({ id: `m${i}`, name: "", reasoning: false })),
+    });
+    function Host() {
+      const [input, setInput] = useState(latest);
+      return createElement(ProviderModelFetch, {
+        input,
+        busy: false,
+        onModelsChange: (models) => {
+          latest = { ...input, models };
+          setInput(latest);
+        },
+      });
+    }
+    act(() => root.render(createElement(Host)));
+    await fetchModels();
+    await answer({
+      models: [
+        { id: "m0" },
+        ...["n1", "n2", "n3", "n4", "n5"].map((id) => ({ id, maxTokens: 10 })),
+      ],
+    });
+    await act(async () => buttonNamed("Add all (2)")!.click());
+    expect(latest.models).toHaveLength(500);
+    expect(latest.models.slice(-2)).toEqual([
+      { id: "n1", name: "", maxTokens: 10, reasoning: false },
+      { id: "n2", name: "", maxTokens: 10, reasoning: false },
+    ]);
+    expect(status()).toContain(
+      "Added 2 models. Skipped 3: a provider can have at most 500 models.",
+    );
+    expect(host.textContent).not.toContain("Add all");
+  });
+
+  it("shows the bulk add and the notes in Chinese", async () => {
+    setLocale("zh");
+    renderForm(draft());
+    await act(async () => buttonNamed("获取模型列表")!.click());
+    await answer({ models: listed });
+    expect(option("b-2").textContent).toContain("上下文 12.8万 · 输出 8000 · 推理");
+    await act(async () => buttonNamed("全部添加（4 个）")!.click());
+    expect(row("c-3").textContent).toContain("需人工确认");
+    expect(row("c-3").textContent).toContain("context_length (-1) 不是正数。");
+    expect(row("d-4").textContent).toContain(
+      "提供商未声明：上下文、最大输出。留空时 pi 使用它的默认值。",
+    );
   });
 });

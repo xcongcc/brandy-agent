@@ -404,6 +404,8 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **后果。** Go 现在会为这一个请求在内存中解析提供商密钥，不保存、不记录、不返回。页面本来就在信任边界之内：它通过 `respondUI` 回答审批，也能用 `SaveProvider` 保存新的基础 URL 或 `!command` 密钥，再由 pi 发送或运行。因此同源、不运行命令和脱敏规则防的是用户失误和意外泄露（主机变了、提供商回显密钥），而不是被攻破的页面。提供商在错误信息里回显变换过的密钥（例如 base64）时无法识别。Go 从不代理 localhost 和回环地址，而 pi 的 undici 只要 `NO_PROXY` 没有列出它们就会代理：设置了代理时，从本地服务获取列表可能成功，而同一提供商的对话随后经代理失败。把 `localhost`（和 `127.0.0.1`）加入 `NO_PROXY` 后两者都直连。使用其他列表格式的网关（Ollama 的 `/api/tags`）显示 `not_found` 或 `bad_response`，用户像以前一样手动添加模型。
 
+**修订（#130）：声明的参数。** 列表中的模型还带上条目声明的上下文窗口、输出上限和推理标记（`internal/piconf/listparams.go`），从列表添加的模型因此会预填这些值。已知字段名按固定优先级读取（上下文：`context_length`、`context_window`、`max_context_length`、`max_model_len`、`max_input_tokens`、`top_provider.context_length`；输出：`max_output_tokens`、`max_completion_tokens`、`top_provider.max_completion_tokens`、`max_tokens`）；第一个存在且不为 `null` 的字段就是声明，`null` 表示未声明。推理只由明确的声明打开：`reasoning`、`capabilities.reasoning`/`thinking`（`true` 或 `{"supported": true}`）、列出 `reasoning` 或 `thinking` 的 capabilities 列表，或含 `reasoning`、`reasoning_effort`、`include_reasoning` 的 `supported_parameters`。无效值（不是数字、不是正数、不是整数、超过 100,000,000、不是布尔值的标记、嵌套结构不符）不会被其他字段或默认值替换：该字段留空，模型带一条问题（字段、键路径、代码）；超过声明上下文窗口的输出上限也不预填。读不出的值只丢弃这一项参数，不丢弃模型。凭据边界不变：参数只是整数和布尔值，问题的键路径来自 brandy 自己的表，值只是 JSON 数字文本，截断到 32 个字符，包含已解析的密钥时丢弃，因此提供商的字符串不会经由它们到达页面。
+
 **替代方案。** 在 webview 中 `fetch`（受 CORS 限制，密钥会出现在开发者工具的网络日志中，已保存的密钥也得交给页面）；bridge（需要正在运行的会话，而对话框不需要）；`pi --list-models`（只列出已配置的模型）；mygo 的系统代理查询（pi 不使用系统代理，列表可能能获取而对话失败）；像 pi 一样运行 `!command` 密钥（由表单获取操作启动命令）。
 
 ## ADR-029 — 伙伴采用 pi 的 agent 文件

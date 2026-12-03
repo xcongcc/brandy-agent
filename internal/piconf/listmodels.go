@@ -78,10 +78,16 @@ type ListModelsRequest struct {
 }
 
 // ListedModel is one model the endpoint reported. Name is set when the
-// endpoint gives one (Anthropic display_name).
+// endpoint gives one (Anthropic display_name). ContextWindow, MaxTokens, and
+// Reasoning are the parameters the endpoint declares (listparams.go); zero or
+// false means not declared or invalid, and Issues says which were invalid.
 type ListedModel struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	ID            string       `json:"id"`
+	Name          string       `json:"name,omitempty"`
+	ContextWindow int          `json:"contextWindow,omitempty"`
+	MaxTokens     int          `json:"maxTokens,omitempty"`
+	Reasoning     bool         `json:"reasoning,omitempty"`
+	Issues        []ParamIssue `json:"issues,omitempty"`
 }
 
 // ListModelsResult carries either models or a problem code; it never contains
@@ -402,7 +408,9 @@ func (p *listPlan) run(ctx context.Context, client *http.Client) (ListModelsResu
 // addModel cleans one listed model and adds it unless its ID is invalid,
 // already listed, or contains the resolved key or a resolved header value of
 // at least minIDSecretLen bytes, so an echoing provider cannot hand the stored key to the
-// page. A name with such a value or a control character is dropped.
+// page. A name with such a value or a control character is dropped. The
+// declared parameters are numbers and a flag; an issue's number text is
+// dropped if it contains such a value.
 func (p *listPlan) addModel(collected map[string]ListedModel, model ListedModel) bool {
 	id := strings.TrimSpace(model.ID)
 	if id == "" || len(id) > maxListedIDLen || hasControl(id) || p.hasSecret(id) {
@@ -415,7 +423,13 @@ func (p *listPlan) addModel(collected map[string]ListedModel, model ListedModel)
 	if len(name) > maxListedIDLen || hasControl(name) || p.hasSecret(name) {
 		name = ""
 	}
-	collected[id] = ListedModel{ID: id, Name: name}
+	model.ID, model.Name = id, name
+	for i := range model.Issues {
+		if p.hasSecret(model.Issues[i].Value) {
+			model.Issues[i].Value = ""
+		}
+	}
+	collected[id] = model
 	return true
 }
 
@@ -475,7 +489,8 @@ func (p *listPlan) fetch(ctx context.Context, client *http.Client, target *url.U
 
 // parseModelList reads an OpenAI list ({"data":[{"id"}]} or a top-level
 // array of {"id"}) or an Anthropic page ({"data":[{"id","display_name"}],
-// "has_more","last_id"}). Items without a string id are skipped.
+// "has_more","last_id"}). Items without a string id are skipped. Numbers are
+// read as json.Number so declaredParams sees their exact text.
 func parseModelList(body []byte, anthropic bool) (models []ListedModel, next string, more bool, ok bool) {
 	var items []json.RawMessage
 	trimmed := bytes.TrimSpace(body)
@@ -496,7 +511,9 @@ func parseModelList(body []byte, anthropic bool) (models []ListedModel, next str
 	}
 	for _, raw := range items {
 		var item map[string]any
-		if json.Unmarshal(raw, &item) != nil {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if decoder.Decode(&item) != nil {
 			continue
 		}
 		id, _ := item["id"].(string)
@@ -504,6 +521,7 @@ func parseModelList(body []byte, anthropic bool) (models []ListedModel, next str
 			continue
 		}
 		model := ListedModel{ID: id}
+		model.ContextWindow, model.MaxTokens, model.Reasoning, model.Issues = declaredParams(item)
 		if anthropic {
 			model.Name, _ = item["display_name"].(string)
 		}
