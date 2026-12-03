@@ -237,92 +237,22 @@ func (t *conptyTerminal) CloseBeforeDrain() bool { return true }
 func (t *conptyTerminal) finish(endTree bool) error {
 	var err error
 	if endTree {
-		err = endConsoleProcesses(t.job, time.Now().Add(endTreeLimit))
+		err = endConsoleProcesses(windowsJob(t.job), time.Now().Add(endTreeLimit))
 	}
 	return errors.Join(err, windows.CloseHandle(t.job))
 }
 
-// endTreePasses bounds how often the sweep lists the job again because the
-// previous pass ended a process that may have started another one.
-const endTreePasses = 8
+// windowsJob is the login's job object as the sweep sees it.
+type windowsJob windows.Handle
 
-// endConsoleProcesses ends the console processes in job and waits until
-// they have exited or deadline passes.
-func endConsoleProcesses(job windows.Handle, deadline time.Time) error {
-	for range endTreePasses {
-		ended, err := endConsolePass(job, deadline)
-		if err != nil || ended == 0 {
-			return err
-		}
-	}
-	return fmt.Errorf("end login processes: console processes were still starting after %d passes", endTreePasses)
-}
-
-// endConsolePass terminates the console processes in job once, waits for
-// them, and reports how many it ended.
-func endConsolePass(job windows.Handle, deadline time.Time) (int, error) {
-	pids, err := jobProcessIDs(job)
-	if err != nil {
-		return 0, fmt.Errorf("list login processes: %w", err)
-	}
-	var errs []error
-	var waits []windows.Handle
-	defer func() {
-		for _, h := range waits {
-			_ = windows.CloseHandle(h)
-		}
-	}()
-	ended := 0
-	for _, pid := range pids {
-		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-			continue // It exited after the list was taken.
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("open login process %d: %w", pid, err))
-			continue
-		}
-		// The id may belong to a new process once the listed one exited.
-		if in, err := isProcessInJob(h, job); err != nil || !in {
-			if err != nil {
-				errs = append(errs, fmt.Errorf("check login process %d: %w", pid, err))
-			}
-			_ = windows.CloseHandle(h)
-			continue
-		}
-		// An image that cannot be read is ended: the job holds only
-		// processes the login started.
-		if sub, err := processSubsystem(h); err == nil && sub == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI {
-			_ = windows.CloseHandle(h)
-			continue
-		}
-		waits = append(waits, h)
-		if err := windows.TerminateProcess(h, killedExitCode); err != nil {
-			// A process that has already exited refuses termination;
-			// the wait below tells the two cases apart.
-			continue
-		}
-		ended++
-	}
-	for _, h := range waits {
-		ms := max(time.Until(deadline), 0) / time.Millisecond
-		if ev, err := windows.WaitForSingleObject(h, uint32(ms)); err != nil || ev != windows.WAIT_OBJECT_0 {
-			var pid uint32
-			pid, _ = windows.GetProcessId(h)
-			errs = append(errs, fmt.Errorf("login process %d did not end", pid))
-		}
-	}
-	return ended, errors.Join(errs...)
-}
-
-// jobProcessIDs lists the processes in job (JOBOBJECT_BASIC_PROCESS_ID_LIST:
-// two DWORD counts, then ULONG_PTR ids).
-func jobProcessIDs(job windows.Handle) ([]uintptr, error) {
+// list returns the ids in JOBOBJECT_BASIC_PROCESS_ID_LIST: two DWORD counts,
+// then ULONG_PTR ids.
+func (j windowsJob) list() ([]uint32, error) {
 	header := 8 / int(unsafe.Sizeof(uintptr(0)))
 	n := 32
 	for {
 		buf := make([]uintptr, header+n)
-		err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
+		err := windows.QueryInformationJobObject(windows.Handle(j), windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
 		counts := (*[2]uint32)(unsafe.Pointer(&buf[0]))
 		if errors.Is(err, windows.ERROR_MORE_DATA) {
 			n = int(counts[0]) + 16
@@ -331,9 +261,59 @@ func jobProcessIDs(job windows.Handle) ([]uintptr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return buf[header : header+int(counts[1])], nil
+		pids := make([]uint32, counts[1])
+		for i := range pids {
+			pids[i] = uint32(buf[header+i])
+		}
+		return pids, nil
 	}
 }
+
+func (j windowsJob) open(pid uint32) (sweepProc, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return nil, errProcGone // It exited after the listing.
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The id may belong to a new process once the listed one exited.
+	in, err := isProcessInJob(h, windows.Handle(j))
+	if err == nil && !in {
+		err = errProcGone
+	}
+	var created, exited, kernel, user windows.Filetime
+	if err == nil {
+		err = windows.GetProcessTimes(h, &created, &exited, &kernel, &user)
+	}
+	if err != nil {
+		_ = windows.CloseHandle(h)
+		return nil, err
+	}
+	return &windowsProc{h: h, k: procKey{pid: pid, created: uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)}}, nil
+}
+
+type windowsProc struct {
+	h windows.Handle
+	k procKey
+}
+
+func (p *windowsProc) key() procKey { return p.k }
+
+func (p *windowsProc) gui() bool {
+	sub, err := processSubsystem(p.h)
+	return err == nil && sub == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+}
+
+func (p *windowsProc) terminate() error { return windows.TerminateProcess(p.h, killedExitCode) }
+
+func (p *windowsProc) wait(deadline time.Time) bool {
+	ms := max(time.Until(deadline), 0) / time.Millisecond
+	ev, err := windows.WaitForSingleObject(p.h, uint32(ms))
+	return err == nil && ev == windows.WAIT_OBJECT_0
+}
+
+func (p *windowsProc) close() { _ = windows.CloseHandle(p.h) }
 
 var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
 

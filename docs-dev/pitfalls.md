@@ -878,11 +878,16 @@ closing its handle ends nothing. After Cancel or shutdown, once the drain
 ends, `finish(true)` ends every console-subsystem process still in the job:
 it lists the job, checks each process is still in it (`IsProcessInJob`),
 skips images whose PE subsystem is GUI, terminates the rest with
-`killedExitCode`, waits on their handles within `endTreeLimit`, and repeats
-while a pass ended something (at most 8 passes, then it reports an error).
-A process whose image cannot be read is ended: the job holds only processes
-the login started. A process that refuses termination because it has
-already exited counts as ended. A normal exit ends nothing. Consequences: a
+`killedExitCode`, and waits on their handles within `endTreeLimit`. It
+remembers every process it handled, by id and creation time (an id can be
+reused), and lists the job again while a listing shows a process it has not
+handled: a process can start a child and exit on its own before it is
+ended (`cmd /c start`). At most 8 passes, then it reports an error. A
+process that already exited, or that the sweep skipped as GUI, stays
+handled and costs no pass. A process whose image cannot be read is ended:
+the job holds only processes the login started. A process the sweep cannot
+open is reported only if it is still in the job afterwards; its id may
+have been reused by an unrelated process. A normal exit ends nothing. Consequences: a
 console process that a browser opened by sign-in starts later is in the job
 and is ended on Cancel; if brandy itself crashes, its job handle closes and
 the processes keep running, as before the job existed. Tests reproduce the
