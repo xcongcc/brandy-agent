@@ -420,3 +420,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-091：在 macOS 上，Ctrl+字母是文本编辑键，不是应用快捷键
 **证据。** #29：窗口按键处理把 `metaKey || ctrlKey` 当作 Mod。在 macOS 的输入框里按 Ctrl+B 会切换侧边栏，Ctrl+F 和 Ctrl+K 也被占用，而 WebKit 输入框用 Ctrl+B、F、K、N、O、T 做 Cocoa 文本编辑。处理函数也不检查 Alt，所以 AltGr（Windows 上的 Ctrl+Alt）可能触发快捷键。
 **规则。** 所有应用快捷键都用 `frontend/src/lib/platform.ts` 的 `matchesShortcut(e, spec)` 匹配，spec 与 `formatShortcut` 显示的相同。Mod 在 macOS 上是 Command，在 Windows 和 Linux 上是 Ctrl，与原生菜单的 `CmdOrCtrl` 一致；每个修饰键都必须完全匹配。窗口快捷键是 `frontend/src/app/shortcuts.ts` 中按菜单命令索引的表；命令面板的提示读取这张表，`shortcuts.test.ts` 把它与 `menu.go` 核对。
+
+### P-092：Base UI 对话框中的 `autoFocus` 会破坏焦点返回
+**证据。** #29：从输入框打开的命令面板（用 ⌘K 打开）和模型选择器，按 Esc 后焦点落到 `body`，而会话树和设置会把焦点还给打开它们的控件。React 在 `autoFocus` 输入框挂载时就聚焦它，早于 Base UI 焦点管理器记录要返回的元素，于是管理器记录的是这个输入框，而它随对话框一起卸载了。
+**规则。** 用 `DialogSurface` 的 `initialFocus={ref}` 聚焦对话框的第一个输入框（先例：`CompanionDialog`），不要用 `autoFocus`。`components/dialog-focus-return.test.ts` 拒绝在渲染 `DialogSurface` 的文件中使用 `autoFocus`，并检查从输入框打开的每个对话框在按 Esc 后把焦点还给输入框。

@@ -909,3 +909,16 @@ Mod is Command on macOS and Ctrl on Windows and Linux, like the native menu's
 `CmdOrCtrl`; every modifier must match exactly. The window shortcuts are the
 table in `frontend/src/app/shortcuts.ts`, keyed by menu command; the palette
 hints read it, and `shortcuts.test.ts` checks it against `menu.go`.
+
+### P-092 — `autoFocus` inside a Base UI dialog breaks focus return
+**Evidence.** #29: the command palette (opened with ⌘K) and the model picker,
+opened from the composer, returned focus to `body` after Esc, while the
+session tree and Settings returned it to their opener. React focuses an
+`autoFocus` field when it mounts, before the Base UI focus manager records the
+element to return to, so the manager recorded the field, which then unmounted
+with the dialog.
+**Rule.** Focus a dialog's first field with `initialFocus={ref}` on
+`DialogSurface` (precedent: `CompanionDialog`), never `autoFocus`.
+`components/dialog-focus-return.test.ts` rejects `autoFocus` in a file that
+renders `DialogSurface` and checks that each dialog opened from the composer
+returns focus to it on Esc.

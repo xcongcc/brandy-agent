@@ -105,6 +105,7 @@ Approvals and extension dialogs appear above the composer. They do not cover the
 - An approval dialog shows the tool name, command or path, risk reason, and options.
 - An extension dialog supports select, confirm, input, and multiline edit.
 - brandy shows one dialog at a time. Click the close button at the top right to cancel a request. Queued requests appear after the current one.
+- Screen readers announce a new request, "Plan ready", and the end of a reply ("Response finished" or "Run failed") in the open chat. A new request takes focus only when you are not typing elsewhere; see [Inline dialogs](./shortcuts.md#inline-dialogs) for the keys.
 
 ## Quit guard
 

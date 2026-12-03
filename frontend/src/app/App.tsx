@@ -48,13 +48,15 @@ import {
 } from "../components/ErrorBoundary";
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
-import { PlanAnnouncer, PlanApprovalDock } from "../components/PlanApprovalDock";
+import { PlanApprovalDock } from "../components/PlanApprovalDock";
 import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
 import { PiConfigDialog } from "../components/PiConfigDialog";
 import { RenameDialog } from "../components/RenameDialog";
 import { RightPanel } from "../components/RightPanel";
+import { SessionAnnouncer } from "../components/SessionAnnouncer";
+import { FocusReturn } from "../components/FocusReturn";
 import { SessionActions } from "../components/SessionActions";
 import { SessionTranscript } from "../components/SessionTranscript";
 import { SessionTreeDialog } from "../components/SessionTreeDialog";
@@ -67,6 +69,7 @@ import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
 import { crashCheck } from "../lib/crash-switch";
+import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
 import { sessionTitle } from "../lib/session-title";
 import { saveOptimisticChoice } from "../lib/optimistic-choice";
@@ -110,17 +113,19 @@ function applyDisplaySettings(settings: Settings) {
 const newSettingsNotices = settingsNotices();
 let piConfigChecked = false;
 
-// Moves focus to the composer with the caret at the end, on the next frame:
-// after queued messages return to it and the queue row disappears, or from
-// the plan card's Keep planning.
-function focusComposer() {
-  requestAnimationFrame(() => {
-    const el = document.querySelector<HTMLTextAreaElement>("[data-composer-stage] textarea");
-    if (!el) return;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
-  });
+// The first item a panel that opens over the transcript focuses: its current
+// item (the open chat, the selected tab), else its first control.
+function panelStart(root: HTMLElement, current: string): HTMLElement | null {
+  return (
+    root.querySelector<HTMLElement>(current) ??
+    root.querySelector<HTMLElement>(
+      "aside button:not([disabled]), aside input, aside [tabindex]:not([tabindex='-1'])",
+    )
+  );
 }
+
+const panelToggle = (panel: "sidebar" | "changes") => () =>
+  document.querySelector<HTMLElement>(`[data-panel-toggle="${panel}"]`);
 
 export function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -149,8 +154,19 @@ export function App() {
     setRightOpen,
     toggleSidebar,
     toggleRight,
-    closeSidebarIfOverlay,
+    closeSidebarIfOverlay: closeOverlaySidebar,
   } = usePanelLayout(boot?.settings.uiFontSize);
+  // Where focus goes when the sidebar closes while it holds focus: its top-bar
+  // toggle, or the composer after a choice in the overlay closed it.
+  const sidebarLeave = useRef<"toggle" | "composer">("toggle");
+  const closeSidebarIfOverlay = useCallback(() => {
+    if (closeOverlaySidebar()) sidebarLeave.current = "composer";
+  }, [closeOverlaySidebar]);
+  const leaveSidebar = useCallback(() => {
+    const target = sidebarLeave.current;
+    sidebarLeave.current = "toggle";
+    returnFocusTo(target === "composer" ? composerField : panelToggle("sidebar"));
+  }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [companionEditor, setCompanionEditor] = useState<{ companion: Companion | null } | null>(
     null,
@@ -749,6 +765,8 @@ export function App() {
       if (!key) return;
       try {
         if (!(await useChat.getState().fork(key, entryId))) return;
+        // The transcript remounts for the new session, so focus would fall to body.
+        focusComposer();
         toast.success(t("Forked into a new session"));
         void refreshProjectSessions();
       } catch (err) {
@@ -1249,7 +1267,14 @@ export function App() {
       className="relative flex h-full bg-canvas text-fg"
     >
       {sidebarOpen ? (
-        <>
+        <FocusReturn
+          onLeave={leaveSidebar}
+          initialFocus={
+            layoutStage === 2
+              ? (root) => panelStart(root, 'aside [aria-current="true"]')
+              : undefined
+          }
+        >
           <button
             type="button"
             className="sidebar-scrim"
@@ -1336,7 +1361,7 @@ export function App() {
               />
             </ErrorBoundary>
           </div>
-        </>
+        </FocusReturn>
       ) : null}
 
       <main className="flex min-w-0 flex-1 flex-col">
@@ -1536,47 +1561,61 @@ export function App() {
                 />
               </ErrorBoundary>
             ) : null}
-            {active && active.dialogs[0] ? (
-              <DialogDockBoundary
-                key={active.dialogs[0].id}
-                dialog={active.dialogs[0]}
-                pending={active.dialogs.length}
-                onRespond={(response) =>
-                  void useChat.getState().respondDialog(active.key, active.dialogs[0]!.id, response)
-                }
-                onTimeout={() =>
-                  useChat.getState().dismissDialog(active.key, active.dialogs[0]!.id)
-                }
-              />
-            ) : null}
-            <PlanAnnouncer candidate={planReply} />
-            {active && planReply ? (
-              <ErrorBoundary
-                region="plan-approval"
-                resetKeys={[planReply]}
-                fallback={({ reset, repeated }) => (
-                  <div className="mx-auto w-full max-w-chat px-5 pb-1">
-                    <InlineErrorFallback
-                      message={t("Could not show the plan approval")}
-                      reset={reset}
-                      repeated={repeated}
-                    />
-                  </div>
+            <div data-dock-slot className="contents">
+              <SessionAnnouncer
+                sessionKey={active?.key ?? null}
+                request={active?.dialogs[0]}
+                plan={planReply}
+                streaming={running}
+                failed={Boolean(
+                  active?.error || active?.status === "error" || active?.status === "exited",
                 )}
-              >
-                <PlanApprovalDock
-                  key={planReply}
-                  onApprove={() => useChat.getState().approvePlan(active.key, planReply)}
-                  onKeepPlanning={focusComposer}
-                  onExit={() =>
+              />
+              {active && active.dialogs[0] ? (
+                <DialogDockBoundary
+                  key={active.dialogs[0].id}
+                  dialog={active.dialogs[0]}
+                  pending={active.dialogs.length}
+                  onRespond={(response) =>
                     void useChat
                       .getState()
-                      .togglePlan(active.key)
-                      .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
+                      .respondDialog(active.key, active.dialogs[0]!.id, response)
+                  }
+                  onTimeout={() =>
+                    useChat.getState().dismissDialog(active.key, active.dialogs[0]!.id)
                   }
                 />
-              </ErrorBoundary>
-            ) : null}
+              ) : null}
+              {active && planReply ? (
+                <ErrorBoundary
+                  region="plan-approval"
+                  resetKeys={[planReply]}
+                  fallback={({ reset, repeated }) => (
+                    <div className="mx-auto w-full max-w-chat px-5 pb-1">
+                      <InlineErrorFallback
+                        message={t("Could not show the plan approval")}
+                        reset={reset}
+                        repeated={repeated}
+                      />
+                    </div>
+                  )}
+                >
+                  <PlanApprovalDock
+                    key={planReply}
+                    onApprove={() => useChat.getState().approvePlan(active.key, planReply)}
+                    onKeepPlanning={focusComposer}
+                    onExit={() =>
+                      void useChat
+                        .getState()
+                        .togglePlan(active.key)
+                        .catch((err) =>
+                          toast.error(err instanceof Error ? err.message : String(err)),
+                        )
+                    }
+                  />
+                </ErrorBoundary>
+              ) : null}
+            </div>
             <ErrorBoundary
               region="composer"
               fallback={({ reset, repeated }) => (
@@ -1657,7 +1696,14 @@ export function App() {
             </ErrorBoundary>
           </section>
           {rightOpen ? (
-            <>
+            <FocusReturn
+              onLeave={() => returnFocusTo(panelToggle("changes"))}
+              initialFocus={
+                layoutStage !== null && layoutStage >= 1
+                  ? (root) => panelStart(root, '[data-slot="header-tabs"] [aria-pressed="true"]')
+                  : undefined
+              }
+            >
               <button
                 type="button"
                 className="right-scrim"
@@ -1689,7 +1735,7 @@ export function App() {
                   />
                 </ErrorBoundary>
               </div>
-            </>
+            </FocusReturn>
           ) : null}
         </div>
       </main>

@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
+import { returnFocusFromDock, useFocusLeave } from "../lib/focus-return";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
 
@@ -18,11 +19,14 @@ type Props = {
  * The card above the composer that offers the finished plan for approval. It
  * shares the slot of the dialog dock and is shown only while no dialog waits.
  * Approving turns plan mode off and starts the plan's run in this session.
- * `PlanAnnouncer` announces it.
+ * `SessionAnnouncer` announces it. The card does not take focus when it
+ * appears; when it leaves while it holds focus (approved or exited), focus goes
+ * to the composer. A failed approval keeps the card and focus.
  */
 export function PlanApprovalDock({ onApprove, onKeepPlanning, onExit }: Props) {
   const [pending, setPending] = useState(false);
   const titleId = useId();
+  const root = useFocusLeave<HTMLDivElement>(returnFocusFromDock);
 
   const approve = () => {
     if (pending) return;
@@ -33,7 +37,7 @@ export function PlanApprovalDock({ onApprove, onKeepPlanning, onExit }: Props) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-chat px-5 pb-2">
+    <div ref={root} className="mx-auto w-full max-w-chat px-5 pb-2">
       <section
         aria-labelledby={titleId}
         data-plan-approval
@@ -67,18 +71,5 @@ export function PlanApprovalDock({ onApprove, onKeepPlanning, onExit }: Props) {
         </div>
       </section>
     </div>
-  );
-}
-
-/**
- * A status region that stays mounted in the dock slot, so screen readers
- * already watch it when a plan is offered; the text goes in when the card
- * appears and is cleared when it goes.
- */
-export function PlanAnnouncer({ candidate }: { candidate: string | null }) {
-  return (
-    <span role="status" className="sr-only" data-plan-announcer>
-      {candidate ? t("Plan ready") : ""}
-    </span>
   );
 }
