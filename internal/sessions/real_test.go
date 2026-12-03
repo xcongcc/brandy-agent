@@ -12,7 +12,7 @@ func TestReadRealSession(t *testing.T) {
 		t.Skip("set BRANDY_AGENT_SESSION_FILE to a real pi session")
 	}
 	start := time.Now()
-	tr, err := Read(path)
+	tr, err := Read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,9 +46,6 @@ var sessionInfoToken = []byte(`"session_info"`)
 // faster than the whole token in quote-dense JSON, so it rejects blocks first.
 var sessionInfoFilter = []byte(`_info"`)
 
-// maxTranscriptBytes bounds a single display read.
-const maxTranscriptBytes = 128 << 20
-
 // maxSearchBytes bounds how much of one session a palette search reads.
 // Search is interactive, so it stops early instead of reading whole files.
 const maxSearchBytes = 2 << 20
@@ -81,12 +78,16 @@ type Entry struct {
 	FromID           string        `json:"fromId,omitempty"`
 }
 
-// Transcript is the active branch of a session, oldest first. Name is the
-// latest explicit session_info name ("" when unnamed or cleared); it has no
-// fallback. FirstMessage is the first user message with text in file order
-// within the index prefix, whatever the active branch, cut like a list title. The display title is
-// Name, else FirstMessage, else the frontend's "New chat", the same rule as
-// Summary.Title.
+// Transcript is the newest page of a session's active branch, oldest first;
+// Earlier is the cursor for the page before it, nil when the page starts at
+// the branch root. Name is the latest explicit session_info name ("" when
+// unnamed or cleared); it has no fallback. FirstMessage is the first user
+// message with text in file order within the index prefix, whatever the
+// active branch, cut like a list title. The display title is Name, else
+// FirstMessage, else the frontend's "New chat", the same rule as
+// Summary.Title. TodoSnapshot is the latest entry before the page that
+// carries a todo set, when the page has none, so the todo list is right
+// before earlier pages load.
 type Transcript struct {
 	Path         string            `json:"path"`
 	ID           string            `json:"id"`
@@ -95,7 +96,8 @@ type Transcript struct {
 	FirstMessage string            `json:"firstMessage"`
 	LeafID       string            `json:"leafId"`
 	Entries      []Entry           `json:"entries"`
-	Truncated    bool              `json:"truncated"`
+	Earlier      *Cursor           `json:"earlier,omitempty"`
+	TodoSnapshot *Entry            `json:"todoSnapshot,omitempty"`
 	Context      *ContextBreakdown `json:"context,omitempty"`
 }
 
@@ -257,11 +259,12 @@ func List(cwd string, limit int) ([]Summary, error) {
 // titleRunes bounds a list title.
 const titleRunes = 90
 
-// prefixScan is what the index prefix yields. The cache keeps it, so its
-// texts are already cut to titleRunes.
+// prefixScan is what the index prefix yields. The cache keeps it, so
+// firstUser is already cut to titleRunes; name is kept whole for the
+// transcript.
 type prefixScan struct {
 	sum       Summary // Title is not set.
-	name      string  // The latest session_info name in the prefix.
+	name      string  // The latest session_info name in the prefix, trimmed.
 	firstUser string
 	size      int64
 	tailFrom  int64 // Start of the unread tail, or -1 when there is none.
@@ -277,7 +280,8 @@ func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	return scan.titled(f)
+	sum, _, err := scan.titled(f)
+	return sum, err
 }
 
 func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, error) {
@@ -340,7 +344,7 @@ func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, er
 	if sum.ID == "" {
 		return prefixScan{}, errors.New("no session header")
 	}
-	scan := prefixScan{sum: sum, name: oneLine(latestName, titleRunes), firstUser: oneLine(firstUser, titleRunes), size: info.Size(), tailFrom: -1}
+	scan := prefixScan{sum: sum, name: latestName, firstUser: oneLine(firstUser, titleRunes), size: info.Size(), tailFrom: -1}
 	if prefix.N == 0 && consumed < info.Size() {
 		scan.tailFrom = consumed
 	}
@@ -350,12 +354,12 @@ func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, er
 // titled returns the summary with its title: the latest session_info name in
 // the whole file, else the first user message. Title is empty when there is
 // neither; the frontend shows its localized "New chat" for it.
-func (s prefixScan) titled(r io.ReaderAt) (Summary, error) {
+func (s prefixScan) titled(r io.ReaderAt) (Summary, string, error) {
 	name := s.name
 	if s.tailFrom >= 0 {
 		tail, err := latestSessionInfo(r, s.tailFrom, s.size)
 		if err != nil {
-			return Summary{}, err
+			return Summary{}, "", err
 		}
 		if tail.found {
 			name = tail.name
@@ -367,7 +371,7 @@ func (s prefixScan) titled(r io.ReaderAt) (Summary, error) {
 		sum.Title = s.firstUser
 	}
 	sum.Title = oneLine(sum.Title, titleRunes)
-	return sum, nil
+	return sum, name, nil
 }
 
 type tailTitle struct {
@@ -530,7 +534,8 @@ type summaryCacheEntry struct {
 	size   int64
 	scan   prefixScan
 	sum    Summary
-	titled bool // sum.Title is final.
+	name   string // The latest explicit name, once titled.
+	titled bool   // sum.Title and name are final.
 }
 
 const summaryCacheLimit = 4096
@@ -546,32 +551,39 @@ var summaryCache = struct {
 // the tail scan and leave Title empty; List sorts and limits on that before
 // it asks for the titles of the rows it keeps.
 func scanFileCached(path, cwd string, info os.FileInfo, withTitle bool) (Summary, error) {
+	entry, err := cachedScan(path, cwd, info, withTitle)
+	return entry.sum, err
+}
+
+// cachedScan returns the cache entry of path, scanning what it lacks. The
+// transcript reads its name and first user message from it as well.
+func cachedScan(path, cwd string, info os.FileInfo, withTitle bool) (summaryCacheEntry, error) {
 	key := path + "\x00" + cwd
 	summaryCache.Lock()
 	entry, ok := summaryCache.entries[key]
 	summaryCache.Unlock()
 	fresh := ok && entry.mod.Equal(info.ModTime()) && entry.size == info.Size()
 	if fresh && (entry.titled || !withTitle) {
-		return entry.sum, nil
+		return entry, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return Summary{}, err
+		return summaryCacheEntry{}, err
 	}
 	defer f.Close()
 	if !fresh {
 		scan, err := scanPrefix(f, path, cwd, info)
 		if err != nil {
-			return Summary{}, err
+			return summaryCacheEntry{}, err
 		}
 		entry = summaryCacheEntry{mod: info.ModTime(), size: info.Size(), scan: scan, sum: scan.sum}
 	}
 	if withTitle || entry.scan.tailFrom < 0 {
-		sum, err := entry.scan.titled(f)
+		sum, name, err := entry.scan.titled(f)
 		if err != nil {
-			return Summary{}, err
+			return summaryCacheEntry{}, err
 		}
-		entry.sum, entry.titled = sum, true
+		entry.sum, entry.name, entry.titled = sum, name, true
 	}
 	summaryCache.Lock()
 	if len(summaryCache.entries) >= summaryCacheLimit {
@@ -579,7 +591,7 @@ func scanFileCached(path, cwd string, info os.FileInfo, withTitle bool) (Summary
 	}
 	summaryCache.entries[key] = entry
 	summaryCache.Unlock()
-	return entry.sum, nil
+	return entry, nil
 }
 
 // SearchHit is one session whose active branch contains the query.
@@ -666,10 +678,10 @@ const searchReadBytes = 64 << 10
 // openSearchFile opens a session for Search. Tests replace it to count reads.
 var openSearchFile = func(path string) (io.ReadCloser, error) { return os.Open(path) }
 
-// decodeSearchSession decodes the active branch of a searched session's
-// bytes. Tests replace it to count decodes.
+// decodeSearchSession decodes the whole active branch of a searched
+// session's bytes. Tests replace it to count decodes.
 var decodeSearchSession = func(data []byte) (Transcript, error) {
-	return readFrom(bytes.NewReader(data), "", maxSearchBytes)
+	return readTranscript(context.Background(), bytes.NewReader(data), int64(len(data)), "", noLimits, false)
 }
 
 // readSearchFile reads up to len(buf) bytes of path into buf. A result of
@@ -901,126 +913,6 @@ func indexRunes(haystack, needle []rune) int {
 		}
 	}
 	return -1
-}
-
-// Read returns the active branch for display.
-func Read(path string) (Transcript, error) {
-	return ReadAt(path, "")
-}
-
-// ErrLeafNotLoaded means the requested leaf is not among the entries read,
-// usually because it lies past the read limit. The frontend matches this
-// message, so keep it stable.
-var ErrLeafNotLoaded = errors.New("session leaf is not in the history read")
-
-// ReadAt returns the active branch ending at leafID, or the file's last entry
-// when leafID is empty. It is used after tree navigation, which changes the
-// leaf without appending an entry. A leafID that was not read returns
-// ErrLeafNotLoaded.
-func ReadAt(path, leafID string) (Transcript, error) {
-	return readAt(path, leafID, maxTranscriptBytes)
-}
-
-func readAt(path, leafID string, maxBytes int64) (Transcript, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return Transcript{}, err
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return Transcript{}, err
-	}
-	defer f.Close()
-	out, err := readFrom(f, leafID, maxBytes)
-	out.Path = abs
-	return out, err
-}
-
-// readFrom reads at most maxBytes+1 bytes from r. The extra byte tells a file
-// of exactly maxBytes from a longer one. When the limit is reached, the line
-// that crosses it is discarded and the active branch ends at the last entry
-// read, which may not be the file's leaf.
-func readFrom(r io.Reader, leafID string, maxBytes int64) (Transcript, error) {
-	out := Transcript{Entries: []Entry{}}
-	limited := io.LimitedReader{R: r, N: maxBytes + 1}
-	reader := bufio.NewReaderSize(&limited, 64*1024)
-	var total int64
-	byID := map[string]rawEntry{}
-	var leaf string
-	var name string
-	var firstUser string
-	for {
-		line, err := reader.ReadBytes('\n')
-		total += int64(len(line))
-		if total > maxBytes {
-			out.Truncated = true
-			break
-		}
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) > 0 {
-			if out.ID == "" {
-				var header sessionHeader
-				if json.Unmarshal(trimmed, &header) == nil && header.Type == "session" {
-					out.ID = header.ID
-					out.Cwd = header.Cwd
-					goto next
-				}
-			}
-			var re rawEntry
-			if json.Unmarshal(trimmed, &re) == nil && re.ID != "" {
-				re.Raw = append(json.RawMessage(nil), trimmed...)
-				byID[re.ID] = re
-				leaf = re.ID
-				if re.Type == "session_info" {
-					var info struct {
-						Name string `json:"name"`
-					}
-					if json.Unmarshal(trimmed, &info) == nil {
-						name = info.Name
-					}
-				}
-				// The list looks only in the index prefix; so does this.
-				if firstUser == "" && total <= maxIndexBytes && bytes.Contains(trimmed, []byte(`"role":"user"`)) {
-					firstUser = firstUserText(trimmed)
-				}
-			}
-		}
-	next:
-		if err != nil {
-			break
-		}
-	}
-	out.Name = strings.TrimSpace(name)
-	out.FirstMessage = oneLine(firstUser, titleRunes)
-	if leafID != "" {
-		if _, ok := byID[leafID]; !ok {
-			return Transcript{}, ErrLeafNotLoaded
-		}
-		leaf = leafID
-	}
-	out.LeafID = leaf
-	if leaf == "" {
-		return out, nil
-	}
-	var chain []rawEntry
-	seen := map[string]bool{}
-	for id := leaf; id != "" && !seen[id]; {
-		re, ok := byID[id]
-		if !ok {
-			break
-		}
-		seen[id] = true
-		chain = append(chain, re)
-		id = re.ParentID
-	}
-	for i := len(chain) - 1; i >= 0; i-- {
-		entry, ok := displayEntry(chain[i])
-		if ok {
-			out.Entries = append(out.Entries, entry)
-		}
-	}
-	out.Context = contextBreakdown(chain)
-	return out, nil
 }
 
 func displayEntry(re rawEntry) (Entry, bool) {

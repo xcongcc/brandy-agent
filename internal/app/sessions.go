@@ -40,20 +40,30 @@ func (s *SessionsService) Search(ctx context.Context, workspace, query string, l
 	return sessions.Search(ctx, workspace, query, limit)
 }
 
-// Read returns the fast display transcript for a session file.
-func (s *SessionsService) Read(path string) (sessions.Transcript, error) {
+// Read returns the newest page of a session file's active branch. The page
+// aborts the read when the session closes or is replaced.
+func (s *SessionsService) Read(ctx context.Context, path string) (sessions.Transcript, error) {
 	if !sessions.AllowedPath(path) {
 		return sessions.Transcript{}, errors.New("not a pi session file")
 	}
-	return sessions.Read(path)
+	return sessions.Read(ctx, path)
 }
 
-// ReadAt returns the active branch ending at a specific leaf.
-func (s *SessionsService) ReadAt(path, leafID string) (sessions.Transcript, error) {
+// ReadAt returns the newest page of the active branch ending at a specific leaf.
+func (s *SessionsService) ReadAt(ctx context.Context, path, leafID string) (sessions.Transcript, error) {
 	if !sessions.AllowedPath(path) {
 		return sessions.Transcript{}, errors.New("not a pi session file")
 	}
-	return sessions.ReadAt(path, leafID)
+	return sessions.ReadAt(ctx, path, leafID)
+}
+
+// ReadEarlier returns the page of the active branch before cursor, or fails
+// with "session history changed" when the file no longer matches it.
+func (s *SessionsService) ReadEarlier(ctx context.Context, path string, cursor sessions.Cursor) (sessions.Page, error) {
+	if !sessions.AllowedPath(path) {
+		return sessions.Page{}, errors.New("not a pi session file")
+	}
+	return sessions.ReadEarlier(ctx, path, cursor)
 }
 
 // Summary returns one session's sidebar metadata.

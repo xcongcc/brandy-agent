@@ -629,9 +629,10 @@ export {
   mockDiff,
   mockGitStatus,
   mockModels,
+  mockReadEarlier,
   mockSearchSessions,
   mockStart,
   mockSummary,
-  mockTranscript,
+  mockRead,
   mockTree,
 } from "./mock-chat";

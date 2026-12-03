@@ -331,7 +331,7 @@ bun run test:smoke
 
 | 路径 | 自动工作量检查 |
 | --- | --- |
-| 会话首屏读取 | 显示读取最多读 `maxBytes + 1` 字节（`internal/sessions` 中的 `TestReadBudgetBoundsOversizedLineAndFork`、`TestReadBudgetExactSize`）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
+| 会话首屏读取 | 之前有 5k、50k 和 20 万个条目时，第一页读取的字节相同（`internal/sessions` 中的 `TestFirstPageReadsSameBytesForAnyHistoryLength`）；随机会话的各页拼接起来就是整条活动分支（`TestPagesConcatenateToActiveBranch`）。取消的读取不再读取（`TestReadStopsAfterCancel`）。更早的一页只应用一次，且只在游标仍一致时应用（`store/chat.test.ts`，「earlier pages」）；在前面插入一页时，已显示的行位置不变，挂载的行数有界（`components/SessionTranscript.test.ts`，「earlier pages」）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
 | 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。 |
 | 命令面板搜索 | `Search` 每个会话最多读取 `maxSearchBytes + 1` 字节，每次读取最多 64 KB。上下文被取消后它不再读取任何字节，并返回 `context.Canceled`（`internal/sessions` 中的 `TestSearchStopsReadingAfterCancel`、`TestSearchWithCancelledContextOpensNoSession`）。20 个会话中只有原始字节包含查询的那个会被解码（`TestSearchDecodesOnlyCandidateSessions`），`TestSearchPrefilterNeverRejectsAMatch` 检查字节过滤保留解码能找到的每个匹配。新的查询或关闭面板会中止进行中的调用（`components/CommandPalette.test.ts`）。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配。 |
 | 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。已结束的代码块不再重新高亮，Streamdown 的选项保持同一对象（`components/Markdown.test.ts`）。 |
@@ -370,6 +370,14 @@ bun run test:smoke
   - 缓存：页缓存已热。第一次调用前清空摘要缓存，因此包含一次冷的 `List(150)`；之后是热调用。
   - 命令：`internal/sessions` 中的一次性测试，生成一次数据，然后以查询 `zqxj nomatch` 计时 `Search`，分别在改动前的 `main` 和改动上运行。该测试不提交。
   - 结果：改动前第一次调用 5.6–5.7 s，热调用 4.9–5.2 s；改动后第一次调用 1.28 s，热调用 0.60–0.66 s。第一次调用现在主要是冷的 `List`。改动前，每次防抖后的按键都会启动这样一次扫描，被取代的扫描会一直跑完；现在页面会中止它。
+- 第一页历史（ADR-013 中的一行，ADR-031，#22），2026-12-03。
+  - 数据：10、50 和 200 MB 的合成 pi v3 会话，生成方式同上面的搜索测量。三种形态：没有压缩也没有待办列表；末尾前 4 MB 处有一次带提示词快照的压缩、没有待办列表；同样的压缩之后再有一个待办列表。
+  - 机器：Linux x86_64，Intel Xeon Platinum 8259CL，2 vCPU，共享开发主机，`GOMAXPROCS=1`。不是交付机器。
+  - 缓存：页缓存已热（读取前先流式读一遍文件）。
+  - 命令：`internal/sessions` 中的一次性测试，计时 `Read` 和负载的 `json.Marshal`，统计分配和进程的 `VmHWM`，分别在改动前的 `main` 和本次改动上运行；然后在 bun 中对负载做 `JSON.parse` 和 `foldEntries`（取 3 次中最好的一次）。
+  - 改动前的结果（任何形态，10/50/200 MB）：`Read` 130/590–650/1,550 ms，编码 60/280/780 ms，分配 47/241/617 MB，RSS 峰值 73/380/945 MB，负载 10/50/129 MB（200 MB 的文件在 128 MB 处截断，显示的是开头），解析 20/100/267 ms，折叠 7/28/86 ms。
+  - 改动后的结果，末尾附近有压缩和待办列表：`Read` 63/66/101 ms，编码 9–14 ms，分配 14 MB，RSS 峰值 18–19 MB，负载 2.0 MB，解析 4 ms，折叠 1.4 ms，各种大小都一样。
+  - 改动后的结果，没有待办列表：待办查找走到根，约每 MB 4.3 ms；有压缩时 81/239/858 ms，没有压缩时 92/368/1,210 ms，RSS 峰值 18–22 MB；负载、解析和折叠同上。约 30 MB 以上时这种情况超过 150 ms 的预算。
 
 ## CI
 

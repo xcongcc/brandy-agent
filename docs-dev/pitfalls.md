@@ -1161,3 +1161,19 @@ any other character; and handle the runes outside ASCII that lower-case to
 ASCII (U+212A, U+0130). `TestSearchStopsReadingAfterCancel`,
 `TestSearchPrefilterNeverRejectsAMatch`, and
 `TestSearchDecodesOnlyCandidateSessions` pin it.
+
+### P-106 — An oversized session showed its beginning
+**Evidence.** #22: the display read started at the top of the JSONL and
+stopped at 128 MB, so a 200 MB session showed its first messages with a
+note, never the latest ones. On a 2 vCPU development host it read for 1.55 s,
+peaked at 945 MB, and sent 129 MB of JSON to the page.
+**Rule.** Read an append-only log from its end, one page at a time, and
+bound the first page by entries and bytes, not by the file size. A cursor
+into the file holds the offset, the id at that offset, and the header id;
+check all three, and that the offset is a line start, before trusting it.
+Skip an unterminated final line. Anything the page derives from the whole
+history (context breakdown, todos) is sent with the first page, and a view
+that covers only loaded entries says so.
+`TestFirstPageReadsSameBytesForAnyHistoryLength`,
+`TestPagesConcatenateToActiveBranch`, and `TestReadEarlierAfterRewrite` pin
+it.

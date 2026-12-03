@@ -15,6 +15,7 @@ import {
   type AvailableModel,
   type Bootstrap,
   type Companion,
+  type Cursor,
   type Diagnostics,
   type Event,
   type Exit,
@@ -28,6 +29,7 @@ import {
   type MenuCommand,
   type Model,
   type Output,
+  type Page,
   type PiStatus,
   type Preferences,
   type PromptRequest,
@@ -200,17 +202,30 @@ export const api = {
     if (!insideShell && MOCK) return (await loadMock()).mockSearchSessions(query, signal);
     return Sessions.search.with({ signal })(workspace, query, limit);
   },
-  async readSession(path: string): Promise<Transcript> {
-    if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
-    return Sessions.read(path);
+  /**
+   * Reads the newest page of a session's history. Aborting the signal
+   * cancels the Go read and rejects the promise.
+   */
+  async readSession(path: string, signal: AbortSignal): Promise<Transcript> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRead(path, signal);
+    return Sessions.read.with({ signal })(path);
+  },
+  /**
+   * Reads the page of history before `cursor`. It rejects with "session
+   * history changed" when the file no longer matches the cursor.
+   */
+  async readSessionEarlier(path: string, cursor: Cursor, signal: AbortSignal): Promise<Page> {
+    if (!insideShell && MOCK) return (await loadMock()).mockReadEarlier(cursor, signal);
+    return Sessions.readEarlier.with({ signal })(path, cursor);
   },
   async summarySession(path: string): Promise<Summary> {
     if (!insideShell && MOCK) return (await loadMock()).mockSummary();
     return Sessions.summary(path);
   },
-  async readSessionAt(path: string, leafId: string): Promise<Transcript> {
-    if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
-    return Sessions.readAt(path, leafId);
+  /** Reads the newest page ending at `leafId`; aborting cancels the Go read. */
+  async readSessionAt(path: string, leafId: string, signal: AbortSignal): Promise<Transcript> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRead(path, signal);
+    return Sessions.readAt.with({ signal })(path, leafId);
   },
   async getTree(id: string): Promise<unknown> {
     if (!insideShell && MOCK) return (await loadMock()).mockTree();

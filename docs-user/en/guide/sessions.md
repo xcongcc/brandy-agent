@@ -56,7 +56,7 @@ The project tree in the sidebar shows open and recent sessions for each project.
 
 pi saves brandy sessions as JSONL under `~/.brandy-agent/sessions/`. The session list reads only that history; it does not import sessions from another profile.
 
-brandy first reads the session JSONL file and shows the history. The pi process then starts and takes over new messages. If the file is too long to read in full, brandy shows the beginning of the history with a note above it.
+brandy first reads the session JSONL file and shows the latest messages. The pi process then starts and takes over new messages. Scroll up to load earlier messages, or click **Load earlier messages** above the first one. Find in chat and the Agents tab cover only the messages loaded so far; while earlier ones are not loaded, they say so and offer **Load earlier**.
 
 Each chat row shows its title, with the current status or last update on the right. Companion chats show the companion’s avatar before the title, even when closed. A session without a name shows its first message; a new chat shows New chat until you send one. The title is the same whether the chat is open or closed. If an extension clears the name, the title goes back to the first message.
 

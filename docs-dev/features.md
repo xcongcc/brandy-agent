@@ -73,6 +73,8 @@ It pairs tool calls with tool results by id. An orphan tool result becomes its o
 
 `SessionTranscript` uses TanStack Virtual. It renders the visible area and overscan, measures dynamic rows, and keeps the viewport pinned while the reader stays at the bottom.
 
+History arrives in pages from the end (ADR-031). An open session holds the newest pages and `earlier`, the cursor of the page before them. Once the first scroll to the latest message has settled, reaching the top (the first row enters the virtual range) or Load earlier above the rows calls `loadEarlier` once; while it runs the button says Loading earlier messages… and stays focusable (`aria-disabled`). The store applies the page only if the session's path and cursor still match, prepends it, and takes the page's cursor. `session history changed` reads the newest page again with a notice; other errors show a toast and keep the cursor. A re-read after a tree move keeps the loaded pages when the new page's oldest entry is already loaded. When rows are prepended, the scroll offset moves by the distance the old first row moved, so the shown rows stay in place; if Load earlier had focus, focus moves to the first new row (P-092). The Plan tab folds `todoSnapshot` before the loaded entries. Find in chat and the Agents tab cover loaded entries only: while `earlier` is set they say "Earlier messages are not loaded." with a Load earlier action.
+
 Thinking rows show the assistant message `durationMs` as an approximate
 duration; pi records no separate thinking timer. Intermediate text that
 accompanies a tool call folds into that segment's thinking row, so the final

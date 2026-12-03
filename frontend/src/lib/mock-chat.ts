@@ -1,4 +1,13 @@
-import type { Entry, SearchHit, SessionInfo, StartRequest, Summary, Transcript } from "../mygo";
+import type {
+  Cursor,
+  Entry,
+  Page,
+  SearchHit,
+  SessionInfo,
+  StartRequest,
+  Summary,
+  Transcript,
+} from "../mygo";
 import type { AgentMessage } from "./pi-types";
 import { oneLineTitle } from "./session-title";
 
@@ -20,7 +29,7 @@ const INSTALL_LOG = [
   "482 packages installed [812.00ms]",
 ].join("\n");
 
-export function mockTranscript(path: string): Transcript {
+function mockTranscript(path: string): Transcript {
   const entries: Entry[] = [
     {
       id: "u1",
@@ -218,9 +227,65 @@ export function mockTranscript(path: string): Transcript {
     firstMessage: oneLineTitle(FIRST_PROMPT),
     leafId: "a3",
     entries,
-    truncated: false,
+    // The mock session has earlier pages; the offset counts them down.
+    earlier: { before: "u1", offset: EARLIER_PAGES, header: MOCK_HEADER },
     context: { system: 1800, tools: 7400, skills: 900, project: 2200 },
   };
+}
+
+const MOCK_HEADER = "mock-session";
+const EARLIER_PAGES = 3;
+const EARLIER_TURNS = 8;
+
+/**
+ * Reads the mock session like `Sessions.read` and `readAt`: an aborted read
+ * rejects with the signal's reason.
+ */
+export function mockRead(path: string, signal: AbortSignal): Promise<Transcript> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return Promise.resolve(mockTranscript(path));
+}
+
+/**
+ * An earlier page of the mock session: user and assistant turns from before
+ * the shown history. An aborted read rejects, and a cursor from another
+ * header fails like a rewritten file, as the Go call does.
+ */
+export function mockReadEarlier(cursor: Cursor, signal: AbortSignal): Promise<Page> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  if (cursor.header !== MOCK_HEADER) return Promise.reject(new Error("session history changed"));
+  const page = cursor.offset;
+  const entries: Entry[] = [];
+  for (let i = 0; i < EARLIER_TURNS; i++) {
+    const age = 1000 * 60 * (60 * page + 2 * (EARLIER_TURNS - i));
+    const timestamp = new Date(now - age).toISOString();
+    entries.push(
+      {
+        id: `p${page}-u${i}`,
+        type: "message",
+        role: "user",
+        timestamp,
+        message: { role: "user", content: `Earlier question ${page}.${i + 1}` },
+      },
+      {
+        id: `p${page}-a${i}`,
+        type: "message",
+        role: "assistant",
+        timestamp,
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          content: [{ type: "text", text: `Earlier answer ${page}.${i + 1}` }],
+          stopReason: "stop",
+          timestamp: now - age,
+        },
+      },
+    );
+  }
+  const earlier =
+    page > 1 ? { before: `p${page}-u0`, offset: page - 1, header: MOCK_HEADER } : undefined;
+  return Promise.resolve({ entries, earlier });
 }
 
 export function mockSummary(): Summary {

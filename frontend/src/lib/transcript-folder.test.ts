@@ -320,3 +320,21 @@ describe("createTranscriptFolder on random event sequences", () => {
     }
   });
 });
+
+// History loads tail-first in pages (ADR-031). A page starts at the call of
+// its results, so prepending one never changes a row already shown.
+describe("a prepended page", () => {
+  it("folds like the whole array and keeps every shown row", () => {
+    const all = longHistory(40);
+    // Pages start at a user message, as the Go reader's boundary allows.
+    const cut = all.findIndex((e) => e.id === "u25");
+    const folder = createTranscriptFolder();
+    const shown = folder.fold(all.slice(cut), {}).items;
+
+    const prepended = folder.fold([...all.slice(0, cut), ...all.slice(cut)], {}).items;
+
+    expect(prepended).toEqual(foldEntries(all).items);
+    const byId = new Map(prepended.map((row) => [row.id, row]));
+    for (const row of shown) expect(byId.get(row.id)).toEqual(row);
+  });
+});

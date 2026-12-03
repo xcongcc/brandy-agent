@@ -614,8 +614,12 @@ export const zh = {
   "Zoom out": "缩小",
   Attached: "附件",
   "Scroll to latest": "滚动到最新",
-  "History is too long to read in full. Showing the beginning.":
-    "历史过长，无法全部读取，仅显示开头部分。",
+  "Load earlier messages": "加载更早的消息",
+  "Loading earlier messages…": "正在加载更早的消息…",
+  "Load earlier": "加载更早内容",
+  "Earlier messages are not loaded.": "更早的消息尚未加载。",
+  "Could not load earlier messages": "无法加载更早的消息",
+  "The session file changed. Showing its latest messages.": "会话文件已变化，现显示其最新消息。",
   "Some updates from pi were lost while this chat started, so what is shown may be incomplete.":
     "此对话启动时丢失了部分来自 pi 的更新，显示的内容可能不完整。",
   "Redacted thinking": "已隐藏的思考",
@@ -643,8 +647,8 @@ export const zh = {
   "Compaction failed": "压缩失败",
   "Branch cloned": "分支已克隆",
   "Moved to that point in the session": "已移动到会话中的该位置",
-  "Moved in pi, but that point is beyond the history brandy can read. The shown history is unchanged.":
-    "pi 已移动到该位置，但它超出了 brandy 能读取的历史范围。显示的历史未更新。",
+  "Moved in pi, but that point is not in the session file yet. The shown history is unchanged.":
+    "pi 已移动到该位置，但会话文件中尚无该位置。显示的历史未更新。",
   "Forked into a new session": "已分叉为新会话",
   "This message is not saved yet. Try again in a moment.": "这条消息尚未保存，请稍后再试。",
   "Session renamed": "会话已重命名",

@@ -122,6 +122,12 @@ export interface ContextBreakdown {
   project: number;
 }
 
+export interface Cursor {
+  before: string;
+  offset: number;
+  header: string;
+}
+
 /** Defaults are pi's startup model choices. */
 export interface Defaults {
   provider?: string;
@@ -359,6 +365,11 @@ export interface Package {
   source: string;
   project: boolean;
   active: boolean;
+}
+
+export interface Page {
+  entries: Entry[];
+  earlier?: Cursor;
 }
 
 export type Palette = string;
@@ -721,7 +732,8 @@ export interface Transcript {
   firstMessage: string;
   leafId: string;
   entries: Entry[];
-  truncated: boolean;
+  earlier?: Cursor;
+  todoSnapshot?: Entry;
   context?: ContextBreakdown;
 }
 
@@ -908,10 +920,18 @@ export const Sessions = {
   exportHtml: bind<[string], string>("Sessions.ExportHtml", (path: string) => [path]),
   /** List returns recent sessions for a workspace. */
   list: bind<[string, number], Summary[]>("Sessions.List", (workspace: string, limit: number) => [workspace, limit]),
-  /** Read returns the fast display transcript for a session file. */
+  /**
+   * Read returns the newest page of a session file's active branch. The page
+   * aborts the read when the session closes or is replaced.
+   */
   read: bind<[string], Transcript>("Sessions.Read", (path: string) => [path]),
-  /** ReadAt returns the active branch ending at a specific leaf. */
+  /** ReadAt returns the newest page of the active branch ending at a specific leaf. */
   readAt: bind<[string, string], Transcript>("Sessions.ReadAt", (path: string, leafID: string) => [path, leafID]),
+  /**
+   * ReadEarlier returns the page of the active branch before cursor, or fails
+   * with "session history changed" when the file no longer matches it.
+   */
+  readEarlier: bind<[string, Cursor], Page>("Sessions.ReadEarlier", (path: string, cursor: Cursor) => [path, cursor]),
   /** Reveal shows a session file in the file manager. */
   reveal: bind<[string], void>("Sessions.Reveal", (path: string) => [path]),
   /** Search returns session text matches for the command palette. */

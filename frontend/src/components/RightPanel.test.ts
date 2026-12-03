@@ -655,3 +655,57 @@ describe("project trust", () => {
     }
   });
 });
+
+// History loads tail-first in pages (ADR-031).
+describe("paged history", () => {
+  const todoEntry = (id: string, subject: string) =>
+    ({ id, type: "custom", data: { tasks: [{ id: "1", subject, status: "pending" }] } }) as Entry;
+
+  function renderSession(session: Partial<ChatSession>, onLoadEarlier = vi.fn()) {
+    api.gitStatus.mockResolvedValue(status());
+    act(() =>
+      root.render(
+        createElement(RightPanel, {
+          workspace: workspace("/projects/a"),
+          session: { entries: [], live: null, ...session } as unknown as ChatSession,
+          onClose: () => {},
+          onLoadEarlier,
+        }),
+      ),
+    );
+    return onLoadEarlier;
+  }
+
+  it("shows the todo snapshot from before the loaded page, and a newer set over it", async () => {
+    renderSession({ todoSnapshot: todoEntry("old", "From an earlier page") });
+    await flush();
+    click(
+      [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) =>
+        tab.textContent?.startsWith("Plan"),
+      ),
+    );
+    expect(container.textContent).toContain("From an earlier page");
+
+    renderSession({
+      todoSnapshot: todoEntry("old", "From an earlier page"),
+      entries: [todoEntry("new", "Loaded")],
+    });
+    await flush();
+    expect(container.textContent).toContain("Loaded");
+    expect(container.textContent).not.toContain("From an earlier page");
+  });
+
+  it("says the subagent list covers loaded messages and loads earlier ones", async () => {
+    const earlier = { before: "a", offset: 10, header: "h" };
+    const onLoadEarlier = renderSession({ earlier });
+    await flush();
+    click(buttonByText("Agents"));
+    expect(container.textContent).toContain("Earlier messages are not loaded.");
+    click(buttonByText("Load earlier"));
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+
+    renderSession({ earlier: undefined });
+    await flush();
+    expect(container.textContent).not.toContain("Earlier messages are not loaded.");
+  });
+});
