@@ -256,10 +256,11 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 - `SetPreferences` 校验范围和语言值。
 - 版本 8 增加 `companionsMigrated`。旧文件读取时它为 false，其中的 `companions` 列表原样保留，作为一次性迁移为伙伴文件的来源（见[伙伴](architecture.zh.md#伙伴)）。`Bootstrap` 不把该列表发给页面。
 - `language` 取 `system`（默认）、`en` 或 `zh`。版本 7 增加 `system`。旧文件不论用户是否选过都会写入 `language`，所以 `merge` 保留它们当时显示的语言：`zh` 仍为 `zh`；`en`、缺失值或无效值变为 `en`。只有新档案（没有 `settings.json`）或选择「跟随系统」的用户才跟随操作系统。版本 7 文件中的无效值或缺失值按 `system` 读取。
-- macOS 限制：mygo 的 `SetLocale` 把标签保存到应用自己的 `AppleLanguages` 偏好中，AppKit 和 WKWebView 只在启动时读取它，而 `SetLanguages` 在 macOS 上不做任何事。在「跟随系统」下，操作系统从中文切换到英文后，第一次启动时 AppKit 和 WebKit 自己的文字（右键菜单、拼写检查、文件对话框）仍是旧语言，页面和更新器已跟随新语言；下一次启动才一致。用户从未在系统设置中排列过语言时，mygo 回退到 `NSLocale.preferredLanguages`，其中包含 brandy 保存的标签，「跟随系统」因此保持上一次的结果。
+- macOS 限制：mygo 的 `SetLocale` 把标签保存到应用自己的 `AppleLanguages` 偏好中，AppKit 和 WKWebView 只在启动时读取它，而 `SetLanguages` 在 macOS 上不做任何事。应用包声明了 `CFBundleLocalizations`（`en`、`zh-Hans`，在 `mygo.config.ts` 中设置，`CFBundleDevelopmentRegion` 为 `en`），因此 AppKit 和 WebKit 自己的文字（右键菜单、拼写检查、文件对话框，以及 AppKit 自己添加的菜单项：听写、表情与符号、服务子菜单、全屏和标签页菜单项）在语言变化后的下一次启动起跟随应用语言。在此之前它们保持旧语言，而页面、菜单栏和更新器已跟随新语言；在设置中切换语言后如此，在「跟随系统」下操作系统语言变化后也如此。声明语言也会让 brandy 出现在系统设置 → 通用 → 语言与地区的应用列表中；brandy 每次启动都向 `SetLocale` 传入明确的标签，所以它自己的设置优先于在那里为应用单独选择的语言。用户从未在系统设置中排列过语言时，mygo 回退到 `NSLocale.preferredLanguages`，其中包含 brandy 保存的标签，「跟随系统」因此保持上一次的结果。
 - 旧版 brandy 把 `system` 视为无效值并显示英文。如果它随后保存任何设置，会以版本 7 写入 `en`，「跟随系统」的选择因此丢失，新版应用把 `en` 当作明确选择保留。
 - `internal/app/language.go` 解析「跟随系统」：依次查看 `mygo.App.PreferredLanguages()`（macOS 系统设置中的顺序、Windows 显示语言、Linux 先 `LANGUAGE` 再 `LC_ALL`/`LC_MESSAGES`/`LANG`），第一个英文或中文标签决定结果。所有中文标签（包括繁体）都显示简体中文；两者都没有时显示英文。不读取地区和时区。
 - `main.go` 在 `Run` 之前先调用 `mygo.App.SetLanguages("en", "zh-Hans")`，再调用 `ApplyLanguage`。`ApplyLanguage` 向 `SetLocale` 传入明确的标签，因此原生外壳、更新器窗口和页面的 `mygo-runtime` `locale()` 显示同一种语言。它在启动时和用户保存语言时运行，保存其他设置时不运行；操作系统语言的变化在下次启动时生效。
+- 原生菜单：`menu.go` 构建菜单栏。brandy 自己的标签来自 `menuZh`，以英文标签为键；语言取 mygo 当前显示的语言（`App.Locale()`，经 `SystemLanguage` 映射），因此始终与角色菜单项一致。`WhenReady` 安装启动时的菜单；`mygo.App.OnLocaleChanged` 只在之后显示的语言变化时触发，用 `SetMenu` 重建菜单，更新菜单项的标签也随之更新。角色菜单项（编辑、窗口、退出、重新载入、缩放、全屏、关于、隐藏、服务）的标签来自 `main.go` 导入的 mygo zh-Hans 目录，它也翻译 mygo 的对话框按钮；语言变化时由 mygo 重新标注。在 macOS 上「帮助」菜单是 `RoleHelp`，AppKit 在两种语言下都保留搜索框；在 Windows 和 Linux 上它是普通标签。快捷键与语言无关。
 - `Bootstrap` 发送 `language`（当前显示的语言）和 `systemLanguage`（「跟随系统」当前解析到的语言，用于设置中的标签）；`settings.language` 仍是保存的偏好。`renderRoot` 在首次渲染前应用外壳的 `locale()`，启动画面就已是正确的语言；`load()` 在 `setBoot` 之前应用 `language`。
 - `App.tsx` 在绘制前应用 `--code-font-size` 和 `--ui-scale`。
 - 代码区域使用 `--code-font-size`；body 使用 `--ui-scale`。
@@ -269,7 +270,7 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 
 项目名是项目路径的最后一段，由 `frontend/src/lib/paths.ts` 的 `pathName()` 得出；Go 只发送路径。
 
-测试：`internal/settings/settings_test.go`、`internal/app/language_test.go`、`internal/app/service_test.go`、`frontend/src/app/App.locale.test.ts`、`frontend/src/lib/i18n.test.ts`、`frontend/src/lib/i18n-coverage.test.ts`、`frontend/src/lib/paths.test.ts`、`frontend/src/lib/format.test.ts`。
+测试：`internal/settings/settings_test.go`、`internal/app/language_test.go`、`internal/app/service_test.go`、`menu_test.go`、`frontend/src/app/App.locale.test.ts`、`frontend/src/lib/i18n.test.ts`、`frontend/src/lib/i18n-coverage.test.ts`、`frontend/src/lib/paths.test.ts`、`frontend/src/lib/format.test.ts`。
 
 ## 更新与发布
 

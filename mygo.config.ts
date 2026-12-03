@@ -38,7 +38,14 @@ export default {
       }
     : {}),
   macos: {
-    infoPlist: { CFBundleDisplayName: "brandy", CFBundleName: "brandy" },
+    infoPlist: {
+      CFBundleDisplayName: "brandy",
+      CFBundleName: "brandy",
+      // The languages main.go passes to SetLanguages, so AppKit's own menu
+      // items and panels follow the app's language.
+      CFBundleDevelopmentRegion: "en",
+      CFBundleLocalizations: ["en", "zh-Hans"],
+    },
     ...(signingIdentity
       ? {
           signingIdentity,

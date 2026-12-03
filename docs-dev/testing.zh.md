@@ -24,7 +24,7 @@ bun run check:web
 |---|---|---|
 | 前端单元 | `bun run test` | 会话状态、transcript、i18n、问题卡片、待办、子代理 |
 | bridge | `bun run test:bridge` | 审批规则、计划模式、路径检查 |
-| Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程 |
+| Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程、菜单标签 |
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
 | 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、发布资产的暂存与汇总、候选版本的更新说明 |
 | 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
@@ -126,6 +126,7 @@ go test ./internal/...
 - `trust`：资源检测、祖先 `.agents/skills`、用户全局技能排除、pi 信任记录，没有资源的文件夹、pi 上级目录和资源变化时的 `GitAllowed`，没有资源的文件夹的 pi 资源字段保持不变，以及工作树信任继承。
 - `workspace`：不运行 git 的仓库查找（`.git` 目录和文件、`commondir`、裸仓库、嵌套目录、伪装和无效的层级、HEAD 的各种形式、不可访问的 `objects`），并与 git 创建的仓库对照。
 - `agent`：bridge 环境变量（`BRANDY_AGENT_GUARD` 开关、来自请求或设置默认值的 `BRANDY_AGENT_PERMISSION_MODE`，以及来自设置的 `BRANDY_AGENT_AUTO_TITLE`）、恢复会话时或取值未知时拒绝指定模式、增量合并、记录读取上限、进程读写（退出前的响应和诊断、后代进程持有管道时的退出、写入阻塞到命令期限时被杀、被取消的阻塞写入仍占着写入槽并在其期限被杀而排队写入按自身期限结束（`TestStalledWriteClosesSessionAtItsDeadline`、`TestQueuedWriteHonorsItsOwnDeadline`）、含超长行的 stderr 洪泛不让 pi 卡住、运行中途崩溃时最后的文本先于 `exited` 送达）、唯一有序的事件路径（状态或扩展 UI 事件之前先刷新待合并的增量），以及经 `Manager` 走完的会话生命周期：pi 从不回答 `get_state`；调用超时后迟到、带过期 id 的响应；忽略 stdin EOF 的卡死 pi 在关闭宽限期后被杀；调用等待中 pi 退出；畸形记录和响应；超长记录；退出后和关闭后重新打开同一会话文件；中止启动（取消、`Close`、`CloseByFile`、关闭应用）；取消等待中的调用；写入途中取消调用不会杀掉 pi（`TestCancelMidWriteKeepsPiRunning`：pi 按序收到完整的帧，过了被取消帧的期限仍在运行）；流式输出中中止和关闭；以及各阶段会话并存时关闭应用。每个生命周期测试最后都检查：进程已回收、两个读取协程已返回、退出回调已执行、没有写协程仍占着写入槽。
+- `main`（`menu_test.go`）：darwin、Linux 和 Windows 上英文和中文菜单栏的结构、角色、快捷键和命令相同；brandy 的每个标签都经 `menuZh` 翻译，表中没有未使用的条目；「帮助」在 macOS 上是 `RoleHelp`，其他平台是普通标签；快捷键与固定列表一致；同一命令的中文与 `frontend/src/lib/i18n.ts` 的 `zh` 对象一致（每个页面键恰好出现一次）。
 
 启动进程的 Go 测试分三类，互不混用：
 
@@ -193,6 +194,10 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
 - 工作树：创建、打开、移除、脏工作树二次确认。
 - 扩展对话框、状态和 widget。
 - 界面语言：使用新档案（移走 `~/.brandy-agent/settings.json`），操作系统中第一个受支持的语言是中文时，启动画面和应用都显示中文，没有英文帧（录一段慢速屏幕录像）；英文或法文在前（且其后没有中文）时显示英文。重启后保持不变。在中文系统上选择 English 并重启：仍为英文；选择「跟随系统」：重新跟随系统。Linux：`LANGUAGE=zh_TW:zh LANG=zh_TW.UTF-8` 显示中文，`LANG=C` 显示英文。Windows 显示语言为中文(繁體)、macOS 首选繁体中文时显示简体中文。选择「跟随系统」后更改操作系统语言（中文改为英文，再改回），启动一次，检查页面和更新器跟随新语言；在 macOS 上，这第一次启动时右键菜单、拼写检查和文件对话框可能仍是旧语言；再启动第二次，检查全部为新语言。检查更新：更新器窗口使用应用的语言。在中文下检查各系统上输入框的右键菜单和拼写检查。
+- 菜单栏语言（`bun run dev`，各系统，两种语言）：终端不再输出 `mygo: the app is written in zh-Hans, but MyGo's own strings are in English there…`。应用打开时在设置中切换 English ↔ 中文：不重启，所有菜单标题和菜单项都会变化（文件、视图、会话、帮助，以及编辑、窗口、退出、重新载入、缩放、全屏等角色项，和 Check for Updates… / 检查更新…），并且新对话、命令面板、显示/隐藏更改面板、导出为 HTML…、pi 文档仍可从菜单使用。切换后 Cmd/Ctrl+K、+B、+Shift+G、+F、+N、+W 仍然有效，两种语言下菜单显示相同的快捷键。`go tool mygo dev -lang zh-Hans` 不改设置即可显示中文菜单（页面可能仍按保存的设置显示）。
+  - macOS：应用菜单为 brandy / 关于brandy / 隐藏brandy / 退出brandy；「帮助」在两种语言下都有搜索框；实时切换后「窗口」菜单仍列出打开的窗口。以中文重启后，「编辑」显示 开始听写… / 表情与符号，「服务」子菜单为中文，输入框的 WebKit 右键菜单为中文。如果包内已有这些键（`plutil -p <app>/Contents/Info.plist | grep -A3 CFBundleLocalizations`）它们仍为英文，请报告：此时包需要 `zh-Hans.lproj`。`bun run dev` 使用带 `.dev` 的包标识和独立的偏好；也要检查打包后的 `go tool mygo build`。
+  - Windows：按 Alt 或 F10 打开菜单弹窗（标题栏已隐藏）。标签为中文，「文件」末项为 退出，深色和浅色主题正常显示，「打开项目…」的文件夹对话框按钮为中文。
+  - Linux：Alt 或 F10 显示自动隐藏的菜单栏，标签为中文。在「跟随系统」下，`LANGUAGE=zh_TW:zh LANG=zh_TW.UTF-8` 显示中文菜单，`LANG=C` 显示英文菜单。
 - 设置：主题模式、四套色板、语言、字号、发送键、通知。「外观」和「通知」是独立分区；不再有单独的「提供商」页。
 - 侧边栏树：展开和收起项目，检查单行会话列表，搜索项目名和对话标题，从「项目」标题批量选择对话。
 - 提供商登录：提供商列表从 pi 加载，可搜索；默认保持 anthropic，选择后才切换。
