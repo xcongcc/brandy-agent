@@ -119,6 +119,9 @@ var lockWait = 2 * time.Second
 
 const staleLock = 30 * time.Second
 
+// mkdir creates the lock directory; a test replaces it to inject errors.
+var mkdir = os.Mkdir
+
 // WithLock runs fn while holding the "<path>.lock" directory. pi takes the
 // same lock for its settings, so a concurrent pi write waits for brandy
 // instead of losing a change. The caller creates path's directory.
@@ -127,18 +130,25 @@ func WithLock(path string, fn func() error) error {
 	base := filepath.Base(path)
 	deadline := time.Now().Add(lockWait)
 	for {
-		err := os.Mkdir(lock, 0o700)
+		err := mkdir(lock, 0o700)
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, fs.ErrExist) {
+		exists := errors.Is(err, fs.ErrExist)
+		if !exists && !mayBeReleasing(err) {
 			return fmt.Errorf("lock %s: %w", base, err)
 		}
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > staleLock {
-			_ = os.RemoveAll(lock)
-			continue
+		if exists {
+			if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > staleLock {
+				_ = os.RemoveAll(lock)
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
+			if !exists {
+				// Still refused after the whole wait: a real error.
+				return fmt.Errorf("lock %s: %w", base, err)
+			}
 			return fmt.Errorf("%s: %w; try again", base, ErrLocked)
 		}
 		time.Sleep(20 * time.Millisecond)

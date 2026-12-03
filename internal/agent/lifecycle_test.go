@@ -28,7 +28,7 @@ func startSession(t *testing.T, m *Manager, id string) (*process, <-chan struct{
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := m.Start(ctx, StartRequest{ID: id, Cwd: t.TempDir()}); err != nil {
+	if _, err := m.Start(ctx, StartRequest{ID: id, Cwd: workDir(t, m)}); err != nil {
 		t.Fatalf("Start %s: %v", id, err)
 	}
 	p := sessionProcess(t, m, id)
@@ -95,7 +95,7 @@ func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
 		Rules: silentPi,
 		OnEOF: []pitest.Step{pitest.Marker("exited")},
 	}}})
-	cwd := t.TempDir()
+	cwd := workDir(t, m)
 	// Stands for the caller's deadline; the test fires it once the exit
 	// callback is watched, so machine speed cannot change the outcome.
 	ctx, expire := context.WithCancelCause(t.Context())
@@ -249,7 +249,7 @@ func TestReopenAfterExit(t *testing.T) {
 			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
 		},
 	}})
-	cwd := t.TempDir()
+	cwd := workDir(t, m)
 	path := writeSessionFile(t, cwd)
 	first, err := m.Start(t.Context(), StartRequest{Path: path})
 	if err != nil {
@@ -290,7 +290,7 @@ func TestReopenAfterClose(t *testing.T) {
 			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
 		},
 	}})
-	cwd := t.TempDir()
+	cwd := workDir(t, m)
 	path := writeSessionFile(t, cwd)
 	first, err := m.Start(t.Context(), StartRequest{Path: path})
 	if err != nil {
@@ -326,7 +326,7 @@ func TestAbortDuringStart(t *testing.T) {
 			m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{
 				Rules: silentPi,
 			}}})
-			cwd := t.TempDir()
+			cwd := workDir(t, m)
 			path := writeSessionFile(t, cwd)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -436,7 +436,7 @@ func TestCancelMidWriteKeepsPiRunning(t *testing.T) {
 			pitest.On("get_available_thinking_levels", pitest.Reply(`{"levels":["low"]}`)),
 		},
 	}}})
-	cwd := t.TempDir()
+	cwd := workDir(t, m)
 	startCtx, cancelStart := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelStart()
 	if _, err := m.Start(startCtx, StartRequest{ID: "midwrite", Cwd: cwd}); err != nil {
@@ -594,7 +594,7 @@ func TestShutdownWithSessionsInEveryPhase(t *testing.T) {
 	}
 	procs := map[string]watched{}
 
-	_, startingProc, startingExit, startResult := startAsync(t, t.Context(), m, log, StartRequest{ID: "starting", Cwd: t.TempDir()})
+	_, startingProc, startingExit, startResult := startAsync(t, t.Context(), m, log, StartRequest{ID: "starting", Cwd: workDir(t, m)})
 	procs["starting"] = watched{startingProc, startingExit}
 	log.waitFor(t, "get_state read", isRecord("starting", stateSeen))
 	p, exitRan := startSession(t, m, "idle")

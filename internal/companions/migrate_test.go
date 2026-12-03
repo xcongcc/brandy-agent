@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/settings"
 )
 
@@ -24,7 +25,7 @@ const (
 func legacyFixture(t *testing.T, companions string) *fixture {
 	t.Helper()
 	home := realTempDir(t)
-	t.Setenv("HOME", home)
+	ostest.SetHome(t, home)
 	profile := filepath.Join(home, ".brandy-agent")
 	write(t, filepath.Join(profile, "settings.json"), `{"version":7,"companions":`+companions+`}`)
 	agentDir := filepath.Join(profile, "agent")

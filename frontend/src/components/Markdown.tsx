@@ -71,13 +71,17 @@ function MarkdownText({
 }) {
   crashCheck("markdown");
   const value = useDeferredValue(text);
+  // Every option below must keep its identity across renders: Streamdown puts
+  // them in its context and in each code block's highlight effect, so a new
+  // array or object per update re-highlights every settled block (P-100).
+  // Without shikiTheme, the code plugin supplies its github-light and
+  // github-dark pair as one stable array.
   return (
     <Streamdown
       mode={streaming ? "streaming" : "static"}
       isAnimating={streaming}
       className="streamdown-scope"
       plugins={plugins}
-      shikiTheme={["github-light", "github-dark"]}
       codeBlockMaxHeight={420}
       parseIncompleteMarkdown
       translations={translations(locale)}

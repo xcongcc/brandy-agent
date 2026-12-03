@@ -31,6 +31,7 @@ bun run test:smoke
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
 | 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、发布资产的暂存与汇总、候选版本的更新说明 |
 | 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
+| Go 测试报告 | `bun test scripts/go-test-report.test.ts` | Windows 跳过检查：失败测试的输出、未登记和已失效的跳过、忽略包级跳过、某个包没有结果时不比较、名称含空格的子测试、构建标签文件清单 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 浏览器冒烟 | `bun run test:smoke` | 在 Google Chrome 里打开 mock 页面：加载时没有控制台错误、切换对话、发送消息并等流式回复结束、用键盘执行命令面板命令、审批请求获得焦点并用键盘作答、用快捷键打开设置、英文切到中文、对起始页运行 axe |
 | 真实 pi | `bun run test:real-pi` | 在固定的最低版本和最新已测 pi 上验证协议契约：Go 发送的每个 RPC 命令、`get_state` 字段、页面读取的事件字段、bridge 在真实会话中的行为 |
@@ -41,7 +42,7 @@ bun run test:smoke
 - Go 格式检查。
 - Go build 和 vet。
 - 在竞态检测下运行 Go 测试（`go test -race`，需要 C 编译器）。
-- 发布脚本、发布辅助脚本和工作流测试。
+- 发布脚本、发布辅助脚本、工作流、策略差异和 Go 测试报告的测试。
 - Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
 - 生产前端构建。
@@ -57,7 +58,7 @@ bun run test:smoke
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
 - `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。消息是一个 article，由写明「pi」和时间的二级标题命名（中英文），「复制」显示为「Copy」，名称为「Copy reply」。
 - `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。语义（用 user-event）：用户消息是由标题命名为「You, <时间>」的 article，其操作名为「Copy message」和「Fork from here」（以及中文）；列表是名为「Messages」的区域，Tab 先到达它，再到第一条已渲染的消息；列表滚离其所在行后，获得焦点的「复制」按钮仍保持挂载和焦点，挂载行数至多比上限多一行，焦点离开后该行被释放；前面的行被移除时，按 id 找到持有焦点的行并保持焦点。隐藏的标题带 `select-none`。
-- `components/Markdown.test.ts`：streamdown 代码块按钮的名称取自 `t()`（「Copy code」「Download file」），并随语言切换。
+- `components/Markdown.test.ts`：streamdown 代码块按钮的名称取自 `t()`（「Copy code」「Download file」），并随语言切换。回复流式输出期间，已结束的代码块不再重新高亮，传给 `Streamdown` 的每个选项在相邻两次更新间保持同一对象（P-100）。
 - `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭，回退界面的「取消请求」把焦点还给输入框。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
@@ -128,7 +129,7 @@ go test ./internal/...
 - `auth`：pty 输入、输出和退出；用假终端覆盖 Windows 与 Unix 的关闭和排空顺序、取消与关闭应用（先关闭后强制结束、强制结束兜底、退出事件后不再有输出、关闭之后且在退出事件之前调用 `finish(true)`（排空超时也一样）、正常退出时调用 `finish(false)`、`finish` 失败写进退出报告）、用假作业覆盖作业清理（进程在被结束前自行退出时留下的子进程、被复用的 ID、GUI 进程和已退出进程不占轮次、轮次上限、不退出的进程、只报告仍在作业中的进程的打开失败）、Windows 环境块、启动前占用登录槽位，以及有无 ConPTY 时的 `Supported`。
 - `files`：文件排序、符号链接边界；不受信仓库通过遍历列出文件，不启动 git（放在 `PATH` 最前的 git 会记录任何调用），列表缓存按是否由 git 列出区分。
 - `gitx`：状态解析（含工作区重命名）、重命名统计、diff、绑定单个字面文件的还原及对未跟踪/新增/重命名路径的拒绝、子目录工作区、未跟踪文件的有界读取（指向仓库外的链接、`/dev/zero`、FIFO）、工作树生命周期、脏工作树移除、不受信仓库和非仓库中不运行 git、每条命令的加固参数和环境、参数记录器，以及唯一的 git 入口。
-- `atomicfile`：替换和创建、失败时保留原文件且不留临时文件、任意 umask 下权限准确、符号链接策略、锁互斥、接管过期锁、锁等待超时。
+- `atomicfile`：替换和创建、失败时保留原文件且不留临时文件、任意 umask 下权限准确、符号链接策略、锁互斥、接管过期锁、锁等待超时，以及 Windows 上仍在删除中的锁（等待它释放；整个等待期后仍被拒绝时返回访问错误，而不是 `ErrLocked`）。
 - `mcp`：合并、覆盖、添加、启用、删除、未知字段保留、重名拒绝、并发修改、项目锁位于检查过的目标、个人文件私有。
 - `piconf`：pi 设置和提供商读取、密钥脱敏、原子写入、未知字段保留、技能发现、损坏文件的写入拒绝、用解析出的 pi 列出模型、保留 `settings.json` 的权限（包括经链接）、并发保存提供商。`models_edit_test.go` 用 `testdata/models-edit` 中的样例覆盖编辑规则：对含有 pi 接受的所有字段的文件未修改就保存，结果逐字节相同且文件未被替换（inode 和 mtime 不变）；思考级别的原地修改黄金文件（包括 CRLF）；重命名（保留字段、用旧 id 新建模型、互换、重命名并修改）；条目已变化时拒绝保存；以及校验表。`go test ./internal/piconf -update` 重写黄金文件。`ListModels` 只针对 `httptest` 服务器运行：两种 API 格式、Anthropic 翻页及其页数、大小和 ID 上限、pi 的 `$NAME` 规则（`configvalue_test.go`）、不得运行的 `!command`、已保存的密钥和请求头只用于已保存的源（其他主机、端口、协议、子域名、末尾点号）、用户信息、同源重定向和被拒绝的重定向、pi 的代理选择（大小写混合的表和记录请求的代理）、通过 `NODE_EXTRA_CA_CERTS` 的 TLS、超时、取消以及每种 HTTP 问题。`listparams_test.go` 覆盖声明参数表（OpenAI、带 `top_provider` 和 `null` 输出的 OpenRouter、Groq、vLLM、Anthropic `capabilities`、capabilities 列表、字符串、布尔值、负数、小数、指数、过大和过长的数字、优先级、结构不符），以及回显密钥的问题值会被丢弃。`TestListModelsNeverRevealsSecrets` 让一个在响应体、`WWW-Authenticate` 和重定向 `Location` 中回显密钥和请求头的服务器跑遍所有结果，确认密钥、其转义形式、用户信息和查询串都不会出现在结果、错误或日志中。
 - `piinfo`：版本解析、支持范围、路径发现，以及后台子进程占用输出时版本探测仍能返回。
@@ -142,7 +143,7 @@ go test ./internal/...
 启动进程的 Go 测试分三类，互不混用：
 
 - 交叉编译：CI 的 `cross-build` 任务以 `CGO_ENABLED=0` 构建六个目标，不运行任何东西。
-- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 运行 `internal/auth` 和 `internal/app`，其余由 #12 跟进。
+- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 以 `-race` 运行整个模块（见 [Windows 上的跳过](#windows-上的跳过)）。
 - 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`。CI 在 `frontend` 任务中通过 `scripts/test-real-pi.sh` 运行它们。
 
 `agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
@@ -150,6 +151,21 @@ go test ./internal/...
 `shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
 
 Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
+
+夹具不假定宿主的目录布局。工作区到达 brandy 时已解析符号链接，所以 `trust`、`mcp`、`piconf` 的测试在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`，此后 `t.TempDir` 返回规范路径（macOS 上不是 `/var`，Windows 上不是 `RUNNER~1` 这类 8.3 短名）。`ostest.SetHome` 设置 `HOME`，在 Windows 上还设置 `os.UserHomeDir` 读取的 `USERPROFILE`。`ostest.JSONPath` 给写入 JSON 夹具的路径加引号并转义，因为 Windows 路径含反斜杠。`agent` 中 pi 的工作目录来自 `workDir`，它在删除目录之前先停止管理器的会话：Windows 无法删除正在运行的进程的工作目录。`gitx` 集成测试使用 `isolatedGit`，Git for Windows 系统配置中的 `core.autocrlf` 就不会改写测试文件。
+
+### Windows 上的跳过
+
+CI 的 `windows-go` 任务在 Windows 上对整个模块运行 `go vet` 和 `go test -race`。`scripts/go-test-report.ts` 读取 `go test -json` 的输出，打印失败构建和测试的诊断，并把跳过的测试与 `scripts/go-skips-windows.txt` 双向比较：未登记的跳过让任务失败，已登记却运行了的测试也让任务失败。只有每个包都报告了结果才比较；构建失败、panic 或超时本身就会让任务失败。清单为每一项写明原因。类别如下：
+
+- POSIX 权限位和 umask（Windows 使用 ACL）。
+- 文件系统 FIFO 和 `/dev/zero`；这些测试在 Windows 不编译的构建标签文件中，列在单独一节，所列文件必须存在。
+- 登录 shell 的 `PATH` 解析，在 Windows 上不做任何事。
+- 目录的搜索权限位，Windows 没有。
+- 真实 pi 测试（CI 只在 Linux 的 `frontend` 任务中通过 `scripts/test-real-pi.sh` 运行）和真实会话测试。
+- 只有夹具依赖 POSIX、功能本身不依赖的测试（用 chmod 制造不可读文件、shell 脚本假 git、shell 钩子、Unix 描述符传递）。#12 在后续 PR 中移植它们，在此之前清单项会写明。
+
+只有添加清单项并写明原因，才能让测试在 Windows 上跳过；测试能运行后删除清单项。
 
 Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设为空设备并设置 `GIT_CONFIG_NOSYSTEM=1`，不并行运行，标记文件写在 `t.TempDir()` 下。带陷阱的夹具（`internal/gitx/fixture_test.go`）设置 `core.fsmonitor`、`diff=evil` textconv、`filter=evil` clean 过滤器，以及 `post-checkout`、`post-index-change` 和 `reference-transaction` 钩子，每项都会创建一个标记文件。每个加固测试先运行普通 git 并要求标记出现，证明夹具确实生效，再运行 brandy 的命令并要求标记不出现。夹具使用 shell 钩子，在 Windows 上跳过；`TestRunArgv` 仍通过可替换的 `command` 函数记录每条命令的参数和环境。`TestPartialCloneSkipsLazyFetch` 准备一个无 blob 的部分克隆，其 `core.sshCommand` 会创建标记文件：普通的 `diff --numstat`、`diff` 和 `restore` 会通过按需获取运行它，brandy 的命令不会。`TestFindGitRepoMatchesGit` 在去除空白和 `.git` 文件大小上限有影响的布局上，把 `FindGitRepo` 与 `git rev-parse --absolute-git-dir` 的结果对比。`TestOnlyRunGoStartsGit` 解析模块中的非测试 Go 文件，在 `internal/gitx/run.go` 之外直接启动 git 时失败，包括以 git 路径或同一包中声明的字符串常量给出程序、`exec.Cmd{Path}` 字面量、点导入 `os/exec`，以及以直接调用以外的方式使用 `exec` 函数。它只检查源码，不解析其他包的常量。
 
@@ -315,7 +331,7 @@ bun run test:smoke
 | 会话首屏读取 | 显示读取最多读 `maxBytes + 1` 字节（`internal/sessions` 中的 `TestReadBudgetBoundsOversizedLineAndFork`、`TestReadBudgetExactSize`）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
 | 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。 |
 | 命令面板搜索 | `Search` 通过 `readAt(…, maxSearchBytes)` 读取每个会话（`internal/sessions/sessions.go`），因此上面的读取预算测试限定了每个会话读取的字节数。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配，它不统计字节。 |
-| 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。 |
+| 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。已结束的代码块不再重新高亮，Streamdown 的选项保持同一对象（`components/Markdown.test.ts`）。 |
 | 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
 | 在对话中查找 | 每行文本只折叠一次（`lib/transcript-search.test.ts`，「findInTranscript cache」）。在 2,000 行上每次按键调用一次 `findInTranscript`（`components/SessionTranscript.test.ts`）。 |
 | 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）；持有焦点的行至多多挂载一行（「transcript semantics」）。 |
@@ -337,6 +353,14 @@ bun run test:smoke
   - 缓存：页缓存已热。
   - 命令：`TMPDIR=<临时目录> go test ./internal/sessions -run '^$' -bench ScanFileLarge -benchtime 50x -count 5`。
   - 结果：尾部无重命名时 `scanFile` 用时 24.6–27.3 ms（中位数 26.3 ms）；尾部有重命名时 12.6–20.3 ms（中位数 14.2 ms）。#51 之前只读前缀的扫描在同一文件上用时 12.2–16.4 ms（中位数 13.7 ms）。去掉 `_info"` 块过滤后，尾部无重命名的扫描用时 59–71 ms。在 50 ms 预算之内。该主机上读取 4 MB 前缀和其余 60 MB 本身就约需 25 ms，扫描开销已接近读文件的开销。会话列表只为返回的行扫描尾部，缓存保留结果直到文件变化。交付机器尚未测量。
+- 流式回复渲染（ADR-013「流式文本更新」一行，#140），2026-12-03。
+  - 数据：合成的助手回复，流式送入真实的 `Markdown` 组件。固定步长：重复的小节，每节包含标题、段落、嵌套列表、5 行代码块、表格和引用，共 2k、1 万和 4 万字符，每 16 ms 更新一次。token 回放：一条 12,433 字符的回复，含 14 个代码块（TypeScript、Go、Bash、Python、JSON）、14 张表格、列表和引用，拆成 4,580 个 pi 风格的 token 增量（单词、数字、标点、连续空白），每 16 ms 发送一个，与 Go 合并器的节奏相同。
+  - 机器：Linux x86_64，Intel Xeon Platinum 8259CL，2 vCPU，共享开发主机；通过 Playwright 驱动 Google Chrome，视口 1280×900，内容栏宽 760 px，使用应用的 `styles.css`。不是交付机器。
+  - 缓存：热缓存（语法、字体、Mermaid 和 KaTeX 由一次预热运行加载）。
+  - 命令：一个临时页面，用 `vite build` 构建（生产版 React），由 `vite preview` 提供；主线程任务时间取 CDP `Performance.getMetrics` 中 `TaskDuration` 在整个流式过程中的增量，除以更新次数。「修复前」内联传入 `shikiTheme={["github-light", "github-dark"]}`，「修复后」不传。该页面没有提交。
+  - 结果，固定步长：1 万字符时每次更新 9.4 → 4.7 ms；4 万字符时 19.4 → 8.5 ms，流式输出在修复前用时 10.7 s，修复后 8.4 s，理想值 8.0 s。
+  - 结果，token 回放（各 3 次）：每次更新 7.2–10.5 → 2.8–3.0 ms；主线程工作合计 33.0–48.3 → 13.0–13.5 s；流式输出在修复前用时 84.9–91.0 s，修复后 74.9–75.0 s，理想值 73.3 s。每次更新的紧急渲染（`useDeferredValue` 追上之前）在修复前中位数 2.3–2.7 ms（p95 4.1–8.7 ms），修复后 0.1 ms（p95 0.2 ms），因为 Streamdown 根组件的 memo 现在生效了。
+  - 浏览器冒烟的 mock 回复（502 字符，84 次更新，理想值 2.0 s）在整个应用的生产构建中约 2.5 s，修复与否都一样；在开发服务器上是 5–7 s：开发服务器上的时间来自开发版 React 和会话记录外围的应用（#25），不是 Markdown。交付机器尚未测量，WebKit 也没有测量。
 
 ## CI
 
@@ -346,7 +370,7 @@ bun run test:smoke
 - 六个目标的交叉编译（只构建）。
 - 前端格式、lint、类型检查、bridge 测试、真实 pi 测试（`scripts/test-real-pi.sh`，Go 版本取自 `go.mod` 且不用 Go 缓存，Node 22.23.5）、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试、构建。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
 - 文档站构建。
-- 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app` 的 Go 测试（用假 pi 检查 pi 解析）。
+- 在 Windows 上以 `-race` 对整个模块运行 Go vet 和测试（`windows-go`），并做上述跳过检查。其中包括 `internal/auth`（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app`（用假 pi 检查 pi 解析）。
 - 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，由 `frontend` 任务运行。
 
 `.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`（根 lockfile 以及 `scripts/pi-contract` 中的两个）。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。

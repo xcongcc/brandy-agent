@@ -146,8 +146,9 @@ func validHead(path string) bool {
 		return false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
+		// Windows stores the target with backslashes.
 		target, err := os.Readlink(path)
-		return err == nil && strings.HasPrefix(target, "refs/")
+		return err == nil && strings.HasPrefix(filepath.ToSlash(target), "refs/")
 	}
 	if !info.Mode().IsRegular() {
 		return false

@@ -10,8 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/settings"
 )
+
+// Workspaces reach the MCP service already resolved, so the fixtures use
+// canonical temporary paths.
+func TestMain(m *testing.M) {
+	ostest.UseCanonicalTempDir()
+	os.Exit(m.Run())
+}
 
 func TestListMergesProjectOverride(t *testing.T) {
 	agentDir := t.TempDir()
