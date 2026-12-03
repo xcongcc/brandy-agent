@@ -877,8 +877,31 @@ describe("chat store", () => {
       await reading;
       await useChat.getState().close("pg-9");
 
-      await expect(move).resolves.toBeUndefined();
+      // Without the abort the read never settles; the guard bounds the wait.
+      const outcome = await Promise.race([
+        move.then(() => "settled"),
+        new Promise((resolve) => setTimeout(() => resolve("still reading"), 500)),
+      ]);
+      expect(outcome).toBe("settled");
       expect(signal?.aborted).toBe(true);
+    });
+
+    it("close during a fork read resolves false and shows no toast", async () => {
+      await pagedSession("pg-10", ["c"]);
+      mocks.forkSession.mockResolvedValueOnce({ ...info("pg-10"), file: "/sessions/fork.jsonl" });
+      let started!: () => void;
+      const reading = new Promise<void>((resolve) => (started = resolve));
+      mocks.readSession.mockImplementationOnce((_path: string, s: AbortSignal) => {
+        started();
+        return new Promise((_, reject) => s.addEventListener("abort", () => reject(s.reason)));
+      });
+
+      const fork = useChat.getState().fork("pg-10", "c");
+      await reading;
+      await useChat.getState().close("pg-10");
+
+      await expect(fork).resolves.toBe(false);
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it("reads the newest page again when the file was rewritten", async () => {

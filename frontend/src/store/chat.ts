@@ -1048,6 +1048,7 @@ async function replaceSession(key: string, switchPi: (appId: string) => Promise<
   useChat.setState((state) => ({
     sessions: { ...state.sessions, [key]: { ...current, replacement: {} } },
   }));
+  let read: AbortController | undefined;
   try {
     const info = await switchPi(current.appId);
     if (info.cancelled || info.rejected) {
@@ -1062,7 +1063,7 @@ async function replaceSession(key: string, switchPi: (appId: string) => Promise<
       return false;
     }
     let tr: Transcript | undefined;
-    const read = trackRead(key);
+    read = trackRead(key);
     try {
       tr = await api.readSession(info.file, read.signal);
     } finally {
@@ -1116,6 +1117,8 @@ async function replaceSession(key: string, switchPi: (appId: string) => Promise<
         },
       }));
     }
+    // The session closed during the read; nothing is left to report.
+    if (read?.signal.aborted) return false;
     throw error;
   }
 }
