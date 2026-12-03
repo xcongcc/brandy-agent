@@ -32,6 +32,10 @@ const (
 	maxListDetail     = 300 // runes
 	anthropicPageSize = "1000"
 	anthropicVersion  = "2023-06-01"
+	// minIDSecretLen is the shortest resolved key or header value that drops a
+	// listed ID containing it. Gateway headers carry provider names
+	// ("anthropic"), not secrets; real keys and tokens are longer.
+	minIDSecretLen = 16
 )
 
 // listTimeout bounds a whole ListModels call. Tests shorten it.
@@ -144,7 +148,7 @@ type listPlan struct {
 	// text, raw and resolved, of at least 4 bytes, with escaped forms.
 	secrets []string
 	// idSecrets drop a listed ID or name: only the resolved key and resolved
-	// stored header values of at least 8 bytes, with escaped forms, so a short
+	// stored header values of at least minIDSecretLen bytes, with escaped forms, so a short
 	// header such as "openai" does not hide "openai/gpt-4o".
 	idSecrets []string
 }
@@ -279,7 +283,7 @@ func planList(req ListModelsRequest, agentDir string, lookup func(string) (strin
 	}
 	plan.header = header
 	plan.secrets = secretForms(plan.secrets, 4)
-	plan.idSecrets = secretForms(resolved, 8)
+	plan.idSecrets = secretForms(resolved, minIDSecretLen)
 	return plan, nil, nil
 }
 
@@ -394,7 +398,7 @@ func (p *listPlan) run(ctx context.Context, client *http.Client) (ListModelsResu
 
 // addModel cleans one listed model and adds it unless its ID is invalid,
 // already listed, or contains the resolved key or a resolved header value of
-// at least 8 bytes, so an echoing provider cannot hand the stored key to the
+// at least minIDSecretLen bytes, so an echoing provider cannot hand the stored key to the
 // page. A name with such a value or a control character is dropped.
 func (p *listPlan) addModel(collected map[string]ListedModel, model ListedModel) bool {
 	id := strings.TrimSpace(model.ID)

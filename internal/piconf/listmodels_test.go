@@ -696,7 +696,7 @@ func TestListModelsDropsModelsThatEchoSecrets(t *testing.T) {
 			key, key, r.Header.Get("X-Secret")))
 	})
 	storeProvider(t, agent, "gw", map[string]any{
-		"api": "anthropic-messages", "baseUrl": srv.URL, "apiKey": "stored-key-value", "headers": map[string]any{"X-Secret": "header-value"},
+		"api": "anthropic-messages", "baseUrl": srv.URL, "apiKey": "stored-key-value", "headers": map[string]any{"X-Secret": "header-value-long-enough"},
 	})
 	got := listNow(t, ListModelsRequest{ProviderID: "gw", API: "anthropic-messages", BaseURL: srv.URL})
 	if got.Problem != "" || ids(got.Models) != "fine=Fine,ok" {
@@ -708,17 +708,17 @@ func TestListModelsKeepsIDsWithShortHeaderValues(t *testing.T) {
 	agent := setupList(t)
 	t.Setenv("GPT", "gpt-env-key-long-enough")
 	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
-		jsonReply(w, 200, `{"data":[{"id":"openai/gpt-4o"},{"id":"mistral/large"},{"id":"$GPT-model"},
+		jsonReply(w, 200, `{"data":[{"id":"openai/gpt-4o"},{"id":"anthropic/claude-sonnet"},{"id":"$GPT-model"},
 			{"id":"echo-`+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+`"}]}`)
 	})
 	storeProvider(t, agent, "gw", map[string]any{
 		"api": "openai-completions", "baseUrl": srv.URL,
-		"headers": map[string]any{"x-portkey-provider": "openai", "x-title": "mistral"},
+		"headers": map[string]any{"x-portkey-provider": "openai", "x-title": "anthropic"},
 	})
-	// Short header values and the raw "$GPT" text do not hide IDs; the
-	// resolved key, 8 bytes or more, still does.
+	// Header values shorter than minIDSecretLen and the raw "$GPT" text do not
+	// hide IDs; the resolved key, 16 bytes or more, still does.
 	got := listNow(t, ListModelsRequest{ProviderID: "gw", API: "openai-completions", BaseURL: srv.URL, APIKey: "$GPT"})
-	if got.Problem != "" || ids(got.Models) != "$GPT-model,mistral/large,openai/gpt-4o" {
+	if got.Problem != "" || ids(got.Models) != "$GPT-model,anthropic/claude-sonnet,openai/gpt-4o" {
 		t.Fatalf("result = %+v", got)
 	}
 	if h := srv.got()[0].Header; h.Get("X-Portkey-Provider") != "openai" || h.Get("Authorization") != "Bearer gpt-env-key-long-enough" {
