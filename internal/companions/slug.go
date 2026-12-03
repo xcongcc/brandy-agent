@@ -15,32 +15,49 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const maxSlug = 64
+// maxSlugBytes bounds the stem in UTF-8 bytes. File names are limited to
+// 255 bytes on most file systems; the rest is left for "-NNNN", ".md", and
+// the temporary suffix atomicfile adds while writing.
+const maxSlugBytes = 150
 
 // Slug returns the file name stem for a companion name: the NFC form with
-// letters, digits, and marks kept, ASCII letters lowercased, and every other
-// run turned into "-". It is "companion" when nothing is left. Stems that
-// Windows reserves, and "skill" (SKILL.md is never an agent file), get a
-// suffix.
+// letters and digits kept, marks kept only right after a kept letter, digit,
+// or mark, ASCII letters lowercased, and every other run turned into "-". It
+// is cut to maxSlugBytes at a character boundary, and is "companion" when
+// nothing is left. Stems that Windows reserves, and "skill" (SKILL.md is
+// never an agent file), get a suffix.
 func Slug(name string) string {
 	var b strings.Builder
 	dash := false
+	kept := false
 	for _, r := range norm.NFC.String(name) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || (kept && unicode.IsMark(r)):
 			if r < utf8.RuneSelf {
 				r = unicode.ToLower(r)
 			}
+			if b.Len()+utf8.RuneLen(r) > maxSlugBytes {
+				return finishSlug(b.String())
+			}
 			b.WriteRune(r)
 			dash = false
-		} else if !dash {
-			b.WriteByte('-')
-			dash = true
+			kept = true
+		case unicode.IsMark(r):
+			// A mark after something dropped (such as the variation
+			// selector of an emoji) is dropped with it.
+		default:
+			kept = false
+			if !dash {
+				b.WriteByte('-')
+				dash = true
+			}
 		}
 	}
-	out := strings.Trim(b.String(), "-.")
-	if utf8.RuneCountInString(out) > maxSlug {
-		out = strings.Trim(string([]rune(out)[:maxSlug]), "-.")
-	}
+	return finishSlug(b.String())
+}
+
+func finishSlug(out string) string {
+	out = strings.Trim(out, "-.")
 	if out == "" {
 		return "companion"
 	}

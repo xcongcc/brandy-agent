@@ -131,6 +131,17 @@ func TestDiscoveryReadsFlatAgentFiles(t *testing.T) {
 	}
 }
 
+func TestLaunchOutsideAProjectReadsNoSession(t *testing.T) {
+	f := newFixture(t)
+	l := f.store.LaunchFor(realTempDir(t), true, func() string {
+		t.Fatal("a folder without agents must not read the session")
+		return ""
+	})
+	if l.ProjectDir != "" || len(l.ProjectHashes) != 0 || l.Index != f.store.IndexPath() {
+		t.Fatalf("launch = %+v", l)
+	}
+}
+
 func TestProjectCompanionsNeedTrustAndOverrideUserOnes(t *testing.T) {
 	f := newFixture(t)
 	write(t, filepath.Join(f.store.UserDir(), "review.md"), agentFile("Reviewer", "user prompt"))
@@ -186,11 +197,15 @@ func TestProjectCompanionsNeedTrustAndOverrideUserOnes(t *testing.T) {
 	if err := f.store.Resolve(saved.ID, root, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an untrusted project must not use it: %v", err)
 	}
-	launch := f.store.LaunchFor(root, true)
-	if launch.ProjectDir != agents || launch.ProjectHashes["r.md"] != saved.Revision {
+	idOf := func(id string) func() string { return func() string { return id } }
+	launch := f.store.LaunchFor(root, true, idOf(saved.ID))
+	if launch.ProjectDir != agents || len(launch.ProjectHashes) != 1 || launch.ProjectHashes["r.md"] != saved.Revision {
 		t.Fatalf("launch = %+v", launch)
 	}
-	if l := f.store.LaunchFor(root, false); l.ProjectDir != "" || len(l.ProjectHashes) != 0 {
+	if l := f.store.LaunchFor(root, true, idOf("")); l.ProjectDir != agents || len(l.ProjectHashes) != 0 {
+		t.Fatalf("a chat without a companion hashes no files: %+v", l)
+	}
+	if l := f.store.LaunchFor(root, false, func() string { t.Fatal("an untrusted launch must not read the session"); return "" }); l.ProjectDir != "" || len(l.ProjectHashes) != 0 {
 		t.Fatalf("an untrusted launch must not name the project: %+v", l)
 	}
 	// Known labels the chat from any project.

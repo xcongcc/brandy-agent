@@ -309,14 +309,20 @@ type Launch struct {
 	// ProjectDir is the project agents directory, set only when it exists
 	// and the project is trusted.
 	ProjectDir string
-	// ProjectHashes holds the sha256 of every usable project file by name.
-	// The bridge injects a project file only while it still matches, so an
-	// outside change waits for a new trust review.
+	// ProjectHashes holds the sha256 of the session's own companion file by
+	// name, only when that companion is a usable file in ProjectDir. The
+	// bridge injects a project file only while it still matches, so an
+	// outside change waits for a new start and its trust check. Other
+	// project files are not hashed: one process serves one chat, and the
+	// environment must stay small however many files the project has.
 	ProjectHashes map[string]string
 }
 
-// LaunchFor returns the launch data for a pi process in cwd.
-func (s *Store) LaunchFor(cwd string, trusted bool) Launch {
+// LaunchFor returns the launch data for a pi process in cwd. companionID
+// returns the session's companion UUID ("" for none); it is called only
+// when a trusted project agents directory exists, so an ordinary chat does
+// not pay for reading a resumed session.
+func (s *Store) LaunchFor(cwd string, trusted bool, companionID func() string) Launch {
 	l := Launch{Index: s.IndexPath(), ProjectHashes: map[string]string{}}
 	if !trusted {
 		return l
@@ -325,11 +331,33 @@ func (s *Store) LaunchFor(cwd string, trusted bool) Launch {
 	if l.ProjectDir == "" {
 		return l
 	}
-	files, _ := Scan(l.ProjectDir, ScopeProject)
-	for _, f := range files {
+	id := companionID()
+	if !settings.ValidCompanionID(id) {
+		return l
+	}
+	idx, err := readIndex(s.IndexPath())
+	if err != nil {
+		return l
+	}
+	e, ok := idx.Companions[id]
+	if !ok || e.Project != l.ProjectDir {
+		return l
+	}
+	if f, err := readFile(filepath.Join(l.ProjectDir, e.File)); err == nil {
 		l.ProjectHashes[f.Name] = f.Revision
 	}
 	return l
+}
+
+// MigrationPending reports whether settings.json still has companions that
+// the migration has not finished copying. It reads only the settings
+// snapshot, so callers can skip costlier checks when it is false.
+func (s *Store) MigrationPending() bool {
+	if s.settings == nil {
+		return false
+	}
+	cfg := s.settings.Snapshot()
+	return !cfg.CompanionsMigrated && len(cfg.Companions) > 0
 }
 
 // Unmigrated reports a companion from the settings list that the migration

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,11 +154,45 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 	if _, err := trust.Decide(store, project, sessions.AgentDir(), settings.TrustTrusted); err != nil {
 		t.Fatal(err)
 	}
+	// Many project files with long names must not grow the environment:
+	// only the session's own companion file is hashed.
+	for i := range 450 {
+		name := fmt.Sprintf("%03d-%s.md", i, strings.Repeat("x", 230))
+		if err := os.WriteFile(filepath.Join(agents, name), companions.Create(name, "", "p"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := trust.Decide(store, project, sessions.AgentDir(), settings.TrustTrusted); err != nil {
+		t.Fatal(err)
+	}
 	trusted := start(t, project)
+	if trusted["BRANDY_AGENT_PROJECT_AGENTS"] != trust.ProjectAgentsDir(project) || trusted["BRANDY_AGENT_PROJECT_AGENT_HASHES"] != "{}" {
+		t.Fatalf("an ordinary chat in a trusted project passes no hashes: %v", trusted)
+	}
+	if err := os.Remove(filepath.Join(project, "env")); err != nil {
+		t.Fatal(err)
+	}
+	lint, err := comps.Adopt(project, companions.ScopeProject, "lint.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resuming the companion's chat passes the hash of its file alone.
+	sessionDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", sessionDir)
+	chat := filepath.Join(sessionDir, "chat.jsonl")
+	jsonl := `{"type":"session","id":"s1","cwd":"` + project + `"}` + "\n" +
+		`{"type":"custom","customType":"brandy-agent:companion","data":{"id":"` + lint.ID + `"}}` + "\n"
+	if err := os.WriteFile(chat, []byte(jsonl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(t.Context(), StartRequest{Path: chat}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	resumed := recordedEnv(t, project)
 	sum := sha256.Sum256(data)
 	wantHashes := `{"lint.md":"` + hex.EncodeToString(sum[:]) + `"}`
-	if trusted["BRANDY_AGENT_PROJECT_AGENTS"] != trust.ProjectAgentsDir(project) || trusted["BRANDY_AGENT_PROJECT_AGENT_HASHES"] != wantHashes {
-		t.Fatalf("a trusted project passes its valid files: %v", trusted)
+	if resumed["BRANDY_AGENT_PROJECT_AGENT_HASHES"] != wantHashes {
+		t.Fatalf("hashes = %s, want %s", resumed["BRANDY_AGENT_PROJECT_AGENT_HASHES"], wantHashes)
 	}
 }
 
@@ -212,6 +247,20 @@ func TestStartRefusesAChatWhoseCompanionIsNotMigrated(t *testing.T) {
 	}
 	if _, err := m.Start(t.Context(), StartRequest{Path: withCompanion(legacyID)}); err != nil {
 		t.Fatalf("after a retry the chat resumes: %v", err)
+	}
+	// Once the migration is done, a resume outside a project with companion
+	// files does not read the session summary.
+	reads := 0
+	readSummary = func(path string) (sessions.Summary, error) {
+		reads++
+		return sessions.ReadSummary(path)
+	}
+	t.Cleanup(func() { readSummary = sessions.ReadSummary })
+	if _, err := m.Start(t.Context(), StartRequest{Path: withCompanion(legacyID)}); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 0 {
+		t.Fatalf("a finished migration read the summary %d times", reads)
 	}
 }
 

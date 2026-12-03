@@ -157,12 +157,22 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if req.CompanionID != "" && comps == nil {
 		return SessionInfo{}, companions.ErrNotFound
 	}
-	if path != "" && comps != nil {
-		// A chat with a companion that the failed migration has not copied
-		// yet would run without its role prompt.
-		if sum, err := sessions.ReadSummary(path); err == nil && comps.Unmigrated(sum.CompanionID) {
-			return SessionInfo{}, ErrCompanionNotMigrated
+	// The companion of a resumed chat is read from its session file (up to
+	// the summary prefix) at most once, and only when it matters.
+	resumed, resumedRead := "", false
+	resumedCompanion := func() string {
+		if !resumedRead && path != "" {
+			resumedRead = true
+			if sum, err := readSummary(path); err == nil {
+				resumed = sum.CompanionID
+			}
 		}
+		return resumed
+	}
+	// A chat with a companion that the failed migration has not copied yet
+	// would run without its role prompt. A finished migration costs nothing.
+	if path != "" && comps != nil && comps.MigrationPending() && comps.Unmigrated(resumedCompanion()) {
+		return SessionInfo{}, ErrCompanionNotMigrated
 	}
 	shellpath.Apply()
 	// Resolve before taking m.mu: the first discovery can still be running.
@@ -211,7 +221,12 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	// only from a trusted project, and only while they match.
 	launch := companions.Launch{ProjectHashes: map[string]string{}}
 	if comps != nil {
-		launch = comps.LaunchFor(cwd, trusted.Effective)
+		launch = comps.LaunchFor(cwd, trusted.Effective, func() string {
+			if req.CompanionID != "" {
+				return req.CompanionID
+			}
+			return resumedCompanion()
+		})
 	}
 	projectHashes, _ := json.Marshal(launch.ProjectHashes)
 	if path != "" {
@@ -402,6 +417,9 @@ func isCompanionStatus(raw []byte, companionID string) bool {
 	return json.Unmarshal(raw, &status) == nil && status.Method == "setStatus" &&
 		status.StatusKey == "brandy-agent:companion" && status.StatusText == companionID
 }
+
+// readSummary is sessions.ReadSummary; tests count its calls.
+var readSummary = sessions.ReadSummary
 
 func readSessionCwd(path string) string {
 	f, err := os.Open(path)

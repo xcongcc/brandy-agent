@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"brandy-agent/internal/atomicfile"
 )
 
 func TestSlug(t *testing.T) {
@@ -24,14 +26,43 @@ func TestSlug(t *testing.T) {
 		{"COM0", "com0"},
 		{"Skill", "skill-companion"},
 		{"a.b", "a-b"},
+		// An emoji's variation selector is a mark with nothing kept before it.
+		{"\u2764\ufe0f", "companion"},
+		{"\u2764\ufe0f Fan", "fan"},
+		{"Fan \u2764\ufe0f", "fan"},
+		{"\U0001F600\U0001F680", "companion"},
+		// A combining mark after a kept letter stays.
+		{"e\u0301\u0323x", norm.NFC.String("e\u0301\u0323x")},
 	} {
 		if got := Slug(tc.in); got != tc.want {
 			t.Errorf("Slug(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	long := Slug(strings.Repeat("名", 100))
-	if utf8.RuneCountInString(long) != maxSlug {
-		t.Fatalf("slug length = %d", utf8.RuneCountInString(long))
+	for _, name := range []string{
+		strings.Repeat("名", 100),
+		strings.Repeat("\U00020BB7", 70), // 4 bytes each
+		strings.Repeat("a", 300),
+	} {
+		got := Slug(name)
+		if len(got) > maxSlugBytes || len(got) < maxSlugBytes-3 || !utf8.ValidString(got) {
+			t.Fatalf("Slug of %d bytes = %d bytes, valid %v", len(name), len(got), utf8.ValidString(got))
+		}
+	}
+}
+
+// A long name of 4-byte characters still makes a file that can be created,
+// renamed into a numbered variant, and written again.
+func TestLongNamesFitTheFileSystem(t *testing.T) {
+	dir := t.TempDir()
+	stem := Slug(strings.Repeat("\U00020BB7", 70))
+	for range 3 {
+		name, err := createUnique(dir, stem, []byte("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := atomicfile.WriteFile(filepath.Join(dir, name), []byte("y"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
