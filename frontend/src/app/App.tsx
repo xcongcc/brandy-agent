@@ -84,6 +84,7 @@ import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
 import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
+import { localizeExportError } from "../lib/export-errors";
 import { localizeStartError } from "../lib/start-errors";
 import { discardDraft, useChat } from "../store/chat";
 import {
@@ -807,7 +808,7 @@ export function App() {
       const path = await api.exportSession(s.path);
       toast.success(t("Session exported"), { description: path });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(localizeExportError(err instanceof Error ? err.message : String(err)));
     }
   }, []);
 

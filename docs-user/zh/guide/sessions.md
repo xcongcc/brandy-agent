@@ -146,7 +146,7 @@ pi 将 brandy 的会话以 JSONL 格式保存在 `~/.brandy-agent/sessions/`。�
 
 打开会话操作菜单，选择「导出为 HTML…」。
 
-pi 会在会话文件旁边生成 HTML 文件。完成后，brandy 显示导出路径。
+pi 会把 HTML 文件写到会话的项目文件夹（工作目录）中。完成后，brandy 显示文件的完整路径。
 
 导出需要会话已经打开，并且 pi 进程可用。
 

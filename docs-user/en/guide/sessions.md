@@ -146,7 +146,7 @@ The bottom of the tree has two options:
 
 Open the session actions menu, then select Export as HTML….
 
-pi writes an HTML file next to the session file. brandy shows the export path.
+pi writes an HTML file into the session's project folder (its working directory). brandy shows the file's full path.
 
 The session must be open and the pi process must be available.
 

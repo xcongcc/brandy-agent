@@ -648,6 +648,8 @@ export const zh = {
   "Session renamed": "会话已重命名",
   "Open a session before exporting": "请先打开会话再导出",
   "Session exported": "会话已导出",
+  "pi did not report where it wrote the export; update pi and try again.":
+    "pi 没有报告导出文件的位置；请更新 pi 后重试。",
   "Unhandled menu command: {command}": "未处理的菜单命令：{command}",
   "Opened {name}": "已打开 {name}",
   "Project trusted for new sessions": "项目已信任，用于新会话",

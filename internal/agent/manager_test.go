@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -343,5 +345,70 @@ func TestClearQueueReturnsEmptyListsWithoutData(t *testing.T) {
 	}
 	if queued.Steering == nil || queued.FollowUp == nil || len(queued.Steering)+len(queued.FollowUp) != 0 {
 		t.Fatalf("ClearQueue = %#v; want two empty lists", queued)
+	}
+}
+
+func TestExportPathResolvesAgainstSessionCwd(t *testing.T) {
+	cwd := t.TempDir()
+	absOut := filepath.Join(t.TempDir(), "out.html")
+	cases := []struct{ name, cwd, path, want string }{
+		{"relative name", cwd, "pi-session-abc.html", filepath.Join(cwd, "pi-session-abc.html")},
+		{"absolute path", cwd, absOut, absOut},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases,
+			struct{ name, cwd, path, want string }{"drive path", `C:\proj`, `C:\out\s.html`, `C:\out\s.html`},
+			struct{ name, cwd, path, want string }{"name on a drive", `C:\proj`, "pi-session-abc.html", `C:\proj\pi-session-abc.html`},
+			struct{ name, cwd, path, want string }{"UNC path", `C:\proj`, `\\server\share\s.html`, `\\server\share\s.html`},
+		)
+	}
+	for _, c := range cases {
+		got, err := exportPath(c.cwd, c.path)
+		if err != nil || got != c.want || !filepath.IsAbs(got) {
+			t.Errorf("%s: exportPath(%q, %q) = %q, %v; want %q", c.name, c.cwd, c.path, got, err, c.want)
+		}
+	}
+	if got, err := exportPath(cwd, ""); err == nil {
+		t.Errorf("exportPath with an empty path = %q; want an error", got)
+	}
+}
+
+// exportingPi answers export_html with path, as pi does after writing the file.
+func exportingPi(t *testing.T, path string) pitest.Program {
+	t.Helper()
+	data, err := json.Marshal(map[string]string{"path": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pitest.Program{Rules: []pitest.Rule{
+		pitest.On("export_html", pitest.Reply(string(data))),
+		pitest.On("get_state", pitest.Reply(`{"sessionId":"x"}`)),
+	}}
+}
+
+func TestExportHtmlReturnsAbsolutePath(t *testing.T) {
+	absOut := filepath.Join(t.TempDir(), "out.html")
+	for _, c := range []struct{ reply, want string }{
+		{"pi-session-x.html", ""},
+		{absOut, absOut},
+	} {
+		exe := fakePiProgram(t, exportingPi(t, c.reply))
+		cwd := t.TempDir()
+		path := writeSessionFile(t, cwd)
+		m := newTestManager(t, nil, exe, func(Event) {})
+		info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+		if err != nil {
+			m.shutdown()
+			t.Fatalf("Start: %v", err)
+		}
+		want := c.want
+		if want == "" {
+			want = filepath.Join(info.Cwd, c.reply)
+		}
+		got, err := ExportHtml(t.Context(), m, path)
+		m.shutdown()
+		if err != nil || got != want {
+			t.Errorf("ExportHtml with pi reporting %q = %q, %v; want %q", c.reply, got, err, want)
+		}
 	}
 }

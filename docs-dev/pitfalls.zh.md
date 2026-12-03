@@ -460,3 +460,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-101：启用的备份特权会越过拒绝项读取文件
 **证据。** #12，CI 运行 47083284556：在 `windows-latest` 上，设置文件上拒绝 `FILE_READ_DATA` 的访问控制项没有挡住 `os.ReadFile`，而目录上同类拒绝 `FILE_ADD_FILE` 的项挡住了 `os.CreateTemp`。Go 以读方式打开文件时带 `FILE_FLAG_BACKUP_SEMANTICS`（为了也能打开目录），runner 的提权进程启用了 `SeBackupPrivilege`，它不看访问控制列表就授予读权限。以写方式打开时不带这个标志。
 **规则。** 对提权的 Windows 进程必须成立的访问检查，不能只靠一条读取拒绝项。`permtest` 在收回访问期间关闭进程令牌中的备份特权，并在恢复时重新打开。
+
+### P-102：pi 的 export_html 返回相对其工作目录的文件名
+**证据。** #147，以及 #21 的真实 pi 测试（它自己拼接了工作目录）：pi 1.6.0–1.7.0 的 `exportSessionToHtml` 在没有 `outputPath` 时用裸文件名写入 `pi-session-<id>.html`，并返回这个文件名。文件落在 pi 进程的工作目录中，而不是会话文件旁边；pi 的 JSDoc 却写着「defaults to session directory」，它的 RPC 文档示例也是绝对路径（只针对调用方传入的 `outputPath`）。brandy 曾在「会话已导出」提示中直接显示这个裸文件名。
+**规则。** `Manager.exportHtml` 以 `SessionInfo.Cwd`（pi 进程的工作目录）解析 pi 的返回值，已是绝对路径的结果保持不变；不要直接显示或打开 pi 原始的导出路径。pi 运行期间项目文件夹被移动时，拼出的路径会失效；这种情况不处理。
