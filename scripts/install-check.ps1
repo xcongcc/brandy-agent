@@ -8,7 +8,8 @@
 # the update archive's files, byte for byte, plus Uninstall.exe; the
 # executable's version resource; the Settings > Apps entry and the Start
 # menu shortcut, and no desktop shortcut after a silent install; the
-# uninstaller removes the entry, the shortcut, and every file but itself.
+# uninstaller, run as Settings > Apps runs it, removes the entry, the
+# shortcut, and the whole folder.
 param(
   [Parameter(Mandatory)][string]$Packages,
   [Parameter(Mandatory)][string]$Version,
@@ -91,16 +92,26 @@ if ($target -ne $exe) { Fail "$shortcut points at '$target', expected '$exe'" }
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'brandy.lnk'
 if (Test-Path -LiteralPath $desktopShortcut) { Fail "a silent install created $desktopShortcut" }
 
-# _?= runs the uninstaller in place. Without it, NSIS copies the uninstaller
-# to %TEMP%, starts the copy, and exits at once, so -Wait would not wait.
-$uninstall = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$dir" -Wait -PassThru
+# Uninstall as Settings > Apps does: UninstallString with /S. NSIS copies the
+# uninstaller to %TEMP%, starts the copy with _?=<folder> so that it can
+# delete the folder and Uninstall.exe with it, and exits at once. Wait for the
+# copy too, then nothing of the install may be left.
+$uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
+# Holding the handle keeps ExitCode readable after the process exits.
+$null = $uninstall.Handle
+$uninstall.WaitForExit()
 if ($uninstall.ExitCode -ne 0) { Fail "Uninstall.exe exited with $($uninstall.ExitCode)" }
+$children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($uninstall.Id)")
+Write-Host "install-check: Uninstall.exe started: $(($children | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')"
+foreach ($child in $children) {
+  $process = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+  if ($process) { $process | Wait-Process -Timeout 120 }
+}
 if (Test-Path -LiteralPath $key) { Fail "$key is left after uninstall" }
 if (Test-Path -LiteralPath $shortcut) { Fail "$shortcut is left after uninstall" }
-# The running uninstaller cannot delete itself; everything else must be gone.
-$left = @(Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object Name)
-if ($left.Count -ne 1 -or $left[0] -ne 'Uninstall.exe') { Fail "left after uninstall: $($left -join ', ')" }
-# The folder stays: on windows-11-arm, Uninstall.exe is still locked for a
-# moment after its process exits, and the runner is discarded anyway.
+if (Test-Path -LiteralPath $dir) {
+  $left = @(Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object FullName)
+  Fail "$dir is left after uninstall, with: $($left -join ', ')"
+}
 Remove-Item -LiteralPath $work -Recurse -Force
 Write-Host "install-check: windows $Arch installed, checked, and uninstalled"

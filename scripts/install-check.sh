@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs a staged Debian or rpm package with the system package manager,
 # checks what it installed, and removes it again. It runs as root on a fresh
-# runner (deb) or container (rpm) and never launches the app.
+# ubuntu:24.04 (deb) or fedora:45 (rpm) container and never launches the app.
 #
 #   scripts/install-check.sh deb|rpm <staged packages directory> <version> amd64|arm64
 #
@@ -55,7 +55,7 @@ case "$kind" in
     apt-get update -qq
     # Only the declared Depends: no recommended packages fill in for them.
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      "$package" desktop-file-utils
+      "$package" desktop-file-utils findutils tar gzip diffutils
     ;;
   rpm)
     package="$packages/brandy-agent-$version-1.$rpm_arch.rpm"

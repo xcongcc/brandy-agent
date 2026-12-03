@@ -340,8 +340,8 @@ test.each([
     name: "a secret in install.yml",
     file: "install.yml",
     edit: [
-      "          VERSION: ${{ inputs.version }}\n          ARCH: ${{ matrix.arch }}\n        run: sudo",
-      `          ${keyLine}\n          VERSION: \${{ inputs.version }}\n          ARCH: \${{ matrix.arch }}\n        run: sudo`,
+      "          VERSION: ${{ inputs.version }}\n          ARCH: ${{ matrix.arch }}\n        run: sh scripts/install-check.sh deb",
+      `          ${keyLine}\n          VERSION: \${{ inputs.version }}\n          ARCH: \${{ matrix.arch }}\n        run: sh scripts/install-check.sh deb`,
     ],
     problem: "install.yml: must use no secrets",
   },

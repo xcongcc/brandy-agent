@@ -1,7 +1,8 @@
 name: Install
 
 # Installs the staged Windows and Linux packages from package.yml on clean
-# machines, checks what they installed, and removes them. ci.yml calls it on
+# machines (Windows runners, ubuntu:24.04 and fedora:45 containers), checks
+# what they installed, and removes them. ci.yml calls it on
 # the CI packages and release.yml on the release packages before upload. It
 # never launches the app: this is packaging verification, not runtime QA.
 # The checks are in scripts/install-check.ps1 and scripts/install-check.sh;
@@ -58,6 +59,10 @@ jobs:
           - arch: arm64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
+    # A clean Ubuntu, not the runner image with its preinstalled libraries:
+    # the multi-architecture index of ubuntu:24.04. The release runbook
+    # (docs-dev/release.md) says when and how to refresh it.
+    container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,7 +74,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           ARCH: ${{ matrix.arch }}
-        run: sudo sh scripts/install-check.sh deb .cache/packages "$VERSION" "$ARCH"
+        run: sh scripts/install-check.sh deb .cache/packages "$VERSION" "$ARCH"
 
   rpm:
     name: rpm (${{ matrix.arch }})
