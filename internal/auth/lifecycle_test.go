@@ -23,6 +23,8 @@ type fakeTerminal struct {
 	// holdOutput keeps the output open after Close, like a console process
 	// that ignores the close event.
 	holdOutput bool
+	// finishErr is what finish returns.
+	finishErr error
 
 	out      chan string
 	eof      chan struct{}
@@ -141,6 +143,11 @@ func (f *fakeTerminal) Kill() error {
 }
 
 func (f *fakeTerminal) CloseBeforeDrain() bool { return f.closeFirst }
+
+func (f *fakeTerminal) finish(endTree bool) error {
+	f.record(fmt.Sprintf("finish:%v", endTree))
+	return f.finishErr
+}
 
 type lifecycleEvent struct {
 	data string
@@ -473,5 +480,81 @@ func TestStartDuringShutdownStopsItsLogin(t *testing.T) {
 	}
 	if _, err := l.m.Start(t.Context(), "test", false); !errors.Is(err, errQuitting) {
 		t.Fatalf("Start after shutdown error = %v, want errQuitting", err)
+	}
+}
+
+// startFakeAtExit starts a login on f and returns the fake's calls as they
+// were when the exit event was sent.
+func startFakeAtExit(t *testing.T, f *fakeTerminal) (*lifecycle, func() []string) {
+	t.Helper()
+	useFake(t, func(string, []string, []string) (terminal, error) { return f, nil })
+	l := newLifecycle(t)
+	atExit := make(chan []string, 1)
+	emit := l.m.emitExit
+	l.m.emitExit = func(e Exit) {
+		atExit <- f.callLog()
+		emit(e)
+	}
+	info, err := l.m.Start(t.Context(), "test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.info = info
+	return l, func() []string { return <-atExit }
+}
+
+func TestCancelEndsConptyTreeAfterDrain(t *testing.T) {
+	for _, end := range []string{"cancel", "shutdown"} {
+		t.Run(end, func(t *testing.T) {
+			f := newFakeTerminal(true)
+			f.exitOnClose = true
+			f.holdOutput = true // A late console child keeps conhost alive.
+			l, calls := startFakeAtExit(t, f)
+			closingDrainLimit = 50 * time.Millisecond
+			if end == "cancel" {
+				if err := l.m.Cancel(l.info.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				l.m.shutdown()
+			}
+			l.untilExit(2 * time.Second)
+			got := calls()
+			if c, e := indexOf(got, "close"), indexOf(got, "finish:true"); c < 0 || e < 0 || c > e {
+				t.Fatalf("calls at exit = %v, want close, then finish:true before the exit event", got)
+			}
+			if n := len(slices.DeleteFunc(slices.Clone(got), func(c string) bool { return !strings.HasPrefix(c, "finish:") })); n != 1 {
+				t.Fatalf("calls at exit = %v, want one finish", got)
+			}
+		})
+	}
+}
+
+func TestNormalExitLeavesTheTreeRunning(t *testing.T) {
+	for _, closeFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("closeFirst=%v", closeFirst), func(t *testing.T) {
+			f := newFakeTerminal(closeFirst)
+			l, calls := startFakeAtExit(t, f)
+			f.exitWith(0)
+			l.untilExit(2 * time.Second)
+			got := calls()
+			if !slices.Contains(got, "finish:false") || slices.Contains(got, "finish:true") {
+				t.Fatalf("calls at exit = %v, want finish:false only", got)
+			}
+		})
+	}
+}
+
+func TestExitReportsAFailedTreeEnd(t *testing.T) {
+	f := newFakeTerminal(true)
+	f.exitOnClose = true
+	f.finishErr = errors.New("end login processes: still starting")
+	l := startFake(t, f)
+	if err := l.m.Cancel(l.info.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, exit := l.untilExit(2 * time.Second)
+	if exit.Code != 1 || exit.Err != "exit status 1; end login processes: still starting" {
+		t.Fatalf("exit = %+v, want the login's status and the failed end", exit)
 	}
 }

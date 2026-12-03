@@ -639,12 +639,14 @@ Windows build hid in-app sign-in. Windows 10 1809 and later provide ConPTY.
 `github.com/charmbracelet/x/conpty` (pure Go, depends only on `x/sys`, MIT)
 behind an internal terminal interface in `internal/auth`. `auth.Supported()`
 checks for `CreatePseudoConsole`; older Windows keeps the hidden entry points
-and the terminal guide. The process lifecycle follows P-074.
+and the terminal guide. The process lifecycle follows P-074 and P-090.
 
 **Consequences.** One new dependency, compiled only for Windows. The ConPTY
 path is covered by a `windows-latest` CI job that runs the `internal/auth`
 tests; a real-machine sign-in run is still the release check. Windows output
 passes through conhost, which redraws the screen with escape sequences.
+brandy starts the login with its own `CreateProcess` inside a job object
+(P-090); only the pseudoconsole comes from `charmbracelet/x/conpty`.
 
 **Alternatives.** `charmbracelet/x/xpty` (adds `x/term` and `termios` and
 replaces the tested Unix path for no gain); `aymanbagabas/go-pty` (pulls in

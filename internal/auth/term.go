@@ -22,6 +22,12 @@ type terminal interface {
 	Wait() (code int, err error)
 	// Kill force-ends the login process if it is still running.
 	Kill() error
+	// finish releases the process tree; with endTree it first force-ends
+	// what the login started that is still running (Windows: the console-
+	// subsystem processes in the login's job, P-090). Unix: no-op. Only the
+	// wait goroutine calls it, once, after the drain and before the exit
+	// is reported.
+	finish(endTree bool) error
 	// CloseBeforeDrain reports whether the output only ends after Close.
 	// ConPTY keeps its output pipe open until the pseudoconsole is closed,
 	// so Windows closes first and then drains (P-074). A Unix pty ends its
@@ -47,4 +53,7 @@ var (
 	// interruptKillLimit bounds how long Cancel waits after Ctrl+C on a Unix
 	// pty before it kills the login process.
 	interruptKillLimit = 2 * time.Second
+	// endTreeLimit bounds how long Cancel and shutdown wait for the console
+	// processes they end on Windows to exit.
+	endTreeLimit = 5 * time.Second
 )
