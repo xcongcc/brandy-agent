@@ -522,6 +522,34 @@ describe("transcript semantics", () => {
     expect(getByRole(container, "region", { name: "消息" })).toBeDefined();
   });
 
+  it("notes events lost before the chat started, with and without messages", async () => {
+    const lossy = { ...session, droppedEarlyEvents: 3 } as ChatSession;
+    const note =
+      "Some updates from pi were lost while this chat started, so what is shown may be incomplete.";
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    for (const items of [[], users(1)]) {
+      await act(async () =>
+        root!.render(createElement(SessionTranscript, { session: lossy, items, onFork: () => {} })),
+      );
+      expect(container.textContent).toContain(note);
+    }
+    await act(async () => setLocale("zh"));
+    await act(async () =>
+      root!.render(
+        createElement(SessionTranscript, { session: lossy, items: users(1), onFork: () => {} }),
+      ),
+    );
+    expect(container.textContent).toContain("此对话启动时丢失了部分来自 pi 的更新");
+    await act(async () =>
+      root!.render(
+        createElement(SessionTranscript, { session, items: users(1), onFork: () => {} }),
+      ),
+    );
+    expect(container.textContent).not.toContain("此对话启动时丢失");
+  });
+
   it("makes the history a named region the keyboard can focus and scroll", async () => {
     const user = userEvent.setup();
     const before = document.createElement("button");

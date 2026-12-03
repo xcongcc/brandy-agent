@@ -427,6 +427,7 @@ func TestAutoTitleRealPi(t *testing.T) {
 					Type string `json:"type"`
 				} `json:"assistantMessageEvent"`
 				Message json.RawMessage `json:"message"`
+				Usage   json.RawMessage `json:"usage"`
 				Aborted any             `json:"aborted"`
 			}
 			if ev.Raw != nil {
@@ -442,6 +443,12 @@ func TestAutoTitleRealPi(t *testing.T) {
 				// cannot decode it.
 				if e := fields.AssistantMessageEvent; e != nil && e.Type == "text_delta" {
 					t.Fatalf("text_delta the page cannot read: %s", ev.Raw)
+				}
+				// The coalescer keeps the last top-level usage on a merged
+				// tool-call delta, which relies on pi sending it as an
+				// object on every update.
+				if len(fields.Usage) == 0 || fields.Usage[0] != '{' {
+					t.Fatalf("message_update without a usage object: %s", ev.Raw)
 				}
 			case "message_end":
 				if len(fields.Message) == 0 || string(fields.Message) == "null" {

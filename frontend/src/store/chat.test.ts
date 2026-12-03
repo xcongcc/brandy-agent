@@ -1222,6 +1222,72 @@ describe("chat store", () => {
     });
   });
 
+  it("shows text, then the approval, then the exit in the order pi sent them", async () => {
+    mocks.startSession.mockResolvedValue(info("ordered"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const apply = (ev: Event) => useChat.getState().applyEvent(ev);
+    apply({ sessionId: "ordered", kind: "event", raw: { type: "agent_start" } });
+    apply({ sessionId: "ordered", kind: "text", contentIndex: 0, delta: "Writing the " });
+    apply({ sessionId: "ordered", kind: "text", contentIndex: 0, delta: "file" });
+    apply({
+      sessionId: "ordered",
+      kind: "extension-ui",
+      raw: { type: "extension_ui_request", id: "a1", method: "confirm", title: "Allow?" },
+    });
+    const asking = useChat.getState().sessions["ordered"];
+    expect(asking?.live?.blocks[0]).toEqual({ kind: "text", text: "Writing the file" });
+    expect(asking?.dialogs.map((d) => d.id)).toEqual(["a1"]);
+    expect(asking).toMatchObject({ status: "ready", streaming: true });
+
+    apply({ sessionId: "ordered", kind: "status", status: "exited", error: "exit status 3" });
+    const exited = useChat.getState().sessions["ordered"];
+    expect(exited).toMatchObject({
+      status: "exited",
+      streaming: false,
+      dialogs: [],
+      error: "exit status 3",
+    });
+    expect(exited?.live?.blocks[0]).toEqual({ kind: "text", text: "Writing the file" });
+  });
+
+  it("does not notify for a tool-call delta that changes nothing it shows", async () => {
+    mocks.startSession.mockResolvedValue(info("args"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const apply = (ev: Event) => useChat.getState().applyEvent(ev);
+    const update = (chunk: Record<string, unknown>, usage?: Record<string, unknown>) =>
+      apply({
+        sessionId: "args",
+        kind: "event",
+        raw: { type: "message_update", usage, assistantMessageEvent: chunk },
+      });
+    apply({
+      sessionId: "args",
+      kind: "event",
+      raw: { type: "message_start", message: { role: "assistant", content: [] } },
+    });
+    update(
+      { type: "toolcall_start", contentIndex: 0, id: "t1", toolName: "write" },
+      { input: 5, output: 1 },
+    );
+    const notified = vi.fn();
+    const unsubscribe = useChat.subscribe(notified);
+    try {
+      // The same usage in a new object, as pi sends it with every delta.
+      update(
+        { type: "toolcall_delta", contentIndex: 0, delta: '{"path"' },
+        { input: 5, output: 1 },
+      );
+      update({ type: "toolcall_delta", contentIndex: 0, delta: ':"a"}' });
+      expect(notified).not.toHaveBeenCalled();
+
+      update({ type: "toolcall_delta", contentIndex: 0, delta: "" }, { input: 5, output: 9 });
+      expect(notified).toHaveBeenCalledOnce();
+      expect(useChat.getState().sessions["args"]?.live?.usage).toMatchObject({ output: 9 });
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("clears pending requests when a replacement leaves pi in an unknown state", async () => {
     mocks.startSession.mockResolvedValue(info("lost-dialog"));
     await useChat.getState().startNew({ cwd: "/work" });
@@ -1286,6 +1352,61 @@ describe("early events for unknown sessions", () => {
     await Promise.resolve();
     expect(useChat.getState().sessions["resumed-1"]?.statuses).toEqual({ probe: "early" });
     expect(useChat.getState().orphan).toEqual({});
+  });
+
+  it("counts the events dropped past the cap and shows a notice on the adopted session", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const start = Promise.withResolvers<SessionInfo>();
+      mocks.startSession.mockReturnValue(start.promise);
+      const opening = useChat.getState().startNew({ cwd: "/work" });
+      for (let i = 0; i < 300; i++) {
+        useChat.getState().applyEvent(statusEvent("crowded-1", String(i)));
+      }
+      start.resolve(info("crowded-1"));
+      await opening;
+      await Promise.resolve();
+      const session = useChat.getState().sessions["crowded-1"];
+      expect(session?.droppedEarlyEvents).toBe(44);
+      // The kept events replay in order, so the status is the last kept one.
+      expect(session?.statuses).toEqual({ probe: "255" });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0]?.[0]).toContain("dropped 44 events of session crowded-1");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("forgets drop counts once no start is in flight", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const first = Promise.withResolvers<SessionInfo>();
+      mocks.startSession.mockReturnValueOnce(first.promise);
+      const openingFirst = useChat.getState().startNew({ cwd: "/work" });
+      for (let i = 0; i < 300; i++) {
+        useChat.getState().applyEvent(statusEvent("reused-1", String(i)));
+      }
+      first.resolve(info("own-2"));
+      await openingFirst;
+
+      // A later start that gets the same id must not inherit the old count.
+      mocks.startSession.mockResolvedValueOnce(info("reused-1"));
+      await useChat.getState().startNew({ cwd: "/work" });
+      expect(useChat.getState().sessions["reused-1"]?.droppedEarlyEvents).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("shows no notice when every early event fit", async () => {
+    const start = Promise.withResolvers<SessionInfo>();
+    mocks.startSession.mockReturnValue(start.promise);
+    const opening = useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent(statusEvent("roomy-1", "a"));
+    start.resolve(info("roomy-1"));
+    await opening;
+    expect(useChat.getState().sessions["roomy-1"]?.droppedEarlyEvents).toBeUndefined();
   });
 
   it("stops buffering after a start fails", async () => {

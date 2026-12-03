@@ -114,13 +114,34 @@ const closedSessions = new Set<string>();
 // running from before a window reload) are dropped.
 let pendingStarts = 0;
 const MAX_EARLY_EVENTS = 256;
+// How many events past MAX_EARLY_EVENTS were dropped, per id.
+const droppedEarly = new Map<string, number>();
 
 function releaseStart() {
   pendingStarts--;
   if (pendingStarts > 0) return;
   // Adopted sessions already took their events; what is left belongs to ids
   // this page never started.
+  droppedEarly.clear();
   useChat.setState((state) => (Object.keys(state.orphan).length ? { orphan: {} } : state));
+}
+
+/**
+ * Takes the count of early events dropped for a session being adopted. The
+ * count goes on the session, which then shows a notice: what was lost cannot
+ * be read back from pi.
+ */
+function takeDroppedEarly(appId: string): number | undefined {
+  const dropped = droppedEarly.get(appId);
+  droppedEarly.delete(appId);
+  return dropped;
+}
+
+function warnDroppedEarly(appId: string, dropped: number | undefined) {
+  if (!dropped) return;
+  console.warn(
+    `[session-events] dropped ${dropped} events of session ${appId} that arrived before it started (the page keeps ${MAX_EARLY_EVENTS})`,
+  );
 }
 
 function withoutOrphan(orphan: Record<string, Event[]>, appId: string): Record<string, Event[]> {
@@ -253,6 +274,7 @@ export const useChat = create<Store>((set, get) => ({
       const info = await startPromise;
       const transcript = await readPromise;
       let kept = false;
+      const dropped = takeDroppedEarly(info.id);
       set((state) => {
         const s = state.sessions[tempKey];
         if (s?.startToken !== token) return state;
@@ -280,6 +302,7 @@ export const useChat = create<Store>((set, get) => ({
           compacting: info.compacting,
           status: "ready",
           startToken: undefined,
+          droppedEarlyEvents: dropped,
         };
         next[info.id] = session;
         // Replay events emitted before the app id was known.
@@ -294,6 +317,7 @@ export const useChat = create<Store>((set, get) => ({
         closeLateStart(info.id);
         return;
       }
+      warnDroppedEarly(info.id, dropped);
       void loadModelData(set, info.id);
       refreshStats(set, info.id, info.id);
       void api.getCommands(info.id).then((raw) => {
@@ -341,6 +365,7 @@ export const useChat = create<Store>((set, get) => ({
     try {
       const info = await api.startSession({ cwd, companionId, permissionMode });
       let kept = false;
+      const dropped = takeDroppedEarly(info.id);
       set((state) => {
         const s = state.sessions[tempKey];
         if (!s) return state;
@@ -362,6 +387,7 @@ export const useChat = create<Store>((set, get) => ({
           streaming: info.streaming,
           compacting: info.compacting,
           status: "ready",
+          droppedEarlyEvents: dropped,
         };
         for (const ev of state.orphan[info.id] ?? []) queueMicrotask(() => get().applyEvent(ev));
         return {
@@ -374,6 +400,7 @@ export const useChat = create<Store>((set, get) => ({
         closeLateStart(info.id);
         return;
       }
+      warnDroppedEarly(info.id, dropped);
       if (draft) {
         const started = get().sessions[info.id];
         if (started) saveDraft(started, started.draft);
@@ -738,7 +765,10 @@ export const useChat = create<Store>((set, get) => ({
     if (!key) {
       if (pendingStarts === 0) return;
       const early = state.orphan[ev.sessionId] ?? [];
-      if (early.length >= MAX_EARLY_EVENTS) return;
+      if (early.length >= MAX_EARLY_EVENTS) {
+        droppedEarly.set(ev.sessionId, (droppedEarly.get(ev.sessionId) ?? 0) + 1);
+        return;
+      }
       set((s) => ({
         orphan: { ...s.orphan, [ev.sessionId]: [...(s.orphan[ev.sessionId] ?? []), ev] },
       }));
@@ -781,7 +811,8 @@ export const useChat = create<Store>((set, get) => ({
     if (ev.kind !== "event" || !ev.raw) return;
     const event = ev.raw as PiEvent;
     const next = reduceEvent(cur, event);
-    set((s) => ({ sessions: { ...s.sessions, [key]: next } }));
+    // An event that changes nothing must not notify subscribers.
+    if (next !== cur) set((s) => ({ sessions: { ...s.sessions, [key]: next } }));
     if (event.type === "agent_settled" && cur.appId) {
       refreshStats(set, key, cur.appId);
     }
@@ -1055,6 +1086,7 @@ useChat.subscribe((state) => {
 // invisible pi process or a growing orphan queue.
 function closeLateStart(appId: string) {
   closedSessions.add(appId);
+  droppedEarly.delete(appId);
   useChat.setState((state) => ({ orphan: withoutOrphan(state.orphan, appId) }));
   void api.closeSession(appId).catch(() => {});
 }
