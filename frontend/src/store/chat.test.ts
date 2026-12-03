@@ -1377,6 +1377,28 @@ describe("early events for unknown sessions", () => {
     }
   });
 
+  it("forgets drop counts once no start is in flight", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const first = Promise.withResolvers<SessionInfo>();
+      mocks.startSession.mockReturnValueOnce(first.promise);
+      const openingFirst = useChat.getState().startNew({ cwd: "/work" });
+      for (let i = 0; i < 300; i++) {
+        useChat.getState().applyEvent(statusEvent("reused-1", String(i)));
+      }
+      first.resolve(info("own-2"));
+      await openingFirst;
+
+      // A later start that gets the same id must not inherit the old count.
+      mocks.startSession.mockResolvedValueOnce(info("reused-1"));
+      await useChat.getState().startNew({ cwd: "/work" });
+      expect(useChat.getState().sessions["reused-1"]?.droppedEarlyEvents).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("shows no notice when every early event fit", async () => {
     const start = Promise.withResolvers<SessionInfo>();
     mocks.startSession.mockReturnValue(start.promise);

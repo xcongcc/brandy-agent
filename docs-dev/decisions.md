@@ -145,8 +145,10 @@ while pi starts. Divergence is corrected by pi's authoritative messages.
 and CPU (PI-Desktop ADR 0242). Token rates can exceed display frame rates.
 
 **Decision.** In Go, coalesce `message_update` text, thinking, and tool-call
-argument deltas per message and content block, flush at most every 16 ms, and
-flush immediately before tool events, message end, abort, and error. A merged
+argument deltas per message and content block, flush on a 16 ms tick, and
+flush immediately before any other event from any session (tool events, message
+end, abort, error, status, and extension UI), so other events can raise the
+delta rate. A merged
 tool-call delta keeps pi's `message_update` shape (#23). Send only deltas plus authoritative
 `message_end`. The UI appends to the live message and replaces it at end.
 
