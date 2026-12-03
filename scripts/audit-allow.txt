@@ -1,3 +1,7 @@
 # Advisories acknowledged by scripts/audit.sh. One per line:
 # <GO-… or GHSA-… id> <tracking issue URL> <reason>
 # Remove the entry when the fix lands; the scan fails on stale entries.
+GHSA-ghv9-86vm-4v8m https://github.com/xcongcc/brandy-agent/issues/145 cross-spawn 7.0.6 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship (Windows-only batch-file injection)
+GHSA-cf2h-pxjq-68xw https://github.com/xcongcc/brandy-agent/issues/145 minimatch 11.0.3 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship
+GHSA-c859-jr93-m5j4 https://github.com/xcongcc/brandy-agent/issues/145 minimatch 11.0.3 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship
+GHSA-hqmv-qgp3-jx75 https://github.com/xcongcc/brandy-agent/issues/145 minimatch 11.0.3 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship

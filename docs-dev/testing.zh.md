@@ -178,6 +178,8 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 
 每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。一次运行约 35 秒。
 
+固定的 pi 版本带着 pi 自己的精确依赖版本。`cross-spawn` 7.0.6 和 `minimatch` 11.0.3 有安全公告（GHSA-ghv9-86vm-4v8m、GHSA-cf2h-pxjq-68xw、GHSA-c859-jr93-m5j4、GHSA-hqmv-qgp3-jx75）。它们登记在 `scripts/audit-allow.txt`，跟踪 issue 为 [#145](https://github.com/xcongcc/brandy-agent/issues/145)，而不是用 overrides 覆盖，这样测试运行的 pi 与用户安装的完全一致；这些包只在 Linux CI 中运行，不随应用发布。白名单按公告 ID 匹配，不区分三个 lockfile，所以发布的依赖出现同一公告也会被放过：#145 跟踪移除这些条目。
+
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 
 - `rpcCommands`（`internal/agent/contract_test.go`）列出 Go 发送的每种 RPC 命令及发送它的真实 pi 测试。`TestRPCCommandsAreContractTested` 解析本包的非测试 Go 文件，以下情况失败：`map[string]any` 字面量的 `"type"` 不是字符串字面量、某个类型没有对应行、某行对应的命令代码已不再发送。`TestRPCCommandRowsNameContractTests` 在某行指向不存在的函数或脚本不运行的函数时失败。每个真实 pi 测试结束时，指向它的每一行都必须已发送；pi 可以用自己的错误拒绝命令（如 `Nothing to export yet`），但不能是 `Unknown command`。
