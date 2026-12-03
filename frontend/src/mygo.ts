@@ -904,7 +904,7 @@ export const Agent = {
 export const Sessions = {
   /** Delete closes a live process for the file, then moves it to the trash. */
   delete: bind<[string], void>("Sessions.Delete", (path: string) => [path]),
-  /** ExportHtml asks pi to export a session, returning the output path. */
+  /** ExportHtml asks pi to export a session, returning the absolute output path. */
   exportHtml: bind<[string], string>("Sessions.ExportHtml", (path: string) => [path]),
   /** List returns recent sessions for a workspace. */
   list: bind<[string, number], Summary[]>("Sessions.List", (workspace: string, limit: number) => [workspace, limit]),

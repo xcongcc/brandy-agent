@@ -88,7 +88,8 @@ func RunningCount(m *Manager) int { return m.runningCount() }
 // CloseByFile stops the live process for a session file, if any.
 func CloseByFile(m *Manager, path string) { m.closeByFile(path) }
 
-// ExportHtml asks a live session's pi to export HTML next to the session.
+// ExportHtml asks a live session's pi to export HTML into the session's
+// working directory and returns the file's absolute path.
 func ExportHtml(ctx context.Context, m *Manager, path string) (string, error) {
 	return m.exportHtml(ctx, path)
 }
@@ -974,10 +975,10 @@ func (m *Manager) exportHtml(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	m.mu.Lock()
-	var target string
+	var target, cwd string
 	for id, s := range m.sessions {
 		if s.info.File == abs {
-			target = id
+			target, cwd = id, s.info.Cwd
 			break
 		}
 	}
@@ -995,5 +996,18 @@ func (m *Manager) exportHtml(ctx context.Context, path string) (string, error) {
 	if err := json.Unmarshal(resp.Data, &data); err != nil {
 		return "", err
 	}
-	return data.Path, nil
+	return exportPath(cwd, data.Path)
+}
+
+// exportPath makes pi's export_html result absolute. pi writes the file
+// relative to its process working directory, which is the session's Cwd,
+// and returns that relative name; a path pi already made absolute is kept.
+func exportPath(cwd, p string) (string, error) {
+	if p == "" {
+		return "", errors.New("pi did not report where it wrote the export; update pi and try again")
+	}
+	if filepath.IsAbs(p) {
+		return p, nil
+	}
+	return filepath.Join(cwd, p), nil
 }

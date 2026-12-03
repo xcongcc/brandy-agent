@@ -532,11 +532,10 @@ func TestAutoTitleRealPi(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkStateKeys(t, resp.Data)
-		exported, err := m.exportHtml(ctx, m.info(info.ID).File)
+		exported, err := ExportHtml(ctx, m, m.info(info.ID).File)
 		c.check(t, "export_html", err)
-		// pi returns the file name relative to its working directory.
-		if !filepath.IsAbs(exported) {
-			exported = filepath.Join(info.Cwd, exported)
+		if !filepath.IsAbs(exported) || filepath.Dir(exported) != info.Cwd {
+			t.Fatalf("export_html returned %q; want an absolute path in %q", exported, info.Cwd)
 		}
 		if html, err := os.ReadFile(exported); err != nil || !strings.Contains(string(html), "<html") {
 			t.Fatalf("export_html wrote %q: %v", exported, err)

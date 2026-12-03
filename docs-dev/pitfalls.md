@@ -1084,3 +1084,16 @@ the flag.
 cannot rely on a read deny entry alone. `permtest` turns the backup privilege
 off in the process token while it denies access and turns it back on in the
 restore.
+
+### P-102 — pi's export_html returns a name relative to its working directory
+**Evidence.** #147, and the #21 real-pi test that joined the working
+directory itself: pi 1.6.0–1.7.0 `exportSessionToHtml`, called without an
+`outputPath`, writes `pi-session-<id>.html` with a bare file name and returns
+that name. The file lands in pi's process working directory, not next to the
+session file, although pi's JSDoc says "defaults to session directory" and its
+RPC documentation shows an absolute path (only for a caller-supplied
+`outputPath`). brandy showed the bare name in the "Session exported" notice.
+**Rule.** `Manager.exportHtml` resolves pi's result against
+`SessionInfo.Cwd` (pi's process working directory) and keeps a result that is
+already absolute; never show or open pi's raw export path. A project folder
+moved while pi runs makes the joined path stale; that case is not handled.

@@ -90,7 +90,7 @@ func (s *SessionsService) Reveal(path string) error {
 	return mygo.Shell.OpenPath(filepath.Dir(path))
 }
 
-// ExportHtml asks pi to export a session, returning the output path.
+// ExportHtml asks pi to export a session, returning the absolute output path.
 func (s *SessionsService) ExportHtml(ctx context.Context, path string) (string, error) {
 	if !sessions.AllowedPath(path) {
 		return "", errors.New("not a pi session file")
