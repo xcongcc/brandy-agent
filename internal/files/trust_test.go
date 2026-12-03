@@ -4,11 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/gittest"
 	"brandy-agent/internal/ostest"
 )
 
@@ -18,9 +18,6 @@ import (
 // not.
 func gitRepo(t *testing.T) (dir, gitPath string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixtures use shell scripts")
-	}
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git not installed")
@@ -47,18 +44,9 @@ func gitRepo(t *testing.T) (dir, gitPath string) {
 	return dir, gitPath
 }
 
-// gitOnPath puts a git first on PATH that appends its arguments to the
-// returned log and then runs body.
-func gitOnPath(t *testing.T, body string) string {
-	t.Helper()
-	bin := t.TempDir()
-	log := filepath.Join(t.TempDir(), "git.log")
-	script := "#!/bin/sh\necho \"$@\" >> '" + log + "'\n" + body + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return log
+func TestMain(m *testing.M) {
+	gittest.RunChild()
+	os.Exit(m.Run())
 }
 
 func logLines(path string) []string {
@@ -81,11 +69,11 @@ func TestSearchUntrustedWalksWithoutGit(t *testing.T) {
 	dir, gitPath := gitRepo(t)
 	markers := t.TempDir()
 	marker := filepath.Join(markers, "fsmonitor")
-	cmd := exec.Command(gitPath, "-C", dir, "config", "core.fsmonitor", "touch '"+marker+"'")
+	cmd := exec.Command(gitPath, "-C", dir, "config", "core.fsmonitor", "touch '"+filepath.ToSlash(marker)+"'")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	log := gitOnPath(t, "exit 1")
+	log := gittest.OnPath(t, "")
 
 	for name, allowed := range map[string]func(string) bool{
 		"denied": func(string) bool { return false },
@@ -114,7 +102,7 @@ func TestSearchUntrustedWalksWithoutGit(t *testing.T) {
 
 func TestListCacheKeyedByTrust(t *testing.T) {
 	dir, gitPath := gitRepo(t)
-	log := gitOnPath(t, "exec '"+gitPath+"' \"$@\"")
+	log := gittest.OnPath(t, gitPath)
 	allowed := false
 	svc := New(func(string) bool { return allowed })
 

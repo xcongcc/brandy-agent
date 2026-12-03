@@ -11,6 +11,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"brandy-agent/internal/ostest"
+	"brandy-agent/internal/permtest"
 	"brandy-agent/internal/settings"
 )
 
@@ -190,13 +191,10 @@ func TestMigrationAvoidsUserFilesAndNames(t *testing.T) {
 func TestMigrationWaitsForReadableSettings(t *testing.T) {
 	f := legacyFixture(t, legacyList(t))
 	path := filepath.Join(f.home, ".brandy-agent", "settings.json")
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(path, 0o600) })
+	permtest.DenyRead(t, path)
 	st, err := settings.Open(filepath.Join(f.home, ".brandy-agent"))
 	if err == nil {
-		t.Skip("the settings file is still readable (running as root)")
+		t.Fatal("settings opened from an unreadable file")
 	}
 	store := New(st, f.agentDir)
 	if err := store.Migrate(); err == nil || !strings.Contains(err.Error(), "could not be read") {

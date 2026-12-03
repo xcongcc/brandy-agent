@@ -127,14 +127,15 @@ func commonPaths() []string {
 	home, _ := os.UserHomeDir()
 	var paths []string
 	// Bun installs global packages into $BUN_INSTALL/bin (default ~/.bun/bin).
-	bunInstalls := []string{os.Getenv("BUN_INSTALL")}
-	if home != "" {
-		bunInstalls = append(bunInstalls, filepath.Join(home, ".bun"))
+	var bunBins []string
+	if dir := os.Getenv("BUN_INSTALL"); dir != "" {
+		bunBins = append(bunBins, filepath.Join(dir, "bin"))
 	}
-	for _, dir := range bunInstalls {
-		if dir != "" {
-			paths = append(paths, filepath.Join(dir, "bin", "pi"))
-		}
+	if home != "" {
+		bunBins = append(bunBins, filepath.Join(home, ".bun", "bin"))
+	}
+	for _, bin := range bunBins {
+		paths = append(paths, filepath.Join(bin, "pi"))
 	}
 	if home != "" {
 		paths = append(paths,
@@ -155,11 +156,8 @@ func commonPaths() []string {
 		if appData := os.Getenv("APPDATA"); appData != "" {
 			paths = append(paths, filepath.Join(appData, "npm", "pi.cmd"))
 		}
-		if home != "" {
-			paths = append(paths,
-				filepath.Join(home, ".bun", "bin", "pi.exe"),
-				filepath.Join(home, ".bun", "bin", "pi.cmd"),
-			)
+		for _, bin := range bunBins {
+			paths = append(paths, filepath.Join(bin, "pi.exe"), filepath.Join(bin, "pi.cmd"))
 		}
 	}
 	return paths

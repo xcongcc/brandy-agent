@@ -250,12 +250,13 @@ func repoState(t *testing.T, dir string) string {
 }
 
 func TestRevertBindsToLiteralFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("file names with * are not valid on Windows")
-	}
 	cases := []struct{ target, sibling string }{
-		{"a*", "ab.txt"},
 		{"[id].tsx", "i.tsx"},
+	}
+	// * is not valid in a Windows file name; the bracket glob proves the
+	// literal pathspec there.
+	if runtime.GOOS != "windows" {
+		cases = append(cases, struct{ target, sibling string }{"a*", "ab.txt"})
 	}
 	for _, tc := range cases {
 		t.Run(tc.target, func(t *testing.T) {

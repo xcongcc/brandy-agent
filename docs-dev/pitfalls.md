@@ -1061,3 +1061,17 @@ code blocks are not highlighted again. The 5–7 s the dev-server smoke run
 spends on the mock reply is development React and the surrounding app, not
 Markdown (the same reply takes 2.5 s in a production build): measure a
 production build before you call a streaming cost real (P-030).
+
+### P-101 — An enabled backup privilege reads past a deny entry
+**Evidence.** #12, CI run 47083284556: on `windows-latest`, a deny entry for
+`FILE_READ_DATA` on a settings file did not stop `os.ReadFile`, while the
+same kind of entry for `FILE_ADD_FILE` on a directory did stop
+`os.CreateTemp`. Go opens a file for reading with
+`FILE_FLAG_BACKUP_SEMANTICS` (so that directories open too), and the
+runner's elevated process has `SeBackupPrivilege` enabled, which grants read
+access regardless of the access control list. Opens for writing do not set
+the flag.
+**Rule.** An access check that must hold for an elevated Windows process
+cannot rely on a read deny entry alone. `permtest` turns the backup privilege
+off in the process token while it denies access and turns it back on in the
+restore.

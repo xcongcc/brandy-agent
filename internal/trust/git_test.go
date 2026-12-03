@@ -3,11 +3,11 @@ package trust
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"brandy-agent/internal/ostest"
+	"brandy-agent/internal/permtest"
 	"brandy-agent/internal/settings"
 )
 
@@ -248,17 +248,11 @@ func TestInheritWorktree(t *testing.T) {
 	})
 
 	t.Run("an unreadable settings file writes nothing", func(t *testing.T) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("needs POSIX permissions enforced for this user")
-		}
 		dir := t.TempDir()
 		path := filepath.Join(dir, "settings.json")
 		const original = `{"version":5}`
 		write(t, path, original)
-		if err := os.Chmod(path, 0); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		restore := permtest.DenyRead(t, path)
 		store, err := settings.Open(dir)
 		if err == nil {
 			t.Fatal("want a load error")
@@ -271,9 +265,7 @@ func TestInheritWorktree(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "settings could not be read") {
 			t.Fatalf("err = %v", err)
 		}
-		if err := os.Chmod(path, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		restore()
 		if data, _ := os.ReadFile(path); string(data) != original {
 			t.Fatalf("settings changed: %s", data)
 		}

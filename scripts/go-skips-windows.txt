@@ -25,26 +25,6 @@ brandy-agent/internal/agent  TestAutoApprovalRealPi  needs an installed pi and B
 brandy-agent/internal/sessions  TestReadRealSession  needs a real pi session in BRANDY_AGENT_SESSION_FILE; skipped on every OS in CI
 brandy-agent/internal/sessions  TestListRealWorkspace  needs a real project in BRANDY_AGENT_WORKSPACE; skipped on every OS in CI
 
-# The fixtures below are POSIX-only, not the features; ported in PR 2 of #12.
-brandy-agent/internal/settings  TestUnreadableFileIsNotOverwritten  ported in PR 2: the unreadable-file fixture uses chmod
-brandy-agent/internal/companions  TestMigrationWaitsForReadableSettings  ported in PR 2: the unreadable-file fixture uses chmod
-brandy-agent/internal/trust  TestInheritWorktree/an unreadable settings file writes nothing  ported in PR 2: the unreadable-file fixture uses chmod
-brandy-agent/internal/profile  TestInitializeRejectsUnwritableSessionRoot  ported in PR 2: the read-only directory fixture uses chmod
-brandy-agent/internal/files  TestSearchUntrustedWalksWithoutGit  ported in PR 2: the fake git is a shell script
-brandy-agent/internal/files  TestListCacheKeyedByTrust  ported in PR 2: the fake git is a shell script
-brandy-agent/internal/gitx  TestUntrustedRunsNoGit  ported in PR 2: the armed fixture uses shell hooks
-brandy-agent/internal/gitx  TestStatusSkipsFsmonitorAndHooks  ported in PR 2: the armed fixture uses shell hooks
-brandy-agent/internal/gitx  TestDiffSkipsTextconv  ported in PR 2: the armed fixture uses shell hooks
-brandy-agent/internal/gitx  TestRevertSkipsFsmonitorAndHooks  ported in PR 2: the armed fixture uses shell hooks
-brandy-agent/internal/gitx  TestAddWorktreeSkipsHooks  ported in PR 2: the armed fixture uses shell hooks
-brandy-agent/internal/gitx  TestListFilesSkipsFsmonitor  ported in PR 2: the armed fixture uses shell hooks
-brandy-agent/internal/gitx  TestPartialCloneSkipsLazyFetch  ported in PR 2: the transport command is a shell command
-brandy-agent/internal/gitx  TestRevertBindsToLiteralFile  ported in PR 2: needs a Windows file name for the glob
-brandy-agent/internal/piinfo  TestDiscoverFindsBunInstall  ported in PR 2: the Bun install fixture is a Unix symlink
-brandy-agent/internal/piinfo  TestCheckReturnsWhenBackgroundChildHoldsOutput  ported in PR 2: the held-output fixture passes a descriptor over a Unix socket
-brandy-agent/internal/piconf  TestModelsUsesResolvedExecutable  ported in PR 2: the held-output fixture passes a descriptor over a Unix socket
-brandy-agent/internal/agent  TestExitIsReportedWhileDescendantHoldsPipes  ported in PR 2: the readiness pipe goes through ExtraFiles
-
 [build-tagged files]
 internal/files/files_fifo_test.go  filesystem FIFOs and /dev/zero do not exist on Windows
 internal/mcp/mcp_fifo_test.go  filesystem FIFOs do not exist on Windows
