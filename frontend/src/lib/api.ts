@@ -46,6 +46,7 @@ import {
   type Worktree,
 } from "../mygo";
 import { pathName } from "./paths";
+import { PLAN_CANDIDATE_STATUS, PLAN_EXECUTE_ENTRY, PLAN_STATUS } from "./plan-approval";
 
 /** True when the page is running inside the mygo shell. */
 export const insideShell = isMyGo();
@@ -729,19 +730,73 @@ function mockEndRetry(sessionId: string, success: boolean): boolean {
   return true;
 }
 
-function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {
-  if (req.message === "/brandy-agent-plan on" || req.message === "/brandy-agent-plan off") {
+// Mock plan mode: the sessions in plan mode and the plan reply each offers.
+const mockPlanning = new Set<string>();
+const mockPlanReply = new Map<string, string>();
+
+function mockStatus(sessionId: string, statusKey: string, statusText: string | undefined) {
+  mockEmit({
+    sessionId,
+    kind: "extension-ui",
+    raw: {
+      type: "extension_ui_request",
+      id: `mock-status-${statusKey}-${Date.now()}`,
+      method: "setStatus",
+      statusKey,
+      statusText,
+    },
+  });
+}
+
+// Like the bridge's plan command: on, off, and approve <entryId>.
+function mockPlan(req: PromptRequest, emit: (ev: Event) => void, args: string[]) {
+  const [verb, id] = args;
+  const sessionId = req.sessionId;
+  const offered = mockPlanReply.get(sessionId);
+  mockPlanReply.delete(sessionId);
+  mockStatus(sessionId, PLAN_CANDIDATE_STATUS, undefined);
+  if (verb === "on" || verb === "off") {
+    if (verb === "on") mockPlanning.add(sessionId);
+    else mockPlanning.delete(sessionId);
+    mockStatus(sessionId, PLAN_STATUS, verb === "on" ? "plan" : undefined);
+    return;
+  }
+  if (verb !== "approve" || !mockPlanning.has(sessionId)) return;
+  if (!id || id !== offered) {
+    if (offered) mockPlanReply.set(sessionId, offered);
+    mockStatus(sessionId, PLAN_CANDIDATE_STATUS, offered);
     emit({
-      sessionId: req.sessionId,
+      sessionId,
       kind: "extension-ui",
       raw: {
         type: "extension_ui_request",
-        id: `mock-plan-${Date.now()}`,
-        method: "setStatus",
-        statusKey: "brandy-agent:plan",
-        statusText: req.message.endsWith("on") ? "plan" : undefined,
+        id: `mock-notify-${Date.now()}`,
+        method: "notify",
+        message: "The plan changed. Review the latest plan.",
+        notifyType: "warning",
       },
     });
+    return;
+  }
+  mockPlanning.delete(sessionId);
+  mockStatus(sessionId, PLAN_STATUS, undefined);
+  const message = {
+    role: "custom",
+    customType: PLAN_EXECUTE_ENTRY,
+    content: "The user approved the plan above. Plan mode is off. Carry out the plan now.",
+    display: true,
+    details: { planEntryId: id },
+    timestamp: Date.now(),
+  };
+  emit({ sessionId, kind: "event", raw: { type: "agent_start" } });
+  emit({ sessionId, kind: "event", raw: { type: "message_end", message } });
+  mockRun(sessionId, [], emit);
+}
+
+function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {
+  const plan = /^\/brandy-agent-plan(?:\s+(.*))?$/.exec(req.message);
+  if (plan) {
+    mockPlan(req, emit, (plan[1] ?? "").trim().split(/\s+/));
     return { disposition: "handled" };
   }
   const busy =
@@ -757,6 +812,10 @@ function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { dispositio
     mockQueues.set(req.sessionId, next);
     emit({ sessionId: req.sessionId, kind: "event", raw: { type: "queue_update", ...next } });
     return { disposition: "queued" };
+  }
+  // The bridge clears the offered plan when a run starts.
+  if (mockPlanReply.delete(req.sessionId)) {
+    mockStatus(req.sessionId, PLAN_CANDIDATE_STATUS, undefined);
   }
   emit({ sessionId: req.sessionId, kind: "event", raw: { type: "agent_start" } });
   mockRun(req.sessionId, [req.message], emit);
@@ -839,6 +898,11 @@ function mockRun(sessionId: string, messages: string[], emit: (ev: Event) => voi
         return;
       }
       emit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
+      if (mockPlanning.has(sessionId)) {
+        const id = `mock-plan-reply-${stamp}`;
+        mockPlanReply.set(sessionId, id);
+        mockStatus(sessionId, PLAN_CANDIDATE_STATUS, id);
+      }
       // The bridge titles a new session after its first exchange.
       void loadMock().then((mock) => {
         const name = mock.mockTakeTitle(sessionId);

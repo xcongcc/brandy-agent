@@ -154,6 +154,16 @@ describe("chat store", () => {
     }
   });
 
+  it("approves a plan reply through the bridge command", async () => {
+    mocks.startSession.mockResolvedValueOnce(info("plan-live"));
+    const key = await useChat.getState().startNew({ cwd: "/work" });
+    mocks.prompt.mockResolvedValue({ disposition: "handled" });
+    await useChat.getState().approvePlan(key!, "a1b2c3");
+    expect(mocks.prompt.mock.calls).toEqual([
+      [{ sessionId: "plan-live", message: "/brandy-agent-plan approve a1b2c3" }],
+    ]);
+  });
+
   it("switches a live session's permission mode through the bridge command", async () => {
     mocks.startSession.mockResolvedValueOnce(info("mode-live"));
     const key = await useChat.getState().startNew({ cwd: "/work" });

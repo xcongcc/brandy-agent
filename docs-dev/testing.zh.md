@@ -60,6 +60,7 @@ bun run check:web
 - `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。
 - `lib/transcript-folder.test.ts`：在 2,000 条目的历史上测试增量折叠。对每种事件（文本和思考增量、用户和助手的 `message_end`、`tool_execution_start`/`update`/`end`、toolResult 的 `message_end`、授权、扩展消息、`compaction_end`）统计条目和工具运行的读取次数，检查只有允许的行得到新对象，且结果等于 `foldEntries`。另外：切换到 id 相同的分支时所有行重新折叠，reset，相同输入返回同一结果（StrictMode），以及与完整折叠的带种子比较，覆盖 200 个各 60 个事件的随机序列（重复的调用 id、孤立结果、未知调用的运行、随机重新读取）。`store/session-reducer.test.ts` 检查折叠依赖的约定：追加事件保留之前的条目对象，工具事件保留其他工具运行。
 - `lib/use-transcript-items.test.ts`：在 StrictMode 下，实时行和工具运行不变时 hook 仍显示每个新条目；没有会话后再次传入相同条目时，所有行重新折叠。
+- `lib/plan-approval.test.ts`：只有计划模式开启、已发布计划回复且会话空闲（没有运行、提交、压缩、重试、对话框或排队消息）时才显示计划卡片。`components/PlanApprovalDock.test.ts`：区域名称、按钮顺序、中英文标签、不自动聚焦、只批准一次且等待期间所有按钮禁用、失败时显示错误提示并重新启用按钮、「继续规划」和「退出计划模式」。`store/chat.test.ts` 检查 `approvePlan` 发送 `/brandy-agent-plan approve <entryId>`；`lib/transcript.test.ts` 和 `lib/transcript-search.test.ts` 检查已加载和实时的「计划已批准」标记，以及在两种语言下都能查找到它。
 - `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
@@ -93,6 +94,7 @@ bun run check:web
 
 - 破坏性命令会触发审批。
 - 计划模式阻止 `mkdir` 和 `git push`，放行命中只在文字中的搜索或 echo。
+- 批准计划：计划模式下的运行把回复发布为 `brandy-agent:plan-candidate`，新运行开始时清除；用该 id 批准会恢复工具、追加 `{plan:false}`，并以 `triggerTurn` 发送一条 `brandy-agent-plan-execute` 消息；重复批准不做任何事；过期的 id（更新的回复、尚未回复的意见、其他扩展的消息）或缺少 id 只发出警告并保持计划模式；`planReply` 排除出错、中止、长度截断、工具调用和空文本的回复，排除回复之后有计划条目或批准记录的情况，也排除在普通回复之后才开启计划模式的情况；恢复计划中的会话不追加条目且仍阻止编辑；切换开关会清除提供的计划，该回复不会再次出现；切换到回复来自普通模式的分支时不提供计划。
 - `../` 和 `$HOME` 路径会触发工作区检查。
 - 敏感文件会触发审批，例如 `.env`、SSH 私钥和 `auth.json`。
 - `read`、`grep`、`find`、`ls` 访问敏感路径、凭据目录或使用敏感 `grep` glob 时询问，没有界面时阻止。工作区读取和工作区外的技能文件不询问。测试只检查工具输入，不读取这些路径。

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { reduceEvent } from "../store/session-reducer";
+import { setLocale } from "./i18n";
 import { callId, chatSession, longHistory, toolUpdate } from "./test-transcript";
 import { createTranscriptFolder, type ChatItem, type ToolBlock } from "./transcript";
 import {
@@ -71,6 +72,18 @@ describe("findInTranscript", () => {
   it("returns nothing for an empty or blank query", () => {
     expect(findInTranscript(items, "")).toEqual([]);
     expect(findInTranscript(items, "   ")).toEqual([]);
+  });
+});
+
+describe("findInTranscript for an approved plan", () => {
+  afterEach(() => setLocale("en"));
+
+  it("matches the marker in the interface language", () => {
+    const items: ChatItem[] = [{ kind: "plan-approved", id: "x1" }];
+    expect(findInTranscript(items, "plan approved")).toEqual([0]);
+    setLocale("zh");
+    expect(findInTranscript(items, "计划已批准")).toEqual([0]);
+    expect(findInTranscript(items, "plan approved")).toEqual([]);
   });
 });
 

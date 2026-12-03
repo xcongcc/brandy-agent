@@ -161,7 +161,8 @@ Tests: `internal/trust/trust_test.go`, `internal/trust/snapshot_test.go`, `inter
 - A session grant key is `tool + command or path`, plus the `grep` glob.
 - A denied call returns `{ block: true, reason }`.
 - Plan mode limits the active tool set, injects instructions, and blocks change tools and common mutating shell commands.
-- Plan state is stored in a `brandy-agent-plan` entry and restored on session start.
+- Plan state is stored in a `brandy-agent-plan` entry and restored on session start without appending one.
+- Plan approval: the bridge publishes the plan reply's entry id as `brandy-agent:plan-candidate`; `PlanApprovalDock` offers it while the session is idle (`lib/plan-approval.ts`). Approve sends `/brandy-agent-plan approve <entryId>`; the bridge rechecks the id, turns plan mode off, and sends a `brandy-agent-plan-execute` custom message that starts the run. The transcript shows that message as a "Plan approved. Starting." marker, not its model input. See ADR-009.
 
 Tests: `internal/bridge/bridge.test.ts`.
 

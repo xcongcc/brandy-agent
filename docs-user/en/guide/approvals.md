@@ -215,6 +215,20 @@ After you turn plan mode off, pi restores the original tool set.
 
 brandy stores plan mode in the session. It restores plan mode when you open the session again.
 
+### Approve a plan
+
+When the model has finished a plan, a Plan ready card appears above the composer:
+
+- **Approve and start** turns plan mode off and asks the model to carry out the plan in the same chat. The chat shows "Plan approved. Starting." where the run begins. From then on the session's permission mode (Default, Auto, or Full access) applies as usual.
+- **Keep planning** moves the cursor to the composer. Type what to change; the model's next reply is the new plan, and the card offers that one.
+- **Exit plan mode** turns plan mode off without starting anything. The card does not come back for that plan.
+
+The card waits while the model is still working, a request is open, or messages are queued. If the plan changed after the card appeared, brandy says so and keeps plan mode on; look at the latest plan and approve again.
+
+If the run does not start after you approve (for example, the model cannot be reached), plan mode is already off. Turn plan mode on again, or ask the model to go ahead with the plan.
+
+Approving a plan does not make the run safer. The approved run has the same permissions as any other; plan mode is not a sandbox.
+
 ### Limits of plan mode
 
 Plan mode is a workflow guard, not a security boundary.

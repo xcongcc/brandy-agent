@@ -163,6 +163,33 @@ describe("buildTranscript", () => {
     ]);
   });
 
+  it("shows an approved plan as a marker, never as the model input", () => {
+    const execute = {
+      role: "custom",
+      customType: "brandy-agent-plan-execute",
+      content: "The user approved the plan above.",
+      display: true,
+      timestamp: 2,
+    } as AgentMessage;
+    const items = buildTranscript(
+      [
+        {
+          id: "x1",
+          type: "custom_message",
+          customType: "brandy-agent-plan-execute",
+          message: "The user approved the plan above.",
+        },
+        // The same message during the run, before the file is read again.
+        entry("x2", execute),
+      ],
+      null,
+    );
+    expect(items).toEqual([
+      { kind: "plan-approved", id: "x1" },
+      { kind: "plan-approved", id: "x2" },
+    ]);
+  });
+
   it("renders pi's custom_message content as a note", () => {
     const items = buildTranscript(
       [

@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
 import { localizeNotice } from "../lib/bridge-notices";
+import { PLAN_STATUS } from "../lib/plan-approval";
 import type {
   Attachment,
   CommandInfo,
@@ -84,6 +85,11 @@ type Store = {
   chooseThinking: (key: string, level: string) => Promise<void>;
   setAutoCompaction: (key: string, enabled: boolean) => Promise<void>;
   togglePlan: (key: string) => Promise<void>;
+  /**
+   * Approves the plan reply `entryId`: the bridge turns plan mode off and
+   * starts the plan's run, or warns when that reply is no longer the plan.
+   */
+  approvePlan: (key: string, entryId: string) => Promise<void>;
   /** Switches a live session's permission mode; the bridge saves it in the session. */
   setPermissionMode: (key: string, mode: PermissionPolicy) => Promise<void>;
   applyEvent: (ev: Event) => void;
@@ -698,8 +704,14 @@ export const useChat = create<Store>((set, get) => ({
   async togglePlan(key) {
     const s = get().sessions[key];
     if (!s?.appId) return;
-    const on = s.statuses["brandy-agent:plan"] !== "plan";
+    const on = s.statuses[PLAN_STATUS] !== "plan";
     await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan ${on ? "on" : "off"}` });
+  },
+
+  async approvePlan(key, entryId) {
+    const s = get().sessions[key];
+    if (!s?.appId) return;
+    await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan approve ${entryId}` });
   },
 
   async setPermissionMode(key, mode) {

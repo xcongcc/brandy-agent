@@ -158,7 +158,8 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 会话 grant key 是 `工具 + 命令或路径`，再加上 `grep` 的 glob。
 - 拒绝调用时返回 `{ block: true, reason }`。
 - 计划模式限制活动工具，注入指令，并阻止修改类工具和常见修改 shell 命令。
-- 计划状态保存在 `brandy-agent-plan` 条目中，并在会话启动时恢复。
+- 计划状态保存在 `brandy-agent-plan` 条目中，并在会话启动时恢复，恢复时不追加条目。
+- 批准计划：bridge 把计划回复的条目 id 发布为 `brandy-agent:plan-candidate`；会话空闲时由 `PlanApprovalDock` 提供批准（`lib/plan-approval.ts`）。「批准并开始」发送 `/brandy-agent-plan approve <entryId>`；bridge 复核 id、关闭计划模式，并发送 `brandy-agent-plan-execute` 自定义消息开始执行。会话记录中这条消息显示为「计划已批准，开始执行。」标记，不显示其模型输入。见 ADR-009。
 
 测试：`internal/bridge/bridge.test.ts`。
 
