@@ -51,8 +51,9 @@ bun run check:web
 
 - `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。流式的文本和思考增量以及 `tool_execution_start`/`update`/`end` 在 2,000 轮历史上读取的已结束条目数与 50 轮历史相同。
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
-- `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。
-- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。
+- `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。消息是一个 article，由写明「pi」和时间的二级标题命名（中英文），「复制」显示为「Copy」，名称为「Copy reply」。
+- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。语义（用 user-event）：用户消息是由标题命名为「You, <时间>」的 article，其操作名为「Copy message」和「Fork from here」（以及中文）；列表是名为「Messages」的区域，Tab 先到达它，再到第一条已渲染的消息；列表滚离其所在行后，获得焦点的「复制」按钮仍保持挂载和焦点，挂载行数至多比上限多一行，焦点离开后该行被释放；前面的行被移除时，按 id 找到持有焦点的行并保持焦点。隐藏的标题带 `select-none`。
+- `components/Markdown.test.ts`：streamdown 代码块按钮的名称取自 `t()`（「Copy code」「Download file」），并随语言切换。
 - `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭，回退界面的「取消请求」把焦点还给输入框。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
@@ -66,7 +67,7 @@ bun run check:web
 - `app/App.focus.test.ts` 挂载真实 App：交互坞中的 Esc 让请求保持等待、运行继续，并把焦点移到输入框；打开或切换对话不播报，当前对话中结束的运行会播报；「从这里分叉」把焦点移到输入框；覆盖式侧边栏打开时聚焦树的 Tab 停靠点，用 `⌘B` 关闭时焦点回到其开关按钮，在其中作出选择后焦点移到输入框；停靠的侧边栏中，打开的对话的会话换了新键时，其行保持焦点；右侧面板 sheet 打开时聚焦选中的标签。
 - `components/Sidebar.test.ts`（用 `user-event` 模拟键盘）：树和每一项通过 `aria-labelledby` 以标题命名，层级、`aria-expanded`、`aria-current`，展开箭头、垃圾桶、复选框和附注文字为 `aria-hidden` 且不在 Tab 顺序中；只有一个 Tab 停靠点，从打开的对话开始并记住上次的项；上、下、Home 和 End；左右键展开、收起，并在项目和其对话之间移动；Enter 和空格打开对话或选中项目；Delete 和 Backspace 删除对话，在项目上不起作用，删除的对话离开树后焦点移到相邻项；选择模式下有 `aria-multiselectable`，空格切换 `aria-checked`，Delete 不起作用；从搜索框按下键进入树；无匹配时的状态文字；打开的对话的会话换了新键时仍保持焦点。`lib/use-roving-tree.test.ts` 是按键到移动的对照表。
 - `components/dialog-focus-return.test.ts` 还检查：输入了查询、有高亮行时，按一次 Esc 即关闭命令面板，并把焦点还给输入框。
-- `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
+- `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。用 user-event：Tab 到达标题，Enter 和空格切换 `aria-expanded`，`aria-controls` 指向显示出来的内容；隐藏的状态文字读作运行中、失败或已完成（以及中文）；没有可展开内容的卡片没有按钮，也不是 Tab 停靠点；「展开全部」和「收起」为输出提供 `aria-expanded`。状态文字带 `select-none`；已停止的消息中仍无结果的调用读作「已停止」，没有加载动画。`AssistantMessage.test.ts` 检查已中止和出错的消息把 `stopped` 传给工具卡片。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
 - `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮、按钮形式的 BubbleContent、附件条及其移除按钮）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`，也没有半透明焦点阴影（`ring-*/NN`）。
 - `components/ui/autocomplete.test.ts`：在 jsdom 中测试自由文本 Autocomplete：组合框 ARIA 且焦点留在输入框，打开时显示全部建议，输入即过滤、无匹配时不显示列表，Enter 和 Tab 保留自定义值，Enter 和点击提交建议，Escape 关闭列表时不清空、不传到外层对话框，列表关闭时保留文本并关闭对话框，输入法确认用的 Enter 不提交。`components/ui/combobox.test.ts` 对 `Combobox` 做同样的输入法 Enter 检查。
@@ -200,6 +201,7 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
   - 侧边栏树：屏幕阅读器读出名为「项目和对话」的树，每一项读出标题、层级、展开状态，打开的对话读作当前项。方向键、Home、End、Enter 和 Delete 按快捷键指南工作；按一次 Tab 离开树。
   - 右侧面板：标签读作标签并带选中状态；方向键移动，Enter 显示该标签，面板以标签名称朗读。
   - ⌘K：输入框读作组合框，每按一次方向键读出高亮的选项，停止输入片刻后读出结果数，按一次 Esc 关闭命令面板。
+  - 会话记录：按标题导航（VO+⌘H、NVDA 的 H）在消息间移动，读出「你，<时间>」或「pi，<时间>」。Tab 到达「消息」区域，区域显示焦点环；方向键、Page Up、Page Down、Home 和 End 滚动它。「复制」读作「复制消息」或「复制回复」。工具卡片读出状态（失败的调用读作「失败」）和展开或收起，Enter 切换；没有可展开内容的卡片不是 Tab 停靠点。Tab 到某个「复制」按钮，用滚轮把列表滚走，再按 Tab：焦点从那条消息继续，而不是从页面顶部开始。
 - 自动授权（真实提供方）：在权限按钮菜单（无需确认）和设置中选择自动授权。请求运行 `bun install` 这类符合请求的被标记命令：命令直接执行，卡片上有「已自动授权」标记，提示框显示理由和模型；重新加载会话后标记仍在。请求运行 `sudo ls`：对话框说明自动授权对提升权限始终询问，且没有发出模型请求。请求一个与对话无关的被标记命令（例如删除项目外的文件夹）：对话框显示 AI 判断的风险和理由。判断进行中停止运行：不弹出对话框。退出登录或使用错误的 API key：被标记的调用附「AI 判断不可用」询问。在英文和中文界面下检查对话框和标记。
 - 权限模式：把会话切换到完全权限（需要确认，取消则保持默认权限），运行 `rm -rf build` 这类会被标记的命令，不弹出对话框；再开启计划模式，编辑仍被拦截。重启 brandy 并重新打开该会话，仍是完全权限。分叉和克隆该会话，都保持完全权限。在设置中修改默认值（选择完全权限需要确认）：新会话使用新的默认值，旧会话保持自己的模式。审批对话框打开时切换到完全权限：已打开的对话框仍决定那一次调用，下一次调用不再询问。取消勾选「使用 brandy 审批」后打开会话：按钮为划线盾牌，提示框显示「审批已关闭」，不能打开。以完全权限开启新对话：会话启动期间按钮显示完全权限。
 - 计划模式：只读工具和修改拦截。
@@ -281,7 +283,7 @@ bun run dev:web
 | 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。 |
 | 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
 | 在对话中查找 | 每行文本只折叠一次（`lib/transcript-search.test.ts`，「findInTranscript cache」）。在 2,000 行上每次按键调用一次 `findInTranscript`（`components/SessionTranscript.test.ts`）。 |
-| 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）。 |
+| 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）；持有焦点的行至多多挂载一行（「transcript semantics」）。 |
 | 切换已缓存的会话 | 无。切换时对目标会话的条目折叠一次。 |
 
 手工测量时记录：

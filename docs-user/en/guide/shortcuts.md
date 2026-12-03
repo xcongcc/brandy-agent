@@ -45,6 +45,16 @@ Before it stops the run, `Esc` moves the queued messages back to the composer, s
 
 While pi runs, Enter adds the message to the current run. The composer hint shows "Enter queues"; the queue appears above the composer (see [Queued messages](./composer.md#queued-messages)).
 
+## Conversation
+
+Tab reaches the message list before the messages in it.
+
+| Action | Key |
+|---|---|
+| Scroll the messages | `↑` / `↓`, Page Up / Page Down |
+| First or latest messages | Home / End |
+| Show or hide a tool call's output | Enter or Space on its title |
+
 ## Find in chat
 
 | Action | Key |

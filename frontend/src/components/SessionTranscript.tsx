@@ -1,6 +1,19 @@
-import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  elementScroll,
+  useVirtualizer,
+  type Range,
+} from "@tanstack/react-virtual";
 import { ArrowDown, Check, CircleAlert, Copy, GitFork, Loader2 } from "lucide-react";
-import { memo, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FocusEvent,
+} from "react";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -38,6 +51,45 @@ export function SessionTranscript({
   const viewportBinding = useRef<ReturnType<typeof bindTranscriptViewport> | null>(null);
   const [following, setFollowing] = useState(true);
   const hasItems = items.length > 0;
+  // The row that holds keyboard focus stays mounted when it scrolls out of the
+  // window, or its focused Copy or Fork button would drop focus to the page
+  // (P-095). Focus is tracked in a ref, so focus moves render nothing.
+  const itemsRef = useRef(items);
+  const focusedRow = useRef<{ index: number; id: string } | null>(null);
+  useLayoutEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+  // Depends on items: the window is computed during render, before the
+  // layout effect above updates the ref.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      const focused = focusedRow.current;
+      if (!focused) return indexes;
+      // Rows shift when a standalone result row is folded into its call, so
+      // the index is a hint and the id decides.
+      let index = focused.index;
+      if (items[index]?.id !== focused.id) {
+        index = items.findIndex((item) => item.id === focused.id);
+        if (index < 0) return indexes;
+        focusedRow.current = { index, id: focused.id };
+      }
+      if (indexes.includes(index)) return indexes;
+      return [...indexes, index].sort((a, b) => a - b);
+    },
+    [items],
+  );
+  const trackFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const row = (event.target as Element).closest<HTMLElement>("[data-index]");
+    const index = row ? Number(row.dataset.index) : -1;
+    const id = itemsRef.current[index]?.id;
+    focusedRow.current = id === undefined ? null : { index, id };
+  }, []);
+  const clearFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      focusedRow.current = null;
+    }
+  }, []);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: items.length,
     enabled: hasItems,
@@ -45,6 +97,7 @@ export function SessionTranscript({
     estimateSize: () => 120,
     getItemKey: (index) => items[index]?.id ?? index,
     overscan: 8,
+    rangeExtractor,
     paddingStart: 24,
     paddingEnd: 40,
     scrollToFn(offset, options, instance) {
@@ -144,7 +197,18 @@ export function SessionTranscript({
           </div>
         </div>
       ) : null}
-      <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      {/* Focusable and named, so the keyboard can scroll the history (WebKit
+          does not make a scroller focusable on its own). The pane clips its
+          overflow, so the focus ring is drawn inside. */}
+      <div
+        ref={scrollRef}
+        tabIndex={0}
+        role="region"
+        aria-label={t("Messages")}
+        onFocus={trackFocus}
+        onBlur={clearFocus}
+        className="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2"
+      >
         <div
           ref={contentRef}
           className="relative w-full"
@@ -332,7 +396,7 @@ export function UserMessage({
 }) {
   const time = messageTime(item.timestamp);
   return (
-    <Message align="end" className="pb-2 pt-5">
+    <Message align="end" label={time ? t("You, {time}", { time }) : t("You")} className="pb-2 pt-5">
       <MessageContent className="items-end gap-1">
         <Bubble variant="muted" align="end" className="max-w-[88%]">
           <BubbleContent className="whitespace-pre-wrap text-body leading-6">
@@ -356,6 +420,7 @@ export function UserMessage({
             <Button
               variant="ghost"
               size="xs"
+              aria-label={t("Copy message")}
               onClick={() => void copyText(item.text, "Message copied")}
             >
               <Copy size={11} />
