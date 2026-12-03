@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/pe"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -361,6 +362,30 @@ func TestConptyProcessTree(t *testing.T) {
 				t.Error("the GUI stand-in for the browser was ended")
 			}
 		})
+	}
+}
+
+// TestCancelEndsProcessWhoseImageCannotBeRead checks that the sweep ends a
+// process in the login's job whose image it cannot read, even a GUI one:
+// the job holds only processes the login started. It is not parallel
+// because it replaces processSubsystem.
+func TestCancelEndsProcessWhoseImageCannotBeRead(t *testing.T) {
+	self, _ := setupTreeFixture(t)
+	prev := processSubsystem
+	processSubsystem = func(windows.Handle) (uint16, error) { return 0, errors.New("injected: image not readable") }
+	t.Cleanup(func() { processSubsystem = prev })
+
+	l, procs := startTree(t, self, "tree")
+	if err := l.m.Cancel(l.info.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, exit := l.untilExit(closeKillLimit + closingDrainLimit + 10*time.Second)
+	t.Logf("cancel reported exit %+v", exit)
+	if !exitsWithin(procs.gui, 0) {
+		t.Error("the GUI stand-in with an unreadable image is still running")
+	}
+	if !exitsWithin(procs.detached, 0) {
+		t.Error("the console helper without a console is still running")
 	}
 }
 

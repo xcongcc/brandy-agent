@@ -298,9 +298,9 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 **背景。** 应用内登录在终端中运行 `pi auth login`，因为 pi 需要终端。`creack/pty` v1.1.24 没有 Windows 实现（P-073），所以 Windows 版隐藏了应用内登录。Windows 10 1809 及以上提供 ConPTY。
 
-**决策。** macOS 和 Linux 继续使用 `creack/pty`。Windows 在 `internal/auth` 的内部终端接口之后使用 `github.com/charmbracelet/x/conpty`（纯 Go，只依赖 `x/sys`，MIT 许可）。`auth.Supported()` 检查 `CreatePseudoConsole`；更早的 Windows 继续隐藏入口并链接到终端登录指南。进程生命周期按 P-074 处理。
+**决策。** macOS 和 Linux 继续使用 `creack/pty`。Windows 在 `internal/auth` 的内部终端接口之后使用 `github.com/charmbracelet/x/conpty`（纯 Go，只依赖 `x/sys`，MIT 许可）。`auth.Supported()` 检查 `CreatePseudoConsole`；更早的 Windows 继续隐藏入口并链接到终端登录指南。进程生命周期按 P-074 和 P-089 处理。
 
-**后果。** 新增一个只在 Windows 上编译的依赖。ConPTY 路径由运行 `internal/auth` 测试的 `windows-latest` CI 任务覆盖；发版前仍需在真实机器上验收登录。Windows 的输出经过 conhost，它会用转义序列重绘屏幕。
+**后果。** 新增一个只在 Windows 上编译的依赖。ConPTY 路径由运行 `internal/auth` 测试的 `windows-latest` CI 任务覆盖；发版前仍需在真实机器上验收登录。Windows 的输出经过 conhost，它会用转义序列重绘屏幕。brandy 用自己的 `CreateProcess` 在作业对象中启动登录进程（P-089），只有伪控制台来自 `charmbracelet/x/conpty`。
 
 **替代方案。** `charmbracelet/x/xpty`（额外引入 `x/term` 和 `termios`，并替换已测试的 Unix 路径，没有收益）；`aymanbagabas/go-pty`（引入 `u-root` 和 `x/crypto`）；`UserExistsError/conpty` 和未发布的 `creack/pty/v2`（久未维护）；基于管道的登录（pi 需要终端）；由 brandy 收集密钥并写入 `auth.json`（违反 brandy 不写该文件的规则）；在新控制台窗口中运行 `pi auth login`（应用内看不到输出；若 ConPTY 未通过真机验收，作为后备方案）。
 
