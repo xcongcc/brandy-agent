@@ -395,6 +395,11 @@ type Cmd = {
    * not a descriptor copy or close such as `2>&1` or `>&-`.
    */
   writes: boolean;
+  /**
+   * Plan mode: has an output redirection to a file that is not a null sink
+   * (`nullSink`). The outside-path floor reads `writes`.
+   */
+  fileWrites: boolean;
   /** Raw text outside `(…)`, substitutions, here-docs, and re-read strings. */
   top: boolean;
   /**
@@ -412,6 +417,11 @@ type Analysis = {
   windows: boolean;
   /** False after an unterminated quote or substitution, a here-doc, a line continuation, `case`, a stray `)`, or a depth cap. */
   complete: boolean;
+  /**
+   * The plan-mode parse (`isMutatingShell` only). It reads PowerShell groups
+   * and assignments, and PowerShell text words; Default and Auto never see it.
+   */
+  plan: boolean;
 };
 
 /** Nesting cap for `(…)` and substitutions. */
@@ -477,6 +487,8 @@ type WrapperSpec = {
   oldStyle?: boolean;
   /** Long options start with one dash (`find -delete`, `pwsh -Command`). */
   singleDash?: boolean;
+  /** A parameter takes its value after `:` (`-OutFile:f`; PowerShell cmdlets). */
+  colon?: boolean;
   /** Option names are compared case-insensitively (`pwsh`). */
   ignoreCase?: boolean;
   /**
@@ -1395,11 +1407,13 @@ function gitVerdict(words: Word[], at: number): GitVerdict {
  * Words of a command that are text, never run: a `git commit|tag` message,
  * and the arguments of `echo`/`printf` and a `grep`/`rg` pattern when the
  * command is the last pipeline stage without redirection. A word with a
- * substitution is never text.
+ * substitution is never text. The plan-mode parse also reads PowerShell
+ * text commands (`psTextWords`).
  */
-function textWords(cmd: Cmd): Set<Word> {
+function textWords(cmd: Cmd, plan = false): Set<Word> {
   const out = new Set<Word>();
   const { args, walk: w } = cmd;
+  if (plan && cmd.dialect === "powershell") return psTextWords(cmd);
   if (cmd.dialect !== "posix" || w.open || !w.cands.length) return out;
   const at = w.cands[w.cands.length - 1];
   // Text is read by exact name. On Windows a folded name (`NICE.EXE`) can
@@ -1455,6 +1469,51 @@ function textWords(cmd: Cmd): Set<Word> {
   return out;
 }
 
+/**
+ * PowerShell commands that only print their arguments. `throw` is a keyword
+ * whose argument is the error message.
+ */
+const PS_TEXT_COMMANDS = new Set(
+  (
+    "echo write write-host write-output write-verbose write-warning write-information " +
+    "write-debug write-error write-progress throw"
+  ).split(" "),
+);
+
+/**
+ * A command word that PowerShell resolves as an alias, a cmdlet, or a
+ * keyword: no path and no executable suffix. `sc.exe`, `./echo`, and
+ * `/bin/echo` run a program or a script.
+ */
+const bareCommand = (name: string) => !/[\\/]|\.(exe|com|cmd|bat)$/i.test(name);
+
+/** A literal command word of a PowerShell text command (`PS_TEXT_COMMANDS`). */
+function psTextHead(word: Word) {
+  return (
+    !word.quoted &&
+    !word.expand &&
+    bareCommand(word.name) &&
+    PS_TEXT_COMMANDS.has(baseName(word.name, "windows"))
+  );
+}
+
+/**
+ * Plan mode: the arguments of a top-level PowerShell text command that is
+ * the only command word, in the last pipeline stage, without redirection. A
+ * text command inside `(…)` or a substitution is not text: its output may
+ * feed code (`iex (echo "rm x")`). A word with a substitution or a group is
+ * never text.
+ */
+function psTextWords(cmd: Cmd): Set<Word> {
+  const out = new Set<Word>();
+  const { args, walk: w } = cmd;
+  if (w.open || w.cands.length !== 1 || !cmd.last || cmd.redirected || !cmd.top) return out;
+  const at = w.cands[0];
+  if (!psTextHead(args[at])) return out;
+  for (const word of args.slice(at + 1)) if (word.subFrom < 0) out.add(word);
+  return out;
+}
+
 type ParseState = {
   a: Analysis;
   src: string;
@@ -1470,9 +1529,12 @@ type ParseState = {
   term: boolean;
 };
 
-/** Splits a shell command into simple commands, including nested and re-read ones. */
-function analyzeShell(command: string, dialect: Dialect, windows = false): Analysis {
-  const a: Analysis = { cmds: [], windows, complete: true };
+/**
+ * Splits a shell command into simple commands, including nested and re-read
+ * ones. `plan` gives the plan-mode parse (`Analysis.plan`).
+ */
+function analyzeShell(command: string, dialect: Dialect, windows = false, plan = false): Analysis {
+  const a: Analysis = { cmds: [], windows, complete: true, plan };
   let src = command;
   if (dialect === "posix" && /\\\r?\n/.test(src)) {
     // Offsets no longer map to the raw text, so nothing is suppressed.
@@ -1537,7 +1599,11 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
   /** The operator of the pending redirection target, such as `>|` or `2>&`. */
   let op = "";
   let writes = false;
+  let fileWrites = false;
   let cont = false;
+  // The plan-mode parse reads PowerShell `{…}` and `(…)` as argument words
+  // and starts the command after an assignment (`$null = New-Item d`).
+  const psPlan = ps && s.a.plan;
   const finish = (pipe: boolean) => {
     if (words.length) {
       const args = words.filter((word) => !word.redirect);
@@ -1548,11 +1614,12 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         names,
         words,
         args,
-        walk: walk(args, dialect, names, splits),
+        walk: walk(args, dialect, names, splits, psPlan ? assignedFrom(args) : 0),
         stage,
         last: !pipe,
         redirected,
         writes,
+        fileWrites,
         top,
         term: s.term && s.nest === 0,
       };
@@ -1564,6 +1631,7 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
     target = false;
     op = "";
     writes = false;
+    fileWrites = false;
     stage = pipe ? stage + 1 : 0;
     cont = pipe;
   };
@@ -1584,6 +1652,22 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
       s.i++;
       finish(false);
       return;
+    } else if (psPlan && (c === "{" || c === "(")) {
+      // A script block or group is one word of its command; its commands
+      // are read like a substitution's.
+      const start = s.i;
+      const end = c === "{" ? "}" : ")";
+      const subFrom = s.a.cmds.length;
+      s.i++;
+      nested(s, end, () => parseList(s, end, top && c === "{"));
+      cont = false;
+      push({
+        ...literalWord("", start),
+        expand: true,
+        subFrom,
+        subTo: s.a.cmds.length,
+        end: s.i,
+      });
     } else if (c === ")" || (ps && (c === "{" || c === "}"))) {
       // A stray `)` is a case pattern or a syntax error.
       if (c === ")") s.a.complete = false;
@@ -1661,15 +1745,8 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         continue;
       }
       cont = false;
-      if (target) {
-        word.redirect = true;
-        target = false;
-        // `>&2`, `2>&1-`, and `>&-` copy, move, or close a descriptor; any
-        // other target of an output operator is a file (`>&f` writes `f`).
-        const copy = op.endsWith("&") && /^(\d+-?|-)$/.test(word.text);
-        if (op.includes(">") && !copy) writes = true;
-        op = "";
-      } else if (
+      if (
+        !target &&
         posix &&
         /^\d+$/.test(word.text) &&
         !word.quoted &&
@@ -1678,11 +1755,75 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         continue;
       }
       if (posix && !word.quoted && !word.expand && word.text === "case") s.a.complete = false;
-      words.push(word);
+      push(word);
     }
   }
   if (closer) s.a.complete = false;
   finish(false);
+
+  function push(word: Word) {
+    if (target) {
+      word.redirect = true;
+      target = false;
+      // `>&2`, `2>&1-`, and `>&-` copy, move, or close a descriptor; any
+      // other target of an output operator is a file (`>&f` writes `f`).
+      const copy = op.endsWith("&") && /^(\d+-?|-)$/.test(word.text);
+      if (op.includes(">") && !copy) {
+        writes = true;
+        if (!nullSink(word, dialect, s.a.windows)) fileWrites = true;
+      }
+      op = "";
+    }
+    words.push(word);
+  }
+}
+
+/**
+ * Plan mode: a redirection target that writes no file. In POSIX shells,
+ * `/dev/null` without expansion (quotes are removed, so `"/dev/null"`
+ * counts). In PowerShell, an unquoted `$null` (`'$null'` is a file name; the
+ * string `"$null"` is not read as the variable, so it counts as a file). In
+ * PowerShell and `cmd` on Windows, an unquoted `NUL`; elsewhere `nul` is a
+ * file name.
+ */
+function nullSink(word: Word, dialect: Dialect, windows: boolean) {
+  if (dialect === "posix") return !word.expand && word.text === "/dev/null";
+  if (word.quoted) return false;
+  if (dialect === "powershell" && /^\$null$/i.test(word.text)) return true;
+  return windows && !word.expand && /^nul$/i.test(word.text);
+}
+
+/**
+ * Plan mode: the target text after a redirection operator in the raw
+ * command is a null sink by the rules of `nullSink`. A trailing `)`, `;`,
+ * or `}` closes the surrounding command.
+ */
+function sinkText(target: string, dialect: Dialect, windows: boolean) {
+  const text = target.replace(/[);}]+$/, "");
+  if (dialect === "posix") return /^(\/dev\/null|"\/dev\/null"|'\/dev\/null')$/.test(text);
+  if (dialect === "powershell" && /^\$null$/i.test(text)) return true;
+  return windows && /^nul$/i.test(text);
+}
+
+/**
+ * Plan mode: where a PowerShell command starts after assignments
+ * (`$x = …`, `[int]$n += …`, `$a = $b = …`): after the first unquoted
+ * assignment operator among the next three words, when every word before it
+ * is a variable or a cast.
+ */
+function assignedFrom(args: Word[]) {
+  let from = 0;
+  for (;;) {
+    let next = -1;
+    for (let k = from + 1; k <= from + 3 && k < args.length; k++) {
+      const word = args[k];
+      if (word.quoted || !/^(?:[+\-*/%]|\?\?)?=$/.test(word.text)) continue;
+      if (args.slice(from, k).every((w) => !w.quoted && /^[$[]/.test(w.text))) next = k + 1;
+      break;
+    }
+    if (next < 0) return from;
+    from = next;
+  }
 }
 
 function literalWord(text: string, start: number): Word {
@@ -1936,7 +2077,7 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
   const { a, depth } = s;
   const code = (text: string, dialect: Dialect = cmd.dialect, term = false) =>
     parseText(a, text, dialect, depth + 1, false, term);
-  const texts = textWords(cmd);
+  const texts = textWords(cmd, a.plan);
   const { args, walk: w } = cmd;
   const heads = new Set(w.cands.map((at) => args[at]));
   const plain = !w.cands.some((at) => {
@@ -2068,7 +2209,7 @@ function readArgs(args: string[], spec: WrapperSpec) {
       continue;
     }
     if (text.startsWith("--") || spec.singleDash) {
-      const eq = text.indexOf("=");
+      const eq = text.indexOf(spec.colon ? ":" : "=");
       const name = fold(eq < 0 ? text : text.slice(0, eq));
       let value: string | undefined;
       if (eq >= 0) value = text.slice(eq + 1);
@@ -2134,7 +2275,10 @@ function specWrites(spec: WrapperSpec, args: string[], windows: boolean): boolea
   const outputs = options.filter((o) => matches(o.name, spec.outputs));
   if (outputs.some((o) => file(o.value))) return true;
   if (spec.strict && options.some((o) => !known(o.name))) return true;
-  if (options.some((o) => exact(o.name, spec.reads))) return false;
+  // A PowerShell switch with a value (`-WhatIf:$false`) is not read as one.
+  if (options.some((o) => exact(o.name, spec.reads) && !(spec.colon && o.value !== undefined))) {
+    return false;
+  }
   if (!operands.length && options.some((o) => exact(o.name, spec.exits))) return false;
   // Every output option goes to stdout or nowhere (`wget -O -`).
   if (outputs.length) return false;
@@ -2909,17 +3053,302 @@ const WRITERS: Record<string, WrapperSpec> = {
   },
 };
 
+/** A Windows option in any case, with `-x` read as `/x`. */
+const winOption = (text: string) => text.toLowerCase().replace(/^-/, "/");
+const isWinOption = (text: string) => /^[-/]/.test(text);
+/** Every option is one of `reads`; operands may follow in any number. */
+const winOptionsIn = (args: string[], reads: string[]) =>
+  args.every((text) => !isWinOption(text) || reads.includes(winOption(text)));
+/** No arguments (when `none`), or `/?` alone. */
+const winHelp = (args: string[], none = true) =>
+  (none && !args.length) || (args.length === 1 && winOption(args[0]) === "/?");
+/** The first argument, in lower case, is one of the read subcommands or options. */
+const winFirst = (reads: string) => {
+  const set = new Set(reads.split(" "));
+  return (args: string[]) => !(args.length === 0 || set.has(args[0].toLowerCase()));
+};
+const SC_READS = new Set("query qc queryex getdisplayname getkeyname qdescription /?".split(" "));
+const ROBOCOPY_LISTS = new Set(
+  "/l /s /e /njh /njs /ndl /nfl /nc /ns /np /v /ts /fp /bytes /x /xx /xf /xd".split(" "),
+);
+const CERTUTIL_MODIFIERS = new Set("/f /user /v /enterprise /split /silent /q".split(" "));
+const CERTUTIL_READS = new Set("/hashfile /dump /verify /store /?".split(" "));
+
 /**
- * The write row of a program name: its `WRITERS` row, the python, pip, or
- * shell row, or a `WRAPPERS`/`RUNNERS` row that lists `writes`.
+ * Windows programs, reachable from every shell, each with a read allowlist:
+ * a run that the row does not name as a read writes. Options are compared in
+ * any case, with `-x` read as `/x`. `sc` is the service program (`sc.exe`);
+ * bare `sc` in PowerShell is also the `Set-Content` alias.
+ */
+const WINDOWS_WRITERS: Record<string, WrapperSpec> = {
+  reg: { check: (args) => !(args.length === 0 || ["query", "/?"].includes(winOption(args[0]))) },
+  icacls: { check: (args) => !winOptionsIn(args, ["/t", "/c", "/l", "/q", "/?"]) },
+  cipher: {
+    check: (args) =>
+      !(winHelp(args) || (winOption(args[0]) === "/c" && winOptionsIn(args, ["/c"]))),
+  },
+  bcdedit: { check: (args) => !winOptionsIn(args, ["/enum", "/v", "/?"]) },
+  schtasks: { check: (args) => winOption(args[0] ?? "") !== "/query" },
+  sc: {
+    check: (args) => {
+      const rest = args[0]?.startsWith("\\\\") ? args.slice(1) : args;
+      return !SC_READS.has(winOption(rest[0] ?? ""));
+    },
+  },
+  fsutil: {
+    check: (args) =>
+      !(
+        args.length === 0 ||
+        ["fsinfo", "help", "/?"].includes(winOption(args[0])) ||
+        /^query/i.test(args[1] ?? "")
+      ),
+  },
+  robocopy: {
+    check: (args) => {
+      const options = args.filter(isWinOption).map(winOption);
+      return !(options.includes("/l") && options.every((o) => ROBOCOPY_LISTS.has(o)));
+    },
+  },
+  xcopy: { check: (args) => !args.some((text) => winOption(text) === "/l") },
+  attrib: {
+    check: (args) =>
+      args.some(
+        (text) =>
+          /^[+-]/.test(text) ||
+          (text.startsWith("/") && !["/s", "/d", "/l", "/?"].includes(text.toLowerCase())),
+      ),
+  },
+  ...Object.fromEntries(
+    ["setx", "takeown", "mklink", "format", "msiexec"].map((name) => [
+      name,
+      { check: (args: string[]) => !winHelp(args) },
+    ]),
+  ),
+  diskpart: { check: (args) => !winHelp(args, false) },
+  winget: { check: winFirst("list ls search find show view --version -v --info --help -?") },
+  choco: { check: winFirst("list search find info help -v --version -? --help") },
+  scoop: { check: winFirst("list search info status help which") },
+  certutil: {
+    check: (args) => {
+      const verb = args.map(winOption).find((text) => !CERTUTIL_MODIFIERS.has(text));
+      return !(verb !== undefined && CERTUTIL_READS.has(verb));
+    },
+  },
+};
+
+/**
+ * The write row of a program name: its `WRITERS` or `WINDOWS_WRITERS` row,
+ * the python, pip, or shell row, or a `WRAPPERS`/`RUNNERS` row that lists
+ * `writes`.
  */
 function writeSpec(name: string): WrapperSpec | undefined {
   if (Object.hasOwn(WRITERS, name)) return WRITERS[name];
+  if (Object.hasOwn(WINDOWS_WRITERS, name)) return WINDOWS_WRITERS[name];
   if (/^python[0-9.]*$/.test(name)) return PYTHON;
   if (/^pip[0-9.]*$/.test(name)) return PIP;
   if (SHELL_NAMES.test(name)) return SHELL;
   const spec = wrapperSpec(name);
   return spec?.writes ? spec : undefined;
+}
+
+// Plan mode: PowerShell cmdlets that write.
+//
+// A cmdlet is `Verb-Noun` with a verb from PowerShell's approved list
+// (`Get-Verb`). A cmdlet whose verb only reads or shows runs; any other
+// approved verb blocks unless the cmdlet runs with an unquoted `-WhatIf`,
+// which only reports what it would do. `CMDLETS` holds the cmdlets whose verb
+// misleads, and `CMDLET_ALIASES` the aliases of write cmdlets; an alias
+// counts only for a bare name (`sc.exe` is the program). A name that is also
+// a program (`curl`, `rm`) blocks when either reading writes. A name without
+// an approved verb (`Sort-Object`, `clang-format`) is read as a program.
+// Default, Auto, and the floor do not read these tables.
+
+const READ_VERBS = new Set(
+  (
+    "assert compare confirm convert convertfrom convertto debug enter exit find format get " +
+    "group hide import invoke join measure out ping pop push read receive resolve search select " +
+    "show skip split step test trace use wait watch write"
+  ).split(" "),
+);
+const WRITE_VERBS = new Set(
+  (
+    "add approve backup block build checkpoint clear close complete compress connect copy deny " +
+    "deploy disable disconnect dismount edit enable expand export grant initialize install limit " +
+    "lock merge mount move new open optimize protect publish redo register remove rename repair " +
+    "request reset resize restart restore resume revoke save send set start stop submit suspend " +
+    "switch sync unblock undo uninstall unlock unprotect unpublish unregister update"
+  ).split(" "),
+);
+
+/** PowerShell parameters: one dash, any case, a unique prefix, and `-Name:value`. */
+const CMDLET_PARAMS: WrapperSpec = {
+  singleDash: true,
+  ignoreCase: true,
+  abbrev: true,
+  colon: true,
+};
+/** A cmdlet that changes something; `-WhatIf` (alias `-wi`) only reports what it would do. */
+const SHOULD_PROCESS: WrapperSpec = { ...CMDLET_PARAMS, reads: ["-whatif", "-wi"], by: "always" };
+
+/**
+ * A quoted word, a group, or a substitution is a value, never a parameter:
+ * `cmdletWrites` marks it with this prefix.
+ */
+const VALUE = "\0";
+const unmark = (text: string) => (text.startsWith(VALUE) ? text.slice(1) : text);
+
+/** .NET types whose constructor opens a file for writing. */
+const DOTNET_WRITER = /^(?:system\.)?io\.(?:streamwriter|filestream|binarywriter)$/i;
+/**
+ * A static .NET call that writes, read from the command word (leading casts
+ * such as `[void]` skipped): a member of `[IO.File]`, `[IO.Directory]`,
+ * `[IO.FileInfo]`, or `[IO.DirectoryInfo]` other than the reads, a member of
+ * `[IO.Compression.ZipFile]` other than `OpenRead`, and any member of the
+ * writer types.
+ */
+const DOTNET_WRITE = new RegExp(
+  [
+    String.raw`^(?:\[[\w.]+\])*\[(?:system\.)?io\.(?:file|directory|fileinfo|directoryinfo)\]::(?!(?:exists|readall\w*|readlines|openread|opentext|get\w*|enumerate\w*)$)\w+$`,
+    String.raw`^(?:\[[\w.]+\])*\[(?:system\.)?io\.compression\.zipfile(?:extensions)?\]::(?!openread$)\w+$`,
+    String.raw`^(?:\[[\w.]+\])*\[(?:system\.)?io\.(?:streamwriter|filestream|binarywriter)\]::`,
+  ].join("|"),
+  "i",
+);
+/** `ForEach-Object` member names that change files (`gci *.tmp | % Delete`). */
+const MEMBER_WRITES =
+  /^(?:delete|moveto|copyto|create|createsubdirectory|replace|encrypt|decrypt)$/i;
+
+const CMDLETS: Record<string, boolean | WrapperSpec> = {
+  // Write verbs that change only the session.
+  ...readSubs(
+    "set-location set-strictmode set-variable set-alias set-psdebug set-psreadlineoption " +
+      "new-timespan new-guid new-variable new-alias new-module new-pssessionoption add-member " +
+      "clear-host clear-variable clear-history remove-variable remove-module remove-job " +
+      "stop-job start-sleep start-job start-threadjob register-argumentcompleter " +
+      "register-engineevent register-objectevent unregister-event update-typedata " +
+      "update-formatdata export-modulemember",
+  ),
+  "new-object": {
+    check: (args) => args.some((text) => DOTNET_WRITER.test(unmark(text))),
+  },
+  "add-type": { ...CMDLET_PARAMS, outputs: ["-outputassembly"] },
+  "trace-command": { ...CMDLET_PARAMS, outputs: ["-filepath"] },
+  // Read verbs that write or run a program.
+  "out-file": SHOULD_PROCESS,
+  "format-volume": SHOULD_PROCESS,
+  "invoke-item": SHOULD_PROCESS,
+  "invoke-webrequest": { ...CMDLET_PARAMS, outputs: ["-outfile"] },
+  "invoke-restmethod": { ...CMDLET_PARAMS, outputs: ["-outfile"] },
+  "foreach-object": {
+    // The member name is an operand or the value of `-MemberName`.
+    check: (args) => args.some((text) => MEMBER_WRITES.test(unmark(text).replace(/^-\w+:/, ""))),
+  },
+  ...writeSubs("tee-object import-certificate import-pfxcertificate write-eventlog"),
+};
+
+/** Aliases of write cmdlets (and of `ForEach-Object`), by cmdlet. */
+const CMDLET_ALIASES: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    "add-content": "ac",
+    "clear-content": "clc",
+    "clear-item": "cli",
+    "clear-itemproperty": "clp",
+    "copy-item": "copy cp cpi",
+    "copy-itemproperty": "cpp",
+    "remove-item": "del erase rd ri rm rmdir",
+    "remove-itemproperty": "rp",
+    "export-alias": "epal",
+    "export-csv": "epcsv",
+    "export-pssession": "epsn",
+    "invoke-item": "ii",
+    "invoke-webrequest": "iwr curl wget",
+    "invoke-restmethod": "irm",
+    "move-item": "mi move mv",
+    "move-itemproperty": "mp",
+    "new-item": "ni md mkdir",
+    "rename-item": "ren rni",
+    "rename-itemproperty": "rnp",
+    "set-content": "sc",
+    "set-item": "si",
+    "set-itemproperty": "sp",
+    "start-process": "saps start",
+    "start-service": "sasv",
+    "stop-process": "kill spps",
+    "stop-service": "spsv",
+    "tee-object": "tee",
+    "set-wmiinstance": "swmi",
+    "remove-wmiinstance": "rwmi",
+    "foreach-object": "% foreach",
+  }).flatMap(([cmdlet, aliases]) => aliases.split(" ").map((alias) => [alias, cmdlet])),
+);
+
+/** `cmd` built-ins that change files. */
+const CMD_WRITERS = new Set("del erase copy move ren rename md mkdir rd rmdir mklink".split(" "));
+
+/** The row of a folded PowerShell command name, or undefined for a program. */
+function cmdletRow(name: string, bare: boolean): boolean | WrapperSpec | undefined {
+  if (DOTNET_WRITE.test(name)) return false;
+  const full = bare && Object.hasOwn(CMDLET_ALIASES, name) ? CMDLET_ALIASES[name] : name;
+  if (Object.hasOwn(CMDLETS, full)) return CMDLETS[full];
+  const verb = /^([a-z]+)-[a-z0-9]/.exec(full)?.[1];
+  if (verb && READ_VERBS.has(verb)) return true;
+  if (verb && WRITE_VERBS.has(verb)) return SHOULD_PROCESS;
+  return undefined;
+}
+
+/** A cmdlet run that writes. PowerShell binds a quoted word as a value, never as a parameter. */
+function cmdletWrites(row: boolean | WrapperSpec, words: Word[]) {
+  if (typeof row === "boolean") return !row;
+  const args = words.map((word) =>
+    word.quoted || word.subFrom >= 0 ? `${VALUE}${word.text}` : word.text,
+  );
+  return specWrites(row, args, true);
+}
+
+/**
+ * Plan mode: the program or cmdlet at word `at`, named `name` (folded),
+ * writes. `head` is the word as written, for the alias rule. In PowerShell
+ * the cmdlet row and the program row are both read, and either one writing
+ * blocks (`curl -o f`, `rm -WhatIf f`).
+ */
+function programWrites(
+  cmd: Cmd,
+  at: number,
+  name: string,
+  windows: boolean,
+  head = cmd.args[at]?.name ?? "",
+) {
+  const words = cmd.args.slice(at + 1);
+  if (cmd.dialect === "powershell") {
+    const row = cmdletRow(name, bareCommand(head));
+    if (row !== undefined && cmdletWrites(row, words)) return true;
+  }
+  if (cmd.dialect === "cmd" && CMD_WRITERS.has(name) && !words.every((w) => w.text === "/?")) {
+    return true;
+  }
+  const spec = writeSpec(name);
+  return (
+    !!spec &&
+    specWrites(
+      spec,
+      words.map((word) => word.text),
+      windows,
+    )
+  );
+}
+
+/**
+ * Plan mode: a PowerShell assignment glued to its command word
+ * (`$x=New-Item d`, also after `$y = `) writes.
+ */
+function gluedWrites(cmd: Cmd, windows: boolean) {
+  if (cmd.dialect !== "powershell" || !cmd.walk.cands.length) return false;
+  const at = cmd.walk.cands[0];
+  const word = cmd.args[at];
+  const glued = /^(?:\$[\w:]+=)+(.+)$/.exec(word.text);
+  if (!glued || word.quoted) return false;
+  const name = baseName(glued[1], cmd.names);
+  return programWrites(cmd, at, name, windows, glued[1]) || FILE_COMMANDS.has(name);
 }
 
 /** Risks the parser finds; they are added to the regex rules, never removed. */
@@ -2949,7 +3378,7 @@ function shellAdditions(a: Analysis): Additions {
       floor.add("remote_script");
     }
     if (own.some((name) => DOWNLOADER_NAMES.test(name))) downloaded = true;
-    if (cmd.writes) mutating = true;
+    if (cmd.fileWrites || gluedWrites(cmd, a.windows)) mutating = true;
     cmd.walk.cands.forEach((at, index) => {
       if (FILE_COMMANDS.has(own[index]) && (index > 0 || at + 1 < cmd.args.length)) {
         mutating = true;
@@ -2958,9 +3387,7 @@ function shellAdditions(a: Analysis): Additions {
       // a search term, as for FILE_COMMANDS.
       const bare =
         cmd.term && index === 0 && at + 1 === cmd.args.length && cmd.stage === 0 && !cmd.redirected;
-      const spec = writeSpec(own[index]);
-      const rest = cmd.args.slice(at + 1).map((word) => word.text);
-      if (spec && !bare && specWrites(spec, rest, a.windows)) mutating = true;
+      if (!bare && programWrites(cmd, at, own[index], a.windows)) mutating = true;
       if (own[index] === "rg") {
         // rg runs the named program; a privilege program counts by name, as
         // a command word would.
@@ -2984,17 +3411,25 @@ function shellAdditions(a: Analysis): Additions {
 /**
  * Plan mode: a `MUTATING_BASH` hit that message evidence does not explain
  * (also in the command with Windows names folded), any parser risk, a
- * file-changing command word, a program whose options write (`WRITERS`), an
- * output redirection to a file, or a mutating git subcommand. The evidence is
- * the policy's, read for POSIX only, as `explain` reads it for the bash tool.
+ * file-changing command word, a program or cmdlet that writes (`WRITERS`,
+ * `WINDOWS_WRITERS`, `CMDLETS`), an output redirection to a file that is not
+ * a null sink, or a mutating git subcommand. It reads the plan-mode parse
+ * (`analyzeShell(…, plan)`). The evidence is the policy's for POSIX, as
+ * `explain` reads it for the bash tool, and `psEvidence` for PowerShell,
+ * which only plan mode reads.
  */
 function isMutatingShell(command: string, dialect: Dialect, windows = false) {
   if (!command.trim()) return false;
-  const analysis = analyzeShell(command, dialect, windows);
-  const ev = dialect === "posix" ? evidence(analysis, command) : null;
+  const analysis = analyzeShell(command, dialect, windows, true);
+  const ps = dialect === "powershell";
+  const ev = ps ? psEvidence(analysis, command) : evidence(analysis, command);
   const folded = foldedNames(analysis, command);
   const gitRead = planGitRead(analysis, command);
-  if (planWrites(command, ev, gitRead) || (folded !== null && planWrites(folded, null, gitRead))) {
+  const sink = (target: string) => sinkText(target, dialect, windows);
+  if (
+    planWrites(command, ev, gitRead, sink) ||
+    (folded !== null && planWrites(folded, ps ? ev : null, gitRead, sink))
+  ) {
     return true;
   }
   const added = shellAdditions(analysis);
@@ -3131,6 +3566,43 @@ function evidence(a: Analysis, command: string): Evidence | null {
   return out;
 }
 
+/**
+ * True when the whole PowerShell command is literal words: none of
+ * ``; & | < > $ ` ( ) { } [ ] @ # ,`` or a line break outside quotes, and no
+ * `$` or backtick inside double quotes.
+ */
+function psLiteralCommand(command: string) {
+  let quote = "";
+  for (const c of command) {
+    if (c === "\n" || c === "\r") return false;
+    if (quote === "'") {
+      if (c === "'") quote = "";
+    } else if (quote === '"') {
+      if (c === '"') quote = "";
+      else if ("$`".includes(c)) return false;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (";&|<>$`(){}[]@#,".includes(c)) return false;
+  }
+  return quote === "";
+}
+
+/**
+ * Plan mode: message evidence for PowerShell, as `evidence` gives it for
+ * `echo` in bash. It exists only when the whole input is one literal command
+ * whose bare command word prints its arguments (`PS_TEXT_COMMANDS`), without
+ * redirection; its span covers every argument. Default never reads it.
+ */
+function psEvidence(a: Analysis, command: string): Evidence | null {
+  if (!a.complete || a.cmds.length !== 1 || !psLiteralCommand(command)) return null;
+  const [cmd] = a.cmds;
+  if (cmd.dialect !== "powershell" || !cmd.top || cmd.redirected || cmd.walk.open) return null;
+  if (cmd.walk.cands.length !== 1 || cmd.walk.cands[0] !== 0 || !psTextHead(cmd.args[0])) {
+    return null;
+  }
+  const rest = cmd.args.slice(1);
+  return { text: rest.length ? [[rest[0].start, rest[rest.length - 1].end]] : [], git: false };
+}
+
 // Approval policy.
 //
 // One entry point classifies a tool call for every mode. `risks` are the
@@ -3202,12 +3674,23 @@ const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
  * each rule keeps its own evidence kinds from `EVIDENCE_OF_RULE`, limited to
  * `message`, so plan mode and Default read text alike. A `git_change` hit is
  * also explained when the input is one git command that only reads
- * (`planGitRead`). The outside-path floor reads the raw patterns
+ * (`planGitRead`). A `redirect` hit whose target is a null sink (`sink`)
+ * does not count. The outside-path floor reads the raw patterns
  * (`isMutatingBash`).
  */
-function planWrites(command: string, ev: Evidence | null, gitRead = false) {
+function planWrites(
+  command: string,
+  ev: Evidence | null,
+  gitRead = false,
+  sink: (target: string) => boolean = () => false,
+) {
   return MUTATING_BASH_ALL.some(({ re, id }) => {
-    const spans = spansOf(re, command);
+    let spans = spansOf(re, command);
+    if (id === "redirect") {
+      spans = spans.filter(
+        ([start, end]) => !sink(command.slice(start, end).replace(/^[^>]*>+\s*/, "")),
+      );
+    }
     if (!spans.length) return false;
     if (id === "git_change" && gitRead) return false;
     const kinds = (EVIDENCE_OF_RULE[id] ?? []).filter((kind) => kind === "message");
