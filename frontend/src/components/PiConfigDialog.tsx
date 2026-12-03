@@ -1,6 +1,7 @@
 import * as Dialog from "@/components/ui/dialog-compat";
 import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/checkbox";
+import { Autocomplete } from "@/components/ui/autocomplete";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
 import { TextInput } from "@/components/ui/field";
@@ -73,7 +74,7 @@ const API_OPTIONS = [
   "azure-openai-responses",
   "openai-codex-responses",
   "google-vertex",
-];
+] as const;
 
 function emptyProvider(): ProviderInput {
   return {
@@ -1102,11 +1103,12 @@ export function ProviderForm({
         </label>
         <label className="flex flex-col gap-1 text-micro text-subtle">
           {t("API")}
-          <TextInput
+          <Autocomplete
             value={input.api}
-            onChange={(e) => patch({ api: e.target.value })}
-            list="brandy-agent-pi-api-options"
-            className="font-mono text-label"
+            suggestions={API_OPTIONS}
+            onValueChange={(api) => patch({ api })}
+            ariaLabel={t("API")}
+            inputClassName="font-mono"
             spellCheck={false}
           />
         </label>
@@ -1121,11 +1123,6 @@ export function ProviderForm({
           />
         </label>
       </div>
-      <datalist id="brandy-agent-pi-api-options">
-        {API_OPTIONS.map((api) => (
-          <option key={api} value={api} />
-        ))}
-      </datalist>
       <label className="mt-2 flex flex-col gap-1 text-micro text-subtle">
         {t("API key (optional)")}
         <TextInput

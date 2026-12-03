@@ -104,7 +104,7 @@ Icons:
 
 - Settings uses a section list on the left. Each section renders alone; the body does not hold every control in one scroll.
 - The search field matches section titles and setting names in the current language. The first match opens, so the reader does not switch sections or scroll to find a control.
-- Dropdowns use the shared Base UI Select or Combobox surface. There are no native `<select>` elements. Combobox fields are searchable: opening selects the current label, and typing filters the list.
+- Dropdowns use the shared Base UI Select or Combobox surface. There are no native `<select>` elements. Combobox fields are searchable: opening selects the current label, and typing filters the list. Free-text fields with suggestions use `Autocomplete`: opening with the trigger or Down shows every suggestion, typing filters them, and Escape closes the list without clearing the field. There are no native `<datalist>` elements.
 - When the default provider is Automatic, the model popup shows a provider list on the left. It filters the model list to one provider; the full model list never appears at once.
 - Appearance and Notifications are separate sections. Provider sign-in lives in Models and providers, not a separate Providers page.
 

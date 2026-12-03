@@ -104,7 +104,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 
 `Select` 包装 Base UI Select；`Combobox` 包装 Base UI Combobox，支持过滤和可选的弹窗侧栏。
 默认提供商和模型使用 `Combobox`。模型列表限定到一个提供商。提供商为「自动」时，
-模型弹窗显示提供商侧栏，读者选择一个提供商来过滤列表。展开 Combobox 时会选中当前标签，输入即过滤列表，不会追加到原值。会话模型选择器有自己的搜索框。
+模型弹窗显示提供商侧栏，读者选择一个提供商来过滤列表。展开 Combobox 时会选中当前标签，输入即过滤列表，不会追加到原值。会话模型选择器有自己的搜索框。自定义提供商表单的 API 字段使用 `Autocomplete`：可以输入任意 API 名称，pi 的 API 名称作为建议列出。
 
 「技能」把添加路径放在列表上方，输入时过滤技能，并链接 skills.sh。「扩展」把扩展路径和包的添加表单放在各自列表上方。「MCP 服务器」提供 pi 的 MCP 文档链接。
 

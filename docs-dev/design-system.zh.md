@@ -76,6 +76,7 @@
 | `Field`、`TextInput`、`Textarea` | `components/ui/field.tsx` | 通过 `htmlFor` 关联标签，控件边界 3:1，品牌色焦点。对话框里的文本输入一律用它们；密集对话框传 `text-label`。对话框或面板标题栏中的搜索行传 `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`：保留全局焦点框并画在行内，不会被对话框边缘裁掉。`dialog-inputs.test.ts` 解析所有组件，在 `field.tsx` 和聊天输入框之外拒绝原生的文本类 `<input>` 和 `<textarea>`；file、hidden、checkbox、radio、range 类型不受限。 |
 | `Select` | `components/ui/select.tsx` | Base UI 单选下拉。不要使用原生 `<select>`。 |
 | `Combobox` | `components/ui/combobox.tsx` | Base UI 可搜索单选下拉。弹窗支持侧栏。 |
+| `Autocomplete` | `components/ui/autocomplete.tsx` | Base UI 带建议列表的自由文本输入框（自由文本组合框）；值可以是任意字符串。与 `Combobox` 共用输入框和弹窗样式。 |
 | `Checkbox` | `components/ui/checkbox.tsx` | Base UI 复选框。不要使用原生 `type="checkbox"`。 |
 | `Tooltip` | `components/ui/tooltip.tsx` | Base UI 工具提示，共用延迟和弹窗表面。不要使用原生 `title=`。 |
 | `Popover` | `components/ui/popover.tsx` | Base UI 浮层，用于可交互面板；从触发器定位，共用弹窗表面。 |
@@ -85,7 +86,7 @@
 | `Message`、`Bubble`、`Marker`、`Trace` | `components/ui/` | 会话记录原语。 |
 | `Toast` | `components/ui/toast.tsx` | 使用 popover 表面和 popover 阴影。 |
 
-不要使用原生浏览器 UI：`title=` 工具提示、原生 `<select>`、原生复选框，或 `window.confirm`/`alert`/`prompt`。改用 `components/ui/` 中的 Base UI 封装。
+不要使用原生浏览器 UI：`title=` 工具提示、原生 `<select>`、原生复选框、`<datalist>` 建议列表，或 `window.confirm`/`alert`/`prompt`。改用 `components/ui/` 中的 Base UI 封装。
 
 工具卡、diff、审批坞、扩展状态栏、更改面板和输入框等产品专用表面使用同一套 token，但保留自己的布局。
 

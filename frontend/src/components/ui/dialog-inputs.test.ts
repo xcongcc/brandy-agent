@@ -45,6 +45,13 @@ function tagName(node: Node & { tagName: Node }, sf: SourceFile): string {
   return sf.text.slice(node.tagName.pos, node.tagName.end).trim();
 }
 
+/** The 1-based line where a node's own text starts, after its leading trivia. */
+function lineOf(node: Node, sf: SourceFile): number {
+  const rest = sf.text.slice(node.pos);
+  const start = node.pos + rest.length - rest.trimStart().length;
+  return sf.text.slice(0, start).split("\n").length;
+}
+
 /** The literal `type` of an <input>; undefined when absent, null when not a literal. */
 function inputType(node: Node & { attributes: { properties: readonly Node[] } }, sf: SourceFile) {
   for (const prop of node.attributes.properties) {
@@ -65,16 +72,33 @@ function scan(sf: SourceFile) {
       const tag = tagName(node, sf);
       const type = tag === "input" ? inputType(node, sf) : undefined;
       if (tag === "textarea" || (tag === "input" && !(type && NON_TEXT_TYPES.has(type)))) {
-        const rest = sf.text.slice(node.pos);
-        const start = node.pos + rest.length - rest.trimStart().length;
-        const line = sf.text.slice(0, start).split("\n").length;
-        natives.push({ tag: type ? `${tag} type="${type}"` : tag, line });
+        natives.push({ tag: type ? `${tag} type="${type}"` : tag, line: lineOf(node, sf) });
       }
     }
     node.forEachChild(visit);
   };
   visit(sf);
   return natives;
+}
+
+/** <datalist> elements and `list=` attributes, which open the engine's own suggestion popup. */
+function scanSuggestionLists(sf: SourceFile) {
+  const found: Array<{ tag: string; line: number }> = [];
+  const visit = (node: Node) => {
+    if (isJsxOpeningLikeElement(node)) {
+      const tag = tagName(node, sf);
+      const hasList = node.attributes.properties.some(
+        (prop) =>
+          isJsxAttribute(prop) && sf.text.slice(prop.name.pos, prop.name.end).trim() === "list",
+      );
+      if (tag === "datalist" || (hasList && (tag === "input" || tag === "TextInput"))) {
+        found.push({ tag: tag === "datalist" ? tag : `${tag} list`, line: lineOf(node, sf) });
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(sf);
+  return found;
 }
 
 describe("text inputs", () => {
@@ -100,5 +124,14 @@ describe("text inputs", () => {
     expect(companion).toBeDefined();
     expect(companion!.sf.text).toContain('type="file"');
     expect(scan(companion!.sf)).toEqual([]);
+  });
+
+  it("offers suggestions through Autocomplete instead of a native datalist", () => {
+    const offenders: string[] = [];
+    for (const { path, sf } of files) {
+      for (const { tag, line } of scanSuggestionLists(sf))
+        offenders.push(`${path}:${line} <${tag}>`);
+    }
+    expect(offenders, "use ui/autocomplete.tsx").toEqual([]);
   });
 });
