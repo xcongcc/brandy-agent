@@ -44,8 +44,9 @@ test("switches a chat, streams a reply, answers an approval, and opens Settings 
   await composer(page).fill("Check the rename path again");
   await composer(page).press("Enter");
   await expect(main.getByText("Working", { exact: true })).toBeVisible();
-  // The reply re-renders Markdown, Mermaid, and KaTeX on every delta, so the
-  // stream is CPU-bound: about 10 s on a 2-vCPU host.
+  // The dev server runs development React, and each event also renders the app
+  // around the transcript (#25), so the 84-update mock reply takes about 5–7 s
+  // on a 2-vCPU host instead of the 2 s it takes in a production build.
   await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(main.getByRole("article").last()).toContainText("The old path alone was not enough");
 

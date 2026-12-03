@@ -452,3 +452,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-099：Windows 上正在删除的锁目录会让 Mkdir 失败
 **证据。** CI 运行 47030108248：`TestWithLockExcludes` 失败，报 `mkdir …\settings.json.lock: Access is denied.`。八个写入者轮流取锁；Windows 在最后一个句柄关闭之前保留已删除的目录，在此期间创建同名目录的 `Mkdir` 失败，错误是 `ERROR_ACCESS_DENIED` 而不是 `ERROR_ALREADY_EXISTS`。`WithLock` 直接返回该错误而不等待，所以 brandy 或 pi 的写入碰上另一方释放锁时会失败。
 **规则。** 在 Windows 上，`WithLock` 把 `Mkdir` 返回的 `ERROR_ACCESS_DENIED` 当作可能正在释放的锁，像对待被占用的锁一样等待。等待结束时仍被拒绝，就返回该错误，真正的权限问题不会被报告成锁被占用。
+
+### P-100：内联的 Streamdown 选项会让每个代码块重新高亮
+**证据。** #140：`Markdown.tsx` 传入 `shikiTheme={["github-light", "github-dark"]}`，每次渲染都是一个新数组。Streamdown 把选项放进一个 context 值，其 `useMemo` 依赖包含每个选项；每个高亮代码块（`HighlightedCodeBlockBody`）的 effect 依赖也包含 `shikiTheme`。所以流式回复每更新一次，所有已结束的代码块都重新高亮，并重新提交全部 token span，Streamdown 自己的分块缓存因此失效。在生产构建中，每次更新的耗时随已结束代码块的数量增长：1 万字符时 9.4 ms，4 万字符时 19.4 ms（超过一帧的 16 ms）；主题稳定后分别是 4.7 ms 和 8.5 ms（`testing.zh.md`「已记录的测量」）。`translations` 不是原因：Streamdown 用 `JSON.stringify` 比较它，而不是比较对象是否相同。
+**规则。** 传给 `Streamdown` 的只能是模块级或经过 memo 的值；不要在渲染时为它创建数组、对象或函数。`components/Markdown.test.ts` 检查每个 prop 在相邻两次更新间是同一对象，并检查已结束的代码块不再重新高亮。开发服务器上的冒烟测试在 mock 回复上花的 5–7 s 来自开发版 React 和外围应用，不是 Markdown（同一回复在生产构建中只需 2.5 s）：先测生产构建，再断定流式输出的开销是真实的（P-030）。
