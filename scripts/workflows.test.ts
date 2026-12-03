@@ -99,7 +99,29 @@ function workflowProblems(texts: Record<string, string>): string[] {
   for (const need of ["quality", "web"]) {
     if (!needsOf(build).includes(need)) problems.push(`release.yml: build must need ${need}`);
   }
-  if (!needsOf(upload).includes("build")) problems.push("release.yml: upload must need build");
+  for (const need of ["build", "install"]) {
+    if (!needsOf(upload).includes(need)) problems.push(`release.yml: upload must need ${need}`);
+  }
+  const installWorkflow = "./.github/workflows/install.yml";
+  const install = jobs.install;
+  if (install?.uses !== installWorkflow || install.with?.["artifact-prefix"] !== "brandy-release") {
+    problems.push("release.yml: install must call install.yml on the brandy-release packages");
+  }
+  if (!needsOf(install).includes("build")) problems.push("release.yml: install must need build");
+  const ciInstall = Object.values(ci?.jobs ?? {}).find((job) => job.uses === installWorkflow);
+  if (!ciInstall || !needsOf(ciInstall).includes("package")) {
+    problems.push("ci.yml: must install the CI packages with install.yml after package");
+  }
+  for (const [name, workflow] of Object.entries(workflows)) {
+    for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
+      if (job.uses === installWorkflow && job.secrets !== undefined) {
+        problems.push(`${name}: ${jobName} must not pass secrets to install.yml`);
+      }
+    }
+  }
+  if (/\bsecrets\./.test(texts["install.yml"] ?? "")) {
+    problems.push("install.yml: must use no secrets");
+  }
   const assembly = (upload?.steps ?? []).find((step) =>
     /scripts\/release\.sh upload\b/.test(step.run ?? ""),
   );
@@ -307,6 +329,21 @@ test.each([
       "        run: |\n          : ",
     ],
     problem: "upload must assemble with BRANDY_AGENT_UPDATE_PUBLIC_KEY from vars",
+  },
+  {
+    name: "upload no longer waiting for the install checks",
+    file: "release.yml",
+    edit: ["needs: [build, install]", "needs: [build]"],
+    problem: "upload must need install",
+  },
+  {
+    name: "a secret in install.yml",
+    file: "install.yml",
+    edit: [
+      "          VERSION: ${{ inputs.version }}\n          ARCH: ${{ matrix.arch }}\n        run: sh scripts/install-check.sh deb",
+      `          ${keyLine}\n          VERSION: \${{ inputs.version }}\n          ARCH: \${{ matrix.arch }}\n        run: sh scripts/install-check.sh deb`,
+    ],
+    problem: "install.yml: must use no secrets",
   },
 ])("rejects $name", ({ file, edit: [from, to], problem }) => {
   const problems = workflowProblems(edit(file, from, to));

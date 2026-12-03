@@ -313,6 +313,7 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
   - `windows-go`
   - `package-macos`
   - `package / windows`、`package / linux`（`ci.yml` 调用的 `.github/workflows/package.yml` 中的任务）
+  - `install / windows (amd64)`、`install / windows (arm64)`、`install / deb (amd64)`、`install / deb (arm64)`、`install / rpm (amd64)`、`install / rpm (arm64)`（`.github/workflows/install.yml` 中的任务）
   - `cross-build (linux/amd64)`、`cross-build (linux/arm64)`、`cross-build (windows/amd64)`、`cross-build (windows/arm64)`、`cross-build (darwin/arm64)`、`cross-build (darwin/amd64)`
 - `audit`（`.github/workflows/security.yml`）只在 PR 修改了 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/`、`scripts/audit.sh`、`scripts/audit-allow.txt` 或 `security.yml` 本身时运行。运行时它也必须通过。它不能设为 GitHub 的必需状态检查：从不运行的必需检查会让其他 PR 一直等待。
 - CI 测试的是 PR 与运行开始时的 `main` 合并后的结果。上次通过之后 `main` 有新提交时，先更新分支，等新一轮检查通过再合并。
@@ -326,7 +327,7 @@ CI 工作流本身不会阻止合并。上述规则要由仓库管理员完成�
 2. Settings → General → Pull Requests：勾选「Automatically delete head branches」。
 3. Settings → Rules → Rulesets（或 Branches → Branch protection rule）为 `main` 设置：
    - 合并前必须通过 pull request；
-   - 要求状态检查通过，勾选「Require branches to be up to date before merging」，并添加上面列出的十二个检查（`go`、`frontend`、`windows-go`、`package-macos`、`package / windows`、`package / linux` 和六个 `cross-build (…)`）。不要添加 `audit`；
+   - 要求状态检查通过，勾选「Require branches to be up to date before merging」，并添加上面列出的十八个检查（`go`、`frontend`、`windows-go`、`package-macos`、`package / windows`、`package / linux`、六个 `install / …` 和六个 `cross-build (…)`）。不要添加 `audit`；
    - 禁止强制推送和删除 `main`；
    - 分支保护也适用于管理员，与 `main` 的现行规则一致。
 

@@ -314,6 +314,7 @@ Use the [PR template](../.github/pull_request_template.md) to record documentati
   - `windows-go`
   - `package-macos`
   - `package / windows`, `package / linux` (the jobs of `.github/workflows/package.yml` that `ci.yml` calls)
+  - `install / windows (amd64)`, `install / windows (arm64)`, `install / deb (amd64)`, `install / deb (arm64)`, `install / rpm (amd64)`, `install / rpm (arm64)` (the jobs of `.github/workflows/install.yml`)
   - `cross-build (linux/amd64)`, `cross-build (linux/arm64)`, `cross-build (windows/amd64)`, `cross-build (windows/arm64)`, `cross-build (darwin/arm64)`, `cross-build (darwin/amd64)`
 - `audit` (`.github/workflows/security.yml`) runs on a PR only when it changes `go.mod`, `go.sum`, `package.json`, `bun.lock`, `scripts/pi-contract/`, `scripts/audit.sh`, `scripts/audit-allow.txt`, or `security.yml` itself. When it runs, it must be green as well. It cannot be a required status check in GitHub: a required check that never runs leaves every other PR waiting.
 - CI tests the PR merged with `main` as it was when the run started. When `main` has moved since the last green run, update the branch and wait for the new run before merging.
@@ -327,7 +328,7 @@ A CI workflow does not by itself stop a merge. The rules above are enforced only
 2. Settings → General → Pull Requests: enable "Automatically delete head branches".
 3. Settings → Rules → Rulesets (or Branches → Branch protection rule) for `main`:
    - require a pull request before merging;
-   - require status checks to pass, with "Require branches to be up to date before merging", and add the twelve checks listed above (`go`, `frontend`, `windows-go`, `package-macos`, `package / windows`, `package / linux`, and the six `cross-build (…)` checks). Do not add `audit`;
+   - require status checks to pass, with "Require branches to be up to date before merging", and add the eighteen checks listed above (`go`, `frontend`, `windows-go`, `package-macos`, `package / windows`, `package / linux`, the six `install / …` checks, and the six `cross-build (…)` checks). Do not add `audit`;
    - block force pushes and deletion of `main`;
    - apply the protection to administrators, as the current `main` rule does.
 

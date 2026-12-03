@@ -173,6 +173,15 @@ jobs:
       signing: disposable
       retention-days: "3"
 
+  # The CI packages installed, checked, and removed on clean Windows,
+  # Ubuntu, and Fedora machines, amd64 and arm64.
+  install:
+    needs: [frontend, package]
+    uses: ./.github/workflows/install.yml
+    with:
+      artifact-prefix: ci-package
+      version: ${{ needs.frontend.outputs.version }}
+
   package-macos:
     runs-on: macos-latest
     needs: [go, frontend]
