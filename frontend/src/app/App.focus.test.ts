@@ -226,12 +226,26 @@ describe("panels and focus", () => {
     expect(sidebar()).toBeNull();
     toggle().focus();
     await act(async () => toggle().click());
+    // The tree's tab stop: the selected project.
     expect(sidebar()?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute("role")).toBe("treeitem");
+    expect(document.activeElement?.getAttribute("tabindex")).toBe("0");
     // mockBootstrap reports macOS, so Mod is Command.
     await act(() => userEvent.keyboard("{Meta>}b{/Meta}"));
     expect(sidebar()).toBeNull();
     await frame();
     expect(document.activeElement).toBe(toggle());
+  });
+
+  it("focuses the selected tab when the overlay changes panel opens", async () => {
+    overrides.listFiles = async () => [];
+    onTestFinished(() => void delete overrides.listFiles);
+    await mount();
+    const changes = document.querySelector<HTMLElement>('[data-panel-toggle="changes"]')!;
+    changes.focus();
+    await act(async () => changes.click());
+    expect(document.activeElement?.getAttribute("role")).toBe("tab");
+    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
   });
 
   it("moves focus to the composer after a choice in the overlay sidebar closes it", async () => {
@@ -270,10 +284,10 @@ describe("the docked sidebar", () => {
     await act(async () =>
       useChat.setState({ activeKey: opening.key, sessions: { [opening.key]: opening } }),
     );
-    const buttons = () => [...document.querySelectorAll("aside button")];
-    const project = buttons().find((button) => button.textContent?.trim() === "work")!;
-    await act(async () => (project as HTMLElement).click());
-    const row = buttons().find((button) => button.textContent?.includes("alpha")) as HTMLElement;
+    const items = () => [...document.querySelectorAll<HTMLElement>('aside [role="treeitem"]')];
+    const project = items().find((item) => item.getAttribute("aria-level") === "1")!;
+    await act(async () => project.querySelector<HTMLElement>("[data-tree-row]")!.click());
+    const row = items().find((item) => item.textContent?.includes("alpha"))!;
     row.focus();
     // pi started: the session moves from its temporary key to pi's.
     await act(async () =>

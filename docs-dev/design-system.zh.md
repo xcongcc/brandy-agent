@@ -96,7 +96,7 @@
 - 大字、图标和控件边界达到 3:1。
 - 不只用颜色表达状态；圆点和底色必须配文字。
 - 每个控件都有可访问名称。输入框使用 `htmlFor` 或 `aria-label`。占位符写示例值，不代替标签。搜索框可以把提示语同时用作标签和占位符。
-- 单选按钮暴露 `aria-pressed`。
+- 单选按钮暴露 `aria-pressed`。标记当前项的列表用 `aria-current`，可切换的面板用标签（`ui/tabs.tsx`）。
 - 全局焦点：2 px `--focus-ring` 外框，偏移 2 px。不要移除。
 - 可聚焦控件不加 `outline-none` 或 `outline-hidden`。在 Tailwind v4 中它们会设置 `outline-style: none`，`focus-visible:outline-2` 无法恢复（[P-075](pitfalls.zh.md)）。只有以其他方式显示焦点的元素才使用它们：以 `data-highlighted` 高亮的弹出项，或由边框、容器显示焦点的输入框。文本控件和下拉选择的触发按钮用 `focus-visible:outline-offset-1` 收紧偏移。
 - 组件不用 `focus-visible:ring-*` 或半透明的 `focus:`/`focus-within:` 阴影（如 `focus-within:ring-ring/50`）自绘焦点指示；容器内的控件获得焦点时，由该控件的焦点框表示。50% 透明度的 `ring-ring/50` 在八种色板与明暗组合中有七种对画布和表面只有 2.0–3.0:1，低于 3:1 下限；全局焦点框在所有组合下都在 4.3:1 以上。`focus-ring.test.ts` 拒绝去除外框（包括 `[button,a]:` 这类变体前缀之后的去除）并加上 `focus-visible:outline-*` 或 `focus-visible:ring-*` 的类名字符串，以及任何带透明度（`ring-*/NN`）的 `focus:`、`focus-within:`、`focus-visible:` 阴影。

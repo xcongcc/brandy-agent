@@ -922,3 +922,28 @@ with the dialog.
 `components/dialog-focus-return.test.ts` rejects `autoFocus` in a file that
 renders `DialogSurface` and checks that each dialog opened from the composer
 returns focus to it on Esc.
+
+### P-093 — An autocomplete's flat item list drifts from its grouped rows
+**Evidence.** #29: the command palette renders its rows grouped by first-seen
+group, while the actions arrive interleaved (Session, Workspace, Session, …).
+Given that flat list as `items`, Base UI Autocomplete moves the highlight in
+source order, so Down jumps between groups and Enter can run a row other than
+the one the user reached; `CommandPalette.test.ts` fails that way when the
+sections are replaced by the flat list.
+**Rule.** Pass the groups themselves (objects with an `items` array) as
+`items` and `filteredItems`, and render them with `Autocomplete.Group` and
+`Autocomplete.Collection`. The keyboard order is then the rendered order, and
+each group is labelled by its `GroupLabel`.
+
+### P-094 — A tree item contains its children, so its focus ring needs its row
+**Evidence.** #29: in the sidebar tree, a project `treeitem` holds its
+`role="group"` of chats, so the global `:focus-visible` outline on the item
+draws a ring around the project and every chat under it. Before the tree,
+the rows' own controls (the chevron toggle, the trash button) were separate
+tab stops with their own names ("Expand project", "Delete …"), two per row.
+**Rule.** Give each item's own row `data-tree-row`; `styles.css` moves the
+item's ring onto that row. Name each item with `aria-labelledby` pointing to
+its title, and keep controls inside an item `tabIndex={-1}` and `aria-hidden`,
+with a key on the item for their action (Right/Left expand, Delete deletes).
+`Sidebar.test.ts` checks the names, the single tab stop, and the keys.
+

@@ -10,12 +10,15 @@ export function Checkbox({
   disabled,
   className,
   ariaLabel,
+  tabIndex,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
+  /** -1 when an enclosing item carries the checked state and the focus. */
+  tabIndex?: number;
 }) {
   return (
     <CheckboxPrimitive.Root
@@ -23,6 +26,7 @@ export function Checkbox({
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       aria-label={ariaLabel}
+      tabIndex={tabIndex}
       className={cn(
         "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-control bg-canvas text-brand-fg transition-colors data-checked:border-brand data-checked:bg-brand disabled:opacity-40",
         className,

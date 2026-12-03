@@ -180,6 +180,10 @@ describe("approval settings", () => {
   it("offers Default, Auto, and Full access, not Ask all", async () => {
     render(withPolicy("smart"));
     await click(button("Approvals"));
+    // The section list marks the current section, not a pressed toggle.
+    expect(button("Approvals").getAttribute("aria-current")).toBe("true");
+    expect(button("Approvals").hasAttribute("aria-pressed")).toBe(false);
+    expect(button("pi executable").hasAttribute("aria-current")).toBe(false);
     expect(button("Default").getAttribute("aria-pressed")).toBe("true");
     expect(button("Auto").getAttribute("aria-pressed")).toBe("false");
     expect(button("Full access").getAttribute("aria-pressed")).toBe("false");

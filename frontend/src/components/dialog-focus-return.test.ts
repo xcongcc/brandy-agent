@@ -80,6 +80,31 @@ describe("a dialog opened from the composer", () => {
   });
 });
 
+it("closes the palette with one Esc while it has a query and a highlighted row", async () => {
+  const onOpenChange = vi.fn((open: boolean) => render(open));
+  const render = (open: boolean) =>
+    act(() =>
+      root.render(
+        createElement(CommandPalette, {
+          open,
+          onOpenChange,
+          actions: [{ id: "new", label: "New chat", group: "Session", run: () => {} }],
+        }),
+      ),
+    );
+  composer.focus();
+  render(true);
+  await frames(2);
+  await act(() => userEvent.keyboard("ne{ArrowDown}"));
+  expect(document.querySelector<HTMLInputElement>('[role="dialog"] input')?.value).toBe("ne");
+  await act(() => userEvent.keyboard("{Escape}"));
+  await frames(3);
+  expect(onOpenChange).toHaveBeenCalled();
+  expect(onOpenChange.mock.calls.every(([open]) => open === false)).toBe(true);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(composer);
+});
+
 describe("a request that arrives while a dialog is open", () => {
   const request = {
     type: "extension_ui_request",

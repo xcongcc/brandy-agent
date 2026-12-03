@@ -30,6 +30,7 @@ import { FilePreviewDialog } from "./FilePreviewDialog";
 import { crashCheck } from "../lib/crash-switch";
 import { Button } from "./ui/button";
 import { TextInput } from "./ui/field";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "./ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type Tab = "changes" | "files" | "plan" | "agents";
@@ -207,11 +208,15 @@ function ProjectPanel({
   const doneTodos = todos.filter((todo) => todo.done).length;
 
   return (
-    <aside className="flex w-[var(--right-width)] shrink-0 flex-col border-l border-border bg-surface/50">
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setTab(next as Tab)}
+      render={<aside aria-label={t("Changes panel")} />}
+      className="flex w-[var(--right-width)] shrink-0 flex-col border-l border-border bg-surface/50"
+    >
       <div className="flex h-[52px] min-w-0 shrink-0 items-center gap-1 border-b border-border/70 px-2">
         <HeaderTabs
           active={tab}
-          onSelect={setTab}
           tabs={[
             {
               id: "changes",
@@ -275,45 +280,50 @@ function ProjectPanel({
         </div>
       ) : null}
 
-      {tab === "files" ? (
-        <div className="flex items-center gap-2 border-b border-border/60 px-3">
-          <Search size={12} className="text-faint" />
-          <TextInput
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("Filter files…")}
-            aria-label={t("Filter files…")}
-            className="h-8 min-w-0 flex-1 rounded-sm border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2 text-label"
-          />
-        </div>
-      ) : null}
+      <TabsPanel
+        value={tab}
+        className="flex min-h-0 flex-1 flex-col focus-visible:-outline-offset-2"
+      >
+        {tab === "files" ? (
+          <div className="flex items-center gap-2 border-b border-border/60 px-3">
+            <Search size={12} className="text-faint" />
+            <TextInput
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("Filter files…")}
+              aria-label={t("Filter files…")}
+              className="h-8 min-w-0 flex-1 rounded-sm border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2 text-label"
+            />
+          </div>
+        ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin p-1.5">
-        {!workspace ? (
-          <Empty
-            icon={<GitBranch size={15} />}
-            title={t("No project")}
-            detail={t("Open a project to see changes.")}
-          />
-        ) : tab === "changes" ? (
-          tabChanges(
-            status,
-            error,
-            loading,
-            trust,
-            canRunGit,
-            onRequestTrust,
-            setDiffPath,
-            setRevertPath,
-          )
-        ) : tab === "files" ? (
-          tabFiles(searchQuery, searchResult, files, truncated, loading, setFilePath)
-        ) : tab === "plan" ? (
-          <TodoList todos={todos} />
-        ) : (
-          <SubagentList runs={subagents} />
-        )}
-      </div>
+        <div className="min-h-0 flex-1 overflow-y-auto scroll-thin p-1.5">
+          {!workspace ? (
+            <Empty
+              icon={<GitBranch size={15} />}
+              title={t("No project")}
+              detail={t("Open a project to see changes.")}
+            />
+          ) : tab === "changes" ? (
+            tabChanges(
+              status,
+              error,
+              loading,
+              trust,
+              canRunGit,
+              onRequestTrust,
+              setDiffPath,
+              setRevertPath,
+            )
+          ) : tab === "files" ? (
+            tabFiles(searchQuery, searchResult, files, truncated, loading, setFilePath)
+          ) : tab === "plan" ? (
+            <TodoList todos={todos} />
+          ) : (
+            <SubagentList runs={subagents} />
+          )}
+        </div>
+      </TabsPanel>
 
       {workspace && diffPath && status?.root ? (
         <DiffDialog
@@ -353,7 +363,7 @@ function ProjectPanel({
           }
         }}
       />
-    </aside>
+    </Tabs>
   );
 }
 
@@ -775,15 +785,7 @@ function TabBadge({ value }: { value: string | number | null }) {
  * full row is measured, so the result does not depend on the collapsed
  * layout.
  */
-function HeaderTabs({
-  tabs,
-  active,
-  onSelect,
-}: {
-  tabs: HeaderTab[];
-  active: Tab;
-  onSelect: (tab: Tab) => void;
-}) {
+function HeaderTabs({ tabs, active }: { tabs: HeaderTab[]; active: Tab }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const full = useRef<HTMLDivElement>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -802,7 +804,7 @@ function HeaderTabs({
   }, []);
 
   return (
-    <div
+    <TabsList
       ref={wrapper}
       data-slot="header-tabs"
       className="relative flex min-w-0 flex-1 items-center gap-0.5"
@@ -824,8 +826,7 @@ function HeaderTabs({
         return (
           <Tooltip key={tab.id}>
             <TooltipTrigger
-              onClick={() => onSelect(tab.id)}
-              aria-pressed={isActive}
+              render={<TabsTab value={tab.id} />}
               className={cn(
                 tabBase,
                 "transition-colors",
@@ -845,6 +846,6 @@ function HeaderTabs({
           </Tooltip>
         );
       })}
-    </div>
+    </TabsList>
   );
 }

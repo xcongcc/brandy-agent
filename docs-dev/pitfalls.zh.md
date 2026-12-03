@@ -424,3 +424,12 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-092：Base UI 对话框中的 `autoFocus` 会破坏焦点返回
 **证据。** #29：从输入框打开的命令面板（用 ⌘K 打开）和模型选择器，按 Esc 后焦点落到 `body`，而会话树和设置会把焦点还给打开它们的控件。React 在 `autoFocus` 输入框挂载时就聚焦它，早于 Base UI 焦点管理器记录要返回的元素，于是管理器记录的是这个输入框，而它随对话框一起卸载了。
 **规则。** 用 `DialogSurface` 的 `initialFocus={ref}` 聚焦对话框的第一个输入框（先例：`CompanionDialog`），不要用 `autoFocus`。`components/dialog-focus-return.test.ts` 拒绝在渲染 `DialogSurface` 的文件中使用 `autoFocus`，并检查从输入框打开的每个对话框在按 Esc 后把焦点还给输入框。
+
+### P-093：自动补全的扁平项目列表与分组后的行顺序不一致
+**证据。** #29：命令面板按分组首次出现的顺序分组显示各行，而操作是交错传入的（会话、工作区、会话……）。把这个扁平列表作为 `items` 传给 Base UI Autocomplete 时，高亮按源顺序移动，于是下键会在分组之间来回跳，Enter 可能执行用户没有停在上面的行；把分组换成扁平列表后，`CommandPalette.test.ts` 正是这样失败的。
+**规则。** 把分组本身（带 `items` 数组的对象）作为 `items` 和 `filteredItems` 传入，并用 `Autocomplete.Group` 和 `Autocomplete.Collection` 渲染。这样键盘顺序就是显示顺序，每个分组以它的 `GroupLabel` 命名。
+
+### P-094：树的项包含子项，焦点环要画在它自己的行上
+**证据。** #29：侧边栏树中，项目 `treeitem` 包含对话的 `role="group"`。所以项上的全局 `:focus-visible` 轮廓会把项目连同其下所有对话一起框住。改成树之前，行内的控件（展开按钮、垃圾桶按钮）是各自独立的 Tab 停靠点，有自己的名称（「展开项目」「删除 …」），每行两个。
+**规则。** 给每一项自己的行加 `data-tree-row`；`styles.css` 把该项的焦点环移到这一行上。用指向标题的 `aria-labelledby` 为每一项命名，项内的控件设为 `tabIndex={-1}` 和 `aria-hidden`，它们的操作改由项上的按键完成（左右键展开收起，Delete 删除）。`Sidebar.test.ts` 检查名称、唯一的 Tab 停靠点和这些按键。
+
