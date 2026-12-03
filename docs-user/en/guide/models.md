@@ -108,8 +108,37 @@ Models and providers:
 - The dialog lists the providers in pi's `models.json`.
 - Add provider creates a provider with a base URL, API type, key, and models.
 - Each model has an ID, optional name, context window, maximum output, and a
-  reasoning flag.
+  reasoning flag. Models are listed in the order of `models.json`.
 - The model picker switches one session. The default affects new sessions.
+
+### Thinking levels of a custom model {#thinking-levels}
+
+When Reasoning is checked, a model row has **Thinking levels**. Its summary
+lists the levels pi will offer for the model in the thinking menu. Open it to
+change pi's `thinkingLevelMap`:
+
+- **off** to **high**: **pi default** keeps pi's own value for the level,
+  **Hidden** removes the level from the menu, and **Custom value** sends the
+  value you type (for example `reasoning_high`) to the provider. For **off**,
+  Hidden reads **Can't turn off**: thinking can't be turned off for this
+  model, and on the OpenAI Responses APIs pi then doesn't send the "none"
+  effort.
+- **xhigh** and **max** are offered only when turned **On** with a value.
+- A value can't be empty or longer than 100 bytes. A value that is already in
+  `models.json` is kept as it is, even if brandy would not accept it.
+- When every level is hidden, a warning says pi has no level to offer.
+- When Reasoning is off, pi ignores the levels; brandy keeps them in
+  `models.json`.
+
+Sampling parameters (`samplingParams`, `samplingParamsByThinkingLevel`) are
+shown read-only. They apply only to OpenAI-compatible APIs; edit
+`models.json` to change them.
+
+brandy writes only what you change. Saving without a change leaves
+`models.json` as it is, and renaming a model keeps its other fields, such as
+`cost` and `compat`; comments written about the old ID are removed. If
+`models.json` changed after you opened the provider, Save is refused: cancel,
+then edit the provider again.
 
 ### Fetch a provider's models {#fetch-models}
 

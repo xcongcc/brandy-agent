@@ -1,0 +1,21 @@
+{
+  "providers": {
+    "lab": {
+      "baseUrl": "https://lab.example/v1",
+      "models": [
+        {
+          "id": "deep",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "high": "reasoning_high", // provider spelling
+            "ultra": "custom",
+            "medium": 3,
+            "xhigh": "xhigh"
+          },
+          "cost": {"input": 1}
+        },
+        {"id": "plain"}
+      ]
+    }
+  }
+}

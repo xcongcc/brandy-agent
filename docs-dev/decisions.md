@@ -1103,7 +1103,13 @@ the comment block directly above a value (no blank line in between) and a
 comment on the same line after it travel with the value. brandy never
 calls hujson's `Format`, `Standardize`, or `Minimize`. The patched bytes
 must decode to the new value with the same reader, or nothing is written.
-No ops means no write. A missing, empty, or whitespace-only file starts as
+No ops means no write. A save changes only what the page changed (#131):
+each field the page shows is compared with the file's value as the page
+read it, an equal field keeps its raw value, and in `thinkingLevelMap` only
+the levels whose value changed are written, so an unchanged save makes no
+ops. The page sends the id each model was loaded with (`prevId`), so a
+renamed model keeps its other fields, and a hash of the provider entry it
+loaded; the save is refused when that entry changed since. A missing, empty, or whitespace-only file starts as
 `{}`. `settings.json` keeps the plain-JSON writer: pi writes it as plain
 JSON.
 
@@ -1111,8 +1117,11 @@ JSON.
 untouched number text survive add, edit, and remove. Removing a provider or
 model removes its own comments; a section comment directly above the first
 provider is removed with it unless a blank line separates them. Renaming a
-model drops the old model's comments, as it already dropped its unknown
-fields. A file the reader rejects, or an edit hujson cannot apply, is left
+model keeps its fields but drops the comments attached to the old id,
+because the patch matches models by id; until #131 a rename dropped the
+model's unknown fields too. Values brandy cannot show (`"reasoning": false`,
+`128000.5`, `"16k"`, a numeric thinking level) stay until the user edits that
+field. A file the reader rejects, or an edit hujson cannot apply, is left
 alone and the raw error is shown (`parse models.json: …`, `edit models.json:
 …; edit it by hand`). An empty `models.json` is no longer a read error. The
 app links one more Go module (BSD-3-Clause, listed in

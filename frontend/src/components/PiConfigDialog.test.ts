@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../lib/i18n";
 import { pressWithMouse } from "../lib/test-press";
-import type { ProviderInput } from "../mygo";
-import { PathForm, ProviderForm } from "./PiConfigDialog";
+import type { Provider, ProviderInput } from "../mygo";
+import { editProvider, PathForm, ProviderForm } from "./PiConfigDialog";
 
 vi.mock("../lib/api", () => ({ api: {} }));
 vi.mock("../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -93,6 +93,7 @@ describe("ProviderForm", () => {
       baseUrl: "",
       apiKey: "",
       clearKey: false,
+      entryHash: "",
       models: [{ id: "", name: "", reasoning: false } as ProviderInput["models"][number]],
     };
     act(() =>
@@ -134,6 +135,7 @@ describe("ProviderForm", () => {
         baseUrl: "",
         apiKey: "",
         clearKey: false,
+        entryHash: "",
         models: [],
       });
       return createElement(ProviderForm, {
@@ -179,5 +181,183 @@ describe("ProviderForm", () => {
       expect.objectContaining({ api: "anthropic-messages" }),
     );
     expect(api.value).toBe("anthropic-messages");
+  });
+});
+
+describe("ProviderForm thinking levels", () => {
+  const provider: Provider = {
+    id: "lab",
+    api: "openai-responses",
+    baseUrl: "https://lab.example/v1",
+    apiKeySet: false,
+    entryHash: "hash-1",
+    models: [
+      {
+        id: "deep",
+        prevId: "deep",
+        reasoning: true,
+        thinkingLevelMap: { off: null, high: "reasoning_high", xhigh: "" },
+        samplingParams: { temperature: 0.6 },
+      },
+      {
+        id: "plain",
+        prevId: "plain",
+        reasoning: false,
+        thinkingLevelMap: { low: "low" },
+      },
+    ],
+  };
+
+  function renderForm() {
+    const saved: ProviderInput[] = [];
+    let current = editProvider(provider);
+    function Host() {
+      const [input, setInput] = useState<ProviderInput>(current);
+      return createElement(ProviderForm, {
+        input,
+        isNew: false,
+        storedKey: false,
+        originalBaseUrl: provider.baseUrl ?? "",
+        loaded: provider.models,
+        busy: false,
+        onChange: (next: ProviderInput) => {
+          current = next;
+          setInput(next);
+        },
+        onCancel: () => {},
+        onSave: () => saved.push(current),
+      });
+    }
+    act(() => root.render(createElement(Host)));
+    return saved;
+  }
+
+  const buttons = (text: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) =>
+      b.textContent?.includes(text),
+    );
+  const saveButton = () => buttons("Save provider")[0]!;
+
+  async function choose(label: string, option: string) {
+    await pressWithMouse(host.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!);
+    // A closed popup can stay in the document while it animates out; the
+    // open one is the last.
+    const item = [...document.querySelectorAll<HTMLElement>("[role=option]")]
+      .filter((el) => el.textContent === option)
+      .at(-1)!;
+    await pressWithMouse(item);
+  }
+
+  async function openLevels(label = "Thinking levels") {
+    await act(async () => buttons(label)[0]!.click());
+  }
+
+  it("builds the draft from editable fields and prevId only", () => {
+    const draft = editProvider(provider);
+    expect(draft.entryHash).toBe("hash-1");
+    expect(draft.models[0]).toEqual({
+      id: "deep",
+      name: undefined,
+      contextWindow: undefined,
+      maxTokens: undefined,
+      reasoning: true,
+      thinkingLevelMap: { off: null, high: "reasoning_high", xhigh: "" },
+      prevId: "deep",
+    });
+    expect(draft.models[0]).not.toHaveProperty("samplingParams");
+    expect(draft.models[0]!.thinkingLevelMap).not.toBe(provider.models[0]!.thinkingLevelMap);
+  });
+
+  it("shows the editor only with Reasoning and keeps a map while it is off", () => {
+    renderForm();
+    expect(buttons("Thinking levels")).toHaveLength(1);
+    expect(buttons("Thinking levels")[0]!.textContent).toContain(
+      "minimal · low · medium · high · xhigh",
+    );
+    expect(host.textContent).toContain(
+      "Thinking levels are ignored while Reasoning is off and stay in models.json.",
+    );
+  });
+
+  it("shows sampling parameters read-only", () => {
+    renderForm();
+    const pre = host.querySelector("pre")!;
+    expect(JSON.parse(pre.textContent!)).toEqual({ temperature: 0.6 });
+    expect(host.textContent).toContain(
+      "Applies only to OpenAI-compatible APIs. Edit models.json to change it.",
+    );
+  });
+
+  it("labels a hidden off level as thinking that can't be turned off", async () => {
+    renderForm();
+    await openLevels();
+    const off = host.querySelector<HTMLElement>('button[aria-label="off thinking level"]')!;
+    expect(off.textContent).toContain("Can't turn off");
+    expect(host.textContent).toContain("Thinking can't be turned off for this model.");
+  });
+
+  it("sets a value and saves it with prevId and without read-only fields", async () => {
+    const saved = renderForm();
+    await openLevels();
+    await choose("low thinking level", "Custom value");
+    expect(saveButton().disabled).toBe(true);
+    expect(host.textContent).toContain("Enter the provider's value.");
+    type(
+      host.querySelector<HTMLInputElement>(
+        'input[aria-label="Value sent to the provider for low"]',
+      )!,
+      "reasoning_low",
+    );
+    await choose("medium thinking level", "Hidden");
+    expect(saveButton().disabled).toBe(false);
+    act(() => saveButton().click());
+    const deep = saved[0]!.models[0]!;
+    expect(deep.prevId).toBe("deep");
+    expect(deep.thinkingLevelMap).toEqual({
+      off: null,
+      high: "reasoning_high",
+      xhigh: "",
+      low: "reasoning_low",
+      medium: null,
+    });
+    expect(deep).not.toHaveProperty("samplingParams");
+    expect(saved[0]!.entryHash).toBe("hash-1");
+  });
+
+  it("blocks Save when max is turned on without a value, not for a value already in the file", async () => {
+    renderForm();
+    await openLevels();
+    // xhigh is "" in models.json: shown as On, not flagged.
+    expect(
+      host.querySelector<HTMLElement>('button[aria-label="xhigh thinking level"]')!.textContent,
+    ).toContain("On");
+    expect(saveButton().disabled).toBe(false);
+    await choose("max thinking level", "On");
+    expect(saveButton().disabled).toBe(true);
+    await choose("max thinking level", "Off");
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("warns when every level is hidden", async () => {
+    renderForm();
+    await openLevels();
+    for (const level of ["minimal", "low", "medium", "high"]) {
+      await choose(`${level} thinking level`, "Hidden");
+    }
+    await choose("xhigh thinking level", "Off");
+    expect(host.textContent).toContain(
+      "Every level is hidden, so pi has no thinking level to offer for this model.",
+    );
+    expect(buttons("Thinking levels")[0]!.textContent).toContain("No level is offered");
+  });
+
+  it("shows the editor in Chinese", async () => {
+    setLocale("zh");
+    renderForm();
+    await openLevels("思考级别");
+    expect(buttons("思考级别")).toHaveLength(1);
+    expect(host.textContent).toContain("不可关闭");
+    expect(host.textContent).toContain("采样参数");
+    expect(host.textContent).toContain("推理关闭时思考级别不生效");
   });
 });

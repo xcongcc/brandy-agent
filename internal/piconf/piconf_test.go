@@ -131,7 +131,7 @@ func TestSaveProviderPreservesUnknownFieldsAndKeys(t *testing.T) {
   }
 }`)
 	svc := New(nil, nil)
-	if err := svc.SaveProvider(ProviderInput{
+	if err := saveLoaded(svc, ProviderInput{
 		ID:      "lab",
 		Name:    "Lab",
 		API:     "openai-completions",
@@ -167,7 +167,7 @@ func TestSaveProviderPreservesUnknownFieldsAndKeys(t *testing.T) {
 		t.Fatalf("new model: %v", slow)
 	}
 
-	if err := svc.SaveProvider(ProviderInput{ID: "lab", ClearKey: true}); err != nil {
+	if err := saveLoaded(svc, ProviderInput{ID: "lab", ClearKey: true}); err != nil {
 		t.Fatal(err)
 	}
 	root, _, _ = readObjectStrict(path)
@@ -283,7 +283,7 @@ func TestInspectKeepsMissingConfiguredPaths(t *testing.T) {
 
 func TestSaveProviderRequiresModelForNewProvider(t *testing.T) {
 	setupAgent(t)
-	err := New(nil, nil).SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1"})
+	err := New(nil, nil).SaveProvider(ProviderInput{ID: "lab", Create: true, BaseURL: "https://lab.example/v1"})
 	if err == nil {
 		t.Fatal("a new provider without models must be rejected")
 	}
@@ -298,7 +298,7 @@ func TestSaveProviderPreservesSymlink(t *testing.T) {
 		t.Skipf("symlink not available: %v", err)
 	}
 	err := New(nil, nil).SaveProvider(ProviderInput{
-		ID: "lab", BaseURL: "https://lab.example/v1",
+		ID: "lab", Create: true, BaseURL: "https://lab.example/v1",
 		Models: []ProviderModel{{ID: "fast"}},
 	})
 	if err != nil {
@@ -391,7 +391,7 @@ func TestModelsFileStaysPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := New(nil, nil).SaveProvider(ProviderInput{
-		ID: "lab", BaseURL: "https://lab.example/v1",
+		ID: "lab", Create: true, BaseURL: "https://lab.example/v1",
 		Models: []ProviderModel{{ID: "fast"}},
 	})
 	if err != nil {
@@ -408,12 +408,12 @@ func TestSaveProviderRefusesUnexpectedModelsShape(t *testing.T) {
 	path := filepath.Join(agent, "models.json")
 	original := `{"providers":{"lab":{"baseUrl":"https://lab.example/v1","models":{"fast":{"id":"fast"}}}}}`
 	writeFile(t, path, original)
-	err := New(nil, nil).SaveProvider(ProviderInput{
+	err := saveLoaded(New(nil, nil), ProviderInput{
 		ID: "lab", BaseURL: "https://lab.example/v1",
 		Models: []ProviderModel{{ID: "fast"}},
 	})
-	if err == nil {
-		t.Fatal("an unexpected models shape must stop the write")
+	if err == nil || errors.Is(err, ErrProviderChanged) {
+		t.Fatalf("an unexpected models shape must stop the write: %v", err)
 	}
 	data, _ := os.ReadFile(path)
 	if string(data) != original {
@@ -666,7 +666,7 @@ func TestSaveProviderKeepsDanglingSymlink(t *testing.T) {
 		t.Skipf("symlink not available: %v", err)
 	}
 	err := New(nil, nil).SaveProvider(ProviderInput{
-		ID: "lab", BaseURL: "https://lab.example/v1",
+		ID: "lab", Create: true, BaseURL: "https://lab.example/v1",
 		Models: []ProviderModel{{ID: "fast"}},
 	})
 	if err != nil {
@@ -930,6 +930,8 @@ func TestSetDefaultsKeepsUnknownNumbersExact(t *testing.T) {
 	}
 }
 
+// An unedited count keeps its text (1e5, 128000.0) while it reads as an
+// integer.
 func TestSaveProviderKeepsUnknownNumbersExact(t *testing.T) {
 	agent := setupAgent(t)
 	path := filepath.Join(agent, "models.json")
@@ -958,14 +960,14 @@ func TestSaveProviderKeepsUnknownNumbersExact(t *testing.T) {
 	if models[0].ID != "fast" || models[0].ContextWindow != 100000 || models[1].ID != "slow" || models[1].MaxTokens != 128000 {
 		t.Fatalf("token counts must read as integers: %+v", models)
 	}
-	if err := svc.SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1", Models: models}); err != nil {
+	if err := saveLoaded(svc, ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1", Models: editable(models)}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, literal := range []string{"9007199254740993", "1e-7", "0.0000001", `"contextWindow": 100000`, `"maxTokens": 128000`} {
+	for _, literal := range []string{"9007199254740993", "1e-7", "0.0000001", `"contextWindow": 1e5`, `"maxTokens": 128000.0`} {
 		if !strings.Contains(string(data), literal) {
 			t.Fatalf("%s missing after save: %s", literal, data)
 		}
@@ -1136,7 +1138,7 @@ func TestConcurrentProviderSavesKeepAll(t *testing.T) {
 	for i := range 10 {
 		go func() {
 			errs <- svc.SaveProvider(ProviderInput{
-				ID: "p" + strconv.Itoa(i), BaseURL: "https://lab.example/v1",
+				ID: "p" + strconv.Itoa(i), Create: true, BaseURL: "https://lab.example/v1",
 				Models: []ProviderModel{{ID: "fast"}},
 			})
 		}()
@@ -1233,7 +1235,7 @@ func assertGolden(t *testing.T, got, want string) {
 
 func labModels(models ...ProviderModel) func(*Service) error {
 	return func(s *Service) error {
-		return s.SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1", Models: models})
+		return saveLoaded(s, ProviderInput{ID: "lab", BaseURL: "https://lab.example/v1", Models: models})
 	}
 }
 
@@ -1322,7 +1324,7 @@ func TestModelsMoveKeepsComments(t *testing.T) {
 func TestModelsEditKeepsComments(t *testing.T) {
 	t.Run("values", func(t *testing.T) {
 		got := editModels(t, commentedModels, func(s *Service) error {
-			return s.SaveProvider(ProviderInput{
+			return saveLoaded(s, ProviderInput{
 				ID: "lab", BaseURL: "https://lab2.example/v1",
 				Models: []ProviderModel{{ID: "fast", Name: "Faster"}, {ID: "slow"}},
 			})
@@ -1341,9 +1343,10 @@ func TestModelsEditKeepsComments(t *testing.T) {
 }
 
 func TestModelsRenameModelDropsItsComment(t *testing.T) {
-	// A renamed model is a removal plus an addition, as its unknown fields
-	// are: the comment written about the old id goes with it.
-	got := editModels(t, commentedModels, labModels(ProviderModel{ID: "quick", Name: "Fast"}, ProviderModel{ID: "slow"}))
+	// The patch matches models by id, so a renamed model is a removal plus an
+	// addition in the file: its fields move with it (PrevID), but the comment
+	// written about the old id goes.
+	got := editModels(t, commentedModels, labModels(ProviderModel{ID: "quick", Name: "Fast", PrevID: "fast"}, ProviderModel{ID: "slow", PrevID: "slow"}))
 	want := replaced(t, commentedModels, `        // fast model
         {"id": "fast", "name": "Fast"},
 `, `        {
@@ -1399,7 +1402,7 @@ func TestModelsPlainJSONEditIsMinimal(t *testing.T) {
 }
 `
 	got := editModels(t, plain, func(s *Service) error {
-		return s.SaveProvider(ProviderInput{
+		return saveLoaded(s, ProviderInput{
 			ID: "lab", API: "openai-completions", BaseURL: "https://lab2.example/v1",
 			Models: []ProviderModel{{ID: "fast", ContextWindow: 128000}},
 		})
@@ -1421,7 +1424,7 @@ func TestModelsNumbersNormalised(t *testing.T) {
 }
 `
 	got := editModels(t, fixture, func(s *Service) error {
-		return s.SaveProvider(ProviderInput{
+		return saveLoaded(s, ProviderInput{
 			ID: "lab", BaseURL: "https://lab2.example/v1",
 			Models: []ProviderModel{{ID: "fast", ContextWindow: 128000, MaxTokens: 4096, Reasoning: true}},
 		})
@@ -1480,7 +1483,7 @@ func TestModelsEditThatDoesNotReadBackIsNotWritten(t *testing.T) {
 	path := filepath.Join(agent, "models.json")
 	fixture := `{"providers": {"lab": {"baseUrl": "https://a.example"}, "lab": {"baseUrl": "https://b.example"}}}`
 	writeFile(t, path, fixture)
-	err := New(nil, nil).SaveProvider(ProviderInput{ID: "lab", BaseURL: "https://c.example"})
+	err := saveLoaded(New(nil, nil), ProviderInput{ID: "lab", BaseURL: "https://c.example"})
 	if err == nil || !strings.Contains(err.Error(), "edit models.json") {
 		t.Fatalf("err = %v", err)
 	}
@@ -1533,7 +1536,7 @@ func TestModelsRemovingNeighboursKeepsSectionComment(t *testing.T) {
 }
 `
 		got := editModels(t, fixture, func(s *Service) error {
-			return s.SaveProvider(ProviderInput{
+			return saveLoaded(s, ProviderInput{
 				ID: "lab", BaseURL: "https://lab.example/v1", ClearKey: true,
 				Models: []ProviderModel{{ID: "c"}},
 			})
