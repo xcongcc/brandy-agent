@@ -23,6 +23,8 @@ import {
   type Info,
   type List as CompanionList,
   type Listing,
+  type ListModelsRequest,
+  type ListModelsResult,
   type MenuCommand,
   type Model,
   type Output,
@@ -499,6 +501,14 @@ export const api = {
   async piConfigModels(): Promise<AvailableModel[]> {
     if (!insideShell && MOCK) return (await loadMock()).mockPiModels();
     return PiConfig.models();
+  },
+  /**
+   * Lists the models of a provider draft. Aborting the signal cancels the Go
+   * call and rejects the promise.
+   */
+  async piConfigListModels(req: ListModelsRequest, signal: AbortSignal): Promise<ListModelsResult> {
+    if (!insideShell && MOCK) return (await loadMock()).mockPiListModels(req, signal);
+    return PiConfig.listModels.with({ signal })(req);
   },
   async piConfigSetDefaults(provider: string, model: string, thinking: string): Promise<void> {
     if (!insideShell) return;

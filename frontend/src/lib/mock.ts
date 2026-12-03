@@ -4,6 +4,9 @@ import type {
   List as CompanionList,
   SaveRequest,
   Info as TrustInfo,
+  ListedModel,
+  ListModelsRequest,
+  ListModelsResult,
   Snapshot as PiConfigSnapshot,
 } from "../mygo";
 import { localeOf, type Locale } from "./i18n";
@@ -344,6 +347,94 @@ export function mockPiConfig(): PiConfigSnapshot {
     trusted: false,
     fingerprint: "mock-pi-config",
   };
+}
+
+const MOCK_OPENAI_MODELS = [
+  "gpt-5",
+  "gpt-5-mini",
+  "gpt-5-nano",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "o4-mini",
+  "o3",
+  "deepseek-chat",
+  "deepseek-reasoner",
+  "qwen3-coder",
+  "qwen3-coder-flash",
+  "qwen3-max",
+  "qwen3-235b-a22b",
+  "qwen3-32b",
+  "kimi-k2",
+  "kimi-k2-thinking",
+  "glm-4.6",
+  "glm-4.5-air",
+  "minimax-m2",
+  "llama-4-maverick",
+  "llama-4-scout",
+  "mistral-large",
+  "mistral-medium",
+  "codestral",
+  "devstral-medium",
+  "gemma-3-27b",
+  "phi-4",
+  "command-a",
+  "grok-4",
+  "grok-code-fast-1",
+  "nova-pro",
+  "ernie-4.5",
+  "hunyuan-t1",
+  "doubao-seed-1.6",
+  "step-3",
+  "yi-lightning",
+  "baichuan-4",
+  "sonar-pro",
+  "jamba-large",
+  "granite-4",
+];
+
+/**
+ * Model-list fixtures for the preview, chosen from the draft so every state
+ * can be reached: an Anthropic API lists Claude models with names; a base
+ * URL containing "empty", "fail", or "slow" gives an empty list, a rejected
+ * key, or a call that only ends when it is aborted. The supported API types
+ * mirror `internal/piconf/listmodels.go`.
+ */
+export function mockPiListModels(
+  req: ListModelsRequest,
+  signal: AbortSignal,
+): Promise<ListModelsResult> {
+  const result = (r: Omit<ListModelsResult, "models"> & { models?: ListedModel[] }) =>
+    Promise.resolve({ models: [], ...r });
+  const api = req.api.trim();
+  const base = req.baseUrl.trim();
+  if (!["openai-completions", "openai-responses", "anthropic-messages"].includes(api)) {
+    return result({ problem: "unsupported_api" });
+  }
+  if (!/^https?:\/\/[^/]/.test(base)) return result({ problem: "invalid_url" });
+  if (base.includes("slow")) {
+    return new Promise((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  }
+  if (base.includes("empty")) return result({ problem: "empty" });
+  if (base.includes("fail")) {
+    return result({
+      problem: "unauthorized",
+      status: 401,
+      detail: "Incorrect API key provided: •••",
+    });
+  }
+  if (api === "anthropic-messages") {
+    return result({
+      models: [
+        { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
+        { id: "claude-opus-4-1", name: "Claude Opus 4.1" },
+        { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" },
+      ],
+    });
+  }
+  return result({ models: MOCK_OPENAI_MODELS.map((id) => ({ id })) });
 }
 
 export function mockPiModels(): AvailableModel[] {

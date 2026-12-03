@@ -332,13 +332,13 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 ## ADR-025 — 在 bridge 中进行一次性模型调用
 
-**背景。** 生成会话标题（#68）以及之后的审批判断（#50）需要在对话之外向模型发一次请求。Go 不持有提供商凭据，pi 的 RPC 也没有补全命令。pi 本身没有标题功能；它自己的一次性调用（压缩和分支摘要）在 pi 进程内通过模型注册表发起。
+**背景。** 生成会话标题（#68）以及之后的审批判断（#50）需要在对话之外向模型发一次请求。Go 从不调用模型，只在列出提供商的模型时解析提供商密钥（ADR-028）。pi 的 RPC 也没有补全命令。pi 本身没有标题功能；它自己的一次性调用（压缩和分支摘要）在 pi 进程内通过模型注册表发起。
 
 **决策。** 一次性调用在 bridge 中通过 `ctx.modelRegistry.streamSimple` 发起，统一经 `internal/bridge/bridge.ts` 的 `callModelOnce`。它使用会话当前的模型，费用由用户的提供商承担。规则沿用 pi 的一次性调用：只请求一次、不重试，`cacheRetention: "none"`，每次新的 `sessionId`，推理模型用 `reasoning: "minimal"` 并多给 1,536 个输出 token，自身超时与调用方信号合并，`length` 停止因回答不完整而算失败。它返回带类型的失败（`no_model`、`timeout`、`aborted`、`error`、`length`、`empty`）而不抛出，且不记录提示、回答或错误文字。每个使用者只发送自己需要的文字，并设上限。自动生成会话标题是第一个使用者：新会话第一次运行结束后只尝试一次，发送第一条用户文字和最后一条助手文字，各至多 1,500 个码点；改名始终优先；失败时标题保持为第一条消息。「设置 → 会话」可以关闭此功能，默认开启，修改只对之后启动的会话生效。
 
 **后果。** 这些调用由用户的提供商计费，不计入会话用量；用户指南和数据页写明了这一点。部分推理模型不理会 `minimal`，把余量都用在思考上，调用以 `length` 失败，功能随之跳过。没有 `modelRegistry.streamSimple` 的 pi 返回 `no_model`。新的使用者要在用户指南中写明它发送的内容。
 
-**替代方案。** 由 Go 发起调用（需要 Go 不应持有的凭据）；新增 RPC 命令（pi 没有，brandy 不修改 pi）；使用 pi 的 `retryAssistantCall`（后台附加功能不应重复付费请求）；在 `agent_end` 或 `turn_end` 时生成标题（不是最终状态：pi 可能还会重试、压缩或继续）；为恢复的会话补生成（为用户并非刚写的历史花费 token）；截断过长的标题（截断的标题不如第一条消息好读）。
+**替代方案。** 由 Go 发起调用（Go 需要解析所有提供商的凭据，包括 pi 的登录凭据，并实现 pi 支持的每种模型 API；Go 只为模型列表解析密钥，见 ADR-028）；新增 RPC 命令（pi 没有，brandy 不修改 pi）；使用 pi 的 `retryAssistantCall`（后台附加功能不应重复付费请求）；在 `agent_end` 或 `turn_end` 时生成标题（不是最终状态：pi 可能还会重试、压缩或继续）；为恢复的会话补生成（为用户并非刚写的历史花费 token）；截断过长的标题（截断的标题不如第一条消息好读）。
 
 ---
 
@@ -392,7 +392,19 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **替代方案。** 写入纯 JSON 前询问（所有者否决：注释仍会丢失）；写入纯 JSON 并保留备份（配置多了一份副本）；用 `hujson.Format` 格式化整个文件（会用制表符和对齐重写用户的排版）；手写 JSONC 编辑器（代码比基于 hujson 的补丁层更多）；按位置匹配重命名的模型（关于旧 id 的注释会留在另一个模型上）。
 
-## ADR-028 — 伙伴采用 pi 的 agent 文件
+---
+
+## ADR-028 — 由 Go 获取提供商的模型列表
+
+**背景。** 添加自定义提供商时要逐个手动输入模型 ID，既慢又容易出错（#8）。大多数提供商都公开模型列表：OpenAI 兼容端点在 `GET <baseUrl>/models`，Anthropic 在 `GET <baseUrl>/v1/models`（Anthropic SDK 会自己加 `/v1`，所以 pi 的 Anthropic 基础 URL 不带它）。提供商表单的草稿（API 类型、基础 URL、密钥）尚未保存，pi 无法列出它；`pi --list-models` 也只列出已配置的模型。
+
+**决策。** 用户点击「获取模型列表」时，`internal/piconf` 的 `PiConfig.ListModels` 从 Go 发出这一个列表请求。支持 `openai-completions` 和 `openai-responses`（OpenAI 格式，`Authorization: Bearer`，`data` 数组或顶层数组）以及 `anthropic-messages`（`x-api-key`、`anthropic-version: 2023-06-01`，通过 `after_id` 每页 1,000 个）；其他 API 类型直接返回 `unsupported_api`，不发请求。密钥沿用 pi 的规则：输入的密钥去掉首尾空白；`$NAME` 和 `${NAME}` 读取 brandy 的环境变量（pi 会话继承同一环境），空变量视为未设置；拒绝 `!command` 形式的密钥或请求头（`command_value`）：表单里获取列表时运行命令出人意料且慢，用户可以临时直接输入密钥。编辑已有提供商时，草稿密钥留空就使用已保存的密钥，但只限草稿基础 URL 与已保存 URL 同源；已保存的 `headers` 和 `authHeader` 无论密钥来自哪里都遵循同一同源规则。同源判断只有一个函数（协议和主机名转小写，443 和 80 补为默认端口，其他都不规范化），同时用于这条规则和重定向检查：最多 3 次重定向，且都不能离开最初的源。拒绝带用户信息的基础 URL，因为 Go 会把它作为 Basic 认证发送。代理与 pi 一致：`http_proxy`/`HTTP_PROXY`、`https_proxy`/`HTTPS_PROXY`（未设置时退回 http 代理）、`no_proxy`/`NO_PROXY`，大写变量未设置时使用 pi 的 `httpProxy` 设置；TLS 信任系统根证书和 `NODE_EXTRA_CA_CERTS`。限制：每次调用 20 秒，连接和 TLS 握手各 10 秒，等待响应头 15 秒，总共读取 16 MiB，10 页，5,000 个 ID（超出时 `truncated`），ID 不超过 200 个字符且不含控制字符。结果是由页面翻译的问题代码；提供商自己的错误信息会脱敏（密钥、请求头值及其 URL 转义形式、Bearer 令牌、`sk-` 密钥）并截断到 300 个字符。从不返回带有 URL 的原始 Go 错误，这条路径也不写日志。包含解析后的密钥、请求头值或其中以空格分隔的部分（例如 `Bearer` 后的令牌；至少 16 字节；网关请求头中 `anthropic` 这类更短的值会误删真实 ID）的 ID 或名称会被丢弃，回显密钥的提供商无法把已保存的密钥交给页面。草稿变化或表单关闭时，页面通过 mygo 的中止信号取消调用。勾选的 ID 只修改草稿；保存仍走 `SaveProvider`，默认模型不受影响。
+
+**后果。** Go 现在会为这一个请求在内存中解析提供商密钥，不保存、不记录、不返回。页面本来就在信任边界之内：它通过 `respondUI` 回答审批，也能用 `SaveProvider` 保存新的基础 URL 或 `!command` 密钥，再由 pi 发送或运行。因此同源、不运行命令和脱敏规则防的是用户失误和意外泄露（主机变了、提供商回显密钥），而不是被攻破的页面。提供商在错误信息里回显变换过的密钥（例如 base64）时无法识别。Go 从不代理 localhost 和回环地址，而 pi 的 undici 只要 `NO_PROXY` 没有列出它们就会代理：设置了代理时，从本地服务获取列表可能成功，而同一提供商的对话随后经代理失败。把 `localhost`（和 `127.0.0.1`）加入 `NO_PROXY` 后两者都直连。使用其他列表格式的网关（Ollama 的 `/api/tags`）显示 `not_found` 或 `bad_response`，用户像以前一样手动添加模型。
+
+**替代方案。** 在 webview 中 `fetch`（受 CORS 限制，密钥会出现在开发者工具的网络日志中，已保存的密钥也得交给页面）；bridge（需要正在运行的会话，而对话框不需要）；`pi --list-models`（只列出已配置的模型）；mygo 的系统代理查询（pi 不使用系统代理，列表可能能获取而对话失败）；像 pi 一样运行 `!command` 密钥（由表单获取操作启动命令）。
+
+## ADR-029 — 伙伴采用 pi 的 agent 文件
 
 **背景。** brandy 把伙伴（UUID、名称、角色提示词、头像）保存在自己的 `settings.json` 中，只有 brandy 能用（#9）。pi 生态有一套 agent 定义约定：一个 agent 一个 Markdown 文件，YAML frontmatter 写 `name`、`description`、`model` 和 `tools`，正文是系统提示词。核心 pi 1.7.0 不读取这些文件（`dist/` 中没有加载 `agents` 目录的代码，信任资源中也没有 `agents`）。读取它们的是 pi 的示例扩展 `subagent`（`examples/extensions/subagent/agents.ts`）：从 `getAgentDir()/agents` 和最近的 `.pi/agents` 读取平铺的 `*.md`，`name` 和 `description` 不都是字符串的文件会被跳过，项目 agent 按名称覆盖用户 agent。
 

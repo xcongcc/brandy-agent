@@ -202,8 +202,9 @@ Tests: `internal/gitx/integration_test.go`, `internal/gitx/read_unix_test.go`, `
 - A user `settings.json` path that names exactly a listed resource (a `SKILL.md` names its skill folder) attaches to that row as `userRef`, so the remove button can delete the declaration and the resource stays listed. An exact declaration takes over a `userRef` that the row inherited from a declared folder. A declared folder with no row of its own gets a folder row; when pi already lists the folder's resources, that row is active like them. `stillDiscovered` marks a `userRef` whose removal keeps the resources loaded, and the confirmation says so. Project declarations never set `userRef`.
 - `Inspect` returns only `apiKeySet` and `apiKeyEnv`; a stored key never reaches the page. A saved key goes to `models.json`, and the input stays blank on the next edit.
 - Package declarations are written, not installed. pi installs them at session start.
+- `ListModels` lists a provider draft's models for "Fetch models" in the provider form ([Provider model list](architecture.md#provider-model-list), ADR-028). It never writes: picked IDs only change the draft, and `SaveProvider` saves them as before. The default model is not touched. `ProviderModelFetch.tsx` keys a fetched list by the draft's API, base URL, key, clear-key flag, and, for an existing provider, its id; a change aborts the call through the mygo signal and drops the list. The picker is `MultiCombobox`, which shares `Combobox`'s rows and filter and shows at most 200 matches.
 
-Tests: `internal/piconf/piconf_test.go`.
+Tests: `internal/piconf/piconf_test.go`, `internal/piconf/listmodels_test.go`, `internal/piconf/configvalue_test.go`, `frontend/src/components/ProviderModelFetch.test.ts`, `frontend/src/components/ui/combobox.test.ts`.
 
 ## MCP
 

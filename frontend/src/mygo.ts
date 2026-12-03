@@ -243,6 +243,48 @@ export interface List {
   indexResettable: boolean;
 }
 
+/**
+ * ListModelsRequest is the draft of the provider form. An empty APIKey on an
+ * existing provider uses the stored key, but only for the stored base URL's origin.
+ */
+export interface ListModelsRequest {
+  providerId: string;
+  create: boolean;
+  api: string;
+  baseUrl: string;
+  apiKey: string;
+  clearKey: boolean;
+}
+
+/**
+ * ListModelsResult carries either models or a problem code; it never contains
+ * the key, header values, URL user info, or the URL's query.
+ */
+export interface ListModelsResult {
+  models: ListedModel[];
+  problem?: string;
+  /** Status is the HTTP status of an unauthorized, not_found, or http_error problem. */
+  status?: number;
+  /**
+   * Detail is the provider's own error message, redacted, or the name of a
+   * missing environment variable.
+   */
+  detail?: string;
+  /** Hint is "anthropic_v1" (HintAnthropicV1) or empty. */
+  hint?: string;
+  /** Truncated reports that the endpoint listed more than the models returned. */
+  truncated?: boolean;
+}
+
+/**
+ * ListedModel is one model the endpoint reported. Name is set when the
+ * endpoint gives one (Anthropic display_name).
+ */
+export interface ListedModel {
+  id: string;
+  name?: string;
+}
+
 /** Listing is the MCP dialog's view of one workspace. */
 export interface Listing {
   servers: Server[];
@@ -875,6 +917,11 @@ export const PiConfig = {
    * without reading them; Active reports whether pi would load a resource.
    */
   inspect: bind<[string], Snapshot>("PiConfig.Inspect", (workspace: string) => [workspace]),
+  /**
+   * ListModels asks the provider's model-list endpoint. ctx is canceled when the
+   * page aborts the call or closes; a canceled call returns ctx.Err().
+   */
+  listModels: bind<[ListModelsRequest], ListModelsResult>("PiConfig.ListModels", (req: ListModelsRequest) => [req]),
   /**
    * Models lists the models pi can use. It runs the installed pi, so the list
    * includes built-in, configured, and signed-in providers.

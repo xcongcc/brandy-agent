@@ -199,8 +199,9 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 用户 `settings.json` 中的路径若正好指向一行已列出的资源（`SKILL.md` 指向其技能文件夹），会以 `userRef` 挂到该行上，移除按钮据此删除声明，资源仍会列出。精确声明会接管该行从已声明文件夹继承的 `userRef`。没有自己行的声明文件夹会得到一行文件夹行；若 pi 已列出其中的资源，该行与它们一样为已加载。`stillDiscovered` 表示移除该 `userRef` 后资源仍会加载，确认框也会这样说明。项目声明不设置 `userRef`。
 - `Inspect` 只返回 `apiKeySet` 和 `apiKeyEnv`；已保存的密钥不会发送到页面。保存的密钥写入 `models.json`，下次编辑时输入框为空。
 - 只写入包声明，不安装包。pi 在会话启动时安装。
+- `ListModels` 为提供商表单的「获取模型列表」列出提供商草稿的模型（[提供商模型列表](architecture.zh.md#提供商模型列表)，ADR-028）。它从不写入：勾选的 ID 只修改草稿，仍由 `SaveProvider` 照常保存。默认模型不受影响。`ProviderModelFetch.tsx` 以草稿的 API、基础 URL、密钥、移除密钥标记，以及已有提供商的 ID 作为列表的归属；任何一项变化都会通过 mygo 信号中止调用并丢弃列表。选择器是 `MultiCombobox`，与 `Combobox` 共用列表行和过滤，最多显示 200 个匹配项。
 
-测试：`internal/piconf/piconf_test.go`。
+测试：`internal/piconf/piconf_test.go`、`internal/piconf/listmodels_test.go`、`internal/piconf/configvalue_test.go`、`frontend/src/components/ProviderModelFetch.test.ts`、`frontend/src/components/ui/combobox.test.ts`。
 
 ## MCP
 

@@ -258,7 +258,7 @@ brandy 不写 pi 的 `trust.json`、`auth.json` 或会话内容。自定义提�
 
 ### 伙伴
 
-一个伙伴就是一个 Markdown agent 文件，格式与 pi 的 agent 类扩展读取的相同（pi 的示例扩展 `subagent`；核心 pi 1.7 本身不读取 agent 文件）：YAML frontmatter 写 `name`（必需）、`description`、`model` 和 `tools`，正文是角色提示词。brandy 读取 `name`、`description` 和正文；`model`、`tools` 和其他键保留在文件中，但不应用。格式、发现、索引、编辑和迁移由 `internal/companions` 负责（[ADR-028](decisions.zh.md)）。
+一个伙伴就是一个 Markdown agent 文件，格式与 pi 的 agent 类扩展读取的相同（pi 的示例扩展 `subagent`；核心 pi 1.7 本身不读取 agent 文件）：YAML frontmatter 写 `name`（必需）、`description`、`model` 和 `tools`，正文是角色提示词。brandy 读取 `name`、`description` 和正文；`model`、`tools` 和其他键保留在文件中，但不应用。格式、发现、索引、编辑和迁移由 `internal/companions` 负责（[ADR-029](decisions.zh.md)）。
 
 - 文件位置：用户的 `~/.brandy-agent/agent/agents/*.md`（即 `<PI_CODING_AGENT_DIR>/agents`），以及工作目录及其上级中最近的项目 `.brandy-agent/agents/*.md`。只认最近的一个项目目录，`~/.brandy-agent` 本身从不当作项目。只读取平铺的 `*.md`：不进入子目录，跳过点文件和 `SKILL.md`。指向文件的链接会被跟随。项目文件覆盖同名（`name`）的用户文件。不读取终端 pi 的 `~/.pi/agent/agents` 和 `~/.agents/agents`。
 - 读取：按 pi 的规则切分（`Split`，与 `extractFrontmatter` 相同），YAML 用 `go.yaml.in/yaml/v3` 解析，`name` 和 `description` 在 pi 的 YAML 1.2 读法下必须是字符串。文件不超过 256 KiB，名称不超过 80 个字符，简介不超过 1000 个，提示词 1 到 16000 个码点。无法使用的文件连同路径和原因代码一起列出（`ListCompanions` 的 `issues`）；同一目录中名称已被占用的后一个文件报告为 `duplicate-name`。
@@ -356,7 +356,7 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 
 ## 一次性模型调用
 
-Go 不持有提供商凭据，pi 的 RPC 也没有补全命令，所以一次性模型调用由 bridge 通过 `ctx.modelRegistry.streamSimple` 发起（ADR-025）。`bridge.ts` 的 `callModelOnce` 是唯一入口：
+Go 从不调用模型（只在列出提供商的模型时解析提供商密钥，见[提供商模型列表](#提供商模型列表)），pi 的 RPC 也没有补全命令，所以一次性模型调用由 bridge 通过 `ctx.modelRegistry.streamSimple` 发起（ADR-025）。`bridge.ts` 的 `callModelOnce` 是唯一入口：
 
 - 使用会话当前的模型，费用由用户的提供商承担。没有模型或模型注册表时返回 `no_model`，不发请求。
 - 只请求一次，不重试。`cacheRetention: "none"`，每次新的 `sessionId`；推理模型用 `reasoning: "minimal"`，并多给 1,536 个输出 token。
@@ -373,6 +373,18 @@ Go 不持有提供商凭据，pi 的 RPC 也没有补全命令，所以一次性
 
 自动授权模式的 AI 判断是它的第二个使用者，见[审批和计划模式](#审批和计划模式)与 ADR-026。
 
+## 提供商模型列表
+
+自定义提供商表单中的「获取模型列表」用表单草稿调用 `PiConfig.ListModels`（`internal/piconf/listmodels.go`，ADR-028）。请求由 Go 发出，密钥不会进入页面或页面的网络日志。
+
+- API 类型：`openai-completions` 和 `openai-responses` 请求 `GET <baseUrl>/models`，带 `Authorization: Bearer <key>`，读取 `{"data":[{"id"}]}` 或顶层数组。`anthropic-messages` 请求 `GET <baseUrl>/v1/models?limit=1000`，带 `x-api-key` 和 `anthropic-version: 2023-06-01`，按 `has_more`/`last_id` 通过 `after_id` 翻页。其他类型不发请求，直接返回 `unsupported_api`；页面不保存这份列表的副本。
+- 密钥（`configvalue.go`，沿用 pi 的规则）：输入的密钥去掉首尾空白；`$NAME`/`${NAME}` 读取 brandy 的环境变量，`$$` 和 `$!` 是字面量，变量未设置或为空时返回 `missing_env` 并附变量名。`!command` 形式的密钥或请求头返回 `command_value`，不会运行。编辑已有提供商且草稿密钥为空时，只有草稿基础 URL 与已保存 URL 同源才使用已保存的密钥（否则 `key_host_changed`）；勾选 `clearKey` 或新建提供商时不发送密钥。
+- 已保存的 `headers`（按同样规则解析）和 `authHeader: true` 无论密钥来自哪里都只发往已保存的源，并像 pi 一样最后合并、覆盖 brandy 设置的请求头。模型级请求头被忽略。
+- `urlOrigin`（`httpclient.go`）是唯一的同源规则：协议和主机名转小写，加上端口，缺省时补 443/80。它同时用于已保存密钥的规则和 `checkListRedirect`（最多 3 次重定向、同源、不含用户信息）。带用户信息或片段的基础 URL 返回 `invalid_url`。
+- 代理和 TLS 与 pi 一致，不使用系统设置：`http_proxy`/`HTTP_PROXY`、`https_proxy`/`HTTPS_PROXY`（未设置时退回 http 代理）、`no_proxy`/`NO_PROXY`，大写变量未设置时使用 pi `settings.json` 的 `httpProxy`。Go 从不代理 localhost 和回环地址。根证书为系统根证书加 `NODE_EXTRA_CA_CERTS`；TLS 1.2 及以上。
+- 限制：每次调用 20 秒（页面的中止信号可以更早取消），连接和 TLS 握手各 10 秒，等待响应头 15 秒，所有页面合计读取 16 MiB，Anthropic 最多 10 页，5,000 个 ID（超出时 `truncated`）。ID 去掉首尾空白，不超过 200 字节，不含控制字符，去重并排序；包含解析后的密钥、解析后的请求头值或其中以空格分隔的部分（例如 `Bearer` 后的令牌），且至少 16 字节的 ID 或名称会被丢弃；错误信息也会脱敏这些部分。
+- 结果是问题代码（`ListModelsResult.problem`），附 HTTP 状态、提示和 `detail`：提供商自己的 JSON 错误信息（脱敏并截断到 300 个字符）或变量名。从不返回原始 Go 错误和 URL；这条路径不写日志。
+
 ## 安全边界
 
 - 项目信任控制项目资源是否加载，以及 brandy 是否在项目中运行 Git。
@@ -382,7 +394,7 @@ Go 不持有提供商凭据，pi 的 RPC 也没有补全命令，所以一次性
 
 其他事实：
 
-- 凭据只由 pi 保存。
+- 凭据只由 pi 保存。Go 只在用户请求获取模型列表时在内存中解析自定义提供商的密钥；除更新检查外，这是 Go 发出的唯一网络请求。
 - 诊断不包含 prompt 或会话内容。
 - 文件预览和未跟踪 diff 会解析符号链接，并检查工作区边界。
 - Markdown 远程图片会直接加载，ADR-019 记录了这个取舍。
