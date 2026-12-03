@@ -57,6 +57,42 @@ const CARRY = Symbol.for("brandy-agent.permission-mode");
 /** A tool call stopped together with its run; no dialog is shown. */
 const CANCELLED = { block: true, reason: "Cancelled." };
 const COMPANION_KEY = "brandy-agent:companion";
+/**
+ * The handshake: the last thing session_start does is set this status to
+ * `{"missing":[]}`. Go requires it before a session is ready. When pi lacks an
+ * API the bridge needs, the status lists it in `missing` and the bridge does
+ * not start; when initialization throws, no status is sent.
+ */
+export const BRIDGE_STATUS_KEY = "brandy-agent:bridge";
+/**
+ * Test builds only (BRANDY_AGENT_TEST_EVENTS=1): how often each pi event
+ * reached the bridge, as a JSON object. Go never sets the variable outside
+ * tests and drops the status in every case.
+ */
+export const BRIDGE_EVENTS_KEY = "brandy-agent:bridge-events";
+
+/**
+ * The pi APIs the bridge calls, checked at the top of session_start. pi.on and
+ * pi.registerCommand are used while the extension loads, so their absence
+ * fails the load instead.
+ */
+export function missingApis(pi: any, ctx: any): string[] {
+  const apis: [string, unknown][] = [
+    ["pi.appendEntry", pi?.appendEntry],
+    ["pi.sendMessage", pi?.sendMessage],
+    ["pi.setSessionName", pi?.setSessionName],
+    ["pi.getActiveTools", pi?.getActiveTools],
+    ["pi.setActiveTools", pi?.setActiveTools],
+    ["ctx.ui.select", ctx?.ui?.select],
+    ["ctx.ui.notify", ctx?.ui?.notify],
+    ["ctx.ui.setStatus", ctx?.ui?.setStatus],
+    ["ctx.sessionManager.getEntries", ctx?.sessionManager?.getEntries],
+    ["ctx.sessionManager.getBranch", ctx?.sessionManager?.getBranch],
+    ["ctx.sessionManager.getSessionFile", ctx?.sessionManager?.getSessionFile],
+    ["ctx.sessionManager.getSessionId", ctx?.sessionManager?.getSessionId],
+  ];
+  return apis.filter(([, fn]) => typeof fn !== "function").map(([name]) => name);
+}
 const COMPANION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const READ_ONLY_TOOLS = new Set([
@@ -4588,6 +4624,13 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   let savedTools: string[] | null = null;
   const grants = new Set<string>();
   const autoTitle = process.env.BRANDY_AGENT_AUTO_TITLE === "on";
+  const countEvents = process.env.BRANDY_AGENT_TEST_EVENTS === "1";
+  const eventCounts: Record<string, number> = {};
+  const counted = (name: string, ctx: any) => {
+    if (!countEvents) return;
+    eventCounts[name] = (eventCounts[name] ?? 0) + 1;
+    ctx?.ui?.setStatus?.(BRIDGE_EVENTS_KEY, JSON.stringify(eventCounts));
+  };
   // "eligible" only for a session whose first exchange happens in this
   // instance; one attempt at most.
   let titleState: "eligible" | "done" = "done";
@@ -4773,6 +4816,13 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
         ctx.ui.notify("brandy-agent-navigate: missing entry id", "error");
         return;
       }
+      if (typeof ctx.navigateTree !== "function") {
+        ctx.ui.notify(
+          "Tree navigation needs ctx.navigateTree, which this pi does not provide",
+          "error",
+        );
+        return;
+      }
       await ctx.waitForIdle?.();
       const result = await ctx.navigateTree(targetId, { summarize: mode === "summarize" });
       if (result?.cancelled) ctx.ui.notify("Tree navigation was cancelled", "warning");
@@ -4841,6 +4891,14 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   });
 
   pi.on("session_start", (event: any, ctx: any) => {
+    const missing = missingApis(pi, ctx);
+    if (missing.length > 0) {
+      if (typeof ctx?.ui?.setStatus === "function") {
+        ctx.ui.setStatus(BRIDGE_STATUS_KEY, JSON.stringify({ missing }));
+      }
+      return;
+    }
+    counted("session_start", ctx);
     runPrompt = undefined;
     const manager = ctx.sessionManager;
     cancelTitle();
@@ -4906,18 +4964,23 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     );
     if (last?.data?.plan) applyPlan(true, ctx);
     publishCandidate(ctx, planCandidate(ctx), true);
+    // Last, so its arrival also means that nothing above threw.
+    ctx.ui.setStatus(BRIDGE_STATUS_KEY, JSON.stringify({ missing: [] }));
   });
 
   pi.on("session_tree", (_event: any, ctx: any) => {
+    counted("session_tree", ctx);
     publishMode(ctx);
     publishCandidate(ctx, planCandidate(ctx));
   });
 
   pi.on("agent_end", (_event: any, ctx: any) => {
+    counted("agent_end", ctx);
     publishCandidate(ctx, planCandidate(ctx));
   });
 
   pi.on("before_agent_start", (event: any, ctx: any) => {
+    counted("before_agent_start", ctx);
     publishCandidate(ctx, undefined);
     // Saved with the first prompt rather than on open, so opening a session
     // does not touch its file.
@@ -4947,7 +5010,8 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     };
   });
 
-  pi.on("context_with_system", (event: any) => {
+  pi.on("context_with_system", (event: any, ctx: any) => {
+    counted("context_with_system", ctx);
     if (!runPrompt) return;
     const [head, ...rest] = event.messages;
     if (head?.role !== "system") return;
@@ -4962,22 +5026,29 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   });
 
   pi.on("agent_settled", (event: any, ctx: any) => {
+    counted("agent_settled", ctx);
     runPrompt = undefined;
     if (titleState === "eligible" && !event?.aborted) startTitle(ctx);
   });
 
   // A rename or clear by the user or another extension wins over a title.
-  pi.on("session_info_changed", () => {
+  pi.on("session_info_changed", (_event: any, ctx: any) => {
+    counted("session_info_changed", ctx);
     titleState = "done";
     cancelTitle();
   });
 
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (_event: any, ctx: any) => {
+    counted("session_shutdown", ctx);
+    // Go reads the status stream only until it closes pi, so the count is
+    // also written to the session file.
+    if (countEvents) pi.appendEntry(BRIDGE_EVENTS_KEY, { ...eventCounts });
     titleState = "done";
     cancelTitle();
   });
 
   pi.on("tool_call", async (event: any, ctx: any) => {
+    counted("tool_call", ctx);
     const name = String(event.toolName ?? "");
     const input = (event.input ?? {}) as Record<string, unknown>;
     if (name === "bash" || name === "powershell") {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"go/ast"
@@ -265,5 +266,79 @@ func checkStateKeys(t *testing.T, data json.RawMessage) {
 		if _, ok := raw[name]; !ok {
 			t.Errorf("get_state has no %q field: %s", name, data)
 		}
+	}
+}
+
+// bridgeEventLog records which pi events reached the bridge in a real pi
+// test, from the counts the bridge reports with BRANDY_AGENT_TEST_EVENTS=1.
+// internal/bridge's bridgeEvents table names, for each event, the test that
+// calls eventFired for it.
+type bridgeEventLog struct {
+	mu      sync.Mutex
+	seen    map[string]bool
+	changed chan struct{}
+}
+
+func watchBridgeEvents(m *Manager) *bridgeEventLog {
+	l := &bridgeEventLog{seen: map[string]bool{}, changed: make(chan struct{}, 1)}
+	m.eventCounts = func(_ string, counts map[string]int) {
+		l.mu.Lock()
+		for name, n := range counts {
+			if n > 0 {
+				l.seen[name] = true
+			}
+		}
+		l.mu.Unlock()
+		select {
+		case l.changed <- struct{}{}:
+		default:
+		}
+	}
+	return l
+}
+
+// eventFired waits until the bridge has received the pi event name.
+func (l *bridgeEventLog) eventFired(ctx context.Context, t *testing.T, name string) {
+	t.Helper()
+	for {
+		l.mu.Lock()
+		seen := l.seen[name]
+		l.mu.Unlock()
+		if seen {
+			return
+		}
+		select {
+		case <-l.changed:
+		case <-ctx.Done():
+			t.Fatalf("the bridge never received pi's %s event", name)
+		}
+	}
+}
+
+// shutdownSaved records the counts the bridge saved to the session file
+// during session_shutdown, and fails when it saved none.
+func (l *bridgeEventLog) shutdownSaved(t *testing.T, sessionFile []byte) {
+	t.Helper()
+	saved := false
+	for line := range strings.Lines(string(sessionFile)) {
+		var entry struct {
+			Type       string         `json:"type"`
+			CustomType string         `json:"customType"`
+			Data       map[string]int `json:"data"`
+		}
+		if json.Unmarshal([]byte(line), &entry) != nil || entry.Type != "custom" || entry.CustomType != bridgeEventsKey {
+			continue
+		}
+		saved = true
+		l.mu.Lock()
+		for name, n := range entry.Data {
+			if n > 0 {
+				l.seen[name] = true
+			}
+		}
+		l.mu.Unlock()
+	}
+	if !saved {
+		t.Fatal("the bridge saved no event counts during session_shutdown")
 	}
 }

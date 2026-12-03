@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"brandy-agent/internal/bridge"
 	"brandy-agent/internal/companions"
 	"brandy-agent/internal/piinfo"
 	"brandy-agent/internal/settings"
@@ -38,7 +37,7 @@ func TestStartAndInspectRealPi(t *testing.T) {
 	c := newContract(t)
 
 	events := make(chan Event, 256)
-	m := NewManager(nil, fixedExecutable(st.Path), func(ev Event) {
+	m := newTestManager(t, nil, discovered(st), func(ev Event) {
 		select {
 		case events <- ev:
 		default:
@@ -114,13 +113,9 @@ func TestStartAndInspectRealCompanion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := bridge.Ensure(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := NewManager(store, fixedExecutable(st.Path), func(Event) {})
+	m := newTestManager(t, store, discovered(st), func(Event) {})
 	t.Cleanup(m.shutdown)
-	m.setBridgePath(path)
+	m.setDataDir(dataDir)
 	SetCompanions(m, comps)
 	req := StartRequest{ID: "ui-session-id", Cwd: t.TempDir(), CompanionID: companion.ID}
 	info, err := m.Start(ctx, req)
@@ -185,10 +180,6 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridgePath, err := bridge.Ensure(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cwd := t.TempDir()
 	path := filepath.Join(sessionDir, "chat.jsonl")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -200,7 +191,7 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 	}
 
 	statuses := make(chan string, 64)
-	m := NewManager(store, fixedExecutable(st.Path), func(ev Event) {
+	m := newTestManager(t, store, discovered(st), func(ev Event) {
 		if ev.Kind != "extension-ui" {
 			return
 		}
@@ -218,8 +209,9 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 		}
 	})
 	t.Cleanup(m.shutdown)
-	m.setBridgePath(bridgePath)
+	m.setDataDir(dataDir)
 	m.setGuardGate("on")
+	bridgeEvents := watchBridgeEvents(m)
 	waitStatus := func(want string) {
 		t.Helper()
 		for {
@@ -284,6 +276,32 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 	if strings.Count(string(data), `"customType":"brandy-agent-permissions"`) < 2 {
 		t.Fatalf("the clone did not record its carried mode:\n%s", data)
 	}
+
+	// Last, since moving the leaf off the first message ends the forks
+	// above: tree navigation fires session_tree, a rename
+	// session_info_changed, and closing pi session_shutdown.
+	last, err := m.Start(ctx, StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("third start: %v", err)
+	}
+	waitStatus("allow")
+	if err := m.NavigateTree(ctx, last.ID, "a1b2c3d4", false); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+	bridgeEvents.eventFired(ctx, t, "session_tree")
+	if err := m.SetName(ctx, last.ID, "Renamed"); err != nil {
+		t.Fatal(err)
+	}
+	bridgeEvents.eventFired(ctx, t, "session_info_changed")
+	m.Close(last.ID)
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// session_shutdown runs while pi exits, after Go has stopped reading
+	// its statuses, so the bridge also saves its counts in the session file.
+	bridgeEvents.shutdownSaved(t, data)
+	bridgeEvents.eventFired(ctx, t, "session_shutdown")
 }
 
 // fakeCompletions serves pi's openai-completions API. It answers the bridge's
@@ -346,17 +364,13 @@ func TestAutoTitleRealPi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridgePath, err := bridge.Ensure(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	type piEvent struct {
 		Type string          `json:"type"`
 		Name string          `json:"name"`
 		Raw  json.RawMessage `json:"-"`
 	}
 	events := make(chan piEvent, 256)
-	m := NewManager(store, fixedExecutable(st.Path), func(ev Event) {
+	m := newTestManager(t, store, discovered(st), func(ev Event) {
 		// The coalescer turns each decoded text_delta into a "text" event.
 		if ev.Kind == "text" && ev.Delta != "" {
 			events <- piEvent{Type: "text"}
@@ -368,7 +382,8 @@ func TestAutoTitleRealPi(t *testing.T) {
 		}
 	})
 	t.Cleanup(m.shutdown)
-	m.setBridgePath(bridgePath)
+	m.setDataDir(dataDir)
+	bridgeEvents := watchBridgeEvents(m)
 	// waitEvent returns the next event of kind, or the next event at all
 	// when kind is empty.
 	waitEvent := func(kind string) piEvent {
@@ -451,6 +466,9 @@ func TestAutoTitleRealPi(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		prompt(t, info.ID, "hi")
+		for _, name := range []string{"session_start", "before_agent_start", "context_with_system", "agent_end", "agent_settled"} {
+			bridgeEvents.eventFired(ctx, t, name)
+		}
 		if got := waitEvent("session_info_changed").Name; got != "Greeting test" {
 			t.Fatalf("generated name = %q", got)
 		}
@@ -601,10 +619,6 @@ func TestAutoApprovalRealPi(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bridgePath, err := bridge.Ensure(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	type uiRequest struct {
 		ID     string `json:"id"`
 		Method string `json:"method"`
@@ -615,7 +629,7 @@ func TestAutoApprovalRealPi(t *testing.T) {
 	}
 	dialogs := make(chan uiRequest, 16)
 	events := make(chan piEvent, 256)
-	m := NewManager(store, fixedExecutable(st.Path), func(ev Event) {
+	m := newTestManager(t, store, discovered(st), func(ev Event) {
 		switch ev.Kind {
 		case "extension-ui":
 			var req uiRequest
@@ -630,8 +644,9 @@ func TestAutoApprovalRealPi(t *testing.T) {
 		}
 	})
 	t.Cleanup(m.shutdown)
-	m.setBridgePath(bridgePath)
+	m.setDataDir(dataDir)
 	m.setGuardGate("on")
+	bridgeEvents := watchBridgeEvents(m)
 	waitSettled := func() {
 		t.Helper()
 		for {
@@ -681,6 +696,7 @@ func TestAutoApprovalRealPi(t *testing.T) {
 			!strings.Contains(got, "Lists a system folder without changing it.") {
 			t.Fatalf("no approval entry in %s", got)
 		}
+		bridgeEvents.eventFired(ctx, t, "tool_call")
 		m.Close(info.ID)
 	})
 

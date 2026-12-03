@@ -1281,3 +1281,42 @@ sources of truth); `.pi/agents` for project files (compatible with pi's
 example, but the spec fixes brandy's own directory); re-encode the whole
 frontmatter (reflows the layout and drops comments); a bridge fallback to
 `settings.json` while migration is incomplete (two sources of truth).
+
+## ADR-030 — The bridge handshake fails closed
+
+**Context.** Every brandy session runs the bundled bridge in pi, which holds
+approvals, plan mode, companions, and titles. On pi 1.6.0 and 1.6.1 a bridge
+whose `session_start` throws only produces `extension_error`; pi still
+answers `get_state`, so the session reported ready with approvals half set
+up. When `bridge.Ensure` failed at app start, `main.go` only logged it and
+every session ran without the bridge. In both cases the window showed
+nothing (#21).
+
+**Decision.** At the top of `session_start` the bridge checks that pi
+provides every API it calls; its last statement sets the status
+`brandy-agent:bridge` to `{"missing":[]}`, or to the missing list when one is
+absent. `Manager.Start` writes the bridge on every start and requires that
+frame, with an empty list, before the `get_state` answer. Otherwise it
+closes pi and returns an error with pi's version, the bridge version, the
+cause (the Ensure error, the bridge's first `extension_error`, or the missing APIs),
+and how to recover. Nothing falls back, retries, or starts another pi. Go
+consumes the frame and never forwards it. There is no protocol version:
+Go and the bridge ship in one binary, and pi's version comes from the
+probe. pi's event names cannot be checked at runtime, so CI runs the real pi
+tests against the pinned floor (`piinfo.Min`) and the latest tested pi, and
+proves there that each of the bridge's `pi.on` events fires.
+
+**Consequences.** A pi that lacks an API or breaks the bridge's startup
+refuses every session with a message instead of running without approvals.
+Only titles and the Auto check (without `streamSimple`) and tree navigation
+(without `navigateTree`) degrade. A full disk or wrong permissions on the
+data directory refuse sessions until they are fixed, and the next start
+works without restarting the app. A renamed event in a pi version CI has
+not tested goes unnoticed until its Dependabot PR runs (P-015).
+
+**Alternatives.** Run without the bridge and show a warning (approvals
+silently off, which is worse than no session); a protocol or bridge version
+exchange (nothing independent to compare); partial degradation per API
+(partial approvals are worse than none); typechecking the bridge against
+pi's `.d.ts` (the bridge reads events as `any`, so it catches almost
+nothing).

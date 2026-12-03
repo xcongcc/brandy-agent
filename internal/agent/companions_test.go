@@ -41,7 +41,7 @@ func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
 		t.Fatal(err)
 	}
 	comps, companion := companionFixture(t, store)
-	m := NewManager(store, nil, func(Event) {})
+	m := newTestManager(t, store, nil, func(Event) {})
 	t.Cleanup(m.shutdown)
 	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID, Path: "existing.jsonl"}); err == nil || !strings.Contains(err.Error(), "new session") {
 		t.Fatalf("a companion must not be reassigned on resume, got %v", err)
@@ -49,18 +49,13 @@ func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
 	if _, err := m.Start(t.Context(), StartRequest{CompanionID: "malformed"}); !errors.Is(err, companions.ErrNotFound) {
 		t.Fatalf("a malformed companion must be rejected, got %v", err)
 	}
-	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID}); err == nil || !strings.Contains(err.Error(), "bridge is not available") {
-		t.Fatalf("a companion requires the bundled bridge, got %v", err)
-	}
-	m.setBridgePath("bundled-bridge.ts")
 	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID}); !errors.Is(err, companions.ErrNotFound) {
 		t.Fatalf("a companion requires the companion store, got %v", err)
 	}
 
 	// The fake pi records its environment, so a spawn leaves a file.
-	m = NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
+	m = newTestManager(t, store, fakePiProgram(t, envRecordingPi), func(Event) {})
 	t.Cleanup(m.shutdown)
-	m.setBridgePath("bundled-bridge.ts")
 	SetCompanions(m, comps)
 	spawned := func(cwd string) bool {
 		_, err := os.Stat(filepath.Join(cwd, "env"))
@@ -115,7 +110,7 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	comps := companions.New(store, t.TempDir())
-	m := NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
+	m := newTestManager(t, store, fakePiProgram(t, envRecordingPi), func(Event) {})
 	t.Cleanup(m.shutdown)
 	SetCompanions(m, comps)
 	start := func(t *testing.T, cwd string) map[string]string {
@@ -219,7 +214,7 @@ func TestStartRefusesAChatWhoseCompanionIsNotMigrated(t *testing.T) {
 	if err := comps.Migrate(); err == nil {
 		t.Fatal("expected the migration to fail")
 	}
-	m := NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
+	m := newTestManager(t, store, fakePiProgram(t, envRecordingPi), func(Event) {})
 	t.Cleanup(m.shutdown)
 	SetCompanions(m, comps)
 	cwd := workDir(t, m)
@@ -308,9 +303,8 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 			cwd := t.TempDir()
 			exe := fakePiProgram(t, startupPi(tc.companionID, tc.failMode))
 			events := make(chan Event, 32)
-			m := NewManager(store, exe, func(ev Event) { events <- ev })
+			m := newTestManager(t, store, exe, func(ev Event) { events <- ev })
 			t.Cleanup(m.shutdown)
-			m.setBridgePath("bundled-bridge.ts")
 			SetCompanions(m, comps)
 			req := StartRequest{ID: "startup-test", Cwd: cwd, CompanionID: tc.companionID}
 			info, err := m.Start(t.Context(), req)

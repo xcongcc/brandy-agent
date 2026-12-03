@@ -14,7 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"brandy-agent/internal/bridge"
 	"brandy-agent/internal/companions"
+	"brandy-agent/internal/piinfo"
 	"brandy-agent/internal/sessions"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/shellpath"
@@ -28,21 +30,27 @@ type session struct {
 
 // Manager owns one pi RPC process per open session.
 type Manager struct {
-	mu         sync.Mutex
-	sessions   map[string]*session
-	resolve    func(context.Context) (string, error)
-	bridgePath string
+	mu       sync.Mutex
+	sessions map[string]*session
+	resolve  func(context.Context) (piinfo.Executable, error)
+	// dataDir holds the bridge extension, which Start writes (when it
+	// differs) before every launch.
+	dataDir    string
 	guardGate  string
 	settings   *settings.Store
 	companions *companions.Store
 	coalesce   *coalescer
+	// eventCounts, set only by tests, receives the bridge's per-event
+	// delivery counts; while it is set, pi gets BRANDY_AGENT_TEST_EVENTS=1.
+	eventCounts func(sessionID string, counts map[string]int)
 }
 
-// NewManager creates a manager. resolve returns the pi executable for a new
-// session, or the reason pi is not ready; it may wait, bounded by ctx. emit
+// NewManager creates a manager. resolve returns the pi executable and its
+// version for a new session, or the reason pi is not ready; it may wait,
+// bounded by ctx. emit
 // receives every UI event, including coalesced deltas and extension UI
 // requests.
-func NewManager(store *settings.Store, resolve func(context.Context) (string, error), emit func(Event)) *Manager {
+func NewManager(store *settings.Store, resolve func(context.Context) (piinfo.Executable, error), emit func(Event)) *Manager {
 	m := &Manager{
 		sessions: map[string]*session{},
 		resolve:  resolve,
@@ -67,8 +75,9 @@ func SetCompanions(m *Manager, store *companions.Store) {
 	m.mu.Unlock()
 }
 
-// SetBridgePath sets the bundled extension loaded into every new session.
-func SetBridgePath(m *Manager, path string) { m.setBridgePath(path) }
+// SetDataDir sets the app data directory. Every session loads the bundled
+// bridge extension, which Start writes under dir/extensions.
+func SetDataDir(m *Manager, dir string) { m.setDataDir(dir) }
 
 // Shutdown closes every session.
 func Shutdown(m *Manager) { m.shutdown() }
@@ -93,9 +102,9 @@ func (m *Manager) setGuardGate(gate string) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) setBridgePath(path string) {
+func (m *Manager) setDataDir(dir string) {
 	m.mu.Lock()
-	m.bridgePath = path
+	m.dataDir = dir
 	m.mu.Unlock()
 }
 
@@ -147,13 +156,11 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		return SessionInfo{}, errors.New("not a session file in the current pi profile")
 	}
 	m.mu.Lock()
-	bridgePath := m.bridgePath
+	dataDir := m.dataDir
 	guardGate := m.guardGate
 	comps := m.companions
+	eventCounts := m.eventCounts
 	m.mu.Unlock()
-	if req.CompanionID != "" && bridgePath == "" {
-		return SessionInfo{}, errors.New("the companion bridge is not available")
-	}
 	if req.CompanionID != "" && comps == nil {
 		return SessionInfo{}, companions.ErrNotFound
 	}
@@ -176,9 +183,16 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	}
 	shellpath.Apply()
 	// Resolve before taking m.mu: the first discovery can still be running.
-	exe, err := m.resolve(ctx)
+	pi, err := m.resolve(ctx)
 	if err != nil {
 		return SessionInfo{}, err
+	}
+	// Written on every start, so a failure (a full disk, permissions) never
+	// outlives its cause. Without the bridge there are no approvals and no
+	// plan mode, so the session does not start.
+	bridgePath, err := bridge.Ensure(dataDir)
+	if err != nil {
+		return SessionInfo{}, fmt.Errorf("brandy's bridge is not available: %v. Free disk space or fix the permissions of %s, then start the chat again", err, filepath.Join(dataDir, "extensions"))
 	}
 	cwd := strings.TrimSpace(req.Cwd)
 	if path != "" {
@@ -268,9 +282,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if trusted.Effective {
 		args = append(args, "--approve")
 	}
-	if bridgePath != "" {
-		args = append(args, "-e", bridgePath)
-	}
+	args = append(args, "-e", bridgePath)
 	if guardGate == "" {
 		guardGate = "off"
 	}
@@ -281,6 +293,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		if m.settings.Snapshot().AutoTitle {
 			autoTitle = "on"
 		}
+	}
+	testEvents := ""
+	if eventCounts != nil {
+		testEvents = "1"
 	}
 	env := append(os.Environ(),
 		"BRANDY_AGENT=1",
@@ -294,6 +310,9 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		"BRANDY_AGENT_COMPANION_ID="+req.CompanionID,
 		"BRANDY_AGENT_COMPANION_SESSION_ID="+companionSessionID,
 		"BRANDY_AGENT_AUTO_TITLE="+autoTitle,
+		// Always set, so a value in the user's environment never turns the
+		// bridge's test-only event counts on.
+		"BRANDY_AGENT_TEST_EVENTS="+testEvents,
 	)
 
 	s := &session{info: SessionInfo{
@@ -323,16 +342,31 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		return SessionInfo{}, errors.New("session id is already in use")
 	}
 	var companionReady atomic.Bool
+	hs := &handshake{bridgePath: bridgePath}
 	proc, err := startProcess(processOptions{
-		executable: exe,
+		executable: pi.Path,
 		cwd:        cwd,
 		args:       args,
 		env:        env,
 		onRecord: func(raw []byte) {
+			hs.observe(raw)
 			m.observe(id, raw)
 			emit(Event{SessionID: id, Kind: "event", Raw: RawJSON(raw)})
 		},
+		onResponse: hs.seal,
 		onUI: func(raw []byte) {
+			// The bridge's own status frames are for Go only, at every point
+			// in the session's life (fork, clone, and reload start it again).
+			switch key, text, ok := statusFrame(raw); {
+			case ok && key == bridgeStatusKey:
+				hs.receive(text)
+				return
+			case ok && key == bridgeEventsKey:
+				if eventCounts != nil {
+					eventCounts(id, decodeCounts(text))
+				}
+				return
+			}
 			if req.CompanionID != "" && isCompanionStatus(raw, req.CompanionID) {
 				companionReady.Store(true)
 			}
@@ -364,8 +398,13 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	}
 
 	state, err := s.fetchState(ctx, 20*time.Second)
-	// Pi emits session_start before serving RPC; its status frame confirms
-	// the bundled extension associated this session, even before Pi writes it.
+	// pi runs session_start before it serves RPC, and the bridge sends its
+	// handshake last in session_start, so it precedes the get_state answer.
+	if err == nil {
+		err = hs.check(pi.Version)
+	}
+	// The companion status frame confirms that the bridge associated this
+	// session, even before pi writes it.
 	if err == nil && req.CompanionID != "" && (!companionReady.Load() || state.SessionID != piID) {
 		err = errors.New("the bridge could not initialize the companion session")
 	}
@@ -658,7 +697,7 @@ func (m *Manager) NavigateTree(ctx context.Context, id, entryID string, summariz
 	}
 	_ = json.Unmarshal(resp.Data, &data)
 	if data.Disposition != "handled" {
-		return errors.New("tree navigation was not handled; restart the session to load the bridge")
+		return errors.New("pi did not run brandy's tree navigation command")
 	}
 	return nil
 }
