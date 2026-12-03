@@ -78,8 +78,16 @@ jobs:
     secrets:
       MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
 
+  # The packages about to be uploaded, installed once on clean machines.
+  install:
+    needs: [guard, build]
+    uses: ./.github/workflows/install.yml
+    with:
+      artifact-prefix: brandy-release
+      version: ${{ needs.guard.outputs.version }}
+
   upload:
-    needs: build
+    needs: [build, install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

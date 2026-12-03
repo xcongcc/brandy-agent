@@ -373,7 +373,8 @@ bun run test:smoke
 - 六个目标的交叉编译（只构建）。
 - 前端格式、lint、类型检查、bridge 测试、真实 pi 测试（`scripts/test-real-pi.sh`，Go 版本取自 `go.mod` 且不用 Go 缓存，Node 22.23.5）、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试，以及发布的 web 步骤（`release.sh web`：构建、崩溃探针检查、许可声明），产物作为 `ci-web` 上传。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
 - 文档站构建。
-- Windows 和 Linux 安装包（`package / windows`、`package / linux`）：发布用的打包工作流 `.github/workflows/package.yml`，以一次性更新密钥签名。它在 Linux 上为 amd64 和 arm64 构建 NSIS 安装器、deb、rpm 和更新归档，校验更新清单，并逐个核对安装包载荷与更新归档、Debian 和 rpm 元数据。不安装也不启动。见[发布工作流](release.zh.md#发布工作流)。
+- Windows 和 Linux 安装包（`package / windows`、`package / linux`）：发布用的打包工作流 `.github/workflows/package.yml`，以一次性更新密钥签名。它在 Linux 上为 amd64 和 arm64 构建 NSIS 安装器、deb、rpm 和更新归档，校验更新清单，并逐个核对安装包载荷与更新归档、Debian 和 rpm 元数据。见[发布工作流](release.zh.md#发布工作流)。
+- 这些安装包的安装检查（`install / windows (amd64)`、`install / windows (arm64)`、`install / deb (amd64)`、`install / deb (arm64)`、`install / rpm (amd64)`、`install / rpm (arm64)`）：`.github/workflows/install.yml` 在干净的 Windows runner、Ubuntu runner 或 Fedora 容器中安装每个安装包，检查已安装文件、版本资源、卸载条目、快捷方式、桌面条目和链接库，然后再移除。从不启动应用。见[发布工作流](release.zh.md#发布工作流)。
 - 在 Windows 上以 `-race` 对整个模块运行 Go vet 和测试（`windows-go`），并做上述跳过检查。其中包括 `internal/auth`（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app`（用假 pi 检查 pi 解析）。
 - 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，由 `frontend` 任务运行。
 
@@ -383,7 +384,7 @@ bun run test:smoke
 
 ## 已知缺口
 
-- Windows 和 Linux 没有完整的运行时 QA。CI 每次变更都构建并静态检查它们的安装包，但不安装也不启动。
+- Windows 和 Linux 没有完整的运行时 QA。CI 每次变更都构建、检查、安装并卸载它们的安装包，但从不启动应用。
 - 打包后的 WKWebView 没有自动化界面测试。
 - 更新安装路径需要手工验证。
 
