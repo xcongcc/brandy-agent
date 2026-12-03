@@ -59,6 +59,7 @@ async function withComposer(
     permissionMode?: PermissionPolicy;
     permissionOff?: PermissionOff;
     onPermissionMode?: (mode: PermissionPolicy) => void;
+    contextUsage?: { percent: number; tokens: number; contextWindow: number };
   },
   check: (
     input: HTMLTextAreaElement,
@@ -89,6 +90,7 @@ async function withComposer(
       thinking: options.thinking,
       permissionMode: mode,
       permissionOff: options.permissionOff,
+      contextUsage: options.contextUsage,
       onPermissionMode: options.onPermissionMode
         ? (next: PermissionPolicy) => {
             options.onPermissionMode!(next);
@@ -125,6 +127,30 @@ function pressEnter(input: HTMLTextAreaElement, init: KeyboardEventInit = {}) {
   });
   return event.defaultPrevented;
 }
+
+describe("the context button", () => {
+  const contextButton = (container: HTMLElement) =>
+    [...container.querySelectorAll("button")].find((button) =>
+      /^\d+%$/.test(button.textContent ?? ""),
+    )!;
+
+  it("is named starting with the percentage it shows", () =>
+    withComposer({}, (_input, _onSubmit, container) => {
+      const button = contextButton(container);
+      expect(button.textContent).toBe("0%");
+      expect(button.getAttribute("aria-label")).toBe("0% context used: waiting for usage data");
+    }));
+
+  it("names the token counts after the percentage", () =>
+    withComposer(
+      { contextUsage: { percent: 12.4, tokens: 1234, contextWindow: 200000 } },
+      (_input, _onSubmit, container) => {
+        const button = contextButton(container);
+        expect(button.textContent).toBe("12%");
+        expect(button.getAttribute("aria-label")).toBe("12% context used: 1,234 / 200,000 tokens");
+      },
+    ));
+});
 
 const imeSignals = [
   { isComposing: true, keyCode: 13 },

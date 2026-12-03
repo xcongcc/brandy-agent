@@ -232,7 +232,7 @@ export function Composer({
 
   const canSend =
     (draft.trim().length > 0 || (attachments?.length ?? 0) > 0) && !disabled && !submitting;
-  const contextPercent = contextUsage?.percent ?? null;
+  const percentShown = Math.round(contextUsage?.percent ?? 0);
   const contextTotal = contextUsage?.tokens ?? null;
   const contextWindow = contextUsage?.contextWindow ?? null;
   const systemTokens = contextBreakdown
@@ -253,7 +253,16 @@ export function Composer({
       : t("Context: {used} / {max} tokens ({percent}%)", {
           used: contextTotal.toLocaleString(localeTag()),
           max: contextWindow?.toLocaleString(localeTag()) ?? "?",
-          percent: Math.round(contextPercent ?? 0),
+          percent: percentShown,
+        });
+  // The name starts with the percentage the button shows (WCAG 2.5.3).
+  const contextButtonLabel =
+    contextTotal == null
+      ? t("{percent}% context used: waiting for usage data", { percent: percentShown })
+      : t("{percent}% context used: {used} / {max} tokens", {
+          percent: percentShown,
+          used: contextTotal.toLocaleString(localeTag()),
+          max: contextWindow?.toLocaleString(localeTag()) ?? "?",
         });
   const breakdownRows = contextBreakdown
     ? [
@@ -582,17 +591,15 @@ export function Composer({
               </span>
               <Popover onOpenChange={(open) => open && onContextOpen?.()}>
                 <PopoverTrigger
-                  aria-label={totalLabel}
+                  aria-label={contextButtonLabel}
                   className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border text-nano font-medium tabular-nums text-faint transition-colors hover:border-border-strong hover:bg-surface-2 hover:text-fg"
                 >
-                  {contextPercent == null ? "0%" : `${Math.round(contextPercent)}%`}
+                  {`${percentShown}%`}
                 </PopoverTrigger>
                 <PopoverContent className="w-72">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="text-label font-medium text-fg">{t("Context")}</span>
-                    <span className="text-micro tabular-nums text-faint">
-                      {contextPercent == null ? "0%" : `${Math.round(contextPercent)}%`}
-                    </span>
+                    <span className="text-micro tabular-nums text-faint">{`${percentShown}%`}</span>
                   </div>
                   <div className="mt-0.5 text-micro tabular-nums text-faint">{totalLabel}</div>
                   {contextBreakdown ? (

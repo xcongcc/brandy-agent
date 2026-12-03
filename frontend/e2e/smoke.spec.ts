@@ -1,0 +1,93 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+
+// Ctrl shortcuts (the preview defaults to macOS) and a fixed language.
+const start = "/?platform=linux&lang=en";
+
+/** Fails the test on any console error or uncaught page error. Warnings pass. */
+const test = base.extend<{ page: Page }>({
+  page: async ({ page }, use) => {
+    const errors: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(`console: ${message.text()}`);
+    });
+    page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+    await use(page);
+    expect(errors, errors.join("\n")).toEqual([]);
+  },
+});
+
+/** Presses Tab until the target has focus, at most ten times. */
+async function tabTo(page: Page, target: Locator) {
+  for (let presses = 0; presses < 10; presses++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  await expect(target).toBeFocused();
+}
+
+const composer = (page: Page) =>
+  page.getByRole("textbox", { name: "Ask pi to inspect, change, or explain…" });
+
+test("switches a chat, streams a reply, answers an approval, and opens Settings in Chinese", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+
+  // Switch to another chat.
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+
+  // Send a message and wait for the canned reply to finish streaming.
+  const main = page.getByRole("main");
+  await composer(page).fill("Check the rename path again");
+  await composer(page).press("Enter");
+  await expect(main.getByText("Working", { exact: true })).toBeVisible();
+  // The reply re-renders Markdown, Mermaid, and KaTeX on every delta, so the
+  // stream is CPU-bound: about 10 s on a 2-vCPU host.
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(main.getByRole("article").last()).toContainText("The old path alone was not enough");
+
+  // An approval takes focus only when focus is nowhere, in the dock, or in the
+  // composer; clicking the state pill leaves focus on the body.
+  await main.getByText("Ready", { exact: true }).click();
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("Control+K");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+  await page.keyboard.type("Preview approval");
+  await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  const approval = page.getByRole("region", { name: "Approval needed" });
+  await expect(approval).toBeFocused();
+  const deny = approval.getByRole("button", { name: "Deny" });
+  await tabTo(page, deny);
+  await page.keyboard.press("Enter");
+  await expect(approval).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+
+  // Settings by keyboard, then switch the language to Chinese.
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Language" }).click();
+  await page.getByRole("option", { name: "中文" }).click();
+  const settings = page.getByRole("dialog", { name: "设置" });
+  await expect(settings).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "让 pi 检查、修改或解释…" })).toBeVisible();
+});
+
+test("the start page has no WCAG 2.2 A or AA violations", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map(
+    (violation) =>
+      `${violation.id} (${violation.impact}): ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,
+  );
+  expect(report, report.join("\n")).toEqual([]);
+});

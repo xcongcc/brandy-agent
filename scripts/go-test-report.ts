@@ -1,5 +1,5 @@
 // Reads the `go test -json` output of the Windows CI job, prints the output of
-// failed tests, and checks the skipped tests against an allowlist in both
+// failed tests and builds, and checks the skipped tests against an allowlist in both
 // directions: a skip that is not listed fails, and so does a listed test that
 // now runs. docs-dev/testing.md describes the allowlist.
 import { existsSync, readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 type Event = {
   Action?: string;
   Package?: string;
+  ImportPath?: string;
   Test?: string;
   Output?: string;
   FailedBuild?: string;
@@ -63,6 +64,8 @@ export function parseAllowlist(text: string): Allowlist {
 export type Report = {
   /** Output of each failed test or package, in order. */
   failures: { name: string; output: string }[];
+  /** Diagnostics for each failed build, keyed by Go build import ID. */
+  buildFailures: { name: string; output: string }[];
   /** Packages without a final pass, fail, or skip, or whose build failed. */
   incomplete: string[];
   /** Skips missing from the allowlist, with the test's output. */
@@ -84,27 +87,38 @@ export function report(
   const result = new Map<string, string>();
   const packages = new Map<string, string | undefined>();
   const failedBuild = new Set<string>();
-  const order: string[] = [];
+  const buildOutput = new Map<string, string[]>();
+  const failedImports = new Set<string>();
+
+  function append(lines: Map<string, string[]>, key: string, chunk: string) {
+    const previous = lines.get(key);
+    if (previous) previous.push(chunk);
+    else lines.set(key, [chunk]);
+  }
 
   for (const line of json.split(/\r?\n/)) {
     if (!line.startsWith("{")) continue;
     const event = JSON.parse(line) as Event;
+    // Go build events are keyed by ImportPath, not the test event's Package.
+    if (event.Action === "build-output" && event.ImportPath && event.Output !== undefined) {
+      append(buildOutput, event.ImportPath, event.Output);
+    }
+    if (event.Action === "build-fail" && event.ImportPath) failedImports.add(event.ImportPath);
     if (!event.Package) continue;
     if (!packages.has(event.Package)) packages.set(event.Package, undefined);
     const key = event.Test ? `${event.Package} ${event.Test}` : event.Package;
     if (event.Action === "output" && event.Output !== undefined) {
-      if (!output.has(key)) {
-        output.set(key, []);
-        order.push(key);
-      }
-      output.get(key)!.push(event.Output);
+      append(output, key, event.Output);
     }
     if (event.Action !== "pass" && event.Action !== "fail" && event.Action !== "skip") continue;
     if (event.Test) {
       result.set(key, event.Action);
     } else {
       packages.set(event.Package, event.Action);
-      if (event.FailedBuild) failedBuild.add(event.Package);
+      if (event.FailedBuild) {
+        failedBuild.add(event.Package);
+        failedImports.add(event.FailedBuild);
+      }
     }
   }
 
@@ -129,11 +143,24 @@ export function report(
     return result.get(key) !== "skip" && (packages.get(pkg) === "pass" || !packages.has(pkg));
   });
   const missingFiles = [...list.tagged.keys()].filter((file) => !fileExists(file));
-  return { failures, incomplete, unexpected, stale, missingFiles, skipped: skips.length };
+  const buildFailures = [...failedImports].map((name) => ({
+    name,
+    output: (buildOutput.get(name) ?? []).join(""),
+  }));
+  return {
+    failures,
+    buildFailures,
+    incomplete,
+    unexpected,
+    stale,
+    missingFiles,
+    skipped: skips.length,
+  };
 }
 
 /** Prints the report and returns whether the skip check passed. */
 export function printReport(r: Report, log: (line: string) => void): boolean {
+  for (const { name, output } of r.buildFailures) log(`--- BUILD FAIL ${name}\n${output}`);
   for (const { name, output } of r.failures) log(`--- FAIL ${name}\n${output}`);
   if (r.incomplete.length > 0) {
     log(`packages without a result (build failure, panic, or timeout): ${r.incomplete.join(", ")}`);

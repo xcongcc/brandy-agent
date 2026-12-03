@@ -2,7 +2,7 @@
 
 [English](testing.md) | 简体中文
 
-brandy 的测试分为五层：前端单元测试、bridge 测试、Go 测试、真实 pi 测试和手工 QA。
+brandy 的测试分为六层：前端单元测试、bridge 测试、Go 测试、浏览器冒烟、真实 pi 测试和手工 QA。
 
 完整门禁：
 
@@ -16,7 +16,10 @@ bun run check
 bun run test
 bun run test:bridge
 bun run check:web
+bun run test:smoke
 ```
+
+`bun run test:smoke` 不在 `bun run check` 和 pre-commit 钩子里：它需要 Google Chrome 和一个空闲端口，还要多花半分钟左右。CI 会跑它；改了界面后请自己跑一遍。见[浏览器冒烟](#浏览器冒烟)。
 
 ## 测试分层
 
@@ -30,6 +33,7 @@ bun run check:web
 | 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
 | Go 测试报告 | `bun test scripts/go-test-report.test.ts` | Windows 跳过检查：失败测试的输出、未登记和已失效的跳过、忽略包级跳过、某个包没有结果时不比较、名称含空格的子测试、构建标签文件清单 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
+| 浏览器冒烟 | `bun run test:smoke` | 在 Google Chrome 里打开 mock 页面：加载时没有控制台错误、切换对话、发送消息并等流式回复结束、用键盘执行命令面板命令、审批请求获得焦点并用键盘作答、用快捷键打开设置、英文切到中文、对起始页运行 axe |
 | 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |
 
@@ -152,7 +156,7 @@ Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
 
 ### Windows 上的跳过
 
-CI 的 `windows-go` 任务在 Windows 上对整个模块运行 `go vet` 和 `go test -race`。`scripts/go-test-report.ts` 读取 `go test -json` 的输出，打印每个失败测试的输出，并把跳过的测试与 `scripts/go-skips-windows.txt` 双向比较：未登记的跳过让任务失败，已登记却运行了的测试也让任务失败。只有每个包都报告了结果才比较；构建失败、panic 或超时本身就会让任务失败。清单为每一项写明原因。类别如下：
+CI 的 `windows-go` 任务在 Windows 上对整个模块运行 `go vet` 和 `go test -race`。`scripts/go-test-report.ts` 读取 `go test -json` 的输出，打印失败构建和测试的诊断，并把跳过的测试与 `scripts/go-skips-windows.txt` 双向比较：未登记的跳过让任务失败，已登记却运行了的测试也让任务失败。只有每个包都报告了结果才比较；构建失败、panic 或超时本身就会让任务失败。清单为每一项写明原因。类别如下：
 
 - POSIX 权限位和 umask（Windows 使用 ACL）。
 - 文件系统 FIFO 和 `/dev/zero`；这些测试在 Windows 不编译的构建标签文件中，列在单独一节，所列文件必须存在。
@@ -279,6 +283,25 @@ bun run dev:web
 
 浏览器模式使用 mock 数据，不能代替真实 pi 测试。
 
+## 浏览器冒烟
+
+`frontend/e2e/smoke.spec.ts` 用 Playwright 在系统安装的 Google Chrome 里操作 `dev:web` 的 mock 页面（`channel: "chrome"`；Playwright 不下载浏览器）。配置在 `frontend/e2e/playwright.config.ts`。
+
+```sh
+bun run test:smoke
+```
+
+- 需要按常规方式安装的 Google Chrome。Playwright 提示 `npx playwright install chrome` 时不要照做，正常安装 Chrome 即可。
+- 它自己在 5179 端口启动 Vite，结束后关闭。5173 上的 `dev:web` 不受影响；5179 被占用时直接失败（`strictPort`），不会去测别的服务。
+- 页面从 `/?platform=linux&lang=en` 打开，所以快捷键用 `Ctrl`，界面从英文开始。定位器使用角色和英文原文。
+- 任何控制台错误或未捕获的页面错误都会让测试失败；警告不会。
+- 无障碍测试对起始页运行 axe，标签为 `wcag2a`、`wcag2aa`、`wcag21a`、`wcag21aa`、`wcag22a` 和 `wcag22aa`，要求没有违规。
+- 失败时，`test-results/<测试>/` 里有 `trace.zip`（`bunx playwright show-trace <路径>`）和截图。CI 里的 `browser-smoke-results` artifact 保存同样的文件。
+
+它使用 mock 数据：不能代替 `bun run dev`、真实 pi 测试或手工 WebKit 检查（打包应用运行在 WKWebView 或 WebKitGTK 里，不是 Chrome）。
+
+不稳定测试的处理：本地和 CI 都不重试。PR 上的冒烟失败就是真实失败。如果是测试本身写错了（定位器、顺序），在这个 PR 或紧接着的 PR 里修好再合并其他改动；不要加重试、固定等待、`test.skip` 或 `test.fixme`。等待一律用基于页面自身状态的 web-first 断言，不用 sleep。修好的不稳定原因记到[常见陷阱](pitfalls.zh.md)。
+
 ## 记录验证结果
 
 记录受测构建的版本、提交、操作系统、架构及命令。标明跳过的平台，以及检查使用的是真实 pi、测试夹具还是浏览器预览。不沿用其他构建的验证结果。
@@ -325,7 +348,7 @@ bun run dev:web
 
 - Go 格式、模块整洁、构建、vet，以及 `-race` 下的测试。
 - 六个目标的交叉编译（只构建）。
-- 前端格式、lint、类型检查、bridge 测试、Vitest、发布辅助脚本和工作流测试、构建。
+- 前端格式、lint、类型检查、bridge 测试、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试、构建。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
 - 文档站构建。
 - 在 Windows 上以 `-race` 对整个模块运行 Go vet 和测试（`windows-go`），并做上述跳过检查。其中包括 `internal/auth`（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app`（用假 pi 检查 pi 解析）。
 - 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。

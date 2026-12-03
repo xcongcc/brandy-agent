@@ -48,6 +48,7 @@ Open `http://localhost:5173`. Browser mode uses mock data and a mock chat stream
 | `bun run audit` | Known-vulnerability scan of Go and npm dependencies (needs network) |
 | `bun run test` | Frontend Vitest |
 | `bun run test:bridge` | bridge Bun tests |
+| `bun run test:smoke` | Browser smoke of the mock page in Google Chrome (see [Testing](testing.md#browser-smoke)) |
 | `bun run build` | Build the local app |
 | `bun run build:web` | Build the frontend only |
 | `bun run generate` | Generate `frontend/src/mygo.ts` |
@@ -67,6 +68,8 @@ The full gate `scripts/check.sh` needs Go, bun, and `jq` (the release script tes
 8. Frontend Vitest.
 9. Production frontend build.
 10. User documentation build in English and Chinese.
+
+The browser smoke (`bun run test:smoke`) is not in `scripts/check.sh` or the pre-commit hook, the one CI `frontend` step the gate leaves out: it needs Google Chrome and a free port, and adds about half a minute. CI runs it on every pull request. Run it yourself after interface changes; [Testing](testing.md#browser-smoke) has the details.
 
 Before a commit:
 

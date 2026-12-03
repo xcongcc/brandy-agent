@@ -45,13 +45,23 @@ function LocaleFallback({ children }: { children: ReactNode }) {
 
 let globalHandlers = false;
 
+/**
+ * The browser reports these when ResizeObserver notifications move to the next
+ * frame. They carry no exception and do not mean anything failed.
+ */
+const benignResizeObserverMessages = new Set([
+  "ResizeObserver loop completed with undelivered notifications.",
+  "ResizeObserver loop limit exceeded",
+]);
+
 /** Records errors that no boundary sees: event handlers and promises. */
 export function installGlobalErrorHandlers() {
   if (globalHandlers) return;
   globalHandlers = true;
-  window.addEventListener("error", (event) =>
-    recordUiError("window", event.error ?? event.message),
-  );
+  window.addEventListener("error", (event) => {
+    if (event.error == null && benignResizeObserverMessages.has(event.message)) return;
+    recordUiError("window", event.error ?? event.message);
+  });
   window.addEventListener("unhandledrejection", (event) => recordUiError("promise", event.reason));
 }
 

@@ -49,6 +49,7 @@ test("passes when the skips equal the allowlist", () => {
   const r = report(passing.join("\n"), list, exists);
   expect(r).toEqual({
     failures: [],
+    buildFailures: [],
     incomplete: [],
     unexpected: [],
     stale: [],
@@ -124,6 +125,40 @@ test("does not compare skips when a package has no result or failed to build", (
   const lines: string[] = [];
   expect(printReport(build, (line) => lines.push(line))).toBe(false);
   expect(lines.join("\n")).toContain("skips were not compared");
+});
+
+test("prints only failed builds' diagnostics using their Go import IDs", () => {
+  const json = [
+    ...passing,
+    ev({
+      Action: "build-output",
+      ImportPath: "m/shared",
+      Output: "shared.go:7: undefined: name\n",
+    }),
+    ev({ Action: "build-output", ImportPath: "m/a.test", Output: "successful build warning\n" }),
+    ev({ Action: "build-output", ImportPath: "m/shared", Output: "second diagnostic\n" }),
+    ev({ Action: "build-fail", ImportPath: "m/shared" }),
+    ev({ Action: "fail", Package: "m/b", FailedBuild: "m/shared" }),
+    ev({ Action: "fail", Package: "m/c", FailedBuild: "m/shared" }),
+  ].join("\n");
+  const lines: string[] = [];
+  expect(printReport(report(json, list, exists), (line) => lines.push(line))).toBe(false);
+  expect(lines.filter((line) => line.startsWith("--- BUILD FAIL"))).toEqual([
+    "--- BUILD FAIL m/shared\nshared.go:7: undefined: name\nsecond diagnostic\n",
+  ]);
+  expect(lines.join("\n")).not.toContain("successful build warning");
+});
+
+test("prints build output named by a package's FailedBuild event", () => {
+  const json = [
+    ...passing,
+    ev({ Action: "build-output", ImportPath: "m/b.test", Output: "link: undefined symbol\n" }),
+    ev({ Action: "fail", Package: "m/b", FailedBuild: "m/b.test" }),
+  ].join("\n");
+  const lines: string[] = [];
+  expect(printReport(report(json, list, exists), (line) => lines.push(line))).toBe(false);
+  expect(lines).toContain("--- BUILD FAIL m/b.test\nlink: undefined symbol\n");
+  expect(lines).toContain("skips were not compared");
 });
 
 test("fails when a listed build-tagged file does not exist", () => {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event, SessionInfo } from "../mygo";
 import { clearUiErrors, uiErrors } from "../lib/ui-errors";
 import { startAgentEvents, useChat } from "../store/chat";
-import { renderRoot } from "./root";
+import { installGlobalErrorHandlers, renderRoot } from "./root";
 
 const control = vi.hoisted(() => ({ fail: false }));
 const mocks = vi.hoisted(() => ({
@@ -114,5 +114,35 @@ describe("renderRoot", () => {
     // Subscribing again reuses the page's subscription.
     startAgentEvents();
     expect(mocks.onAgentEvent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("installGlobalErrorHandlers", () => {
+  function dispatchError(init: ErrorEventInit) {
+    window.dispatchEvent(new ErrorEvent("error", init));
+  }
+
+  it("skips only the exact ResizeObserver notices that carry no error", () => {
+    installGlobalErrorHandlers();
+    dispatchError({ message: "ResizeObserver loop completed with undelivered notifications." });
+    dispatchError({ message: "ResizeObserver loop limit exceeded" });
+    expect(uiErrors()).toEqual([]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it("still records near-miss messages and real errors", () => {
+    installGlobalErrorHandlers();
+    dispatchError({ message: "ResizeObserver loop completed with undelivered notifications" });
+    dispatchError({
+      message: "ResizeObserver loop limit exceeded",
+      error: new Error("ResizeObserver loop limit exceeded"),
+    });
+    dispatchError({ message: "Uncaught TypeError: x is undefined", error: new TypeError("x") });
+    expect(uiErrors().map((record) => [record.region, record.count])).toEqual([
+      ["window", 1],
+      ["window", 1],
+      ["window", 1],
+    ]);
+    expect(consoleError).toHaveBeenCalledTimes(3);
   });
 });
