@@ -1152,6 +1152,16 @@ export function ProviderForm({
     }
     patch({ models });
   };
+  // A removed row takes its note along, so the same id typed again has none.
+  const removeModel = (index: number) => {
+    const id = input.models[index]?.id.trim() ?? "";
+    if (notes?.has(id)) {
+      const byId = new Map(notes);
+      byId.delete(id);
+      setFetchNotes({ key: requestKey, byId });
+    }
+    patch({ models: input.models.filter((_, i) => i !== index) });
+  };
   const addFetchedModels = (models: ProviderModel[], added: ListedModel[]) => {
     const byId = new Map(notes);
     for (const model of added) {
@@ -1247,7 +1257,12 @@ export function ProviderForm({
       ) : null}
 
       <div className="mt-3 border-t border-border pt-2.5">
-        <ProviderModelFetch input={input} busy={busy} onModelsChange={addFetchedModels} />
+        <ProviderModelFetch
+          input={input}
+          busy={busy}
+          undeclared={input.models.filter((m) => notes?.get(m.id.trim())?.undeclared.length).length}
+          onModelsChange={addFetchedModels}
+        />
         <div className="mt-1.5 space-y-1.5">
           {input.models.map((model, index) => (
             <ProviderModelRow
@@ -1257,7 +1272,7 @@ export function ProviderForm({
               note={notes?.get(model.id.trim())}
               busy={busy}
               onChange={(next) => patchModel(index, next)}
-              onRemove={() => patch({ models: input.models.filter((_, i) => i !== index) })}
+              onRemove={() => removeModel(index)}
             />
           ))}
         </div>

@@ -151,8 +151,8 @@ Instead of typing each model ID, you can ask the provider which models it has:
    add every listed model that is not in the form yet. Each check adds a model
    row to the form; unchecking removes that row. Model IDs you typed yourself
    stay, and rows already in the form are not changed. A provider can have at
-   most 500 models; when Add all reaches that limit, a note says how many it
-   added and how many it skipped.
+   most 500 models; when Add all reaches that limit, or the form is already
+   full, a note says how many it added and how many it skipped.
 4. Check context, maximum output, and reasoning on the new rows, then click
    **Save provider**. Nothing is saved before that, and the default model does
    not change.
@@ -160,7 +160,8 @@ Instead of typing each model ID, you can ask the provider which models it has:
 A new row is filled with what the provider declares about the model: its
 context window, its maximum output, and reasoning when the provider says the
 model supports it. Fields the provider does not declare stay empty and show
-**Not declared**; pi then uses its default. When the provider declares a value
+**Not declared**; pi then uses its default. A line under the list says how
+many added models have such fields. When the provider declares a value
 brandy cannot use, such as a negative number, text, or a maximum output larger
 than the context window, the field stays empty and the row shows **Needs
 manual check** with the reason. Fill it in yourself.

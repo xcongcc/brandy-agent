@@ -13,7 +13,9 @@ import (
 // number is a gateway error or a placeholder, so it is flagged, not used.
 const maxDeclaredTokens = 100_000_000
 
-// maxIssueValue bounds ParamIssue.Value, the JSON number text of a value.
+// maxIssueValue bounds ParamIssue.Value, the JSON number text of a value. A
+// longer text is dropped, not cut: a cut copy of an echoed key would no longer
+// contain the whole key, so addModel's secret check would miss it.
 const maxIssueValue = 32
 
 // Codes of ParamIssue. The page maps each to a message.
@@ -152,7 +154,7 @@ func tokenCount(value any) (n int, code, text string) {
 	}
 	text = string(number)
 	if len(text) > maxIssueValue {
-		text = text[:maxIssueValue-1] + "…"
+		text = ""
 	}
 	parsed, _, err := big.ParseFloat(string(number), 10, 128, big.ToNearestEven)
 	if err != nil {

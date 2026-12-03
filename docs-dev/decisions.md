@@ -1216,8 +1216,9 @@ path, code); an output limit above the declared context window is not
 prefilled either. A value that cannot be read drops only that parameter, never
 the model. The credential boundary is unchanged: the parameters are integers
 and a flag, an issue's key path comes from brandy's own table, and its value is
-only the JSON number text, cut to 32 characters and dropped when it contains a
-resolved secret, so no provider string reaches the page through them.
+only the JSON number text of at most 32 characters (a longer text is dropped,
+not cut, so a cut copy of an echoed key cannot slip past the check) and is
+dropped when it contains a resolved secret, so no provider string reaches the page through them.
 
 **Alternatives.** A `fetch` in the webview (CORS, the key in the devtools
 network log, and the stored key would have to reach the page); the bridge

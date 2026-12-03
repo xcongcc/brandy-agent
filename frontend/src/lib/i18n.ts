@@ -763,8 +763,9 @@ export const zh = {
   reasoning: "推理",
   "Needs manual check": "需人工确认",
   "Not declared": "未声明",
-  "Not declared by the provider: {fields}. Left empty, pi uses its default.":
-    "提供商未声明：{fields}。留空时 pi 使用它的默认值。",
+  "Not declared by the provider; pi uses its default": "提供商未声明；pi 使用它的默认值",
+  "{count} added models don't declare context or max output; fields marked Not declared stay empty and pi uses its default.":
+    "{count} 个已添加的模型未声明上下文或最大输出；标为「未声明」的字段留空，pi 使用它的默认值。",
   "{source} is not a number.": "{source} 不是数字。",
   "{source} is not a positive number.": "{source} 不是正数。",
   "{source} is not a whole number.": "{source} 不是整数。",

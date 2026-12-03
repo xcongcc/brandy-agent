@@ -95,9 +95,9 @@ func TestDeclaredParams(t *testing.T) {
 			[]ParamIssue{issue(FieldContextWindow, "context_length", IssueTooLarge, "1e400"), issue(FieldMaxTokens, "max_tokens", IssueTooLarge, "100000001")},
 		},
 		{
-			"long number text is capped",
+			"long number text is dropped",
 			`{"id":"m","context_length":` + strings.Repeat("9", 60) + `}`, 0, 0, false,
-			[]ParamIssue{issue(FieldContextWindow, "context_length", IssueTooLarge, strings.Repeat("9", 31)+"…")},
+			[]ParamIssue{issue(FieldContextWindow, "context_length", IssueTooLarge, "")},
 		},
 		{
 			"an invalid first name is not replaced by a later one",
@@ -205,5 +205,25 @@ func TestListModelsDropsIssueValuesThatEchoSecrets(t *testing.T) {
 	data, _ := json.Marshal(got)
 	if bytes.Contains(data, []byte(key)) {
 		t.Fatalf("key reached the result: %s", data)
+	}
+}
+
+// A key longer than an issue value can hold must not reach the page cut
+// short either: the value is dropped, not truncated.
+func TestListModelsDropsLongIssueValuesThatEchoSecrets(t *testing.T) {
+	setupList(t)
+	key := "1234567890123456789012345678901234567890"
+	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		echoed := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		jsonReply(w, 200, `{"data":[{"id":"m","context_length":`+echoed+`}]}`)
+	})
+	got := listNow(t, ListModelsRequest{Create: true, API: "openai-completions", BaseURL: srv.URL, APIKey: key})
+	want := []ParamIssue{{Field: FieldContextWindow, Source: "context_length", Code: IssueTooLarge}}
+	if len(got.Models) != 1 || !reflect.DeepEqual(got.Models[0].Issues, want) {
+		t.Fatalf("models = %+v", got.Models)
+	}
+	data, _ := json.Marshal(got)
+	if bytes.Contains(data, []byte(key[:16])) {
+		t.Fatalf("part of the key reached the result: %s", data)
 	}
 }

@@ -395,11 +395,19 @@ describe("ProviderModelFetch", () => {
       "Not declared",
       "Not declared",
     ]);
-    expect(row("d-4").textContent).toContain(
-      "Not declared by the provider: Context, Max output. Left empty, pi uses its default.",
+    expect(numberInputs(row("d-4")).map((el) => el.getAttribute("aria-description"))).toEqual([
+      "Not declared by the provider; pi uses its default",
+      "Not declared by the provider; pi uses its default",
+    ]);
+    expect(numberInputs(row("b-2")).map((el) => el.getAttribute("aria-description"))).toEqual([
+      null,
+      null,
+    ]);
+    // One summary line, not a sentence per row.
+    expect(row("d-4").textContent).not.toContain("Not declared");
+    expect(status()).toContain(
+      "1 added models don't declare context or max output; fields marked Not declared stay empty and pi uses its default.",
     );
-    expect(row("b-2").textContent).not.toContain("Not declared");
-    expect(row("a-1").textContent).not.toContain("Not declared");
 
     // Editing a field drops what the note said about it.
     const context = numberInputs(row("c-3"))[0]!;
@@ -416,11 +424,48 @@ describe("ProviderModelFetch", () => {
     // A single pick also prefills; deselecting and picking again keeps notes.
     await pressWithMouse(option("d-4"));
     await pressWithMouse(option("d-4"));
-    expect(row("d-4").textContent).toContain("Not declared by the provider");
+    expect(numberInputs(row("d-4"))[0]!.placeholder).toBe("Not declared");
     // The notes belong to the list: a new base URL drops both.
     edit({ baseUrl: "https://other.example/v1" });
-    expect(row("d-4").textContent).not.toContain("Not declared");
     expect(numberInputs(row("d-4"))[0]!.placeholder).toBe("128000");
+    expect(numberInputs(row("d-4"))[0]!.getAttribute("aria-description")).toBeNull();
+  });
+
+  it("drops a removed row's note, so the same id typed again has none", async () => {
+    renderForm(draft());
+    await fetchModels();
+    await answer({ models: listed });
+    await pressWithMouse(option("c-3"));
+    await act(async () => {});
+    expect(row("c-3").textContent).toContain("Needs manual check");
+    const remove = [...row("c-3").querySelectorAll<HTMLElement>("[aria-label='Remove model']")];
+    await act(async () => remove[0]!.click());
+    expect(latest.models).toEqual([]);
+    await act(async () => buttonNamed("Add model")!.click());
+    const id = host.querySelector<HTMLInputElement>("input[aria-label='Model id']")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(id, "c-3");
+      id.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(latest.models.map((m) => m.id)).toEqual(["c-3"]);
+    expect(row("c-3").textContent).not.toContain("Needs manual check");
+  });
+
+  it("says Add all skipped every model when the draft is full", async () => {
+    latest = draft({
+      models: Array.from({ length: 500 }, (_, i) => ({ id: `m${i}`, name: "", reasoning: false })),
+    });
+    function Host() {
+      const [input] = useState(latest);
+      return createElement(ProviderModelFetch, { input, busy: false, onModelsChange: () => {} });
+    }
+    act(() => root.render(createElement(Host)));
+    await fetchModels();
+    await answer({ models: [{ id: "m0" }, { id: "n1" }, { id: "n2" }] });
+    expect(host.textContent).not.toContain("Add all");
+    expect(status()).toContain(
+      "Added 0 models. Skipped 2: a provider can have at most 500 models.",
+    );
   });
 
   it("caps Add all at 500 models and says how many it skipped", async () => {
@@ -467,8 +512,12 @@ describe("ProviderModelFetch", () => {
     await act(async () => buttonNamed("全部添加（4 个）")!.click());
     expect(row("c-3").textContent).toContain("需人工确认");
     expect(row("c-3").textContent).toContain("context_length (-1) 不是正数。");
-    expect(row("d-4").textContent).toContain(
-      "提供商未声明：上下文、最大输出。留空时 pi 使用它的默认值。",
+    expect(numberInputs(row("d-4"))[0]!.placeholder).toBe("未声明");
+    expect(numberInputs(row("d-4"))[0]!.getAttribute("aria-description")).toBe(
+      "提供商未声明；pi 使用它的默认值",
+    );
+    expect(status()).toContain(
+      "2 个已添加的模型未声明上下文或最大输出；标为「未声明」的字段留空，pi 使用它的默认值。",
     );
   });
 });

@@ -69,10 +69,13 @@ export function requestKeyOf(input: ProviderInput): string {
 export function ProviderModelFetch({
   input,
   busy,
+  undeclared = 0,
   onModelsChange,
 }: {
   input: ProviderInput;
   busy: boolean;
+  /** How many rows added from the list lack a declared context or max output. */
+  undeclared?: number;
   onModelsChange: (models: ProviderModel[], added: ListedModel[]) => void;
 }) {
   const requestKey = requestKeyOf(input);
@@ -109,6 +112,12 @@ export function ProviderModelFetch({
   const values = input.models.map((m) => m.id.trim()).filter((id) => fetchedIds.has(id));
   // What "Add all" would add now: the count is after the 500-model cap.
   const addAll = fetched ? addFetched(input.models, fetched, MAX_PROVIDER_MODELS) : null;
+  // At the cap, Add all has nothing to add; say so instead of hiding it.
+  const bulkNote =
+    bulk ??
+    (addAll && addAll.added.length === 0 && addAll.skipped > 0
+      ? { added: 0, skipped: addAll.skipped }
+      : null);
 
   // A new list focuses its search field and then opens, so the user can type
   // at once. Base UI closes a list whose field does not have focus.
@@ -256,11 +265,19 @@ export function ProviderModelFetch({
             ) : null}
           </p>
         ) : null}
-        {bulk ? (
+        {fetched && undeclared > 0 ? (
+          <p className="mt-1 text-micro text-faint">
+            {t(
+              "{count} added models don't declare context or max output; fields marked Not declared stay empty and pi uses its default.",
+              { count: undeclared.toLocaleString(localeTag()) },
+            )}
+          </p>
+        ) : null}
+        {bulkNote ? (
           <p className="mt-1 text-micro text-warning">
             {t("Added {added} models. Skipped {skipped}: a provider can have at most 500 models.", {
-              added: bulk.added.toLocaleString(localeTag()),
-              skipped: bulk.skipped.toLocaleString(localeTag()),
+              added: bulkNote.added.toLocaleString(localeTag()),
+              skipped: bulkNote.skipped.toLocaleString(localeTag()),
             })}
           </p>
         ) : null}

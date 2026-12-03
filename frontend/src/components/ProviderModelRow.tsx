@@ -49,6 +49,8 @@ export function ProviderModelRow({
   const hasErrors = Object.keys(errors).length > 0;
   const hasMap = Object.keys(model.thinkingLevelMap ?? {}).length > 0;
   const undeclared = (field: "contextWindow" | "maxTokens") => !!note?.undeclared.includes(field);
+  const undeclaredHint = (field: "contextWindow" | "maxTokens") =>
+    undeclared(field) ? t("Not declared by the provider; pi uses its default") : undefined;
   return (
     <div className="space-y-1.5 rounded-md border border-border bg-surface px-2 py-1.5">
       <div className="flex gap-1.5">
@@ -89,6 +91,7 @@ export function ProviderModelRow({
               onChange({ contextWindow: e.target.value ? Number(e.target.value) : 0 })
             }
             placeholder={undeclared("contextWindow") ? t("Not declared") : "128000"}
+            aria-description={undeclaredHint("contextWindow")}
             className="w-28 text-label"
           />
         </label>
@@ -100,6 +103,7 @@ export function ProviderModelRow({
             value={model.maxTokens ?? ""}
             onChange={(e) => onChange({ maxTokens: e.target.value ? Number(e.target.value) : 0 })}
             placeholder={undeclared("maxTokens") ? t("Not declared") : "16384"}
+            aria-description={undeclaredHint("maxTokens")}
             className="w-28 text-label"
           />
         </label>
@@ -113,15 +117,6 @@ export function ProviderModelRow({
           {t("Reasoning")}
         </CheckboxField>
       </div>
-      {note && note.undeclared.length > 0 ? (
-        <p className="text-micro text-faint">
-          {t("Not declared by the provider: {fields}. Left empty, pi uses its default.", {
-            fields: note.undeclared
-              .map((field) => (field === "contextWindow" ? t("Context") : t("Max output")))
-              .join(t(", ")),
-          })}
-        </p>
-      ) : null}
       {note && note.issues.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusPill tone="warning">{t("Needs manual check")}</StatusPill>
