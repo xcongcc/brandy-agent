@@ -4,6 +4,7 @@ import {
   mockBootstrap,
   mockLanguage,
   mockPiListModels,
+  mockSearchSessions,
   mockTakeTitle,
   mockTrackTitle,
   setMockPreferences,
@@ -83,5 +84,15 @@ describe("the preview's model list", () => {
     const call = mockPiListModels({ ...req, baseUrl: "https://slow.example" }, controller.signal);
     controller.abort(new Error("stopped"));
     await expect(call).rejects.toThrow("stopped");
+  });
+});
+
+describe("the preview's session search", () => {
+  it("returns hits and rejects an aborted search like the Go call", async () => {
+    const hits = await mockSearchSessions("cache", new AbortController().signal);
+    expect(hits.map((hit) => hit.snippet)).toEqual(["…cache…", "…cache…"]);
+    const controller = new AbortController();
+    controller.abort(new Error("superseded"));
+    await expect(mockSearchSessions("cache", controller.signal)).rejects.toThrow("superseded");
   });
 });

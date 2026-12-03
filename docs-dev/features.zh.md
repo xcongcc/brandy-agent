@@ -242,12 +242,14 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 
 - 先匹配标题。
 - 每个会话最多读取 2 MB。会话超过该上限时，读到的部分无法确认活动叶，因此只匹配标题。
+- 只有原始字节可能包含查询的会话才会解码（`rawFilter`）：转成小写的查询必须出现在会话字节中，这些字节转成小写后写入单独的缓冲区。解码读取原始字节，因此摘录保持原来的大小写。转小写逐个字符映射，所以只要匹配到的每个字符都按原样写出，解码文本中的匹配也是原始字节中的匹配。因此，查询含 `"`、`\`、控制字符（JSON 会转义它们）或 U+FFFD（无效字节和孤立代理项转义都解码为它）时不做过滤；会话中只要有其他字符的真实转义（`\/`、U+0020 及以上且不是代理项的 `\uXXXX` 转义，或转义的代理对；奇数个反斜杠之后的转义才是真实转义），就不经过滤直接解码。ASCII 查询只把 A–Z 转成小写，除非会话中有 U+212A 或 U+0130，这是 ASCII 之外仅有的两个转小写后落入 ASCII 的字符。
+- 它接收调用的上下文，在每个会话之前和每次读取之前检查；每次读取最多 64 KB。被取消的搜索返回上下文的错误，mygo 丢弃这次回复。
 - 摘要读取按路径、cwd、mtime 和 size 缓存。
 - `List` 在 `~/.brandy-agent/sessions/` 中按文件头的 cwd 筛选会话，不扫描终端 pi 的历史。
 
-`CommandPalette` 防抖 180 ms，合并命令动作和会话命中。
+`CommandPalette` 防抖 180 ms，合并命令动作和会话命中。每次搜索都有一个 `AbortController`（`Sessions.search.with({ signal })`，与 `PiConfig.listModels` 相同）；新的查询、关闭面板或切换工作区都会中止它，从而停止 Go 端的扫描，中止之后才到达的结果会被丢弃。
 
-测试：`internal/sessions/sessions_test.go`。
+测试：`internal/sessions/sessions_test.go`、`internal/sessions/search_test.go`、`frontend/src/components/CommandPalette.test.ts`。
 
 ## 设置与界面语言
 

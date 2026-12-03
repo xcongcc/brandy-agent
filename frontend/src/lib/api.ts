@@ -187,24 +187,18 @@ export const api = {
     if (!insideShell && MOCK) return [(await loadMock()).mockSummary()];
     return Sessions.list(workspace, limit);
   },
-  async searchSessions(workspace: string, query: string, limit = 12): Promise<SearchHit[]> {
-    if (!insideShell && MOCK) {
-      const hit = (await loadMock()).mockSummary();
-      // The second hit is a session without a name or user text (an image-only
-      // prompt), whose list title is empty.
-      return [
-        { ...hit, snippet: `…${query}…`, role: "assistant" },
-        {
-          ...hit,
-          id: "mock-untitled",
-          path: `${hit.path}.untitled`,
-          title: "",
-          snippet: `…${query}…`,
-          role: "assistant",
-        },
-      ];
-    }
-    return Sessions.search(workspace, query, limit);
+  /**
+   * Searches session text for the command palette. Aborting the signal
+   * cancels the Go scan and rejects the promise.
+   */
+  async searchSessions(
+    workspace: string,
+    query: string,
+    limit: number,
+    signal: AbortSignal,
+  ): Promise<SearchHit[]> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSearchSessions(query, signal);
+    return Sessions.search.with({ signal })(workspace, query, limit);
   },
   async readSession(path: string): Promise<Transcript> {
     if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);

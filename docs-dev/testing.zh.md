@@ -333,7 +333,7 @@ bun run test:smoke
 | --- | --- |
 | 会话首屏读取 | 显示读取最多读 `maxBytes + 1` 字节（`internal/sessions` 中的 `TestReadBudgetBoundsOversizedLineAndFork`、`TestReadBudgetExactSize`）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
 | 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。 |
-| 命令面板搜索 | `Search` 通过 `readAt(…, maxSearchBytes)` 读取每个会话（`internal/sessions/sessions.go`），因此上面的读取预算测试限定了每个会话读取的字节数。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配，它不统计字节。 |
+| 命令面板搜索 | `Search` 每个会话最多读取 `maxSearchBytes + 1` 字节，每次读取最多 64 KB。上下文被取消后它不再读取任何字节，并返回 `context.Canceled`（`internal/sessions` 中的 `TestSearchStopsReadingAfterCancel`、`TestSearchWithCancelledContextOpensNoSession`）。20 个会话中只有原始字节包含查询的那个会被解码（`TestSearchDecodesOnlyCandidateSessions`），`TestSearchPrefilterNeverRejectsAMatch` 检查字节过滤保留解码能找到的每个匹配。新的查询或关闭面板会中止进行中的调用（`components/CommandPalette.test.ts`）。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配。 |
 | 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。已结束的代码块不再重新高亮，Streamdown 的选项保持同一对象（`components/Markdown.test.ts`）。 |
 | 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
 | 在对话中查找 | 每行文本只折叠一次（`lib/transcript-search.test.ts`，「findInTranscript cache」）。在 2,000 行上每次按键调用一次 `findInTranscript`（`components/SessionTranscript.test.ts`）。 |
@@ -364,6 +364,12 @@ bun run test:smoke
   - 结果，固定步长：1 万字符时每次更新 9.4 → 4.7 ms；4 万字符时 19.4 → 8.5 ms，流式输出在修复前用时 10.7 s，修复后 8.4 s，理想值 8.0 s。
   - 结果，token 回放（各 3 次）：每次更新 7.2–10.5 → 2.8–3.0 ms；主线程工作合计 33.0–48.3 → 13.0–13.5 s；流式输出在修复前用时 84.9–91.0 s，修复后 74.9–75.0 s，理想值 73.3 s。每次更新的紧急渲染（`useDeferredValue` 追上之前）在修复前中位数 2.3–2.7 ms（p95 4.1–8.7 ms），修复后 0.1 ms（p95 0.2 ms），因为 Streamdown 根组件的 memo 现在生效了。
   - 浏览器冒烟的 mock 回复（502 字符，84 次更新，理想值 2.0 s）在整个应用的生产构建中约 2.5 s，修复与否都一样；在开发服务器上是 5–7 s：开发服务器上的时间来自开发版 React 和会话记录外围的应用（#25），不是 Markdown。交付机器尚未测量，WebKit 也没有测量。
+- 命令面板无匹配搜索（#22），2026-12-03。
+  - 数据：一个工作区中 150 个约 1.8 MB 的会话（共 273.7 MB），合成的 pi v3 条目：每轮一条用户消息，1–6 步助手消息（思考、文本和一个带用量的 `toolCall`）加 0.5–6.5 KB 的工具结果（十分之一为 20–50 KB），最后一条回答；与 `JSON.stringify` 一样不做 HTML 转义。每个会话都在 2 MB 内容预算之内，因此每个都会被读取，这是最坏情况。
+  - 机器：Linux x86_64，Intel Xeon Platinum 8259CL，2 vCPU，共享开发主机，`GOMAXPROCS=1`。不是交付机器。
+  - 缓存：页缓存已热。第一次调用前清空摘要缓存，因此包含一次冷的 `List(150)`；之后是热调用。
+  - 命令：`internal/sessions` 中的一次性测试，生成一次数据，然后以查询 `zqxj nomatch` 计时 `Search`，分别在改动前的 `main` 和改动上运行。该测试不提交。
+  - 结果：改动前第一次调用 5.6–5.7 s，热调用 4.9–5.2 s；改动后第一次调用 1.28 s，热调用 0.60–0.66 s。第一次调用现在主要是冷的 `List`。改动前，每次防抖后的按键都会启动这样一次扫描，被取代的扫描会一直跑完；现在页面会中止它。
 
 ## CI
 

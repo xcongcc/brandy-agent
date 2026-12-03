@@ -472,3 +472,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-104：工具调用参数增量绕过了 coalescer
 **证据。** #23：coalescer 只合并 `text_delta` 和 `thinking_delta`；`toolcall_delta` 走直接转发分支，1000 个参数 token 变成 1000 个 IPC 事件，每个还会 flush 待处理文本。页面上 `reduceEvent` 为每一个都新建实时消息，尽管它并不显示参数，所以流式写出整个文件的 `write` 或 `edit` 调用每个 token 都会重新渲染对话。没有任何代码读取 `toolcall_delta`。
 **规则。** 每种逐 token 的 `message_update` 子类型要么在 coalescer 中合并，要么根本不转发。合并后的工具调用增量保持 pi 的 `message_update` 形状，带上最后一个顶层 `usage`（pi 没有发送时省略，不写成 `null`）；pi 在每次更新中都以对象发送 `usage`。页面在事件没有改变任何内容时不更新 store，并按字段比较用量，因为 `normalizeUsage` 每次都返回新对象。由 `TestCoalescerMergesToolcallDeltas`、`TestCoalescerToolcallUsageNeverNull`、`TestAutoTitleRealPi` 中的用量检查，以及 chat store 测试「does not notify for a tool-call delta that changes nothing it shows」固定。
+
+### P-105：被取代的面板搜索仍在解码每个会话
+**证据。** #22：一个工作区中有 150 个约 1.8 MB 的会话时，在 2 vCPU 的开发主机上，一次没有匹配的面板查询耗时 4.9–5.7 s（有负载时 6.7–16.8 s），其中 85% 花在 `encoding/json` 上，每行被解码三到四次。`Sessions.Search` 不接收上下文，页面也不传信号，所以每次防抖后的按键（180 ms）都会启动新的完整扫描，被取代的扫描则一直跑完。
+**规则。** 交互式查询接收调用的上下文；新的查询、关闭的界面或另一个工作区取代它时，由页面中止它（`.with({ signal })`，与 `PiConfig.listModels` 相同）。读取文件的循环在每次读取之前检查上下文，并限制单次读取的大小（`Search` 中为 64 KB）。解码 JSON 之前先过滤原始字节，并且不能让过滤拒绝真实的匹配：转小写写入单独的缓冲区，解码原始字节；查询含 JSON 会转义的字符（`"`、`\`、控制字符）或 U+FFFD 时不做过滤；会话中有其他字符的真实转义时直接解码；处理 ASCII 之外转小写后落入 ASCII 的字符（U+212A、U+0130）。由 `TestSearchStopsReadingAfterCancel`、`TestSearchPrefilterNeverRejectsAMatch` 和 `TestSearchDecodesOnlyCandidateSessions` 固定。

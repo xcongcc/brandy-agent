@@ -33,11 +33,11 @@ func (s *SessionsService) List(workspace string, limit int) ([]sessions.Summary,
 }
 
 // Search returns session text matches for the command palette.
-func (s *SessionsService) Search(workspace, query string, limit int) ([]sessions.SearchHit, error) {
+func (s *SessionsService) Search(ctx context.Context, workspace, query string, limit int) ([]sessions.SearchHit, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return nil, errors.New("empty workspace")
 	}
-	return sessions.Search(workspace, query, limit)
+	return sessions.Search(ctx, workspace, query, limit)
 }
 
 // Read returns the fast display transcript for a session file.
