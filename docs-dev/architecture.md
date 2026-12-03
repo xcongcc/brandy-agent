@@ -22,7 +22,8 @@ flowchart LR
 
 | Directory | Responsibility |
 |---|---|
-| `main.go` | Window, native menus, IPC bindings, quit guard |
+| `main.go` | Window, IPC bindings, quit guard |
+| `menu.go` | Native menu bar and its en/zh labels |
 | `internal/agent` | pi processes, RPC commands, events, delta coalescing |
 | `internal/app` | Projects, settings, session service, menu events |
 | `internal/auth` | Terminal for `pi auth login`: a pty on macOS and Linux, ConPTY on Windows; unavailable on Windows before 10 1809 (`auth.Supported`) |

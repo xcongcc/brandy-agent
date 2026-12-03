@@ -22,7 +22,8 @@ flowchart LR
 
 | 目录 | 职责 |
 |---|---|
-| `main.go` | 窗口、原生菜单、IPC 绑定、退出保护 |
+| `main.go` | 窗口、IPC 绑定、退出保护 |
+| `menu.go` | 原生菜单栏及其中英文标签 |
 | `internal/agent` | pi 进程、RPC 命令、事件、增量合并 |
 | `internal/app` | 项目、设置、会话服务、菜单事件 |
 | `internal/auth` | `pi auth login` 的终端：macOS 和 Linux 用 pty，Windows 用 ConPTY；Windows 10 1809 之前不可用（`auth.Supported`） |
