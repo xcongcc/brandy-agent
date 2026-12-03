@@ -144,7 +144,7 @@ func TestProvidersFromKeepsFileOrderAndShowsSampling(t *testing.T) {
 			t.Fatalf("PrevID = %q for %q", m.PrevID, m.ID)
 		}
 	}
-	if !slices.Equal(ids, []string{"zeta", "alpha", "beta"}) {
+	if !slices.Equal(ids, []string{"zeta", "alpha", "beta", " spaced "}) {
 		t.Fatalf("model order = %v, want the file order", ids)
 	}
 	zeta := lab.Models[0]
@@ -446,6 +446,36 @@ func TestSaveProviderValidatesEditedValues(t *testing.T) {
 			assertUntouched(t, path, text, before)
 		})
 	}
+	t.Run("a long id or name already in the file does not block a save", func(t *testing.T) {
+		long := strings.Repeat("n", 250)
+		agent := setupAgent(t)
+		path := filepath.Join(agent, "models.json")
+		text := `{"providers": {"lab": {"baseUrl": "https://lab.example/v1", "models": [
+  {"id": "a", "name": "` + long + `"},
+  {"id": "` + long + `"},
+  {"id": "b"}
+]}}}`
+		writeFile(t, path, text)
+		svc := New(nil, nil)
+		in := loadedInput(t, svc, "lab")
+		in.Models[2].ContextWindow = 8000
+		if err := svc.SaveProvider(in); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"name": "`+long+`"`) || !strings.Contains(string(data), "8000") {
+			t.Fatalf("models.json:\n%s", data)
+		}
+		// An edited long name is still refused.
+		in = loadedInput(t, svc, "lab")
+		in.Models[2].Name = long
+		if err := svc.SaveProvider(in); err == nil || err.Error() != `model "b" has a long id or name` {
+			t.Fatalf("err = %v", err)
+		}
+	})
 	t.Run("an invalid value already in the file does not block a save", func(t *testing.T) {
 		// zeta's "xhigh": "" and beta's -5 stay; the name edit is written.
 		agent := setupAgent(t)

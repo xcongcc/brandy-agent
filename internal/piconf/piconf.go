@@ -327,9 +327,6 @@ func (s *Service) SaveProvider(in ProviderInput) error {
 		if m.ID == "" {
 			return errors.New("every model needs an id")
 		}
-		if len(m.ID) > 200 || len(m.Name) > 200 {
-			return fmt.Errorf("model %q has a long id or name", m.ID)
-		}
 		if seen[m.ID] {
 			return fmt.Errorf("duplicate model %q", m.ID)
 		}
@@ -489,13 +486,24 @@ func applyModels(entry map[string]any, models []ProviderModel) error {
 	return nil
 }
 
-// editModel writes the fields of m that differ from model's view.
+// maxModelText bounds an edited model id or name, in bytes.
+const maxModelText = 200
+
+// editModel writes the fields of m that differ from model's view. Like every
+// edited value, an id or name is checked only when it changed, so a long one
+// already in the file does not block saving other models.
 func editModel(model map[string]any, m ProviderModel) error {
 	view := modelView(model)
-	if view.ID != m.ID {
+	if strings.TrimSpace(view.ID) != m.ID {
+		if len(m.ID) > maxModelText {
+			return fmt.Errorf("model %q has a long id or name", m.ID)
+		}
 		model["id"] = m.ID
 	}
 	if strings.TrimSpace(view.Name) != m.Name {
+		if len(m.Name) > maxModelText {
+			return fmt.Errorf("model %q has a long id or name", m.ID)
+		}
 		setOrDelete(model, "name", m.Name)
 	}
 	setCount(model, "contextWindow", view.ContextWindow, m.ContextWindow)

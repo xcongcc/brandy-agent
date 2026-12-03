@@ -38,6 +38,7 @@
         },
         {"id": "alpha", "reasoning": false, "contextWindow": 128000.5, "maxTokens": "16k"},
         {"id": "beta", "name": "  Beta  ", "contextWindow": -5},
+        {"id": " spaced ", "name": 5},
       ],
     },
     "odd": {
