@@ -4391,34 +4391,105 @@ function companionFileName(file: unknown): file is string {
  * checked at start, so a change made outside brandy waits for a new trust
  * review. A user file is read again on every run.
  */
+/**
+ * Why a companion's prompt is withheld: a project file this process has no
+ * hash for (it was not the chat's companion at start, so it was never trust
+ * checked), or a project file whose bytes changed since the start.
+ */
+export type CompanionBlock = { reason: "no-hash" | "changed"; name: string };
+
+/** The companion notices; the page translates them by these exact texts. */
+export function companionNotice(block: CompanionBlock): string {
+  return block.reason === "no-hash"
+    ? `Reopen this chat to apply companion ${block.name}`
+    : `Companion ${block.name} changed; it applies again after the project's trust review`;
+}
+
+/**
+ * A display name for a notice: the frontmatter's plain `name:` line, else
+ * the file name. The bridge does not parse YAML; this is only a label.
+ */
+function companionLabel(data: Buffer | undefined, file: string): string {
+  if (data) {
+    const text = data
+      .toString("utf8")
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n");
+    const end = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    if (end !== -1) {
+      const line = /^name:[ \t]*(.+?)[ \t]*$/m.exec(text.slice(4, end))?.[1];
+      const name = line?.replace(/^(["'])(.*)\1$/, "$2").trim();
+      if (name && Array.from(name).length <= 80) return name;
+    }
+  }
+  return file.replace(/\.md$/, "");
+}
+
 export function readCompanionPrompt(env: CompanionEnv, id: string | undefined): string | undefined {
-  if (!id || !nodePath.isAbsolute(env.index)) return;
+  const result = readCompanion(env, id);
+  return "prompt" in result ? result.prompt : undefined;
+}
+
+/**
+ * Reads the role prompt of companion id. A project companion is used only
+ * while its file matches the hash Go checked at start; otherwise the result
+ * says why it is withheld, so the chat can tell the user instead of
+ * dropping it silently.
+ */
+export function readCompanion(
+  env: CompanionEnv,
+  id: string | undefined,
+): { prompt: string } | { block: CompanionBlock } | {} {
+  if (!id || !nodePath.isAbsolute(env.index)) return {};
   try {
     const index = JSON.parse(readFileSync(env.index, "utf8"));
     const companions = index?.version === 1 ? index.companions : undefined;
-    if (!companions || typeof companions !== "object" || !Object.hasOwn(companions, id)) return;
+    if (!companions || typeof companions !== "object" || !Object.hasOwn(companions, id)) return {};
     const entry = companions[id];
-    if (!companionFileName(entry?.file)) return;
+    if (!companionFileName(entry?.file)) return {};
     let dir = nodePath.join(nodePath.dirname(env.index), "agents");
     let hash: string | undefined;
     if (entry.project !== undefined) {
-      if (!env.projectDir || entry.project !== env.projectDir) return;
-      if (!Object.hasOwn(env.projectHashes, entry.file)) return;
-      hash = env.projectHashes[entry.file];
-      if (typeof hash !== "string") return;
+      // A companion of another project, or of an untrusted one, never applies here.
+      if (!env.projectDir || entry.project !== env.projectDir) return {};
       dir = env.projectDir;
+      const known = Object.hasOwn(env.projectHashes, entry.file)
+        ? env.projectHashes[entry.file]
+        : undefined;
+      if (typeof known !== "string") {
+        return {
+          block: {
+            reason: "no-hash",
+            name: companionLabel(readSmall(nodePath.join(dir, entry.file)), entry.file),
+          },
+        };
+      }
+      hash = known;
     }
     const path = nodePath.join(dir, entry.file);
-    if (statSync(path).size > MAX_COMPANION_FILE) return;
-    const data = readFileSync(path);
-    if (data.length > MAX_COMPANION_FILE) return;
-    if (hash !== undefined && createHash("sha256").update(data).digest("hex") !== hash) return;
+    const data = readSmall(path);
+    if (!data) return {};
+    if (hash !== undefined && createHash("sha256").update(data).digest("hex") !== hash) {
+      return { block: { reason: "changed", name: companionLabel(data, entry.file) } };
+    }
     const body = companionBody(
       new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data),
     );
-    if (body && Array.from(body).length <= MAX_COMPANION_PROMPT) return body;
+    if (body && Array.from(body).length <= MAX_COMPANION_PROMPT) return { prompt: body };
   } catch {
     // A deleted or unreadable file must not block an existing chat.
+  }
+  return {};
+}
+
+/** The file's bytes, or undefined when it is missing, unreadable, or too large. */
+function readSmall(path: string): Buffer | undefined {
+  try {
+    if (statSync(path).size > MAX_COMPANION_FILE) return;
+    const data = readFileSync(path);
+    return data.length > MAX_COMPANION_FILE ? undefined : data;
+  } catch {
+    return;
   }
 }
 
@@ -4447,6 +4518,14 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   let companion: string | undefined;
   let reportedCompanion: string | undefined;
   let runPrompt: string | undefined;
+  // Each withheld companion is announced once per reason, not on every run.
+  const noticed = new Set<string>();
+  const noticeCompanion = (ctx: any, block: CompanionBlock) => {
+    const key = `${companion}:${block.reason}`;
+    if (noticed.has(key)) return;
+    noticed.add(key);
+    ctx.ui.notify(companionNotice(block), "warning");
+  };
   let plan = false;
   let savedTools: string[] | null = null;
   const grants = new Set<string>();
@@ -4703,8 +4782,10 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       pi.appendEntry(COMPANION_KEY, { id: initialCompanion });
       companion = initialCompanion;
     }
-    reportedCompanion = readCompanionPrompt(companions, companion) ? companion : undefined;
+    const opened = readCompanion(companions, companion);
+    reportedCompanion = "prompt" in opened ? companion : undefined;
     ctx.ui.setStatus(COMPANION_KEY, reportedCompanion);
+    if ("block" in opened) noticeCompanion(ctx, opened.block);
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
     const last = [...entries]
       .reverse()
@@ -4723,7 +4804,9 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       pi.appendEntry(MODE_KEY, { mode });
       modeSaved = true;
     }
-    const prompt = readCompanionPrompt(companions, companion);
+    const read = readCompanion(companions, companion);
+    if ("block" in read) noticeCompanion(ctx, read.block);
+    const prompt = "prompt" in read ? read.prompt : undefined;
     runPrompt = prompt
       ? `<brandy-agent-companion>\n${prompt}\n</brandy-agent-companion>`
       : undefined;

@@ -53,6 +53,9 @@ export const zh = {
     "信任此项目后，才会加载 .brandy-agent/agents 中的项目伙伴。",
   "{from} was renamed {to} because another companion uses that name.":
     "{from} 已改名为 {to}，因为另一个伙伴已使用该名称。",
+  "Reopen this chat to apply companion {name}": "重新打开此对话后才会应用伙伴 {name}",
+  "Companion {name} changed; it applies again after the project's trust review":
+    "伙伴 {name} 已变化，项目通过信任审核后才会再次应用",
   "1 companion file could not be loaded": "1 个伙伴文件无法加载",
   "{count} companion files could not be loaded": "{count} 个伙伴文件无法加载",
   "The file could not be read.": "无法读取该文件。",

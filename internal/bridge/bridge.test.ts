@@ -16,6 +16,7 @@ import loadExtension, {
   parseVerdict,
   REASONING_HEADROOM,
   readCompanionPrompt,
+  companionNotice,
   type SuppressKind,
   titleInput,
 } from "./bridge";
@@ -2634,6 +2635,58 @@ describe("companion files", () => {
         ),
       ).toBe("Pulled prompt");
     });
+  });
+
+  it("tells the user when a project companion is withheld instead of dropping it silently", () => {
+    withProfile((env, _agentDir, projectDir) => {
+      const marker = {
+        type: "custom",
+        customType: "brandy-agent:companion",
+        data: { id: projectId },
+      };
+      const open = (hashes: Record<string, string>) => {
+        const { handlers, entries } = loadBridge({
+          BRANDY_AGENT_COMPANIONS_INDEX: env.index,
+          BRANDY_AGENT_PROJECT_AGENTS: projectDir,
+          BRANDY_AGENT_PROJECT_AGENT_HASHES: JSON.stringify(hashes),
+        });
+        entries.push(marker as Entry);
+        const notes: unknown[][] = [];
+        const base = context(() => {}, entries);
+        const ctx = {
+          ...base,
+          ui: { ...base.ui, notify: (...args: unknown[]) => notes.push(args) },
+        };
+        handlers.get("session_start")!({ reason: "resume" }, ctx);
+        const run = () => handlers.get("before_agent_start")!({ systemPrompt: "System" }, ctx);
+        return { ctx, notes, run };
+      };
+
+      // A chat switched into inside a process started for another chat.
+      const switched = open({});
+      expect(switched.ctx.statuses.get(companionStatus)).toBeUndefined();
+      expect(switched.run()).toBeUndefined();
+      expect(switched.notes).toEqual([["Reopen this chat to apply companion Persona", "warning"]]);
+
+      // The file changed after the start's trust check.
+      const changed = open(env.projectHashes);
+      writeFileSync(join(projectDir, "lint.md"), companionFile("Pulled prompt", "Linter"));
+      expect(changed.run()).toBeUndefined();
+      changed.run();
+      expect(changed.notes).toEqual([
+        ["Companion Linter changed; it applies again after the project's trust review", "warning"],
+      ]);
+
+      // A matching file applies with no notice.
+      const fresh = open({ "lint.md": sha256(companionFile("Pulled prompt", "Linter")) });
+      fresh.run();
+      expect(fresh.ctx.statuses.get(companionStatus)).toBe(projectId);
+      expect(fresh.notes).toEqual([]);
+    });
+    expect(
+      companionNotice({ reason: "no-hash", name: "x" }) +
+        companionNotice({ reason: "changed", name: "x" }),
+    ).not.toContain("undefined");
   });
 
   it("rejects index entries that name another file", () => {
