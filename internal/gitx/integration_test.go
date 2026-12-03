@@ -20,9 +20,7 @@ func git(t *testing.T, dir string, args ...string) {
 }
 
 func TestStatusAndDiffRealRepo(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	isolatedGit(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600); err != nil {
@@ -66,9 +64,7 @@ func TestStatusAndDiffRealRepo(t *testing.T) {
 }
 
 func TestStatusReportsRenamedFileStats(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	isolatedGit(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	if err := os.WriteFile(filepath.Join(dir, "old.txt"), []byte("one\n"), 0o600); err != nil {
@@ -99,9 +95,7 @@ func TestStatusReportsRenamedFileStats(t *testing.T) {
 }
 
 func TestWorktreeLifecycle(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	isolatedGit(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600); err != nil {
@@ -147,9 +141,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 }
 
 func TestRemoveWorktreeRefusesUncommittedChanges(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	isolatedGit(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600); err != nil {
@@ -174,9 +166,7 @@ func TestRemoveWorktreeRefusesUncommittedChanges(t *testing.T) {
 }
 
 func TestRevertTrackedPath(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	isolatedGit(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600); err != nil {
@@ -240,9 +230,7 @@ func readFile(t *testing.T, path string) string {
 // newRepo commits each file with content "base\n" and returns the repo path.
 func newRepo(t *testing.T, files ...string) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	isolatedGit(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	for _, f := range files {

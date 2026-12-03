@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/trust"
@@ -51,7 +52,7 @@ func argsRecordingPi(argsFile string) pitest.Program {
 }
 
 func TestStartDerivesApproveFromStoredTrust(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	agentDir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())

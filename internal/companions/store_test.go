@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/trust"
 )
@@ -26,7 +27,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	home := realTempDir(t)
-	t.Setenv("HOME", home)
+	ostest.SetHome(t, home)
 	agentDir := filepath.Join(home, ".brandy-agent", "agent")
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		t.Fatal(err)

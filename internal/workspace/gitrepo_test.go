@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"brandy-agent/internal/ostest"
 )
 
 // makeGitDir creates a minimal valid Git directory at dir with the given HEAD.
@@ -201,7 +203,7 @@ func TestFindGitRepoMatchesGit(t *testing.T) {
 	if err != nil {
 		t.Skip("git not installed")
 	}
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	run := func(dir string, args ...string) {
@@ -236,7 +238,8 @@ func TestFindGitRepoMatchesGit(t *testing.T) {
 		if err != nil {
 			return "", false
 		}
-		return strings.TrimRight(string(out), "\n"), true
+		// Git for Windows prints the path with forward slashes.
+		return filepath.FromSlash(strings.TrimRight(string(out), "\n")), true
 	}
 	agree := func(name, dir string, wantFound bool) {
 		t.Helper()

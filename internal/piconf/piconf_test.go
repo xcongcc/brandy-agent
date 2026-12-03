@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/probetest"
 	"brandy-agent/internal/settings"
 )
 
 func TestMain(m *testing.M) {
 	probetest.RunChild()
+	ostest.UseCanonicalTempDir()
 	os.Exit(m.Run())
 }
 
@@ -24,7 +26,7 @@ func setupAgent(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", dir)
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	return dir
 }
 
@@ -384,6 +386,9 @@ func TestFingerprintIgnoresProjectConfiguration(t *testing.T) {
 }
 
 func TestModelsFileStaysPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are POSIX only")
+	}
 	agent := setupAgent(t)
 	path := filepath.Join(agent, "models.json")
 	writeFile(t, path, `{"providers":{}}`)
@@ -536,7 +541,7 @@ func TestFingerprintTracksUserMCP(t *testing.T) {
 func TestAddPathCreatesMissingAgentDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new-agent")
 	t.Setenv("PI_CODING_AGENT_DIR", dir)
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	if err := New(nil, nil).AddPath("skills", "./x"); err != nil {
 		t.Fatal(err)
 	}
@@ -861,7 +866,7 @@ func TestProjectDeclarationDoesNotMakeUserRowRemovable(t *testing.T) {
 	extension := filepath.Join(agent, "extensions", "tool.ts")
 	writeFile(t, extension, "export default () => {}\n")
 	ws := t.TempDir()
-	writeFile(t, filepath.Join(ws, ".pi", "settings.json"), `{"skills":["`+skill+`"],"extensions":["`+extension+`"]}`)
+	writeFile(t, filepath.Join(ws, ".pi", "settings.json"), `{"skills":[`+ostest.JSONPath(skill)+`],"extensions":[`+ostest.JSONPath(extension)+`]}`)
 	snap, err := New(trustedStore(t, ws), nil).Inspect(ws)
 	if err != nil {
 		t.Fatal(err)

@@ -131,14 +131,21 @@ func WithLock(path string, fn func() error) error {
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, fs.ErrExist) {
+		exists := errors.Is(err, fs.ErrExist)
+		if !exists && !mayBeReleasing(err) {
 			return fmt.Errorf("lock %s: %w", base, err)
 		}
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > staleLock {
-			_ = os.RemoveAll(lock)
-			continue
+		if exists {
+			if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > staleLock {
+				_ = os.RemoveAll(lock)
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
+			if !exists {
+				// Still refused after the whole wait: a real error.
+				return fmt.Errorf("lock %s: %w", base, err)
+			}
 			return fmt.Errorf("%s: %w; try again", base, ErrLocked)
 		}
 		time.Sleep(20 * time.Millisecond)
