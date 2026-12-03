@@ -19,6 +19,7 @@
 ## 仓库布局
 
 - `main.go`：启动桌面窗口、WebView 和 IPC 绑定。
+- `menu.go`：原生菜单栏及其中英文标签。
 - `internal/`：Go 服务。`internal/agent` 管理 pi 子进程，`internal/profile` 管理私有档案路径，`internal/bridge` 包含内嵌扩展及其测试。
 - `frontend/`：React 界面、聊天状态、带类型的 IPC 客户端和 WebView 构建。
 - `docs-user/`：简体中文和英文用户指南，由 Rspress 构建。

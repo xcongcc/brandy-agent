@@ -360,12 +360,18 @@ app identifier, and version source.
 
 **Consequences.** Chinese users get a translated shell, settings, onboarding,
 MCP/worktree managers, and extension dialogs. Tool output, server names, model
-names, and code remain as the tool produced them. Native menu labels stay
-English. The dictionary is additive; new English copy falls back safely.
+names, and code remain as the tool produced them. Native menu labels come from
+the Go table `menuZh` in `menu.go`, keyed by the English label and checked
+against `lib/i18n.ts` by `menu_test.go`; the menu is rebuilt on
+`mygo.App.OnLocaleChanged`. mygo's zh-Hans catalog is imported for role items
+and dialog buttons, and the macOS bundle declares `CFBundleLocalizations` so
+AppKit's own items follow the app's language from the next launch. The
+dictionary is additive; new English copy falls back safely.
 
 **Alternatives.** Chinese-first (narrower); English-only hardcoded strings (makes
 later i18n expensive); a full message-catalog build step (overkill for one
-additional locale).
+additional locale); mygo catalogs for the menu only (a second catalogue, an
+unused generated TS module, and installer and desktop-entry side effects).
 
 
 ---

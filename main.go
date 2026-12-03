@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	// mygo's own strings (role menu items, dialog buttons) in Simplified Chinese.
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/plugins/updater"
 
 	"brandy-agent/internal/agent"
@@ -79,6 +81,7 @@ func main() {
 	// The page is written in English and Simplified Chinese. Without this,
 	// mygo assumes English only and App.Locale (the updater window, the
 	// page's mygo-runtime locale) stays English whatever SetLocale chose.
+	// CFBundleLocalizations in mygo.config.ts lists the same languages.
 	mygo.App.SetLanguages("en", "zh-Hans")
 	app.ApplyLanguage(store.Snapshot().Language)
 	// One resolver decides which pi every launcher runs: sessions, sign-in,
@@ -132,8 +135,14 @@ func main() {
 	mygo.BindAs("Auth", authMgr)
 
 	guard := &quitGuard{running: func() int { return agent.RunningCount(mgr) }}
+	// The launch menu is built in WhenReady from the locale shown then. The
+	// listener fires only when that locale changes later (Settings →
+	// Language), and rebuilds the menu so brandy's labels follow.
+	mygo.App.OnLocaleChanged(func(locale string) {
+		mygo.App.SetMenu(buildMenu(locale))
+	})
 	mygo.App.WhenReady(func() {
-		mygo.App.SetMenu(buildMenu())
+		mygo.App.SetMenu(buildMenu(mygo.App.Locale()))
 		openWindow(guard)
 	})
 	mygo.App.OnWindowAllClosed(func() {
@@ -215,69 +224,4 @@ func plural(n int) string {
 		return ""
 	}
 	return "s are"
-}
-
-func buildMenu() *mygo.Menu {
-	emit := func(command string) func(*mygo.MenuItem, *mygo.Window) {
-		return func(_ *mygo.MenuItem, win *mygo.Window) {
-			msg := app.MenuCommand{Command: command}
-			if win == nil {
-				_ = app.MenuCommandEvent.Broadcast(msg)
-				return
-			}
-			_ = app.MenuCommandEvent.Emit(win, msg)
-		}
-	}
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: "File", Submenu: []*mygo.MenuItem{
-			{Label: "New Chat", Accelerator: "CmdOrCtrl+N", Click: emit("newChat")},
-			{Label: "Open Project…", Accelerator: "CmdOrCtrl+O", Click: emit("openProject")},
-			mygo.Separator(),
-			{Label: "Close Session", Accelerator: "CmdOrCtrl+W", Click: emit("closeSession")},
-			mygo.Separator(),
-			{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: emit("settings")},
-			mygo.Separator(),
-			{Role: mygo.RoleQuit},
-		}},
-		{Role: mygo.RoleEditMenu},
-		{Label: "View", Submenu: []*mygo.MenuItem{
-			{Label: "Command Palette…", Accelerator: "CmdOrCtrl+K", Click: emit("commandPalette")},
-			mygo.Separator(),
-			{Label: "Toggle Sidebar", Accelerator: "CmdOrCtrl+B", Click: emit("toggleSidebar")},
-			{Label: "Toggle Changes", Accelerator: "CmdOrCtrl+Shift+G", Click: emit("toggleChanges")},
-			mygo.Separator(),
-			{Role: mygo.RoleReload},
-			{Role: mygo.RoleToggleDevTools},
-			mygo.Separator(),
-			{Role: mygo.RoleResetZoom},
-			{Role: mygo.RoleZoomIn},
-			{Role: mygo.RoleZoomOut},
-			mygo.Separator(),
-			{Role: mygo.RoleToggleFullScreen},
-		}},
-		{Label: "Session", Submenu: []*mygo.MenuItem{
-			{Label: "Find in Chat…", Accelerator: "CmdOrCtrl+F", Click: emit("find")},
-			mygo.Separator(),
-			{Label: "Stop Run", Click: emit("stop")},
-			{Label: "Compact Context…", Accelerator: "CmdOrCtrl+Shift+C", Click: emit("compact")},
-			{Label: "Session Tree…", Accelerator: "CmdOrCtrl+Shift+T", Click: emit("sessionTree")},
-			{Label: "Model & Thinking…", Accelerator: "CmdOrCtrl+Shift+M", Click: emit("modelPicker")},
-			mygo.Separator(),
-			{Label: "Rename Session…", Click: emit("renameSession")},
-			{Label: "Export as HTML…", Click: emit("exportHtml")},
-			{Label: "Reveal Session File", Click: emit("revealSession")},
-		}},
-		{Role: mygo.RoleWindowMenu},
-		{Label: "Help", Submenu: []*mygo.MenuItem{
-			updater.MenuItem(),
-			mygo.Separator(),
-			{Label: "Pi Documentation", Click: func(*mygo.MenuItem, *mygo.Window) {
-				_ = mygo.Shell.OpenExternal("https://pi.dev/docs/latest")
-			}},
-			{Label: "Mygo Documentation", Click: func(*mygo.MenuItem, *mygo.Window) {
-				_ = mygo.Shell.OpenExternal("https://mygo.run/docs")
-			}},
-		}},
-	})
 }
