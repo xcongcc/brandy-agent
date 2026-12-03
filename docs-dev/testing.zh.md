@@ -33,7 +33,7 @@ bun run test:smoke
 | 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 浏览器冒烟 | `bun run test:smoke` | 在 Google Chrome 里打开 mock 页面：加载时没有控制台错误、切换对话、发送消息并等流式回复结束、用键盘执行命令面板命令、审批请求获得焦点并用键盘作答、用快捷键打开设置、英文切到中文、对起始页运行 axe |
-| 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
+| 真实 pi | `bun run test:real-pi` | 在固定的最低版本和最新已测 pi 上验证协议契约：Go 发送的每个 RPC 命令、`get_state` 字段、页面读取的事件字段、bridge 在真实会话中的行为 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |
 
 `bun run check` 还运行：
@@ -143,7 +143,7 @@ go test ./internal/...
 
 - 交叉编译：CI 的 `cross-build` 任务以 `CGO_ENABLED=0` 构建六个目标，不运行任何东西。
 - 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 运行 `internal/auth` 和 `internal/app`，其余由 #12 跟进。
-- 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`，从不在 CI 中运行。
+- 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`。CI 在 `frontend` 任务中通过 `scripts/test-real-pi.sh` 运行它们。
 
 `agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
@@ -155,17 +155,29 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 
 ## 真实 pi 测试
 
+真实 pi 测试是 brandy 与 pi 的 RPC 协议和扩展 API 之间的契约。`bun run test:real-pi`（`scripts/test-real-pi.sh`）在两个固定的 pi 版本上运行它们：
+
+- `scripts/pi-contract/min` 固定为 `piinfo.Min`，即支持的最低 pi。两者不一致时 `TestPinnedContractVersions`（`internal/piinfo`）失败，所以支持范围的下限始终是测过的版本。
+- `scripts/pi-contract/latest` 固定为最新的已测 pi 1.x。
+
+每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。一次运行约 35 秒。
+
+静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
+
+- `rpcCommands`（`internal/agent/contract_test.go`）列出 Go 发送的每种 RPC 命令及发送它的真实 pi 测试。`TestRPCCommandsAreContractTested` 解析本包的非测试 Go 文件，以下情况失败：`map[string]any` 字面量的 `"type"` 不是字符串字面量、某个类型没有对应行、某行对应的命令代码已不再发送。`TestRPCCommandRowsNameContractTests` 在某行指向不存在的函数或脚本不运行的函数时失败。每个真实 pi 测试结束时，指向它的每一行都必须已发送；pi 可以用自己的错误拒绝命令（如 `Nothing to export yet`），但不能是 `Unknown command`。
+- `bridgeEvents`（`internal/bridge/events_test.go`）列出 bridge 用 `pi.on` 订阅的九个事件。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。
+
 启动并检查真实 pi：
 
 ```sh
 BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectRealPi
 ```
 
-这个测试会启动真实 pi 进程，读取状态和命令列表，然后关闭会话。当前测试不发送 prompt，不消耗模型调用。
+这个测试在临时 pi 档案下启动真实 pi 进程，发送所有不需要模型运行的命令：状态、命令列表、统计、会话树、条目、模型、思考级别、设置思考级别、自动压缩和名称、清空队列、中止、中止重试、HTML 导出。它不发送 prompt，不消耗模型调用。
 
 `TestPermissionModeSurvivesRestartWithRealPi` 把内置 bridge 加载到一个已有用户消息的会话文件中，用 bridge 命令切换到完全权限，重启会话，再克隆和分叉；默认值为默认权限时，每一步都必须报告 `allow`。命令不需要模型调用。
 
-`TestAutoTitleRealPi` 让临时 pi 档案指向本地假的 OpenAI 兼容服务（写入 `models.json` 和 `settings.json` 默认值），不消耗 token。新会话第一次回复后得到服务返回的标题，重启后保留且不再请求标题；第一条消息前已改名的会话不发送标题请求。用 `BRANDY_AGENT_PI` 指定要测试的 pi。
+`TestAutoTitleRealPi` 让临时 pi 档案指向本地假的 OpenAI 兼容服务（写入 `models.json` 和 `settings.json` 默认值），不消耗 token。新会话第一次回复后得到服务返回的标题，重启后保留且不再请求标题；第一条消息前已改名的会话不发送标题请求。每次 prompt 都必须返回 `started` 处置，流式输出能被合并器解码的文本增量，以 `message_end.message` 结束消息，并以布尔值 `agent_settled.aborted` 结束运行。已改名的会话还会用 `set_model` 切换模型，检查原始 `get_state` 数据包含 `SessionState` 读取的每个字段，并请求一次压缩。用 `BRANDY_AGENT_PI` 指定要测试的 pi。
 
 `TestAutoApprovalRealPi` 使用同类假服务，它还会返回工具调用和 AI 判断的回答。在自动授权会话中，`ls /etc` 被标记、判断一次、不弹对话框直接执行，并为 `call_1` 留下一条 `brandy-agent-approval` 条目；`sudo ls` 以底线代码 `privilege` 询问且没有 AI 判断请求，选择拒绝后不记录放行。
 
@@ -332,12 +344,12 @@ bun run test:smoke
 
 - Go 格式、模块整洁、构建、vet，以及 `-race` 下的测试。
 - 六个目标的交叉编译（只构建）。
-- 前端格式、lint、类型检查、bridge 测试、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试、构建。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
+- 前端格式、lint、类型检查、bridge 测试、真实 pi 测试（`scripts/test-real-pi.sh`，Go 版本取自 `go.mod` 且不用 Go 缓存，Node 22.23.5）、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试、构建。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
 - 文档站构建。
 - 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app` 的 Go 测试（用假 pi 检查 pi 解析）。
-- 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
+- 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，由 `frontend` 任务运行。
 
-`.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。
+`.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`（根 lockfile 以及 `scripts/pi-contract` 中的两个）。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。
 
 `.github/workflows/release.yml` 运行发布流程。它先对标签所在提交跑完整个 `ci.yml`（含竞态检测），通过前不构建任何产物，见[发布工作流](release.zh.md#发布工作流)。它不会自动发布 draft。
 

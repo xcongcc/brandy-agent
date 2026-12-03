@@ -53,6 +53,29 @@ updates:
       prefix-development: build
       include: scope
 
+  # The newest pi the real pi contract tests run against (scripts/test-real-pi.sh).
+  # Each pi 1.x release opens a PR, CI runs the tests on it, and merging it
+  # records the new tested version. scripts/pi-contract/min follows piinfo.Min
+  # and is changed by hand.
+  - package-ecosystem: bun
+    directory: /scripts/pi-contract/latest
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Shanghai
+    allow:
+      - dependency-name: "@earendil-works/pi-coding-agent"
+    ignore:
+      - dependency-name: "@earendil-works/pi-coding-agent"
+        update-types: ["version-update:semver-major"]
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: test
+      include: scope
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -1,0 +1,242 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// rpcCommands lists every RPC command type Go sends to pi and the real pi
+// test that sends it. scripts/test-real-pi.sh runs those tests in CI against
+// the pinned floor and latest pi, so a command pi renamed or removed fails
+// there with "Unknown command".
+var rpcCommands = map[string]string{
+	"get_state":                     "TestStartAndInspectRealPi",
+	"get_commands":                  "TestStartAndInspectRealPi",
+	"get_session_stats":             "TestStartAndInspectRealPi",
+	"get_tree":                      "TestStartAndInspectRealPi",
+	"get_entries":                   "TestStartAndInspectRealPi",
+	"get_available_models":          "TestStartAndInspectRealPi",
+	"get_available_thinking_levels": "TestStartAndInspectRealPi",
+	"set_auto_compaction":           "TestStartAndInspectRealPi",
+	"set_session_name":              "TestStartAndInspectRealPi",
+	"set_thinking_level":            "TestStartAndInspectRealPi",
+	"clear_queue":                   "TestStartAndInspectRealPi",
+	"abort":                         "TestStartAndInspectRealPi",
+	"abort_retry":                   "TestStartAndInspectRealPi",
+	"export_html":                   "TestStartAndInspectRealPi",
+	"prompt":                        "TestAutoTitleRealPi",
+	"set_model":                     "TestAutoTitleRealPi",
+	"compact":                       "TestAutoTitleRealPi",
+	"fork":                          "TestPermissionModeSurvivesRestartWithRealPi",
+	"clone":                         "TestPermissionModeSurvivesRestartWithRealPi",
+	"extension_ui_response":         "TestAutoApprovalRealPi",
+}
+
+// realPiTests is the -run pattern of scripts/test-real-pi.sh.
+var realPiTests = regexp.MustCompile(`RealPi|RealCompanion`)
+
+// TestRPCCommandsAreContractTested fails when non-test code in this package
+// builds a command whose type is not a string literal, or one that has no
+// row in rpcCommands. It looks at every map[string]any (or
+// map[string]interface{}) composite literal with a "type" key.
+func TestRPCCommandsAreContractTested(t *testing.T) {
+	fset := token.NewFileSet()
+	paths, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := map[string]bool{}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range commandTypes(file, sent) {
+			t.Errorf("%s: %s", fset.Position(problem.pos), problem.what)
+		}
+	}
+	if len(sent) == 0 {
+		t.Fatal("found no RPC command literal; the guard no longer matches the code")
+	}
+	for command := range sent {
+		if _, ok := rpcCommands[command]; !ok {
+			t.Errorf("RPC command %q has no row in rpcCommands; add it with the real pi test that sends it", command)
+		}
+	}
+	for command := range rpcCommands {
+		if !sent[command] {
+			t.Errorf("rpcCommands lists %q, which the code no longer sends; remove the row", command)
+		}
+	}
+}
+
+type commandProblem struct {
+	pos  token.Pos
+	what string
+}
+
+// commandTypes adds the command types that file sends to sent and reports
+// each "type" value that is not a string literal.
+func commandTypes(file *ast.File, sent map[string]bool) []commandProblem {
+	var problems []commandProblem
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok || !isAnyMap(lit.Type) {
+			return true
+		}
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, ok := kv.Key.(*ast.BasicLit)
+			if !ok || key.Kind != token.STRING {
+				continue
+			}
+			if name, _ := strconv.Unquote(key.Value); name != "type" {
+				continue
+			}
+			value, ok := kv.Value.(*ast.BasicLit)
+			if !ok || value.Kind != token.STRING {
+				problems = append(problems, commandProblem{kv.Value.Pos(), "RPC command type is not a string literal, so rpcCommands cannot check it"})
+				continue
+			}
+			command, _ := strconv.Unquote(value.Value)
+			sent[command] = true
+		}
+		return true
+	})
+	return problems
+}
+
+func isAnyMap(expr ast.Expr) bool {
+	m, ok := expr.(*ast.MapType)
+	if !ok {
+		return false
+	}
+	if key, ok := m.Key.(*ast.Ident); !ok || key.Name != "string" {
+		return false
+	}
+	switch value := m.Value.(type) {
+	case *ast.Ident:
+		return value.Name == "any"
+	case *ast.InterfaceType:
+		return value.Methods == nil || len(value.Methods.List) == 0
+	}
+	return false
+}
+
+// TestRPCCommandRowsNameContractTests fails when a row of rpcCommands names a
+// function that does not exist or that scripts/test-real-pi.sh does not run.
+func TestRPCCommandRowsNameContractTests(t *testing.T) {
+	fset := token.NewFileSet()
+	paths, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs := map[string]bool{}
+	for _, path := range paths {
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+				funcs[fn.Name.Name] = true
+			}
+		}
+	}
+	for command, test := range rpcCommands {
+		if !funcs[test] {
+			t.Errorf("rpcCommands[%q] names %s, which is not a test in this package", command, test)
+		} else if !realPiTests.MatchString(test) {
+			t.Errorf("rpcCommands[%q] names %s, which scripts/test-real-pi.sh does not run", command, test)
+		}
+	}
+}
+
+// contract records the RPC commands a real pi test sent. When the test ends
+// without another failure, every rpcCommands row that names it must have
+// been sent.
+type contract struct {
+	mu   sync.Mutex
+	sent map[string]bool
+}
+
+func newContract(t *testing.T) *contract {
+	c := &contract{sent: map[string]bool{}}
+	t.Cleanup(func() {
+		if t.Failed() {
+			return
+		}
+		var missing []string
+		for command, test := range rpcCommands {
+			if test == t.Name() && !c.sent[command] {
+				missing = append(missing, command)
+			}
+		}
+		sort.Strings(missing)
+		if len(missing) > 0 {
+			t.Errorf("rpcCommands says %s sends %v, but it did not", t.Name(), missing)
+		}
+	})
+	return c
+}
+
+// check records command and fails t (the test or one of its subtests) unless pi accepted the command or
+// refused it with an error of its own. "Unknown command" means pi no longer
+// knows the type.
+func (c *contract) check(t *testing.T, command string, err error) {
+	t.Helper()
+	if _, ok := rpcCommands[command]; !ok {
+		t.Fatalf("%s is not in rpcCommands", command)
+	}
+	c.mu.Lock()
+	c.sent[command] = true
+	c.mu.Unlock()
+	if err == nil {
+		return
+	}
+	var cmdErr *ErrCommand
+	if !errors.As(err, &cmdErr) {
+		t.Fatalf("%s: %v", command, err)
+	}
+	if strings.Contains(cmdErr.Message, "Unknown command") {
+		t.Fatalf("pi does not know %s: %v", command, err)
+	}
+	t.Logf("%s: pi refused it with its own error, which is accepted: %v", command, err)
+}
+
+// checkStateKeys fails when pi's raw get_state data lacks a field that
+// SessionState reads; a renamed field would otherwise decode as a zero value.
+func checkStateKeys(t *testing.T, data json.RawMessage) {
+	t.Helper()
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("get_state data is not an object: %v: %s", err, data)
+	}
+	fields := reflect.TypeFor[SessionState]()
+	for i := range fields.NumField() {
+		name, _, _ := strings.Cut(fields.Field(i).Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		if _, ok := raw[name]; !ok {
+			t.Errorf("get_state has no %q field: %s", name, data)
+		}
+	}
+}
