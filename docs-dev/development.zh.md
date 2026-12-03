@@ -99,7 +99,7 @@ Dependabot（`.github/dependabot.yml`）提交更新 PR：
 
 工作流把每个 action 固定到完整的提交 SHA，版本写在注释里：`uses: actions/checkout@<40 位 SHA> # v7.0.1`。`scripts/workflows.test.ts` 拒绝标签或分支引用。GitHub Actions 的更新 PR 会同时改 SHA 和注释。手动新增或更换 action 时，用 `gh api repos/<owner>/<action>/git/ref/tags/<tag>` 取 SHA；`.object.type` 为 `tag` 时，再用 `gh api repos/<owner>/<action>/git/tags/<sha>` 取到它指向的提交。
 
-核对改动和链接指向的上游发布说明，等待 `CI` 和 `Security` 通过。涉及 UI 库（Streamdown、KaTeX、Mermaid、Base UI、Tailwind、xterm、React）的 Bun 分组还需要做 [`AGENTS.md`](../AGENTS.md) 中的 UI 检查。Go 模块分组需要运行 `bun run check`；`golang.org/x/sys` 或 `purego` 有变化时还要启动一次桌面应用。链接进应用的 Go 模块版本变化后，`package-macos` 作业和发版构建会报 `unreviewed Go module`，直到更新 `scripts/release-licenses.ts` 中 `reviewedGoModules` 的对应条目。对照两个版本的许可证文件，更新条目，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。Dependabot 无法完成这些步骤，因此在普通 PR 中做同样的更新，并关闭 Dependabot 的 PR。Bun 更新改变了打包进前端的包的版本时，桌面应用的第三方声明也会变化，`package-macos` 会报 `desktop notices changed`。对照该包新旧版本的许可证文本，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。部分包的版本固定写在 `scripts/release-licenses.ts` 中（CSS 列表、补充声明和许可证特例）：脚本会先报 `review CSS license for`、`review supplemental notice for` 或 `missing or unapproved license for`，到不了摘要这一步，对照许可证文本后更新对应条目的版本。这同样要用普通 PR 完成：在它的分支上按下文第 2、3 步重新生成 `bun.lock`，并关闭 Dependabot 的 PR。分组中的某个更新出问题时，评论 `@dependabot ignore <dependency> <version>`，或另开普通 PR 修复。只有更新改变了用户可见行为时才写 CHANGELOG。
+核对改动和链接指向的上游发布说明，等待 `CI` 和 `Security` 通过。涉及 UI 库（Streamdown、KaTeX、Mermaid、Base UI、Tailwind、xterm、React）的 Bun 分组还需要做 [`AGENTS.md`](../AGENTS.md) 中的 UI 检查。Go 模块分组需要运行 `bun run check`；`golang.org/x/sys` 或 `purego` 有变化时还要启动一次桌面应用。链接进应用的 Go 模块版本变化后，`frontend`、`package-macos` 作业和发版构建会报 `unreviewed Go module`，直到更新 `scripts/release-licenses.ts` 中 `reviewedGoModules` 的对应条目。对照两个版本的许可证文件，更新条目，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。Dependabot 无法完成这些步骤，因此在普通 PR 中做同样的更新，并关闭 Dependabot 的 PR。Bun 更新改变了打包进前端的包的版本时，桌面应用的第三方声明也会变化，`frontend` 和 `package-macos` 会报 `desktop notices changed`。对照该包新旧版本的许可证文本，运行 `bun run build:web` 和 `bun scripts/release-licenses.ts <输出路径>`，把新的摘要写入 `LICENSES/desktop-notices.sha256`。部分包的版本固定写在 `scripts/release-licenses.ts` 中（CSS 列表、补充声明和许可证特例）：脚本会先报 `review CSS license for`、`review supplemental notice for` 或 `missing or unapproved license for`，到不了摘要这一步，对照许可证文本后更新对应条目的版本。这同样要用普通 PR 完成：在它的分支上按下文第 2、3 步重新生成 `bun.lock`，并关闭 Dependabot 的 PR。分组中的某个更新出问题时，评论 `@dependabot ignore <dependency> <version>`，或另开普通 PR 修复。只有更新改变了用户可见行为时才写 CHANGELOG。
 
 #### 合并 Bun 更新前重新生成锁文件
 
@@ -312,6 +312,7 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
   - `frontend`
   - `windows-go`
   - `package-macos`
+  - `package / windows`、`package / linux`（`ci.yml` 调用的 `.github/workflows/package.yml` 中的任务）
   - `cross-build (linux/amd64)`、`cross-build (linux/arm64)`、`cross-build (windows/amd64)`、`cross-build (windows/arm64)`、`cross-build (darwin/arm64)`、`cross-build (darwin/amd64)`
 - `audit`（`.github/workflows/security.yml`）只在 PR 修改了 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/`、`scripts/audit.sh`、`scripts/audit-allow.txt` 或 `security.yml` 本身时运行。运行时它也必须通过。它不能设为 GitHub 的必需状态检查：从不运行的必需检查会让其他 PR 一直等待。
 - CI 测试的是 PR 与运行开始时的 `main` 合并后的结果。上次通过之后 `main` 有新提交时，先更新分支，等新一轮检查通过再合并。
@@ -325,7 +326,7 @@ CI 工作流本身不会阻止合并。上述规则要由仓库管理员完成�
 2. Settings → General → Pull Requests：勾选「Automatically delete head branches」。
 3. Settings → Rules → Rulesets（或 Branches → Branch protection rule）为 `main` 设置：
    - 合并前必须通过 pull request；
-   - 要求状态检查通过，勾选「Require branches to be up to date before merging」，并添加上面列出的十个检查（`go`、`frontend`、`windows-go`、`package-macos` 和六个 `cross-build (…)`）。不要添加 `audit`；
+   - 要求状态检查通过，勾选「Require branches to be up to date before merging」，并添加上面列出的十二个检查（`go`、`frontend`、`windows-go`、`package-macos`、`package / windows`、`package / linux` 和六个 `cross-build (…)`）。不要添加 `audit`；
    - 禁止强制推送和删除 `main`；
    - 分支保护也适用于管理员，与 `main` 的现行规则一致。
 

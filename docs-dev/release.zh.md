@@ -18,7 +18,7 @@ BRANDY_AGENT_VERSION=$(cat VERSION) ./scripts/release.sh build
 
 ## 准备更新签名
 
-没有项目公钥和更新源时，应用不会启用更新。签名发布使用本项目专用的密钥对。`scripts/update-keygen.sh` 接收仓库外一个尚不存在的绝对目录。将私钥存入发布密钥库，不得提交或记录在日志中。工作流读取仓库变量 `BRANDY_AGENT_UPDATE_PUBLIC_KEY` 和密钥 `MYGO_UPDATER_PRIVATE_KEY`。本地构建可以通过 `MYGO_UPDATER_PRIVATE_KEY_FILE` 读取私钥文件。
+没有项目公钥和更新源时，应用不会启用更新。签名发布使用本项目专用的密钥对。`scripts/update-keygen.sh` 接收仓库外一个尚不存在的绝对目录。将私钥存入发布密钥库，不得提交或记录在日志中。工作流读取仓库变量 `BRANDY_AGENT_UPDATE_PUBLIC_KEY` 和密钥 `MYGO_UPDATER_PRIVATE_KEY`。本地构建可以通过 `MYGO_UPDATER_PRIVATE_KEY_FILE` 读取私钥文件；两者都设置时 `release.sh` 优先用文件，所以发布工作流在私钥文件存在时拒绝签名。
 
 通过 `BRANDY_AGENT_UPDATE_GITHUB` 选择本项目的 GitHub 发布仓库，或用 `BRANDY_AGENT_UPDATE_URL` 指定单独维护的更新源。GitHub 工作流只使用当前仓库。不得复用其他产品的更新源或密钥。配置生产环境前，用临时密钥和测试源验证签名更新。macOS 的应用签名和公证与更新签名是两回事。更新下载完整归档，不使用增量包。
 
@@ -42,7 +42,7 @@ mygo 用包管理器的版本格式命名 Linux 安装包（`brandy-agent_0.1.0~
 3. 只在获准推送和发布时运行 `./scripts/release.sh publish <版本>`。脚本执行完整检查，推送 `main` 和标签，等待对应工作流，检查该标签的草稿产物，再发布。
 4. `./scripts/release.sh verify <版本>` 只核对已有草稿，不做修改。它校验资产摘要，并检查每份更新清单是否指向对应平台和架构的归档。
 
-工作流先构建各平台产物，不上传到 Releases（见[发布工作流](#发布工作流)）。它核对包内的许可声明是否与源文件和生成文件一致，并用项目公钥验签。上传任务检查产物的版本、提交和摘要，再生成一份涵盖更新清单的 `SHA256SUMS`。远端标签必须指向已验证的提交，上传只写入已核验的草稿。刚创建的草稿在 GitHub 上可能短暂返回 404 或尚未出现在列表中，因此上传任务新建草稿后会对这两种情况重试，总计约 15 秒；其他错误或已有草稿返回 404 都立即失败。已上传的同内容资产会保留；内容不同时，使用新版本或经授权更正草稿。这些检查不能证明安装器或更新在目标机器上运行成功。
+工作流先构建各平台产物，不上传到 Releases（见[发布工作流](#发布工作流)）。它核对包内的许可声明是否与源文件和生成文件一致，并用项目公钥验签。对 Windows 和 Linux 安装包，它还逐字节核对载荷与同一目标的更新归档文件完全一致（deb 和 rpm 还核对可执行位；7z 解出 NSIS 安装器时不保留文件权限），并检查 Debian 和 rpm 元数据（包名、版本、架构、GTK 3 和 WebKitGTK 4.1 依赖，以及 rpm 摘要）。上传任务检查产物的版本、提交、更新公钥和摘要，再生成一份涵盖更新清单的 `SHA256SUMS`。远端标签必须指向已验证的提交，上传只写入已核验的草稿。刚创建的草稿在 GitHub 上可能短暂返回 404 或尚未出现在列表中，因此上传任务新建草稿后会对这两种情况重试，总计约 15 秒；其他错误或已有草稿返回 404 都立即失败。已上传的同内容资产会保留；内容不同时，使用新版本或经授权更正草稿。这些检查不能证明安装器或更新在目标机器上运行成功。macOS 磁盘映像只核对许可声明。
 
 下载表在 [scripts/release-notes-header.md](../scripts/release-notes-header.md)，链接必须与 mygo 的实际产物一致。发布前逐个目标检查安装包、应用内的更新源和公钥，以及随包分发的许可证。
 
@@ -53,13 +53,15 @@ mygo 用包管理器的版本格式命名 Linux 安装包（`brandy-agent_0.1.0~
 1. `guard` 拦下不是从版本标签启动的运行。在分支上手动运行会在这里失败，后续任务全部跳过。
 2. `quality` 以只读权限、不带任何 secret 调用标签所在提交的 `ci.yml`。全部 CI 任务（包括 `package-macos`）通过后 `build` 才开始。发布提交不经 PR 检查直接进入 `main`，候选版本标签也可能打在任意提交上，这一步覆盖了这两种情况。
 3. `web` 与 `quality` 并行。它安装 npm 依赖并运行 `release.sh web`，不带 secret，只把 `frontend/dist` 和 `THIRD_PARTY_NOTICES.md` 作为 `brandy-web` 制品交给下一步。
-4. `build` 依赖 `quality` 和 `web`，每个平台运行一次。只有它持有更新私钥，所以它不运行 npm 代码：不安装依赖，不执行 `bun run`，不恢复 Go 或 Bun 缓存。它从 `brandy-web` 只复制 `frontend/dist` 和许可声明文件，建一个空的 `node_modules`，让 Bun 无法在导入时安装包，然后运行 `release.sh package`。只有这一步拿到 `MYGO_UPDATER_PRIVATE_KEY`。
-5. `upload` 依赖 `build`，是唯一能写仓库的任务。
+4. `build` 依赖 `quality` 和 `web`，以 `signing: release` 调用 `.github/workflows/package.yml`，每个平台运行一次。它按名字把 `MYGO_UPDATER_PRIVATE_KEY` 传给该工作流，其他任务都拿不到私钥。打包任务不运行 npm 代码：不安装依赖，不执行 `bun run`，不恢复 Go 或 Bun 缓存。它从 `brandy-web` 只复制 `frontend/dist` 和许可声明文件，建一个空的 `node_modules`，让 Bun 无法在导入时安装包，然后运行 `release.sh package`。只有这一步拿到 `MYGO_UPDATER_PRIVATE_KEY`，且 `MYGO_UPDATER_PRIVATE_KEY_FILE` 已设置时这一步失败。随后 `release-bundles.ts stage` 检查安装包，并把验签所用的公钥记入 `verified.json`。
+5. `upload` 依赖 `build`，是唯一能写仓库的任务。`verified.json` 中的公钥不是 `BRANDY_AGENT_UPDATE_PUBLIC_KEY` 时它拒绝上传。
 
-`scripts/workflows.test.ts`（由 `bun run check` 和 CI 运行）在以下情况失败：有 action 没有固定到提交 SHA；`build` 不再依赖 `quality` 和 `web`；私钥出现在别处；`build` 加入了 npm 代码或缓存恢复。不要给 `build` 加安装或依赖步骤。
+CI 在每次变更时以 `signing: disposable`、不带任何 secret 为 Windows 和 Linux 调用同一个 `package.yml`（检查名 `package / windows` 和 `package / linux`）。打包任务随即生成一对只存在于该任务中的更新密钥，再运行与发布相同的 `release.sh package` 和 `release-bundles.ts stage`。版本号是 `<VERSION>-ci.<运行编号>`，这是任何发布都不会使用的预发布版本，所以 `CHANGELOG.md` 必须有 `VERSION` 对应的小节（`release.sh publish` 会同时写入两者）。暂存的安装包以 `ci-package-windows` 和 `ci-package-linux` 上传，保留三天。用一次性密钥签名的安装包进不了发布：发布构建拒绝私钥文件，`upload` 只接受仓库变量中的公钥。
+
+`scripts/workflows.test.ts`（由 `bun run check` 和 CI 运行）在以下情况失败：有 action 没有固定到提交 SHA；`build` 不再依赖 `quality` 和 `web`；私钥出现在 `build` 的 `secrets` 和 `package.yml` 中 `release.sh package` 步骤之外的地方；`package.yml` 加入了 npm 代码或缓存恢复；一次性密钥步骤可能在 `signing: disposable` 之外运行；发布 `build` 以外的调用方以 `release` 签名或传入 secret；`upload` 缺少公钥。它还会按每种签名模式和私钥组合实际运行签名步骤的脚本。不要给 `package.yml` 加安装或依赖步骤。
 
 私钥在场时仍会运行的内容：mygo、Go 工具链、本仓库的 Go 代码及其 Go 模块依赖（mygo 会运行应用来生成 TypeScript 客户端）、解析 `mygo.config.ts` 的 Bun，以及各平台的签名和打包工具。因此 `mygo.config.ts` 只从 `mygo-cli` 导入类型；运行时导入 npm 包会让发布构建以 `Cannot find package` 失败。Go 依赖由 `go.sum` 锁定，并由 `bun run audit` 扫描。mygo 把整个环境（包括私钥）传给这些子进程，上游修改见 [#95](https://github.com/xcongcc/brandy-agent/issues/95)。
 
 不要在发布标签上手动启动 CI（`gh workflow run ci.yml --ref v…`）。它与发布中 `quality` 的调用共用并发组，会把后者取消；随后 `build` 和 `upload` 跳过，草稿不变。等这次多余的运行结束后，用 `gh run rerun <id>` 或 `./scripts/release.sh publish`（它会重跑被取消的运行）重新发布。
 
-发布运行比单独的 CI 慢：它先跑完整个 CI，`build` 也不使用 Go 缓存编译。
+发布运行比单独的 CI 慢：它先跑完整个 CI（包括 CI 打包），`build` 也不使用 Go 缓存编译。

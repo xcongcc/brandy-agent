@@ -1,0 +1,148 @@
+name: Package
+
+# Builds, signs, and inspects the installers and update archives. release.yml
+# calls it with the release update key; ci.yml calls it on every change with a
+# key made for that run, so a release and CI run the same packaging, the same
+# manifest signature check, and the same installer checks.
+# docs-dev/release.md describes the layout; scripts/workflows.test.ts enforces it.
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: JSON list of {system, os, platform}, one job per system
+        type: string
+        required: true
+      version:
+        description: Version to build, without a leading v
+        type: string
+        required: true
+      web-artifact:
+        description: Artifact holding frontend/dist and .cache/release-notices
+        type: string
+        required: true
+      artifact-prefix:
+        description: The staged packages upload as <prefix>-<system>
+        type: string
+        required: true
+      signing:
+        description: "release (MYGO_UPDATER_PRIVATE_KEY) or disposable (a key made for this run)"
+        type: string
+        required: true
+      retention-days:
+        description: Artifact retention; empty keeps the repository default
+        type: string
+        required: false
+        default: ""
+    secrets:
+      MYGO_UPDATER_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The only job that can hold the release update key. It runs no npm code:
+  # no package install, no `bun run`, no restored Go or Bun cache, and an
+  # empty node_modules so Bun cannot fetch packages on import. Do not add any.
+  package:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - name: Install Windows installer and inspection tools
+        if: matrix.system == 'windows'
+        run: sudo apt-get update && sudo apt-get install -y nsis p7zip-full
+      - name: Install Linux package inspection tools
+        if: matrix.system == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.web-artifact }}
+          path: .cache/web-artifact
+      - name: Place the verified web build
+        shell: bash
+        run: |
+          rm -rf frontend/dist .cache/release-notices
+          mkdir -p .cache/release-notices
+          cp -R .cache/web-artifact/frontend/dist frontend/dist
+          cp .cache/web-artifact/.cache/release-notices/THIRD_PARTY_NOTICES.md .cache/release-notices/THIRD_PARTY_NOTICES.md
+          rm -rf .cache/web-artifact
+      - name: Disable package installs
+        shell: bash
+        run: mkdir node_modules && [ -z "$(ls -A node_modules)" ]
+      - name: Resolve version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: echo "BRANDY_AGENT_VERSION=$VERSION" >> "$GITHUB_ENV"
+      # CI has no secrets: it signs with a key that exists only in this job.
+      - name: Create a disposable update key
+        if: inputs.signing == 'disposable'
+        shell: bash
+        run: |
+          scripts/update-keygen.sh "$RUNNER_TEMP/update-key"
+          echo "MYGO_UPDATER_PRIVATE_KEY_FILE=$RUNNER_TEMP/update-key/mygo-update.key" >> "$GITHUB_ENV"
+          echo "BRANDY_AGENT_UPDATE_PUBLIC_KEY=$(cat "$RUNNER_TEMP/update-key/mygo-update.pub")" >> "$GITHUB_ENV"
+      - name: Use the release update public key
+        if: inputs.signing == 'release'
+        shell: bash
+        env:
+          PUBLIC_KEY: ${{ vars.BRANDY_AGENT_UPDATE_PUBLIC_KEY }}
+        run: |
+          : "${PUBLIC_KEY:?Set the repository variable BRANDY_AGENT_UPDATE_PUBLIC_KEY}"
+          echo "BRANDY_AGENT_UPDATE_PUBLIC_KEY=$PUBLIC_KEY" >> "$GITHUB_ENV"
+      # release.sh prefers MYGO_UPDATER_PRIVATE_KEY_FILE to MYGO_UPDATER_PRIVATE_KEY,
+      # so a release refuses to start with a key file present, and a
+      # disposable build refuses to start with the release key present.
+      - name: Sign packages and updates without uploading
+        shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          BRANDY_AGENT_UPDATE_GITHUB: ${{ github.repository }}
+          SIGNING: ${{ inputs.signing }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$SIGNING" in
+            release)
+              if [ -n "${MYGO_UPDATER_PRIVATE_KEY_FILE:-}" ]; then
+                echo '::error::A release signs with MYGO_UPDATER_PRIVATE_KEY only; MYGO_UPDATER_PRIVATE_KEY_FILE is set'
+                exit 1
+              fi
+              : "${MYGO_UPDATER_PRIVATE_KEY:?Set the repository secret MYGO_UPDATER_PRIVATE_KEY}"
+              ;;
+            disposable)
+              if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+                echo '::error::A disposable build must not receive MYGO_UPDATER_PRIVATE_KEY'
+                exit 1
+              fi
+              : "${MYGO_UPDATER_PRIVATE_KEY_FILE:?The disposable update key is missing}"
+              ;;
+            *)
+              echo "::error::signing must be release or disposable, not '$SIGNING'"
+              exit 1
+              ;;
+          esac
+          : "${BRANDY_AGENT_UPDATE_PUBLIC_KEY:?The update public key is missing}"
+          ./scripts/release.sh package -platform "$PLATFORM"
+      - name: Verify packages and updates and select release assets
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: bun scripts/release-bundles.ts stage build build/release-stage "$SYSTEM"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-${{ matrix.system }}
+          path: build/release-stage/
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: error
