@@ -283,7 +283,7 @@ func (m *Manager) Cancel(id string) error {
 // process attached to the pseudoconsole, including node under pi.cmd; after
 // the drain, wait ends the login's console processes that are still running
 // and leaves GUI processes such as a browser that sign-in opened alone
-// (P-089). It may block for seconds, so callers must not hold m.mu.
+// (P-090). It may block for seconds, so callers must not hold m.mu.
 func (m *Manager) stop(s *session) {
 	timer := time.NewTimer(closeKillLimit)
 	s.closing.Store(true)

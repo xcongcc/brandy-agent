@@ -4,6 +4,7 @@
 package app
 
 import (
+	"brandy-agent/internal/companions"
 	"context"
 	"errors"
 	"fmt"
@@ -100,6 +101,8 @@ type Service struct {
 	dir   string
 	agent *agent.Manager
 	pi    *PiResolver
+	// companions is set by SetCompanions.
+	companions *companions.Store
 }
 
 // New creates the app service. dir is the user data directory. mgr may be nil
@@ -114,6 +117,8 @@ func New(store *settings.Store, dir string, mgr *agent.Manager, pi *PiResolver) 
 func (s *Service) Bootstrap() Bootstrap {
 	cfg := s.store.Snapshot()
 	cfg.LastWorkspace = workspace.Canonical(cfg.LastWorkspace)
+	// The page reads companions from ListCompanions, not the kept list.
+	cfg.Companions = nil
 	s.pi.startDiscovery()
 	boot := Bootstrap{
 		AppName:        mygo.App.Name(),

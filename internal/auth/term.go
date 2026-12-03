@@ -24,7 +24,7 @@ type terminal interface {
 	Kill() error
 	// finish releases the process tree; with endTree it first force-ends
 	// what the login started that is still running (Windows: the console-
-	// subsystem processes in the login's job, P-089). Unix: no-op. Only the
+	// subsystem processes in the login's job, P-090). Unix: no-op. Only the
 	// wait goroutine calls it, once, after the drain and before the exit
 	// is reported.
 	finish(endTree bool) error

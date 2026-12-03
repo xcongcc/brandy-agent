@@ -31,7 +31,7 @@ var pseudoConsoleAvailable = sync.OnceValue(func() bool {
 // which happens once conhost exits after Close (P-074).
 //
 // The login process starts inside job, so every process it starts belongs
-// to the job too, attached to the pseudoconsole or not (P-089).
+// to the job too, attached to the pseudoconsole or not (P-090).
 type conptyTerminal struct {
 	cpty *conpty.ConPty
 	out  windows.Handle
@@ -233,7 +233,7 @@ func (t *conptyTerminal) Kill() error {
 func (t *conptyTerminal) CloseBeforeDrain() bool { return true }
 
 // finish releases the login's job. With endTree it first ends the console
-// processes still in the job; GUI processes such as a browser stay (P-089).
+// processes still in the job; GUI processes such as a browser stay (P-090).
 func (t *conptyTerminal) finish(endTree bool) error {
 	var err error
 	if endTree {

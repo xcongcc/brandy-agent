@@ -3,6 +3,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 )
 
 // Version is the current settings schema version.
-const Version = 7
+const Version = 8
 
 // Theme is the application appearance.
 type Theme string
@@ -100,13 +101,19 @@ const (
 
 // Settings is the on-disk shape.
 type Settings struct {
-	Version       int                      `json:"version"`
-	Theme         Theme                    `json:"theme"`
-	Palette       Palette                  `json:"palette"`
-	LastWorkspace string                   `json:"lastWorkspace,omitempty"`
-	Recents       []Recent                 `json:"recents"`
-	Companions    []Companion              `json:"companions"`
-	Trust         map[string]TrustDecision `json:"trust"`
+	Version       int      `json:"version"`
+	Theme         Theme    `json:"theme"`
+	Palette       Palette  `json:"palette"`
+	LastWorkspace string   `json:"lastWorkspace,omitempty"`
+	Recents       []Recent `json:"recents"`
+	// Companions is the companion list of versions before 8, kept exactly as
+	// it was read. Companions now live in Markdown files (internal/companions);
+	// this record is only read once to migrate it and is never changed.
+	Companions json.RawMessage `json:"companions,omitempty"`
+	// CompanionsMigrated reports that Companions was copied to companion
+	// files. Version 8 files without it start false.
+	CompanionsMigrated bool                     `json:"companionsMigrated"`
+	Trust              map[string]TrustDecision `json:"trust"`
 	// TrustSnapshots holds, per trusted workspace, the fingerprint of the
 	// trust-requiring resources the user approved. Keys match Trust. A
 	// trusted workspace without a snapshot predates version 5; the trust
@@ -143,21 +150,22 @@ type Permissions struct {
 // Defaults returns the initial settings.
 func Defaults() Settings {
 	return Settings{
-		Version:        Version,
-		Theme:          ThemeSystem,
-		Palette:        PaletteAmber,
-		Recents:        []Recent{},
-		Companions:     []Companion{},
-		Trust:          map[string]TrustDecision{},
-		TrustSnapshots: map[string]string{},
-		Permissions:    Permissions{Policy: PolicySmart},
-		ShowWidgets:    false,
-		Notifications:  true,
-		AutoTitle:      true,
-		CodeFontSize:   13,
-		UIFontSize:     14,
-		SendOnEnter:    true,
-		Language:       LanguageSystem,
+		Version: Version,
+		Theme:   ThemeSystem,
+		Palette: PaletteAmber,
+		Recents: []Recent{},
+		// A fresh profile has no companion list to migrate.
+		CompanionsMigrated: true,
+		Trust:              map[string]TrustDecision{},
+		TrustSnapshots:     map[string]string{},
+		Permissions:        Permissions{Policy: PolicySmart},
+		ShowWidgets:        false,
+		Notifications:      true,
+		AutoTitle:          true,
+		CodeFontSize:       13,
+		UIFontSize:         14,
+		SendOnEnter:        true,
+		Language:           LanguageSystem,
 	}
 }
 
@@ -299,6 +307,11 @@ func merge(def, cfg Settings) Settings {
 		if cfg.Version < 7 && cfg.Language != LanguageChinese {
 			cfg.Language = LanguageEnglish
 		}
+		// Companion files arrived in version 8; the list in this file still
+		// needs to be migrated.
+		if cfg.Version < 8 {
+			cfg.CompanionsMigrated = false
+		}
 		cfg.Version = Version
 	}
 	if cfg.Theme != ThemeLight && cfg.Theme != ThemeDark {
@@ -325,9 +338,6 @@ func merge(def, cfg Settings) Settings {
 	if cfg.Recents == nil {
 		cfg.Recents = []Recent{}
 	}
-	if cfg.Companions == nil {
-		cfg.Companions = def.Companions
-	}
 	if cfg.Trust == nil {
 		cfg.Trust = map[string]TrustDecision{}
 	}
@@ -346,7 +356,7 @@ func (s *Store) Snapshot() Settings {
 
 func copySettings(cfg Settings) Settings {
 	cfg.Recents = slices.Clone(cfg.Recents)
-	cfg.Companions = slices.Clone(cfg.Companions)
+	cfg.Companions = bytes.Clone(cfg.Companions)
 	cfg.Trust = maps.Clone(cfg.Trust)
 	cfg.TrustSnapshots = maps.Clone(cfg.TrustSnapshots)
 	return cfg

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"brandy-agent/internal/companions"
 	"brandy-agent/internal/sessions"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/shellpath"
@@ -33,6 +34,7 @@ type Manager struct {
 	bridgePath string
 	guardGate  string
 	settings   *settings.Store
+	companions *companions.Store
 	coalesce   *coalescer
 }
 
@@ -56,6 +58,14 @@ func NewManager(store *settings.Store, resolve func(context.Context) (string, er
 
 // SetGuardGate turns the bridge approvals "on" or "off" for new sessions.
 func SetGuardGate(m *Manager, gate string) { m.setGuardGate(gate) }
+
+// SetCompanions sets the companion store that new sessions resolve
+// companions with. Without one, companion chats cannot start.
+func SetCompanions(m *Manager, store *companions.Store) {
+	m.mu.Lock()
+	m.companions = store
+	m.mu.Unlock()
+}
 
 // SetBridgePath sets the bundled extension loaded into every new session.
 func SetBridgePath(m *Manager, path string) { m.setBridgePath(path) }
@@ -125,8 +135,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		if path != "" {
 			return SessionInfo{}, errors.New("a companion can only be set on a new session")
 		}
-		if m.settings == nil || !m.settings.HasCompanion(req.CompanionID) {
-			return SessionInfo{}, settings.ErrCompanionNotFound
+		if !settings.ValidCompanionID(req.CompanionID) {
+			return SessionInfo{}, companions.ErrNotFound
 		}
 	}
 	if path == "" {
@@ -139,9 +149,30 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	m.mu.Lock()
 	bridgePath := m.bridgePath
 	guardGate := m.guardGate
+	comps := m.companions
 	m.mu.Unlock()
 	if req.CompanionID != "" && bridgePath == "" {
 		return SessionInfo{}, errors.New("the companion bridge is not available")
+	}
+	if req.CompanionID != "" && comps == nil {
+		return SessionInfo{}, companions.ErrNotFound
+	}
+	// The companion of a resumed chat is read from its session file (up to
+	// the summary prefix) at most once, and only when it matters.
+	resumed, resumedRead := "", false
+	resumedCompanion := func() string {
+		if !resumedRead && path != "" {
+			resumedRead = true
+			if sum, err := readSummary(path); err == nil {
+				resumed = sum.CompanionID
+			}
+		}
+		return resumed
+	}
+	// A chat with a companion that the failed migration has not copied yet
+	// would run without its role prompt. A finished migration costs nothing.
+	if path != "" && comps != nil && comps.MigrationPending() && comps.Unmigrated(resumedCompanion()) {
+		return SessionInfo{}, ErrCompanionNotMigrated
 	}
 	shellpath.Apply()
 	// Resolve before taking m.mu: the first discovery can still be running.
@@ -181,6 +212,23 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if err != nil {
 		return SessionInfo{}, err
 	}
+	if req.CompanionID != "" {
+		if err := comps.Resolve(req.CompanionID, cwd, trusted.Effective); err != nil {
+			return SessionInfo{}, err
+		}
+	}
+	// Fixed for the process, like --approve: project companion files load
+	// only from a trusted project, and only while they match.
+	launch := companions.Launch{ProjectHashes: map[string]string{}}
+	if comps != nil {
+		launch = comps.LaunchFor(cwd, trusted.Effective, func() string {
+			if req.CompanionID != "" {
+				return req.CompanionID
+			}
+			return resumedCompanion()
+		})
+	}
+	projectHashes, _ := json.Marshal(launch.ProjectHashes)
 	if path != "" {
 		// pi does not lock session files and writes them during startup. Stop
 		// any earlier process on this file, including one still starting, so
@@ -226,12 +274,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if guardGate == "" {
 		guardGate = "off"
 	}
-	var settingsPath string
 	// Without a settings store no title is generated; the bridge treats
 	// anything but "on" as off.
 	autoTitle := "off"
 	if m.settings != nil {
-		settingsPath = m.settings.Path()
 		if m.settings.Snapshot().AutoTitle {
 			autoTitle = "on"
 		}
@@ -242,7 +288,9 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		"BRANDY_AGENT_GUARD="+guardGate,
 		"BRANDY_AGENT_PERMISSION_MODE="+string(mode),
 		"BRANDY_AGENT_WORKSPACE="+cwd,
-		"BRANDY_AGENT_SETTINGS_PATH="+settingsPath,
+		"BRANDY_AGENT_COMPANIONS_INDEX="+launch.Index,
+		"BRANDY_AGENT_PROJECT_AGENTS="+launch.ProjectDir,
+		"BRANDY_AGENT_PROJECT_AGENT_HASHES="+string(projectHashes),
 		"BRANDY_AGENT_COMPANION_ID="+req.CompanionID,
 		"BRANDY_AGENT_COMPANION_SESSION_ID="+companionSessionID,
 		"BRANDY_AGENT_AUTO_TITLE="+autoTitle,
@@ -369,6 +417,9 @@ func isCompanionStatus(raw []byte, companionID string) bool {
 	return json.Unmarshal(raw, &status) == nil && status.Method == "setStatus" &&
 		status.StatusKey == "brandy-agent:companion" && status.StatusText == companionID
 }
+
+// readSummary is sessions.ReadSummary; tests count its calls.
+var readSummary = sessions.ReadSummary
 
 func readSessionCwd(path string) string {
 	f, err := os.Open(path)

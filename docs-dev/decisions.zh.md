@@ -298,9 +298,9 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 **背景。** 应用内登录在终端中运行 `pi auth login`，因为 pi 需要终端。`creack/pty` v1.1.24 没有 Windows 实现（P-073），所以 Windows 版隐藏了应用内登录。Windows 10 1809 及以上提供 ConPTY。
 
-**决策。** macOS 和 Linux 继续使用 `creack/pty`。Windows 在 `internal/auth` 的内部终端接口之后使用 `github.com/charmbracelet/x/conpty`（纯 Go，只依赖 `x/sys`，MIT 许可）。`auth.Supported()` 检查 `CreatePseudoConsole`；更早的 Windows 继续隐藏入口并链接到终端登录指南。进程生命周期按 P-074 和 P-089 处理。
+**决策。** macOS 和 Linux 继续使用 `creack/pty`。Windows 在 `internal/auth` 的内部终端接口之后使用 `github.com/charmbracelet/x/conpty`（纯 Go，只依赖 `x/sys`，MIT 许可）。`auth.Supported()` 检查 `CreatePseudoConsole`；更早的 Windows 继续隐藏入口并链接到终端登录指南。进程生命周期按 P-074 和 P-090 处理。
 
-**后果。** 新增一个只在 Windows 上编译的依赖。ConPTY 路径由运行 `internal/auth` 测试的 `windows-latest` CI 任务覆盖；发版前仍需在真实机器上验收登录。Windows 的输出经过 conhost，它会用转义序列重绘屏幕。brandy 用自己的 `CreateProcess` 在作业对象中启动登录进程（P-089），只有伪控制台来自 `charmbracelet/x/conpty`。
+**后果。** 新增一个只在 Windows 上编译的依赖。ConPTY 路径由运行 `internal/auth` 测试的 `windows-latest` CI 任务覆盖；发版前仍需在真实机器上验收登录。Windows 的输出经过 conhost，它会用转义序列重绘屏幕。brandy 用自己的 `CreateProcess` 在作业对象中启动登录进程（P-090），只有伪控制台来自 `charmbracelet/x/conpty`。
 
 **替代方案。** `charmbracelet/x/xpty`（额外引入 `x/term` 和 `termios`，并替换已测试的 Unix 路径，没有收益）；`aymanbagabas/go-pty`（引入 `u-root` 和 `x/crypto`）；`UserExistsError/conpty` 和未发布的 `creack/pty/v2`（久未维护）；基于管道的登录（pi 需要终端）；由 brandy 收集密钥并写入 `auth.json`（违反 brandy 不写该文件的规则）；在新控制台窗口中运行 `pi auth login`（应用内看不到输出；若 ConPTY 未通过真机验收，作为后备方案）。
 
@@ -403,3 +403,13 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 **后果。** Go 现在会为这一个请求在内存中解析提供商密钥，不保存、不记录、不返回。页面本来就在信任边界之内：它通过 `respondUI` 回答审批，也能用 `SaveProvider` 保存新的基础 URL 或 `!command` 密钥，再由 pi 发送或运行。因此同源、不运行命令和脱敏规则防的是用户失误和意外泄露（主机变了、提供商回显密钥），而不是被攻破的页面。提供商在错误信息里回显变换过的密钥（例如 base64）时无法识别。Go 从不代理 localhost 和回环地址，而 pi 的 undici 只要 `NO_PROXY` 没有列出它们就会代理：设置了代理时，从本地服务获取列表可能成功，而同一提供商的对话随后经代理失败。把 `localhost`（和 `127.0.0.1`）加入 `NO_PROXY` 后两者都直连。使用其他列表格式的网关（Ollama 的 `/api/tags`）显示 `not_found` 或 `bad_response`，用户像以前一样手动添加模型。
 
 **替代方案。** 在 webview 中 `fetch`（受 CORS 限制，密钥会出现在开发者工具的网络日志中，已保存的密钥也得交给页面）；bridge（需要正在运行的会话，而对话框不需要）；`pi --list-models`（只列出已配置的模型）；mygo 的系统代理查询（pi 不使用系统代理，列表可能能获取而对话失败）；像 pi 一样运行 `!command` 密钥（由表单获取操作启动命令）。
+
+## ADR-029 — 伙伴采用 pi 的 agent 文件
+
+**背景。** brandy 把伙伴（UUID、名称、角色提示词、头像）保存在自己的 `settings.json` 中，只有 brandy 能用（#9）。pi 生态有一套 agent 定义约定：一个 agent 一个 Markdown 文件，YAML frontmatter 写 `name`、`description`、`model` 和 `tools`，正文是系统提示词。核心 pi 1.7.0 不读取这些文件（`dist/` 中没有加载 `agents` 目录的代码，信任资源中也没有 `agents`）。读取它们的是 pi 的示例扩展 `subagent`（`examples/extensions/subagent/agents.ts`）：从 `getAgentDir()/agents` 和最近的 `.pi/agents` 读取平铺的 `*.md`，`name` 和 `description` 不都是字符串的文件会被跳过，项目 agent 按名称覆盖用户 agent。
+
+**决策。** `internal/companions` 把每个伙伴保存为这样的文件。用户文件在 `<PI_CODING_AGENT_DIR>/agents`（`~/.brandy-agent/agent/agents`），brandy 启动 pi 时 pi 的扩展也读取这里。项目文件按需求放在最近的 `.brandy-agent/agents`，只在受信项目中加载；该目录是信任资源。brandy 不读取终端 pi 的 `~/.pi/agent/agents` 或 `~/.agents/agents`，与不导入终端 pi 配置的边界一致。brandy 应用 `name`、`description` 和正文；`model`、`tools` 和其他键保留但不应用。brandy 总是写出 `description`（必要时为空），以免 pi 的扩展跳过该文件。UUID 和头像保存在 brandy 的索引 `companions.json` 中，因为文件名和 `name` 都可能变化。frontmatter 用 `go.yaml.in/yaml/v3`（MIT 和 Apache-2.0）解析；切分规则与 pi 的 `extractFrontmatter` 逐字节一致，只做切分的 bridge 与 Go 共用一套测试语料。编辑只替换 `name`、`description` 的值所在的行和正文，并像 `models.json` 的编辑（ADR-027）一样读回检查（其他键和注释行不变）。索引损坏时阻止写入，直到用户重置，因为头像只存在于索引中。设置中的列表在启动时迁移一次并原样保留；`companionsMigrated` 记录迁移已完成。
+
+**后果。** 用户目录中的伙伴对 pi 的 agent 类扩展可见，手写的文件在窗口重新获得焦点时出现在 brandy 中。`.brandy-agent/agents` 中的项目伙伴对读取 `.pi/agents` 的 pi 示例扩展不可见；改用 `.pi/agents` 只需改一个常量和信任资源。已受信任且含有 `.brandy-agent/agents` 的项目需要重新审核一次。pi 的示例会修剪正文，所以迁移后的提示词会去掉首尾空白。少见的 YAML 写法（flow 映射、缩进的顶层键、带锚点的 `name`）会被拒绝并提示「edit it by hand」。改名和删除涉及两个文件和索引，没有事务；崩溃会留下孤立文件，显示为重名或未索引的伙伴，不会丢失数据。迁移之后由旧版 brandy 创建的伙伴不会再次迁移。应用多链接一个 Go 模块（已列入 `reviewedGoModules`）。
+
+**替代方案。** 伙伴仍存 `settings.json` 并导出文件（两个数据来源）；项目文件放 `.pi/agents`（与 pi 示例兼容，但需求指定了 brandy 自己的目录）；重新编码整个 frontmatter（会重排版并丢失注释）；迁移未完成时 bridge 回退读取 `settings.json`（两个数据来源）。

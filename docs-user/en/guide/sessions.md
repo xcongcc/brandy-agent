@@ -20,17 +20,35 @@ A new session uses pi’s personal configuration in the brandy profile. A truste
 
 ## Chat with a companion
 
-A companion stores a role prompt you can reuse across projects.
+A companion is a role prompt you can reuse. Each companion is a Markdown file, so you can also write, copy, or keep companions in version control yourself.
 
-1. Click `+` next to **Companions** in the sidebar. Enter a name and a role prompt, then click **Save**.
+1. Click `+` next to **Companions** in the sidebar. Enter a name, an optional description, and a role prompt, then click **Save**.
 2. Click the companion to start a new chat in the current project. If no project is open, choose one first. brandy does not send a message automatically. The model, project trust, and approval settings stay the same as in a regular chat.
 3. To change the role prompt, right-click the companion and choose **Edit companion**, or click the companion button in the chat's top bar. Changes take effect when a chat with that companion next starts a run.
 
+### Companion files
+
+brandy saves a companion you create in `~/.brandy-agent/agent/agents/` as `<name>.md`. The editor shows the file's path. The file has the format pi's agent extensions use:
+
+```markdown
+---
+name: Code reviewer
+description: Reviews diffs for regressions
+---
+Review the change for correctness first, then style.
+```
+
+`name` is required; the text after the closing `---` is the role prompt. brandy keeps other keys, such as `model` and `tools`, and your comments when it saves the file, but it does not apply `model` or `tools`. A project can have its own companions in `.brandy-agent/agents/` at its root. They appear with a **Project** marker only after you trust the project, and replace a personal companion with the same name in that project.
+
+A file you add or change outside brandy appears when you switch back to the window. A file that cannot be used, for example one without frontmatter or with a name another file in the folder already uses, is listed below the companions; click the warning to see the file and the reason. Changes to a project's companion files made outside brandy apply to a chat after it is opened again.
+
+brandy 0.1 kept companions in `settings.json`. On first start, the new version writes each one to a file. If that fails, the Companions section shows the error and **Retry**; until it succeeds, chats with those companions run without their role prompt, and resuming them is refused. If two old companions had the same name, the later one is renamed, for example `Reviewer (2)`.
+
 To set an avatar, click **Choose avatar…** in the companion editor and select a local PNG, JPEG, or WebP image up to 8 MB. The preview shows the square crop. Click **Save** to apply it, or **Remove avatar** to go back to the first character of the companion’s name.
 
-Click the **Companions** heading to switch between the full list and compact icons. Companion chats stay in their project's session list alongside regular chats. Deleting a companion leaves its chats in place; they stop using its role prompt on the next run.
+Click the **Companions** heading to switch between the full list and compact icons. Companion chats stay in their project's session list alongside regular chats. Deleting a companion moves its file to the system Trash and leaves its chats in place; they stop using its role prompt on the next run.
 
-The role prompt is saved locally in brandy settings and sent to the model as system context, not as a chat message. The pi session file records the companion ID, not the role prompt. Outside brandy, pi does not load companion prompts.
+The role prompt is sent to the model as system context, not as a chat message. The pi session file records the companion ID, not the role prompt. The ID and the avatar are kept in `~/.brandy-agent/agent/companions.json`, so renaming a companion keeps its chats. If that file is damaged, brandy shows **Reset index**: the damaged file is kept as a backup, the companion files stay, and avatars must be chosen again. Outside brandy, pi itself does not load companion prompts; pi extensions that read agent files can use the personal ones.
 
 ## Resume a session
 

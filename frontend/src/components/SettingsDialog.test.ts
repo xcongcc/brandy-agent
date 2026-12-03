@@ -31,7 +31,7 @@ function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
       theme: "system",
       palette: "amber",
       recents: [],
-      companions: [],
+      companionsMigrated: true,
       trust: {},
       trustSnapshots: {},
       permissions: { policy: "smart", disabled: false, force: false },

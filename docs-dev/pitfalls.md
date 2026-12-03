@@ -570,7 +570,7 @@ including `cmd.exe` while its child ignores it, is not ended by conhost: if
 the root is still alive 10 s later, brandy `TerminateProcess`es it with exit
 code 32767 (`killedExitCode`). The drain limit is 10 s too. After the drain,
 brandy ends every console process still in the login's job; that is the
-guarantee, and GUI processes such as a browser stay open (P-089). Shutdown
+guarantee, and GUI processes such as a browser stay open (P-090). Shutdown
 can take up to about 20 s, plus at most 5 s (`endTreeLimit`) when a
 terminated process does not exit. `Close` is a `sync.Once`, so a second
 caller waits for the first; never call it under the manager or session lock.
@@ -630,6 +630,9 @@ not read. Keep the bytes as a copy: moving the damaged file away before its
 replacement is written leaves the path empty after a refused change, a failed
 write, or a crash, and the next launch seeds settings from the legacy file. Save app settings only through `Store.Update`, which reads the file
 again under `settings.json.lock` before every write.
+Since settings version 8 the replacement defaults mark companions as
+migrated, so companions that exist only in the damaged copy are not moved to
+companion files; they stay readable in `settings.json.corrupt-<time>`.
 
 ### P-078 — A rename after the summary prefix never reached the session list
 **Evidence.** After a rename, the session list and the command palette search
@@ -833,7 +836,20 @@ the cancel. `TestCancelMidWriteKeepsPiRunning`,
 `TestQueuedWriteHonorsItsOwnDeadline`, and
 `TestStalledWriteClosesSessionAtItsDeadline` pin it.
 
-### P-089 — ConPTY close misses console processes that are not on conhost's list
+### P-089 — Go and JavaScript trim different characters
+**Evidence.** pi trims a companion file's body with JavaScript `trim()`,
+which removes U+FEFF and keeps U+0085; Go's `strings.TrimSpace` does the
+opposite. A Go reader built on `TrimSpace` gave a different role prompt
+than the bridge for the same file, and a prompt length checked in Go
+(UTF-8 runes) differed from one counted in UTF-16 units.
+**Rule.** `companions.Split` trims with `jsTrim`, JavaScript's whitespace and
+line-terminator set, and limits count code points on both sides. The shared
+corpus in `internal/companions/testdata/split` is read by both the Go tests
+and `bridge.test.ts`; add a case there for every edge found, and keep the
+directory out of the formatter and line-ending conversion
+(`.gitattributes`, `vite.config.ts`).
+
+### P-090 — ConPTY close misses console processes that are not on conhost's list
 **Evidence.** #115, CI run 46969528345: `cancel through pi.cmd` reported
 exit 0xC000013A (`STATUS_CONTROL_C_EXIT`) after 15.06 s instead of 32767 at
 ~10 s, and its console child that ignores the close event was still running.

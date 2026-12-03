@@ -351,7 +351,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 
 ### P-074：ConPTY 的输出要等伪控制台关闭后才结束
 **证据。** 登录进程退出后 conhost 仍持有输出管道，因此按 Unix 的顺序（先等输出结束再关闭）会等满时限，还可能丢失最后的输出。`conpty.Close` 会关闭它返回的读句柄；Windows 11 24H2 之前，`ClosePseudoConsole` 会阻塞到 conhost 退出，期间必须有人读走输出。进程不是 os/exec 启动的，不能用 `cmd.Wait`。`pi.cmd` 先启动 `cmd.exe`，再由它启动 node：只结束根进程会留下 node，发送 Ctrl+C 会让 `cmd.exe` 询问「终止批处理操作吗(Y/N)?」。
-**规则。** 只从输出读句柄的不可继承副本读取，副本在启动进程之前创建；读取协程拥有它，在 `ReadFile` 报告结束或出错后关闭。登录进程退出后，在读取协程继续读取的同时关闭伪控制台，等读取结束或超过排空时限后再报告退出；之后到达的输出丢弃。等待 `CreateProcess` 返回的进程句柄。取消和关闭应用时关闭伪控制台而不是发送 Ctrl+C：conhost 向其控制台进程列表上的进程发送 `CTRL_CLOSE_EVENT`，这是正常退出的一步。真实 pi（node）收到关闭事件就会退出。忽略关闭事件的根进程（包括子进程忽略该事件时的 `cmd.exe`）不会被 conhost 结束：10 秒后根进程仍在，brandy 就对它调用 `TerminateProcess`，退出码为 32767（`killedExitCode`）；排空时限也是 10 秒。排空之后，brandy 结束登录作业中仍在运行的所有控制台进程，这一步才是保证；浏览器等 GUI 进程保持打开（P-089）。关闭应用最长约 20 秒；被结束的进程迟迟不退出时，另加至多 5 秒（`endTreeLimit`）。`Close` 由 `sync.Once` 保护，第二个调用者会等第一个完成；不要在管理器或会话锁内调用。Close 开始后 Write 和 Resize 都会失败。启动进程之前先占用登录槽位，被拒绝的第二次启动就没有需要清理的进程。
+**规则。** 只从输出读句柄的不可继承副本读取，副本在启动进程之前创建；读取协程拥有它，在 `ReadFile` 报告结束或出错后关闭。登录进程退出后，在读取协程继续读取的同时关闭伪控制台，等读取结束或超过排空时限后再报告退出；之后到达的输出丢弃。等待 `CreateProcess` 返回的进程句柄。取消和关闭应用时关闭伪控制台而不是发送 Ctrl+C：conhost 向其控制台进程列表上的进程发送 `CTRL_CLOSE_EVENT`，这是正常退出的一步。真实 pi（node）收到关闭事件就会退出。忽略关闭事件的根进程（包括子进程忽略该事件时的 `cmd.exe`）不会被 conhost 结束：10 秒后根进程仍在，brandy 就对它调用 `TerminateProcess`，退出码为 32767（`killedExitCode`）；排空时限也是 10 秒。排空之后，brandy 结束登录作业中仍在运行的所有控制台进程，这一步才是保证；浏览器等 GUI 进程保持打开（P-090）。关闭应用最长约 20 秒；被结束的进程迟迟不退出时，另加至多 5 秒（`endTreeLimit`）。`Close` 由 `sync.Once` 保护，第二个调用者会等第一个完成；不要在管理器或会话锁内调用。Close 开始后 Write 和 Resize 都会失败。启动进程之前先占用登录槽位，被拒绝的第二次启动就没有需要清理的进程。
 
 ### P-075：Tailwind v4 中 `outline-none` 会让 `focus-visible:outline-2` 失效
 **证据。** 大部分按钮、复选框、下拉选择、文本框，以及所有工具提示和弹出框的触发按钮，在键盘聚焦时都不显示焦点框。Tailwind 4 把 `outline-none` 编译为 `--tw-outline-style: none; outline-style: none`，把 `focus-visible:outline-2` 编译为 `outline-style: var(--tw-outline-style); outline-width: 2px`，宽度工具类读回的样式仍是 `none`。全局 `:focus-visible` 规则位于 base 层，任何工具类都能覆盖它。
@@ -363,7 +363,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 
 ### P-077：读取失败的设置在下次保存时被覆盖
 **证据。** `~/.brandy-agent/settings.json` 无法解析或无法读取时，`settings.Open` 返回默认值和错误，下一次 `Store.Update`（打开项目、切换主题、编辑伙伴）就用这些默认值覆盖文件。信任决定和伙伴随之丢失，错误只在「设置 → 诊断」中可见，ADR-012 所说的「永不静默覆盖」并不成立。同一档案上的两个 brandy 进程也会互相覆盖，因为各自保存的是自己内存中的副本。
-**规则。** 无法解析的文件，必须先保留其字节（`settings.json.corrupt-<时间>`）再替换；无法读取的文件不得替换。字节要以副本保留：若在替换文件写入前就把损坏的文件移走，修改被拒绝、写入失败或崩溃后路径为空，下次启动会从旧文件初始化设置。应用设置只通过 `Store.Update` 保存，它在每次写入前持有 `settings.json.lock` 重新读取文件。
+**规则。** 无法解析的文件，必须先保留其字节（`settings.json.corrupt-<时间>`）再替换；无法读取的文件不得替换。字节要以副本保留：若在替换文件写入前就把损坏的文件移走，修改被拒绝、写入失败或崩溃后路径为空，下次启动会从旧文件初始化设置。应用设置只通过 `Store.Update` 保存，它在每次写入前持有 `settings.json.lock` 重新读取文件。设置版本 8 起，替换用的默认值把伙伴标记为已迁移，所以只存在于损坏副本中的伙伴不会迁移为伙伴文件，仍可在 `settings.json.corrupt-<时间>` 中读到。
 
 ### P-078：摘要前缀之后的重命名没有进入会话列表
 **证据。** 超过 4 MB 的会话重命名后，会话列表和命令面板搜索仍显示旧标题。pi 把每条 `session_info` 记录追加到文件末尾，而摘要扫描只读取前 4 MB，于是保留前缀内最后一个名称或第一条用户消息。转录读取和 pi 的 `getSessionName` 都能读到新名称。
@@ -409,6 +409,10 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 **证据。** #108：`write` 把上下文的任何结束都当作写入阻塞，调用方在帧写入途中取消时，pi 被杀，会话报告 `exited`。表现为 `TestAbortDuringStart` 的「cancel」用例偶发失败（#15）：取消恰好遇上 `get_state` 的写入。
 **规则。** 只有到命令期限仍未写完的帧才算阻塞。调用方取消时返回其原因，帧留在写入槽后继续写入；pi 照常执行这条命令，其响应被丢弃。阻塞检查是挂在写入自身期限上的一次性定时器，所以取消后仍然有效。由 `TestCancelMidWriteKeepsPiRunning`、`TestQueuedWriteHonorsItsOwnDeadline` 和 `TestStalledWriteClosesSessionAtItsDeadline` 固定。
 
-### P-089：关闭 ConPTY 会漏掉不在 conhost 列表上的控制台进程
+### P-089：Go 和 JavaScript 修剪的字符不同
+**证据。** pi 用 JavaScript 的 `trim()` 修剪伙伴文件的正文，它去掉 U+FEFF、保留 U+0085；Go 的 `strings.TrimSpace` 正好相反。基于 `TrimSpace` 的 Go 读取器对同一个文件得到的角色提示词与 bridge 不同，按 UTF-8 rune 检查的提示词长度也与按 UTF-16 单元计数的不同。
+**规则。** `companions.Split` 用 `jsTrim`（JavaScript 的空白和行终止符集合）修剪，两侧都按码点计数。`internal/companions/testdata/split` 中的共用语料同时由 Go 测试和 `bridge.test.ts` 读取；发现新的边界情况就在那里加一个用例，并让该目录不受格式化和换行转换影响（`.gitattributes`、`vite.config.ts`）。
+
+### P-090：关闭 ConPTY 会漏掉不在 conhost 列表上的控制台进程
 **证据。** #115，CI 运行 46969528345：`cancel through pi.cmd` 在 15.06 秒后报告退出码 0xC000013A（`STATUS_CONTROL_C_EXIT`），而不是约 10 秒时的 32767；它那个忽略关闭事件的控制台子进程仍在运行。40 次通过的运行中，160 个取消或关闭应用用例里有 7 个在约 5 秒而不是约 10 秒时结束了根进程，就像 conhost 要关闭的列表里少了一个进程。brandy 过去只依赖 conhost：它只向控制台进程列表上的进程发送 `CTRL_CLOSE_EVENT`，并结束忽略该事件的进程。没有控制台启动的控制台进程（`DETACHED_PROCESS`、node 的 `detached: true`）或有自己隐藏控制台的进程从不进入该列表，取消后总会残留。控制台客户端在自身启动期间、父进程的 `CreateProcess` 返回之后才连接控制台。#127 表明在 conhost 开始关闭之后才连接的子进程会残留：以挂起状态创建、由夹具自己的关闭事件恢复的子进程在 78 个用例中全部运行并残留，每次都在约 15 秒后报告 0xC000013A，与运行 46969528345 的特征相同。运行 46969528345 中的子进程是否因负载而迟到连接，仍是假设。其他解释：子进程启动期间关闭事件没有送达或被跳过；或关闭事件早于子进程的 `signal.Notify` 到达，Go 的默认处理让它立即退出，这能解释约 5 秒的运行，但解释不了残留。修复不依赖哪种解释成立。
 **规则。** 登录进程在创建时就加入作业（brandy 自己调用 `CreateProcess`，在伪控制台属性旁加上 `PROC_THREAD_ATTRIBUTE_JOB_LIST`）；加入失败则登录不启动。作业允许脱离（`JOB_OBJECT_LIMIT_BREAKAWAY_OK`），不设关闭即结束，关闭作业句柄不会结束任何进程。取消或关闭应用后、排空结束时，`finish(true)` 结束作业中仍在运行的所有控制台子系统进程：列出作业中的进程，确认每个进程仍在作业中（`IsProcessInJob`），跳过 PE 子系统为 GUI 的映像，以 `killedExitCode` 结束其余进程，在 `endTreeLimit` 内等待它们的句柄；只要一轮结束了进程就再查一轮（至多 8 轮，超过则报告错误）。读不到映像的进程也会被结束：作业里只有登录启动的进程。因已退出而拒绝结束的进程按已结束计。正常退出不结束任何进程。后果：登录打开的浏览器之后启动的控制台进程也在作业中，取消时会被结束；brandy 自身崩溃时作业句柄随之关闭，进程照旧继续运行，与引入作业之前相同。测试用 `DETACHED_PROCESS` 辅助进程，以及以 `CREATE_SUSPENDED` 创建、在夹具自己收到关闭事件时才恢复的子进程重现这些情形，不用 sleep；迟到用例接受两种结果（子进程运行，或启动失败），它强制迟到连接，不能确定地重现运行 46969528345 中的调度竞争。

@@ -611,14 +611,14 @@ Windows build hid in-app sign-in. Windows 10 1809 and later provide ConPTY.
 `github.com/charmbracelet/x/conpty` (pure Go, depends only on `x/sys`, MIT)
 behind an internal terminal interface in `internal/auth`. `auth.Supported()`
 checks for `CreatePseudoConsole`; older Windows keeps the hidden entry points
-and the terminal guide. The process lifecycle follows P-074 and P-089.
+and the terminal guide. The process lifecycle follows P-074 and P-090.
 
 **Consequences.** One new dependency, compiled only for Windows. The ConPTY
 path is covered by a `windows-latest` CI job that runs the `internal/auth`
 tests; a real-machine sign-in run is still the release check. Windows output
 passes through conhost, which redraws the screen with escape sequences.
 brandy starts the login with its own `CreateProcess` inside a job object
-(P-089); only the pseudoconsole comes from `charmbracelet/x/conpty`.
+(P-090); only the pseudoconsole comes from `charmbracelet/x/conpty`.
 
 **Alternatives.** `charmbracelet/x/xpty` (adds `x/term` and `termios` and
 replaces the tested Unix path for no gain); `aymanbagabas/go-pty` (pulls in
@@ -1165,3 +1165,58 @@ network log, and the stored key would have to reach the page); the bridge
 `pi --list-models` (lists configured models only); mygo's OS proxy lookup
 (pi does not use the OS proxy, so a list could work where chat fails); running
 `!command` keys like pi (a command started by a form fetch).
+
+## ADR-029 — Companions as pi agent files
+
+**Context.** brandy kept companions (UUID, name, role prompt, avatar) in its
+own `settings.json`, where only brandy could use them (#9). The pi ecosystem
+has a convention for agent definitions: one Markdown file per agent, YAML
+frontmatter with `name`, `description`, `model`, and `tools`, and the system
+prompt as the body. Core pi 1.7.0 does not read these files (nothing in
+`dist/` loads an `agents` directory, and its trust resources have no
+`agents` entry). The reader is pi's example `subagent` extension
+(`examples/extensions/subagent/agents.ts`): it reads flat `*.md` files from
+`getAgentDir()/agents` and from the nearest `.pi/agents`, skips a file unless
+`name` and `description` are strings, and lets project agents replace user
+agents by name.
+
+**Decision.** `internal/companions` stores each companion as such a file.
+The user's files are in `<PI_CODING_AGENT_DIR>/agents`
+(`~/.brandy-agent/agent/agents`), which pi's extensions also read when brandy
+launches pi. Project files are in the nearest `.brandy-agent/agents`, as the
+spec asks, and load only in a trusted project; the directory is a trust
+resource. brandy does not read terminal pi's `~/.pi/agent/agents` or
+`~/.agents/agents`, in line with not importing terminal pi configuration.
+brandy applies `name`, `description`, and the body; it keeps `model`,
+`tools`, and other keys but does not apply them. It always writes
+`description`, empty if needed, so pi's extension does not skip the file.
+The UUID and the avatar stay in brandy's index `companions.json`, because a
+file name and `name` can change. The frontmatter is parsed with
+`go.yaml.in/yaml/v3` (MIT and Apache-2.0); the split follows pi's
+`extractFrontmatter` byte for byte, and the bridge, which only splits, shares
+a test corpus with Go. Edits replace only the lines of the `name` and
+`description` values and the body, checked by reading the result back
+(other keys and comment lines unchanged), as `models.json` edits do
+(ADR-027). A damaged index blocks writes until the user resets it, because
+avatars exist only there. The settings list is migrated once at startup and
+kept unchanged; `companionsMigrated` records that it is done.
+
+**Consequences.** Companions are visible to pi's agent extensions in the
+user directory, and hand-written files appear in brandy when the window
+regains focus. Project companions in `.brandy-agent/agents` are not visible
+to pi's subagent example, which reads `.pi/agents`; switching to `.pi/agents`
+would be a one-constant change plus the trust resource. A project that is
+already trusted and has `.brandy-agent/agents` asks for one review. pi's
+example trims the body, so migrated prompts lose leading and trailing
+whitespace. Exotic YAML (a flow mapping, indented top-level keys, an
+anchored `name`) is refused with "edit it by hand". Rename and delete touch
+two files and the index without a transaction; a crash leaves an orphan
+file that shows as a duplicate or an unindexed companion, never a loss. A
+companion created by an older brandy after the migration is not migrated
+again. The app links one more Go module (listed in `reviewedGoModules`).
+
+**Alternatives.** Keep companions in `settings.json` and export files (two
+sources of truth); `.pi/agents` for project files (compatible with pi's
+example, but the spec fixes brandy's own directory); re-encode the whole
+frontmatter (reflows the layout and drops comments); a bridge fallback to
+`settings.json` while migration is incomplete (two sources of truth).

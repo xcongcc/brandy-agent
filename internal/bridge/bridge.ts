@@ -11,15 +11,17 @@
  *   BRANDY_AGENT_GUARD                 on | off: built-in approvals (default off)
  *   BRANDY_AGENT_PERMISSION_MODE       smart | auto | allow: mode when the session has none saved
  *   BRANDY_AGENT_WORKSPACE             absolute project directory
- *   BRANDY_AGENT_SETTINGS_PATH         absolute path to brandy settings.json
+ *   BRANDY_AGENT_COMPANIONS_INDEX      absolute path to brandy's companions.json
+ *   BRANDY_AGENT_PROJECT_AGENTS        trusted project's .brandy-agent/agents, or empty
+ *   BRANDY_AGENT_PROJECT_AGENT_HASHES  JSON {file: sha256} of the session's own project companion file, checked at start
  *   BRANDY_AGENT_COMPANION_ID          initial companion for a new brandy session
  *   BRANDY_AGENT_COMPANION_SESSION_ID  pi session eligible for the initial companion
  *   BRANDY_AGENT_AUTO_TITLE            on | off: title a new session after its first exchange
  *   PI_CODING_AGENT_DIR       pi agent directory (default ~/.pi/agent)
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import * as nodePath from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -4327,23 +4329,167 @@ export function approvalTitle(request: {
   })}`;
 }
 
-function readCompanionPrompt(path: string, id: string | undefined): string | undefined {
-  if (!id || !nodePath.isAbsolute(path)) return;
+/** Limits shared with internal/companions/format.go. */
+const MAX_COMPANION_FILE = 256 * 1024;
+const MAX_COMPANION_PROMPT = 16000;
+
+/** Where a session finds companion files; fixed for the process. */
+export type CompanionEnv = {
+  /** Absolute path of companions.json; the user's files are in agents/ next to it. */
+  index: string;
+  /** The trusted project's agents directory, or "". */
+  projectDir: string;
+  /** sha256 of each project file Go validated at start, by file name. */
+  projectHashes: Record<string, string>;
+};
+
+function companionEnv(): CompanionEnv {
+  let projectHashes: Record<string, string> = {};
   try {
-    const settings = JSON.parse(readFileSync(path, "utf8")) as {
-      companions?: ({ id?: unknown; prompt?: unknown } | null)[];
-    };
-    if (!Array.isArray(settings?.companions)) return;
-    const prompt = settings.companions.find((entry) => entry?.id === id)?.prompt;
-    if (
-      typeof prompt === "string" &&
-      !/^\p{White_Space}*$/u.test(prompt) &&
-      Array.from(prompt).length <= 16000
-    ) {
-      return prompt;
-    }
+    const parsed = JSON.parse(process.env.BRANDY_AGENT_PROJECT_AGENT_HASHES || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) projectHashes = parsed;
   } catch {
-    // A deleted or unreadable settings file must not block an existing chat.
+    // No hashes: no project file is injected.
+  }
+  return {
+    index: process.env.BRANDY_AGENT_COMPANIONS_INDEX || "",
+    projectDir: process.env.BRANDY_AGENT_PROJECT_AGENTS || "",
+    projectHashes,
+  };
+}
+
+/**
+ * The body of a companion file, split as pi's extractFrontmatter does: drop a
+ * leading byte order mark, turn CRLF and CR into LF, require a leading "---",
+ * end the frontmatter at the first "\n---" after offset 3, and trim the rest.
+ * Go validates the YAML; the bridge does not parse it.
+ */
+export function companionBody(text: string): string | undefined {
+  const normalized = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+  if (!normalized.startsWith("---")) return;
+  const end = normalized.indexOf("\n---", 3);
+  if (end === -1) return;
+  return normalized.slice(end + 4).trim();
+}
+
+function companionFileName(file: unknown): file is string {
+  return (
+    typeof file === "string" &&
+    file.endsWith(".md") &&
+    !file.startsWith(".") &&
+    !/[\\/]/.test(file) &&
+    file.toLowerCase() !== "skill.md"
+  );
+}
+
+/**
+ * The role prompt of companion id: its index entry names a file in the user's
+ * agents directory or, only when it is the process's trusted project
+ * directory, in the project. A project file must still have the hash Go
+ * checked at start, so a change made outside brandy waits for a new trust
+ * review. A user file is read again on every run.
+ */
+/**
+ * Why a companion's prompt is withheld: a project file this process has no
+ * hash for (it was not the chat's companion at start, so it was never trust
+ * checked), or a project file whose bytes changed since the start.
+ */
+export type CompanionBlock = { reason: "no-hash" | "changed"; name: string };
+
+/** The companion notices; the page translates them by these exact texts. */
+export function companionNotice(block: CompanionBlock): string {
+  return block.reason === "no-hash"
+    ? `Reopen this chat to apply companion ${block.name}`
+    : `Companion ${block.name} changed; it applies again after the project's trust review`;
+}
+
+/**
+ * A display name for a notice: the frontmatter's plain `name:` line, else
+ * the file name. The bridge does not parse YAML; this is only a label.
+ */
+function companionLabel(data: Buffer | undefined, file: string): string {
+  if (data) {
+    const text = data
+      .toString("utf8")
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n");
+    const end = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    if (end !== -1) {
+      const line = /^name:[ \t]*(.+?)[ \t]*$/m.exec(text.slice(4, end))?.[1];
+      const name = line?.replace(/^(["'])(.*)\1$/, "$2").trim();
+      if (name && Array.from(name).length <= 80) return name;
+    }
+  }
+  return file.replace(/\.md$/, "");
+}
+
+export function readCompanionPrompt(env: CompanionEnv, id: string | undefined): string | undefined {
+  const result = readCompanion(env, id);
+  return "prompt" in result ? result.prompt : undefined;
+}
+
+/**
+ * Reads the role prompt of companion id. A project companion is used only
+ * while its file matches the hash Go checked at start; otherwise the result
+ * says why it is withheld, so the chat can tell the user instead of
+ * dropping it silently.
+ */
+export function readCompanion(
+  env: CompanionEnv,
+  id: string | undefined,
+): { prompt: string } | { block: CompanionBlock } | {} {
+  if (!id || !nodePath.isAbsolute(env.index)) return {};
+  try {
+    const index = JSON.parse(readFileSync(env.index, "utf8"));
+    const companions = index?.version === 1 ? index.companions : undefined;
+    if (!companions || typeof companions !== "object" || !Object.hasOwn(companions, id)) return {};
+    const entry = companions[id];
+    if (!companionFileName(entry?.file)) return {};
+    let dir = nodePath.join(nodePath.dirname(env.index), "agents");
+    let hash: string | undefined;
+    if (entry.project !== undefined) {
+      // A companion of another project, or of an untrusted one, never applies here.
+      if (!env.projectDir || entry.project !== env.projectDir) return {};
+      dir = env.projectDir;
+      const known = Object.hasOwn(env.projectHashes, entry.file)
+        ? env.projectHashes[entry.file]
+        : undefined;
+      if (typeof known !== "string") {
+        return {
+          block: {
+            reason: "no-hash",
+            name: companionLabel(readSmall(nodePath.join(dir, entry.file)), entry.file),
+          },
+        };
+      }
+      hash = known;
+    }
+    const path = nodePath.join(dir, entry.file);
+    const data = readSmall(path);
+    if (!data) return {};
+    if (hash !== undefined && createHash("sha256").update(data).digest("hex") !== hash) {
+      return { block: { reason: "changed", name: companionLabel(data, entry.file) } };
+    }
+    const body = companionBody(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data),
+    );
+    if (body && Array.from(body).length <= MAX_COMPANION_PROMPT) return { prompt: body };
+  } catch {
+    // A deleted or unreadable file must not block an existing chat.
+  }
+  return {};
+}
+
+/** The file's bytes, or undefined when it is missing, unreadable, or too large. */
+function readSmall(path: string): Buffer | undefined {
+  try {
+    if (statSync(path).size > MAX_COMPANION_FILE) return;
+    const data = readFileSync(path);
+    return data.length > MAX_COMPANION_FILE ? undefined : data;
+  } catch {
+    return;
   }
 }
 
@@ -4366,12 +4512,20 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // False until the session file holds a mode entry.
   let modeSaved = false;
   const workspace = process.env.BRANDY_AGENT_WORKSPACE || process.cwd();
-  const settingsPath = process.env.BRANDY_AGENT_SETTINGS_PATH || "";
+  const companions = companionEnv();
   const initialCompanion = process.env.BRANDY_AGENT_COMPANION_ID || "";
   const initialSession = process.env.BRANDY_AGENT_COMPANION_SESSION_ID;
   let companion: string | undefined;
   let reportedCompanion: string | undefined;
   let runPrompt: string | undefined;
+  // Each withheld companion is announced once per reason, not on every run.
+  const noticed = new Set<string>();
+  const noticeCompanion = (ctx: any, block: CompanionBlock) => {
+    const key = `${companion}:${block.reason}`;
+    if (noticed.has(key)) return;
+    noticed.add(key);
+    ctx.ui.notify(companionNotice(block), "warning");
+  };
   let plan = false;
   let savedTools: string[] | null = null;
   const grants = new Set<string>();
@@ -4628,8 +4782,10 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       pi.appendEntry(COMPANION_KEY, { id: initialCompanion });
       companion = initialCompanion;
     }
-    reportedCompanion = readCompanionPrompt(settingsPath, companion) ? companion : undefined;
+    const opened = readCompanion(companions, companion);
+    reportedCompanion = "prompt" in opened ? companion : undefined;
     ctx.ui.setStatus(COMPANION_KEY, reportedCompanion);
+    if ("block" in opened) noticeCompanion(ctx, opened.block);
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
     const last = [...entries]
       .reverse()
@@ -4648,7 +4804,9 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       pi.appendEntry(MODE_KEY, { mode });
       modeSaved = true;
     }
-    const prompt = readCompanionPrompt(settingsPath, companion);
+    const read = readCompanion(companions, companion);
+    if ("block" in read) noticeCompanion(ctx, read.block);
+    const prompt = "prompt" in read ? read.prompt : undefined;
     runPrompt = prompt
       ? `<brandy-agent-companion>\n${prompt}\n</brandy-agent-companion>`
       : undefined;

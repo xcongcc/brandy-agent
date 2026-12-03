@@ -4,8 +4,10 @@ brandy uses a fresh profile at `~/.brandy-agent/`. It does not import personal s
 
 | Path relative to the profile | Contents |
 | --- | --- |
-| `settings.json` | App preferences, recent projects, companions, and project trust decisions |
+| `settings.json` | App preferences, recent projects, and project trust decisions. Settings from brandy 0.1 also keep the companions as they were before they moved to files |
 | `agent/` | Personal configuration and resources for pi launched by brandy |
+| `agent/agents/` | Your companions, one Markdown file each |
+| `agent/companions.json` | Companion IDs, file names, and avatars |
 | `sessions/` | Session history in pi's JSONL format |
 | `extensions/` | The app's bundled bridge, separate from pi's personal `agent/extensions/` |
 
@@ -15,7 +17,7 @@ brandy uses a fresh profile at `~/.brandy-agent/`. It does not import personal s
 
 pi writes the session history and its own `agent/auth.json`. brandy reads the history to display conversations; it does not rewrite its contents. Deleting a session in the app moves the file to the system Trash.
 
-brandy changes pi's `settings.json`, `models.json`, or `mcp.json` only when you explicitly save in the app. Edits preserve unknown fields. If one of these personal configuration files is a symbolic link, the app writes the target and keeps the link. brandy does not write pi's `auth.json` or `trust.json`. If you save a custom provider with an API key, the key is stored in `models.json`. The app can tell the UI if a key is configured without returning its value.
+brandy changes pi's `settings.json`, `models.json`, or `mcp.json` only when you explicitly save in the app. Edits preserve unknown fields. If one of these personal configuration files is a symbolic link, the app writes the target and keeps the link. brandy writes companion files in `agent/agents/` and a trusted project's `.brandy-agent/agents/` only when you save or delete a companion; deleting moves the file to the system Trash. brandy does not write pi's `auth.json` or `trust.json`. If you save a custom provider with an API key, the key is stored in `models.json`. The app can tell the UI if a key is configured without returning its value.
 
 Sign-in terminal output and credentials are not part of diagnostics. A reported pi error can contain recent stderr; brandy does not redact messages written by pi. Review diagnostics and error messages before sharing them.
 

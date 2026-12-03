@@ -35,7 +35,7 @@ import { Toaster, toast } from "../lib/toast";
 import { BrandMark } from "../components/BrandMark";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
 import { Composer } from "../components/Composer";
-import { CompanionDialog } from "../components/CompanionDialog";
+import { CompanionDialog, type CompanionForm } from "../components/CompanionDialog";
 import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DialogDockBoundary } from "../components/DialogDock";
@@ -77,6 +77,7 @@ import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
 import { useTranscriptItems } from "../lib/use-transcript-items";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
+import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
 import { discardDraft, useChat } from "../store/chat";
 import {
@@ -147,7 +148,6 @@ export function App() {
     closeSidebarIfOverlay,
   } = usePanelLayout(boot?.settings.uiFontSize);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [companions, setCompanions] = useState<Companion[] | null>(null);
   const [companionEditor, setCompanionEditor] = useState<{ companion: Companion | null } | null>(
     null,
   );
@@ -179,13 +179,22 @@ export function App() {
   // Bumped after every trust dialog, so the panel and the worktree dialog
   // read the project's trust again.
   const [trustRevision, setTrustRevision] = useState(0);
+  const {
+    list: companionList,
+    refresh: refreshCompanions,
+    replace: replaceCompanions,
+  } = useCompanionList(selected?.path ?? "", trustRevision, Boolean(boot));
 
   const sessions = useChat((s) => s.sessions);
   const activeKey = useChat((s) => s.activeKey);
   const active = activeKey ? (sessions[activeKey] ?? null) : null;
   const activeCompanion = active?.replacement
     ? undefined
-    : companions?.find((item) => item.id === active?.companionId);
+    : companionList?.known.find((item) => item.id === active?.companionId);
+  // Only a companion of the open project's list can be edited from the chat.
+  const activeEditable = activeCompanion
+    ? companionList?.companions.find((item) => item.id === activeCompanion.id)
+    : undefined;
   const displayWorkspace = useMemo(() => {
     if (!active?.cwd) return selected;
     return workspaceAt(active.cwd, [...(boot?.recents ?? []), ...(selected ? [selected] : [])]);
@@ -213,7 +222,6 @@ export function App() {
       applyDisplaySettings(next.settings);
       setLocale(next.language);
       setBoot(next);
-      setCompanions((current) => current ?? next.settings.companions);
       setTheme(next.settings.theme);
       setColorPalette(paletteOf(next.settings.palette));
       savedTheme.current = next.settings.theme;
@@ -544,7 +552,7 @@ export function App() {
   }, [load, selectWorkspace]);
 
   const handleNewChat = useCallback(
-    async (companionId?: string) => {
+    async (companion?: Companion) => {
       if (!boot?.pi.compatible) {
         toast.error(t("pi is not ready"), {
           description: boot?.pi.error ?? t("Open Settings to locate a supported pi."),
@@ -558,13 +566,23 @@ export function App() {
       try {
         if (!workspace) {
           workspace = await handleOpenProject();
-          if (!workspace || !companionId) return;
+          if (!workspace || !companion) return;
         }
         decided = await ensureTrust(workspace);
       } finally {
         choosingChatProject.current = false;
       }
       if (!decided) return;
+      let companionId: string | undefined;
+      if (companion) {
+        try {
+          companionId = await companionIdFor(companion, workspace.path);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        if (!companion.id) void refreshCompanions();
+      }
       setBlankDraft({ text: "", attachments: [] });
       setBlankMode(undefined);
       await useChat
@@ -572,27 +590,34 @@ export function App() {
         .startNew({ cwd: workspace.path, companionId, permissionMode: blankMode });
       void refreshProjectSessions();
     },
-    [boot?.pi, selected, blankMode, ensureTrust, handleOpenProject, refreshProjectSessions],
+    [
+      boot?.pi,
+      selected,
+      blankMode,
+      ensureTrust,
+      handleOpenProject,
+      refreshProjectSessions,
+      refreshCompanions,
+    ],
   );
 
-  const saveCompanion = async (name: string, prompt: string, avatar: string) => {
-    const saved = await api.saveCompanion(
-      companionEditor?.companion?.id ?? "",
-      name,
-      prompt,
-      avatar,
-    );
-    setCompanions((current) => {
-      const items = current ?? [];
-      return items.some((companion) => companion.id === saved.id)
-        ? items.map((companion) => (companion.id === saved.id ? saved : companion))
-        : [...items, saved];
+  const saveCompanion = async (form: CompanionForm) => {
+    const current = companionEditor?.companion;
+    await api.saveCompanion({
+      id: current?.id ?? "",
+      scope: current?.scope ?? "",
+      file: current?.id ? "" : (current?.file ?? ""),
+      revision: current?.revision ?? "",
+      ...form,
+      cwd: selected?.path ?? "",
     });
+    await refreshCompanions();
   };
 
-  const deleteCompanion = async (id: string) => {
-    await api.deleteCompanion(id);
-    setCompanions((current) => current?.filter((companion) => companion.id !== id) ?? []);
+  const deleteCompanion = async (companion: Companion) => {
+    const cwd = selected?.path ?? "";
+    await api.deleteCompanion(await companionIdFor(companion, cwd), cwd);
+    await refreshCompanions();
   };
 
   const handleOpenPath = useCallback(
@@ -1290,16 +1315,32 @@ export function App() {
                 }}
                 companions={
                   <CompanionSection
-                    companions={companions ?? []}
+                    list={companionList}
                     onCreate={() => setCompanionEditor({ companion: null })}
                     onStart={(companion) => {
                       closeSidebarIfOverlay();
-                      void handleNewChat(companion.id);
+                      void handleNewChat(companion);
                     }}
                     onEdit={(companion) => setCompanionEditor({ companion })}
+                    onRetry={() => {
+                      void api
+                        .retryCompanionMigration(selected?.path ?? "")
+                        .then(replaceCompanions)
+                        .catch((err) =>
+                          toast.error(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                    onReset={() => {
+                      void api
+                        .resetCompanionIndex(selected?.path ?? "")
+                        .then(replaceCompanions)
+                        .catch((err) =>
+                          toast.error(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
                   />
                 }
-                companionProfiles={companions}
+                companionProfiles={companionList?.known ?? null}
                 projectSessions={projectSessions}
                 openSessions={openSessions}
                 activeKey={activeKey}
@@ -1350,7 +1391,10 @@ export function App() {
                       <TooltipTrigger
                         render={<Button variant="outline" size="sm" className="max-w-36 px-1.5" />}
                         aria-label={t("Edit companion {name}", { name: activeCompanion.name })}
-                        onClick={() => setCompanionEditor({ companion: activeCompanion })}
+                        disabled={!activeEditable}
+                        onClick={() => {
+                          if (activeEditable) setCompanionEditor({ companion: activeEditable });
+                        }}
                       >
                         <Sparkles data-icon="inline-start" aria-hidden />
                         <span className="hidden truncate group-data-[topbar-stage=0]/topbar:inline">
@@ -1665,7 +1709,7 @@ export function App() {
       >
         {companionEditor ? (
           <CompanionDialog
-            key={companionEditor.companion?.id ?? "new"}
+            key={companionEditor.companion?.path ?? "new"}
             companion={companionEditor.companion}
             onClose={() => setCompanionEditor(null)}
             onSave={saveCompanion}
