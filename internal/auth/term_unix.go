@@ -34,6 +34,7 @@ func (t *unixTerminal) Write(p []byte) (int, error) { return t.ptmx.Write(p) }
 func (t *unixTerminal) Close() error                { return t.ptmx.Close() }
 func (t *unixTerminal) Kill() error                 { return t.cmd.Process.Kill() }
 func (t *unixTerminal) CloseBeforeDrain() bool      { return false }
+func (t *unixTerminal) finish(bool) error           { return nil }
 
 func (t *unixTerminal) Resize(cols, rows int) error {
 	return pty.Setsize(t.ptmx, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})

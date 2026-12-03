@@ -203,6 +203,11 @@ func (m *Manager) wait(s *session) {
 	case <-timer.C:
 	}
 	timer.Stop()
+	// Cancel and shutdown end what the login left running; a normal exit
+	// leaves it to pi.
+	if err := s.term.finish(s.closing.Load()); err != nil {
+		msg = strings.TrimPrefix(msg+"; "+err.Error(), "; ")
+	}
 	s.emitMu.Lock()
 	close(s.done)
 	s.emitMu.Unlock()
@@ -274,10 +279,11 @@ func (m *Manager) Cancel(id string) error {
 }
 
 // stop closes a ConPTY and force-ends the login process if it is still
-// running closeKillLimit later. Closing ends every process attached to the
-// pseudoconsole, including node under pi.cmd; it leaves GUI processes such as
-// a browser that sign-in opened alone. It may block for seconds, so callers
-// must not hold m.mu.
+// running closeKillLimit later. Closing sends the close event to every
+// process attached to the pseudoconsole, including node under pi.cmd; after
+// the drain, wait ends the login's console processes that are still running
+// and leaves GUI processes such as a browser that sign-in opened alone
+// (P-090). It may block for seconds, so callers must not hold m.mu.
 func (m *Manager) stop(s *session) {
 	timer := time.NewTimer(closeKillLimit)
 	s.closing.Store(true)
@@ -295,7 +301,8 @@ func (m *Manager) stop(s *session) {
 func Shutdown(m *Manager) { m.shutdown() }
 
 // shutdown returns once the exit is reported. On Windows that can take up to
-// closeKillLimit for the login process plus closingDrainLimit for conhost.
+// closeKillLimit for the login process plus closingDrainLimit for conhost,
+// plus endTreeLimit if a console process does not end when terminated.
 func (m *Manager) shutdown() {
 	m.mu.Lock()
 	m.quit = true

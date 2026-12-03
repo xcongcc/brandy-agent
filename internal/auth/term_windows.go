@@ -3,11 +3,14 @@
 package auth
 
 import (
+	"debug/pe"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
-	"syscall"
+	"time"
+	"unsafe"
 
 	"github.com/charmbracelet/x/conpty"
 	"golang.org/x/sys/windows"
@@ -26,9 +29,14 @@ var pseudoConsoleAvailable = sync.OnceValue(func() bool {
 // because conpty.Close closes the original. The reader goroutine owns the
 // duplicate and closes it only after ReadFile reports the end of the output,
 // which happens once conhost exits after Close (P-074).
+//
+// The login process starts inside job, so every process it starts belongs
+// to the job too, attached to the pseudoconsole or not (P-090).
 type conptyTerminal struct {
 	cpty *conpty.ConPty
 	out  windows.Handle
+	// job is released by finish, which the wait goroutine calls once.
+	job windows.Handle
 
 	// mu serializes Write and Resize with the start of Close, so Close never
 	// releases the input handle under an in-flight write.
@@ -56,13 +64,88 @@ func startPlatformTerminal(path string, args, env []string) (terminal, error) {
 		_ = cpty.Close()
 		return nil, fmt.Errorf("duplicate pseudoconsole output: %w", err)
 	}
-	_, proc, err := cpty.Spawn(path, args, &syscall.ProcAttr{Env: env})
+	job, err := newLoginJob()
 	if err != nil {
 		_ = cpty.Close()
 		_ = windows.CloseHandle(out)
 		return nil, err
 	}
-	return &conptyTerminal{cpty: cpty, out: out, proc: windows.Handle(proc)}, nil
+	proc, err := spawnInJob(cpty, job, path, args, env)
+	if err != nil {
+		_ = cpty.Close()
+		_ = windows.CloseHandle(out)
+		_ = windows.CloseHandle(job)
+		return nil, err
+	}
+	return &conptyTerminal{cpty: cpty, out: out, job: job, proc: proc}, nil
+}
+
+// newLoginJob creates the job object for one login. Its only limit allows a
+// process to leave it with CREATE_BREAKAWAY_FROM_JOB. It does not end its
+// processes when its handle closes: a browser sign-in opened stays open.
+func newLoginJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("create login job: %w", err)
+	}
+	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
+		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
+			LimitFlags: windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+		},
+	}
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		_ = windows.CloseHandle(job)
+		return 0, fmt.Errorf("set login job limits: %w", err)
+	}
+	return job, nil
+}
+
+// procThreadAttributeJobList is PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10
+// and later), which x/sys does not export.
+const procThreadAttributeJobList = 0x0002000D
+
+// spawnInJob starts path attached to the pseudoconsole and inside job. Both
+// are set at creation, so the process never runs outside the job. It returns
+// the process handle; the thread handle is closed.
+func spawnInJob(cpty *conpty.ConPty, job windows.Handle, path string, args, env []string) (windows.Handle, error) {
+	attrs, err := windows.NewProcThreadAttributeList(2)
+	if err != nil {
+		return 0, err
+	}
+	defer attrs.Delete()
+	// The pseudoconsole attribute takes the HPCON value itself.
+	hpc := cpty.Fd()
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, *(*unsafe.Pointer)(unsafe.Pointer(&hpc)), unsafe.Sizeof(hpc)); err != nil {
+		return 0, fmt.Errorf("set pseudoconsole attribute: %w", err)
+	}
+	jobs := []windows.Handle{job}
+	if err := attrs.Update(procThreadAttributeJobList, unsafe.Pointer(&jobs[0]), unsafe.Sizeof(jobs[0])); err != nil {
+		return 0, fmt.Errorf("set job attribute: %w", err)
+	}
+
+	app, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	cmdLine, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(args))
+	if err != nil {
+		return 0, err
+	}
+	block, err := environmentBlock(env, os.Getenv("SYSTEMROOT"))
+	if err != nil {
+		return 0, err
+	}
+	si := new(windows.StartupInfoEx)
+	si.Cb = uint32(unsafe.Sizeof(*si))
+	si.Flags = windows.STARTF_USESTDHANDLES
+	si.ProcThreadAttributeList = attrs.List()
+	var pi windows.ProcessInformation
+	flags := uint32(windows.CREATE_UNICODE_ENVIRONMENT | windows.EXTENDED_STARTUPINFO_PRESENT)
+	if err := windows.CreateProcess(app, cmdLine, nil, nil, false, flags, &block[0], nil, &si.StartupInfo, &pi); err != nil {
+		return 0, fmt.Errorf("create process: %w", err)
+	}
+	_ = windows.CloseHandle(pi.Thread)
+	return pi.Process, nil
 }
 
 var errTerminalClosed = errors.New("login terminal is closed")
@@ -111,8 +194,8 @@ func (t *conptyTerminal) Close() error {
 	return t.closeErr
 }
 
-// Wait waits on the process handle that Spawn returned. cmd.Wait cannot be
-// used because the process was not started by os/exec.
+// Wait waits on the process handle that CreateProcess returned. cmd.Wait
+// cannot be used because the process was not started by os/exec.
 func (t *conptyTerminal) Wait() (int, error) {
 	var code uint32
 	_, err := windows.WaitForSingleObject(t.proc, windows.INFINITE)
@@ -132,12 +215,12 @@ func (t *conptyTerminal) Wait() (int, error) {
 	return 0, nil
 }
 
-// killedExitCode is the exit code Kill gives the login process, so its exit
-// report shows that the fallback ended it.
+// killedExitCode is the exit code Kill and the job sweep give the processes
+// they end, so the exit report shows that brandy ended them.
 const killedExitCode = 0x7F_FF
 
-// Kill ends only the login process itself. Processes it started are ended
-// by Close: conhost closes every process attached to the pseudoconsole.
+// Kill ends only the login process itself. The rest of the login's console
+// processes are ended by finish after Cancel or shutdown.
 func (t *conptyTerminal) Kill() error {
 	t.procMu.Lock()
 	defer t.procMu.Unlock()
@@ -148,3 +231,119 @@ func (t *conptyTerminal) Kill() error {
 }
 
 func (t *conptyTerminal) CloseBeforeDrain() bool { return true }
+
+// finish releases the login's job. With endTree it first ends the console
+// processes still in the job; GUI processes such as a browser stay (P-090).
+func (t *conptyTerminal) finish(endTree bool) error {
+	var err error
+	if endTree {
+		err = endConsoleProcesses(windowsJob(t.job), time.Now().Add(endTreeLimit))
+	}
+	return errors.Join(err, windows.CloseHandle(t.job))
+}
+
+// windowsJob is the login's job object as the sweep sees it.
+type windowsJob windows.Handle
+
+// list returns the ids in JOBOBJECT_BASIC_PROCESS_ID_LIST: two DWORD counts,
+// then ULONG_PTR ids.
+func (j windowsJob) list() ([]uint32, error) {
+	header := 8 / int(unsafe.Sizeof(uintptr(0)))
+	n := 32
+	for {
+		buf := make([]uintptr, header+n)
+		err := windows.QueryInformationJobObject(windows.Handle(j), windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
+		counts := (*[2]uint32)(unsafe.Pointer(&buf[0]))
+		if errors.Is(err, windows.ERROR_MORE_DATA) {
+			n = int(counts[0]) + 16
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		pids := make([]uint32, counts[1])
+		for i := range pids {
+			pids[i] = uint32(buf[header+i])
+		}
+		return pids, nil
+	}
+}
+
+func (j windowsJob) open(pid uint32) (sweepProc, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return nil, errProcGone // It exited after the listing.
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The id may belong to a new process once the listed one exited.
+	in, err := isProcessInJob(h, windows.Handle(j))
+	if err == nil && !in {
+		err = errProcGone
+	}
+	var created, exited, kernel, user windows.Filetime
+	if err == nil {
+		err = windows.GetProcessTimes(h, &created, &exited, &kernel, &user)
+	}
+	if err != nil {
+		_ = windows.CloseHandle(h)
+		return nil, err
+	}
+	return &windowsProc{h: h, k: procKey{pid: pid, created: uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)}}, nil
+}
+
+type windowsProc struct {
+	h windows.Handle
+	k procKey
+}
+
+func (p *windowsProc) key() procKey { return p.k }
+
+func (p *windowsProc) gui() bool {
+	sub, err := processSubsystem(p.h)
+	return err == nil && sub == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+}
+
+func (p *windowsProc) terminate() error { return windows.TerminateProcess(p.h, killedExitCode) }
+
+func (p *windowsProc) wait(deadline time.Time) bool {
+	ms := max(time.Until(deadline), 0) / time.Millisecond
+	ev, err := windows.WaitForSingleObject(p.h, uint32(ms))
+	return err == nil && ev == windows.WAIT_OBJECT_0
+}
+
+func (p *windowsProc) close() { _ = windows.CloseHandle(p.h) }
+
+var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+func isProcessInJob(h, job windows.Handle) (bool, error) {
+	var in int32
+	r, _, err := procIsProcessInJob.Call(uintptr(h), uintptr(job), uintptr(unsafe.Pointer(&in)))
+	if r == 0 {
+		return false, err
+	}
+	return in != 0, nil
+}
+
+// processSubsystem reads the PE subsystem of the process's image. Tests
+// replace it.
+var processSubsystem = func(h windows.Handle) (uint16, error) {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return 0, err
+	}
+	f, err := pe.Open(windows.UTF16ToString(buf[:n]))
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	switch oh := f.OptionalHeader.(type) {
+	case *pe.OptionalHeader32:
+		return oh.Subsystem, nil
+	case *pe.OptionalHeader64:
+		return oh.Subsystem, nil
+	}
+	return 0, errors.New("the image has no optional header")
+}

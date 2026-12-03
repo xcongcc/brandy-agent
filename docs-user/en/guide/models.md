@@ -55,6 +55,7 @@ Notes:
 - The diagnostics report does not contain credentials.
 - Only one sign-in terminal can be open at a time.
 - Closing the sign-in window stops the sign-in process.
+- On Windows, cancelling sign-in also ends the command-line processes that sign-in started, including hidden ones. Windows that sign-in opened, such as the browser, stay open. A sign-in that finishes normally ends nothing.
 - If you are not sure of the provider ID, read the [pi provider documentation](https://pi.dev/docs/latest/providers).
 
 After sign-in, brandy refreshes the model list.

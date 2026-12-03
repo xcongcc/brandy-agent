@@ -562,14 +562,17 @@ made before the process starts; the reader owns it and closes it after
 `ReadFile` reports the end or an error. After the login process exits, close
 the pseudoconsole while the reader drains, and report the exit after the
 reader ends or the drain limit passes; drop output that arrives later. Wait on
-the process handle `Spawn` returns. Cancel and shutdown close the pseudoconsole
-instead of sending Ctrl+C: conhost sends `CTRL_CLOSE_EVENT` to every attached
-process and ends attached processes that ignore it, while GUI processes such
-as a browser stay open. Real pi (node) exits on the close event. A root
-process that ignores it, including `cmd.exe` while its child ignores it, is
-not ended by conhost: if the root is still alive 10 s later, brandy
-`TerminateProcess`es it with exit code 32767 (`killedExitCode`). The drain
-limit is 10 s too, so shutdown can take up to about 20 s. `Close` is a `sync.Once`, so a second
+the process handle `CreateProcess` returns. Cancel and shutdown close the
+pseudoconsole instead of sending Ctrl+C: conhost sends `CTRL_CLOSE_EVENT` to
+the processes on its console process list, which is the graceful step. Real
+pi (node) exits on the close event. A root process that ignores it,
+including `cmd.exe` while its child ignores it, is not ended by conhost: if
+the root is still alive 10 s later, brandy `TerminateProcess`es it with exit
+code 32767 (`killedExitCode`). The drain limit is 10 s too. After the drain,
+brandy ends every console process still in the login's job; that is the
+guarantee, and GUI processes such as a browser stay open (P-090). Shutdown
+can take up to about 20 s, plus at most 5 s (`endTreeLimit`) when a
+terminated process does not exit. `Close` is a `sync.Once`, so a second
 caller waits for the first; never call it under the manager or session lock.
 Write and Resize fail once Close has started. Reserve the login slot before
 starting the process so a refused second start has nothing to clean up.
@@ -845,3 +848,51 @@ corpus in `internal/companions/testdata/split` is read by both the Go tests
 and `bridge.test.ts`; add a case there for every edge found, and keep the
 directory out of the formatter and line-ending conversion
 (`.gitattributes`, `vite.config.ts`).
+
+### P-090 — ConPTY close misses console processes that are not on conhost's list
+**Evidence.** #115, CI run 46969528345: `cancel through pi.cmd` reported
+exit 0xC000013A (`STATUS_CONTROL_C_EXIT`) after 15.06 s instead of 32767 at
+~10 s, and its console child that ignores the close event was still running.
+In 40 passing runs, 7 of 160 Cancel or shutdown cases ended the root at
+~5 s instead of ~10 s, as if one process were missing from the list conhost
+closes. brandy relied on conhost alone: it sends `CTRL_CLOSE_EVENT` only to
+the processes on its console process list and ends the ones that ignore it.
+A console process started without a console (`DETACHED_PROCESS`, node
+`detached: true`) or with its own hidden console never joins that list and
+always survived Cancel. A console client connects during its own startup,
+after the parent's `CreateProcess` returned. #127 shows that a child which
+connects after conhost began closing survives: a child created suspended
+and resumed by the fixture's own close event ran and survived in 78 of 78
+cases, each reported after ~15 s with 0xC000013A, the signature of run
+46969528345. That the child in run 46969528345 connected late under load is
+still a hypothesis. Alternatives: the close event was not delivered or was
+skipped while the child was starting; or it arrived before the child's
+`signal.Notify`, so Go's default handler let it die at once, which would
+explain the ~5 s runs but not the survivor. The fix does not depend on
+which one holds.
+**Rule.** The login starts in a job assigned at creation
+(`PROC_THREAD_ATTRIBUTE_JOB_LIST` next to the pseudoconsole in brandy's own
+`CreateProcess`); if that fails, the sign-in does not start. The job allows
+breakaway (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`) and has no kill-on-close, so
+closing its handle ends nothing. After Cancel or shutdown, once the drain
+ends, `finish(true)` ends every console-subsystem process still in the job:
+it lists the job, checks each process is still in it (`IsProcessInJob`),
+skips images whose PE subsystem is GUI, terminates the rest with
+`killedExitCode`, and waits on their handles within `endTreeLimit`. It
+remembers every process it handled, by id and creation time (an id can be
+reused), and lists the job again while a listing shows a process it has not
+handled: a process can start a child and exit on its own before it is
+ended (`cmd /c start`). At most 8 passes, then it reports an error. A
+process that already exited, or that the sweep skipped as GUI, stays
+handled and costs no pass. A process whose image cannot be read is ended:
+the job holds only processes the login started. A process the sweep cannot
+open is reported only if it is still in the job afterwards; its id may
+have been reused by an unrelated process. A normal exit ends nothing. Consequences: a
+console process that a browser opened by sign-in starts later is in the job
+and is ended on Cancel; if brandy itself crashes, its job handle closes and
+the processes keep running, as before the job existed. Tests reproduce the
+cases with a `DETACHED_PROCESS` helper and a child created with
+`CREATE_SUSPENDED` and resumed when the fixture's own close event arrives,
+not with sleeps; the late case accepts both outcomes (the child runs, or
+its start fails). It forces the late connect; it does not reproduce the
+scheduler race of run 46969528345 deterministically.
