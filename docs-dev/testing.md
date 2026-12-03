@@ -302,6 +302,8 @@ Browser mode uses mock data. It does not replace a real pi test.
 
 `frontend/e2e/smoke.spec.ts` drives the `dev:web` mock page with Playwright in the system Google Chrome (`channel: "chrome"`; Playwright downloads no browser). Config: `frontend/e2e/playwright.config.ts`.
 
+The history test renames a saved preview chat, closes and reopens it, answers an approval, and deletes it. These changes live in the current preview page; a reload restores the fixtures. `frontend/src/lib/api.mock-history.test.ts` checks that list, search, and path-based reads agree after a rename or deletion. Neither test writes real session files or calls desktop IPC.
+
 ```sh
 bun run test:smoke
 ```

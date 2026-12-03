@@ -186,7 +186,7 @@ export const api = {
     return events.piStatusChanged.on((p) => listener(p.status));
   },
   async listSessions(workspace: string, limit = 50): Promise<Summary[]> {
-    if (!insideShell && MOCK) return [(await loadMock()).mockSummary()];
+    if (!insideShell && MOCK) return (await loadMock()).mockListSessions(workspace, limit);
     return Sessions.list(workspace, limit);
   },
   /**
@@ -199,7 +199,8 @@ export const api = {
     limit: number,
     signal: AbortSignal,
   ): Promise<SearchHit[]> {
-    if (!insideShell && MOCK) return (await loadMock()).mockSearchSessions(query, signal);
+    if (!insideShell && MOCK)
+      return (await loadMock()).mockSearchSessions(workspace, query, limit, signal);
     return Sessions.search.with({ signal })(workspace, query, limit);
   },
   /**
@@ -215,11 +216,11 @@ export const api = {
    * history changed" when the file no longer matches the cursor.
    */
   async readSessionEarlier(path: string, cursor: Cursor, signal: AbortSignal): Promise<Page> {
-    if (!insideShell && MOCK) return (await loadMock()).mockReadEarlier(cursor, signal);
+    if (!insideShell && MOCK) return (await loadMock()).mockReadEarlier(path, cursor, signal);
     return Sessions.readEarlier.with({ signal })(path, cursor);
   },
   async summarySession(path: string): Promise<Summary> {
-    if (!insideShell && MOCK) return (await loadMock()).mockSummary();
+    if (!insideShell && MOCK) return (await loadMock()).mockSummary(path);
     return Sessions.summary(path);
   },
   /** Reads the newest page ending at `leafId`; aborting cancels the Go read. */
@@ -236,11 +237,11 @@ export const api = {
     return Agent.getEntries(id);
   },
   async forkSession(id: string, entryId: string): Promise<SessionInfo> {
-    if (!insideShell && MOCK) return (await loadMock()).mockStart({});
+    if (!insideShell && MOCK) return (await loadMock()).mockReplaceSession(id);
     return Agent.fork(id, entryId);
   },
   async cloneSession(id: string): Promise<SessionInfo> {
-    if (!insideShell && MOCK) return (await loadMock()).mockStart({});
+    if (!insideShell && MOCK) return (await loadMock()).mockReplaceSession(id);
     return Agent.clone(id);
   },
   async navigateTree(id: string, entryId: string, summarize: boolean): Promise<void> {
@@ -249,7 +250,7 @@ export const api = {
   },
   async setName(id: string, name: string): Promise<void> {
     if (!insideShell) {
-      if (MOCK) (await loadMock()).mockNamed(id);
+      if (MOCK) (await loadMock()).mockNamed(id, name);
       return;
     }
     await Agent.setName(id, name);
@@ -259,7 +260,10 @@ export const api = {
     return Sessions.exportHtml(path);
   },
   async deleteSession(path: string): Promise<void> {
-    if (!insideShell) return;
+    if (!insideShell) {
+      if (MOCK) (await loadMock()).mockDeleteSession(path);
+      return;
+    }
     await Sessions.delete(path);
   },
   async revealSession(path: string): Promise<void> {
@@ -300,7 +304,10 @@ export const api = {
     return Agent.start(req);
   },
   async closeSession(id: string): Promise<void> {
-    if (!insideShell) return;
+    if (!insideShell) {
+      if (MOCK) (await loadMock()).mockCloseSession(id);
+      return;
+    }
     await Agent.close(id);
   },
   async previewApproval(sessionId: string): Promise<void> {

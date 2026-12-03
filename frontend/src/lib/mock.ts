@@ -10,6 +10,7 @@ import type {
   Snapshot as PiConfigSnapshot,
 } from "../mygo";
 import { localeOf, type Locale } from "./i18n";
+import { mockRenameSession, mockSessionPath } from "./mock-chat";
 import {
   UI_SIZE_MAX,
   UI_SIZE_MIN,
@@ -91,7 +92,8 @@ export function mockTrackTitle(id: string, isNew: boolean): void {
 }
 
 /** A rename always wins, so the session is never titled afterwards. */
-export function mockNamed(id: string): void {
+export function mockNamed(id: string, name: string): void {
+  mockRenameSession(id, name);
   mockTitleEligible.delete(id);
 }
 
@@ -108,19 +110,20 @@ export function mockTakeTitle(id: string): string | undefined {
  */
 export function mockPermissionMode(id: string, requested?: string): PermissionPolicy | undefined {
   if (settings.permissions.disabled) return undefined;
+  const key = mockSessionPath(id) ?? id;
   const mode =
-    mockModes.get(id) ??
+    mockModes.get(key) ??
     permissionModeOf(requested) ??
     permissionModeOf(settings.permissions.policy) ??
     "smart";
-  mockModes.set(id, mode);
+  mockModes.set(key, mode);
   return mode;
 }
 
 /** Applies `/brandy-agent-permissions <mode>`; returns the mode to report. */
 export function mockSetPermissionMode(id: string, value: string): PermissionPolicy | undefined {
   const mode = permissionModeOf(value);
-  if (mode && !settings.permissions.disabled) mockModes.set(id, mode);
+  if (mode && !settings.permissions.disabled) mockModes.set(mockSessionPath(id) ?? id, mode);
   return mockPermissionMode(id);
 }
 
@@ -626,13 +629,17 @@ export function mockBootstrap(): Bootstrap {
 export const mockPiStatus: PiStatus = pi;
 export const mockMenuCommand = (): void => {};
 export {
+  mockCloseSession,
+  mockDeleteSession,
   mockDiff,
   mockGitStatus,
+  mockListSessions,
   mockModels,
+  mockRead,
   mockReadEarlier,
+  mockReplaceSession,
   mockSearchSessions,
   mockStart,
   mockSummary,
-  mockRead,
   mockTree,
 } from "./mock-chat";

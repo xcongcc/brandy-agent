@@ -302,6 +302,8 @@ bun run dev:web
 
 `frontend/e2e/smoke.spec.ts` 用 Playwright 在系统安装的 Google Chrome 里操作 `dev:web` 的 mock 页面（`channel: "chrome"`；Playwright 不下载浏览器）。配置在 `frontend/e2e/playwright.config.ts`。
 
+会话历史测试会重命名一条已有会话，关闭后重新打开，回应审批，再删除会话。改动仅保留在当前预览页面，重新加载页面会还原夹具。`frontend/src/lib/api.mock-history.test.ts` 检查重命名或删除后的列表、搜索和按路径读取是否一致。两项测试均不写真实会话文件，也不调用桌面 IPC。
+
 ```sh
 bun run test:smoke
 ```

@@ -239,13 +239,17 @@ describe("ProviderForm thinking levels", () => {
   const saveButton = () => buttons("Save provider")[0]!;
 
   async function choose(label: string, option: string) {
-    await pressWithMouse(host.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!);
-    // A closed popup can stay in the document while it animates out; the
-    // open one is the last.
-    const item = [...document.querySelectorAll<HTMLElement>("[role=option]")]
-      .filter((el) => el.textContent === option)
-      .at(-1)!;
-    await pressWithMouse(item);
+    const trigger = host.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!;
+    await pressWithMouse(trigger);
+    expect(trigger.getAttribute("aria-expanded"), `${label} should open`).toBe("true");
+    const list = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    expect(list?.getAttribute("role"), `${label} should control a listbox`).toBe("listbox");
+    const items = [...list!.querySelectorAll<HTMLElement>("[role=option]")].filter(
+      (el) => el.textContent === option,
+    );
+    expect(items, `${label} should offer ${option} once`).toHaveLength(1);
+    await pressWithMouse(items[0]!);
+    expect(trigger.textContent?.trim(), `${label} should commit ${option}`).toBe(option);
   }
 
   async function openLevels(label = "Thinking levels") {

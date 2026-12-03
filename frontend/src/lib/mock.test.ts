@@ -89,10 +89,13 @@ describe("the preview's model list", () => {
 
 describe("the preview's session search", () => {
   it("returns hits and rejects an aborted search like the Go call", async () => {
-    const hits = await mockSearchSessions("cache", new AbortController().signal);
+    const workspace = "/Users/you/Projects/atlas";
+    const hits = await mockSearchSessions(workspace, "cache", 10, new AbortController().signal);
     expect(hits.map((hit) => hit.snippet)).toEqual(["…cache…", "…cache…"]);
     const controller = new AbortController();
     controller.abort(new Error("superseded"));
-    await expect(mockSearchSessions("cache", controller.signal)).rejects.toThrow("superseded");
+    await expect(mockSearchSessions(workspace, "cache", 10, controller.signal)).rejects.toThrow(
+      "superseded",
+    );
   });
 });
