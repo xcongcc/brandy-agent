@@ -19,7 +19,7 @@ import { pathName, workspaceAt } from "../lib/paths";
 import { pruneSelection } from "../lib/session-selection";
 import { t } from "../lib/i18n";
 import { sessionTitle, summaryTitle } from "../lib/session-title";
-import type { Companion, Summary } from "../mygo";
+import type { Known, Summary } from "../mygo";
 import type { ChatSession } from "../store/chat";
 import type { Bootstrap, Workspace } from "../lib/types";
 import { CompanionAvatar } from "./CompanionAvatar";
@@ -36,7 +36,7 @@ type SidebarChat = {
   title: string;
   meta: string;
   leading?: ReactNode;
-  companion?: Companion;
+  companion?: Known;
   active: boolean;
   liveKey?: string;
   summary?: Summary;
@@ -66,7 +66,7 @@ export function Sidebar({
   onOpenProject: () => void;
   onSettings: () => void;
   companions: ReactNode;
-  companionProfiles: Companion[] | null;
+  companionProfiles: Known[] | null;
   projectSessions: Record<string, Summary[]>;
   openSessions: ChatSession[];
   activeKey: string | null;
@@ -515,7 +515,7 @@ function ChatRow({
   title: string;
   meta: string;
   leading?: ReactNode;
-  companion?: Companion;
+  companion?: Known;
   active: boolean;
   selecting: boolean;
   selected: boolean;

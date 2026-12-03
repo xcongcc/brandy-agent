@@ -1,6 +1,8 @@
 import type {
   AvailableModel,
   Companion,
+  List as CompanionList,
+  SaveRequest,
   Info as TrustInfo,
   ListedModel,
   ListModelsRequest,
@@ -31,8 +33,8 @@ const pi: PiStatus = {
 };
 
 let settings: Settings = {
-  version: 4,
-  companions: [],
+  version: 8,
+  companionsMigrated: true,
   theme: "system",
   palette: "amber",
   lastWorkspace: "/Users/you/Projects/atlas",
@@ -122,21 +124,138 @@ export function mockSetPermissionMode(id: string, value: string): PermissionPoli
   return mockPermissionMode(id);
 }
 
-export function mockSaveCompanion(
-  id: string,
-  name: string,
-  prompt: string,
-  avatar: string,
-): Companion {
-  const companion = { id: id || crypto.randomUUID(), name: name.trim(), prompt, avatar };
-  settings.companions = id
-    ? settings.companions.map((item) => (item.id === id ? companion : item))
-    : [...settings.companions, companion];
+// Companion files in the preview: two in the user's folder (one written by
+// hand, without a UUID yet), one in the open project, and two files that
+// cannot be loaded. `?companions=migration-failed` previews a failed
+// migration and `?companions=index-damaged` a damaged companions.json.
+const COMPANION_DIR = "/Users/you/.brandy-agent/agent/agents";
+let mockCompanions: Companion[] = [
+  {
+    id: "5f2b1a9e-3c4d-4e8f-9a1b-2c3d4e5f6a7b",
+    name: "Code reviewer",
+    description: "Reviews diffs for regressions",
+    prompt: "You review code changes. Point out regressions, missing tests, and risky edits.",
+    avatar: "",
+    scope: "user",
+    file: "code-reviewer.md",
+    path: `${COMPANION_DIR}/code-reviewer.md`,
+    revision: "r1",
+    hasModel: true,
+    hasTools: true,
+  },
+  {
+    id: "",
+    name: "Release notes",
+    description: "",
+    prompt: "Write short release notes from the merged pull requests.",
+    avatar: "",
+    scope: "user",
+    file: "release-notes.md",
+    path: `${COMPANION_DIR}/release-notes.md`,
+    revision: "r1",
+    hasModel: false,
+    hasTools: false,
+  },
+];
+let mockCompanionState = new URLSearchParams(globalThis.location?.search ?? "").get("companions");
+
+function mockProjectCompanion(cwd: string): Companion {
+  return {
+    id: "8c7d6e5f-4a3b-4c2d-8e1f-0a9b8c7d6e5f",
+    name: "Lint fixer",
+    description: "Fixes lint errors in this repository",
+    prompt: "Run the linter and fix what it reports.",
+    avatar: "",
+    scope: "project",
+    file: "lint-fixer.md",
+    path: `${cwd}/.brandy-agent/agents/lint-fixer.md`,
+    revision: "r1",
+    hasModel: false,
+    hasTools: true,
+  };
+}
+
+export function mockListCompanions(cwd: string): CompanionList {
+  const companions = [...mockCompanions, ...(cwd ? [mockProjectCompanion(cwd)] : [])];
+  return {
+    companions,
+    known: companions.filter((c) => c.id).map(({ id, name, avatar }) => ({ id, name, avatar })),
+    issues: [
+      {
+        path: `${COMPANION_DIR}/translator.md`,
+        scope: "user",
+        code: "yaml",
+        detail: "yaml: line 3: mapping values are not allowed in this context",
+      },
+      { path: `${COMPANION_DIR}/notes.md`, scope: "user", code: "missing-frontmatter" },
+    ],
+    userDir: COMPANION_DIR,
+    projectDir: cwd ? `${cwd}/.brandy-agent/agents` : undefined,
+    projectHidden: false,
+    renamed: [],
+    migrationError:
+      mockCompanionState === "migration-failed"
+        ? "migrate companions: create code-reviewer.md: no space left on device"
+        : undefined,
+    indexError:
+      mockCompanionState === "index-damaged"
+        ? "companions.json is damaged: invalid character 'x' looking for beginning of value"
+        : undefined,
+    indexResettable: mockCompanionState === "index-damaged",
+  };
+}
+
+export function mockSaveCompanion(req: SaveRequest): Companion {
+  const current = mockCompanions.find(
+    (item) => (req.id && item.id === req.id) || (!req.id && req.file && item.file === req.file),
+  );
+  const companion: Companion = {
+    ...(current ?? {
+      scope: "user",
+      file: `${req.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, "-")}.md`,
+      hasModel: false,
+      hasTools: false,
+    }),
+    id: current?.id || crypto.randomUUID(),
+    name: req.name.trim(),
+    description: req.description.trim(),
+    prompt: req.prompt.trim(),
+    avatar: req.avatar,
+    path: "",
+    revision: crypto.randomUUID(),
+  };
+  companion.path = `${COMPANION_DIR}/${companion.file}`;
+  mockCompanions = current
+    ? mockCompanions.map((item) => (item === current ? companion : item))
+    : [...mockCompanions, companion];
   return companion;
 }
 
+export function mockAdoptCompanion(cwd: string, _scope: string, file: string): Companion {
+  const found = mockListCompanions(cwd).companions.find((item) => item.file === file);
+  if (!found) throw new Error(`${file} was not found`);
+  if (found.id) return found;
+  const adopted = { ...found, id: crypto.randomUUID() };
+  mockCompanions = mockCompanions.map((item) => (item.file === file ? adopted : item));
+  return adopted;
+}
+
 export function mockDeleteCompanion(id: string): void {
-  settings.companions = settings.companions.filter((item) => item.id !== id);
+  mockCompanions = mockCompanions.filter((item) => item.id !== id);
+}
+
+export function mockRetryCompanionMigration(cwd: string): CompanionList {
+  mockCompanionState = null;
+  return mockListCompanions(cwd);
+}
+
+export function mockResetCompanionIndex(cwd: string): CompanionList {
+  mockCompanionState = null;
+  mockCompanions = mockCompanions.map((item) => ({ ...item, id: "", avatar: "" }));
+  return mockListCompanions(cwd);
 }
 
 /** A pi configuration for the browser-only UI dev server. */

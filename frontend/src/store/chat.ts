@@ -5,6 +5,7 @@ import type { Event, Model, SessionInfo, Transcript } from "../mygo";
 import { api } from "../lib/api";
 import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
+import { localizeNotice } from "../lib/bridge-notices";
 import type {
   Attachment,
   CommandInfo,
@@ -951,7 +952,7 @@ async function persistedEntryId(key: string, liveId: string): Promise<string | u
 
 function applyExtensionUI(key: string, cur: ChatSession, req: ExtensionUIRequest) {
   if (req.method === "notify") {
-    const text = req.message ?? "";
+    const text = localizeNotice(req.message ?? "");
     if (req.notifyType === "error") toast.error(text);
     else if (req.notifyType === "warning") toast.warning(text);
     else toast(text);

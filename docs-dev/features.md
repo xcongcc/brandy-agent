@@ -40,9 +40,9 @@ Tests: `internal/bridge/bridge.test.ts` (eligibility, input, cancellation, failu
 
 ## Companions
 
-`CompanionSection` shows saved role prompts as an expanded list or a compact avatar view. Selecting a companion starts a new chat in the project without sending a message. The sidebar and chat header both open the companion editor. See [Companions](architecture.md#companions) for prompt injection and session metadata.
+`CompanionSection` shows the companion files of the user and of the trusted project as an expanded list or a compact avatar view; project companions carry a Project marker. Selecting a companion starts a new chat in the project without sending a message; a hand-written file gets its UUID then. The sidebar and chat header both open the companion editor, which edits the name, description, role prompt, and avatar, and shows the file path. Files that cannot be loaded are listed in a popover with their reason. A failed migration shows its error with Retry, and a damaged `companions.json` shows Reset. The list reloads when the window regains focus. See [Companions](architecture.md#companions) for the file format, the index, prompt injection, and session metadata.
 
-Tests: `internal/agent/companions_test.go`, `internal/settings/companions_test.go`, `internal/bridge/bridge.test.ts`.
+Tests: `internal/companions/*_test.go`, `internal/agent/companions_test.go`, `internal/settings/companions_test.go`, `internal/trust/trust_test.go`, `internal/bridge/bridge.test.ts`, `frontend/src/components/CompanionSection.test.ts`, `frontend/src/components/CompanionDialog.test.ts`, `frontend/src/lib/companion-list.test.ts`.
 
 ## Streaming
 
@@ -257,6 +257,7 @@ Tests: `internal/sessions/sessions_test.go`.
 - `merge` fills missing values and migrates old files.
 - Version 2 adds `sendOnEnter`; a version 1 file keeps Enter as the send key.
 - `SetPreferences` validates ranges and language values.
+- Version 8 adds `companionsMigrated`. An older file loads with it false, and its `companions` list is kept unchanged as the source for the one-time move to companion files (see [Companions](architecture.md#companions)). `Bootstrap` does not send the list to the page.
 - `language` is `system` (the default), `en`, or `zh`. Version 7 adds `system`. Older files wrote `language` whether or not the user chose it, so `merge` keeps what they showed: `zh` stays `zh`; `en`, a missing value, or an invalid value becomes `en`. Only a new profile (no `settings.json`) or a user who picks System follows the operating system. In a version 7 file an invalid or missing value loads as `system`.
 - macOS limit: mygo's `SetLocale` saves the tag into the app's own `AppleLanguages` defaults, which AppKit and WKWebView read only at launch, and `SetLanguages` does nothing on macOS. In System mode, after the OS switches from Chinese to English, the first launch still shows AppKit and WebKit's own strings (context menus, spellcheck, file dialogs) in the old language while the page and the updater follow the new one; the next launch catches up. When the user never ordered languages in System Settings, mygo falls back to `NSLocale.preferredLanguages`, which includes brandy's saved tag, so System keeps its previous result.
 - An older brandy reads `system` as invalid and shows English. If it then saves any setting, it writes `en` with version 7, so the System choice is lost and the newer app keeps `en` as an explicit choice.

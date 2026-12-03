@@ -35,6 +35,7 @@ flowchart LR
 | `internal/profile` | 独立档案路径、旧设置复制和进程环境 |
 | `internal/piconf` | pi 设置、提供商、技能、扩展和包的读取，写入经 `atomicfile` |
 | `internal/trust` | 项目信任资源、资源指纹和 pi 信任记录读取 |
+| `internal/companions` | 伙伴 agent 文件：格式、发现、UUID 索引、编辑和迁移 |
 | `internal/workspace` | 应用、会话和信任共用的规范工作区路径；不运行 git 的仓库查找 |
 | `internal/settings` | 应用设置和 schema 迁移 |
 | `internal/piinfo` | pi 路径发现和版本检查 |
@@ -71,7 +72,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 - 新会话：`--session-id <id>`，可选 `--name`、`--approve`、`-e <bridge>`。
 - 恢复会话：`--session <path>`。
-- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、`BRANDY_AGENT_SETTINGS_PATH`、伙伴相关变量、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理），以及下文所述的档案路径。
+- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、伙伴相关变量（`BRANDY_AGENT_COMPANION_ID`、`BRANDY_AGENT_COMPANION_SESSION_ID`、`BRANDY_AGENT_COMPANIONS_INDEX`、`BRANDY_AGENT_PROJECT_AGENTS` 和 `BRANDY_AGENT_PROJECT_AGENT_HASHES`，见[伙伴](#伙伴)）、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理），以及下文所述的档案路径。
 
 `Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
 
@@ -217,7 +218,7 @@ pi 仍然是模型上下文的权威来源。brandy 读取这些文件只用于�
 brandy 使用以下档案路径：
 
 - `~/.brandy-agent/settings.json`：brandy 应用设置。文件不存在时使用默认设置。应用不查找或导入其他安装的设置。每次保存都持有 `settings.json.lock` 重新读取文件，多个 brandy 进程会保留彼此的修改。无法解析的文件保留为 `settings.json.corrupt-<时间>`（Bootstrap `settingsRecovery`、Diagnostics `settingsBackup`）；无法读取的文件从不被覆盖（Bootstrap `settingsLoadError`）。
-- `~/.brandy-agent/agent/`：brandy 启动的 pi 使用的个人档案，包括 `settings.json`、`auth.json`、`models.json`、`mcp.json`、`AGENTS.md`、`SYSTEM.md`、`APPEND_SYSTEM.md`、`extensions/`、`skills/`、`prompts/` 和 `trust.json` 等。
+- `~/.brandy-agent/agent/`：brandy 启动的 pi 使用的个人档案，包括 `settings.json`、`auth.json`、`models.json`、`mcp.json`、`AGENTS.md`、`SYSTEM.md`、`APPEND_SYSTEM.md`、`extensions/`、`skills/`、`prompts/` 和 `trust.json` 等。brandy 把伙伴文件放在其中的 `agents/`，索引放在 `companions.json`。
 - `~/.brandy-agent/sessions/`：pi 写入新会话 JSONL 的目录，也是历史列表和搜索的数据来源。
 
 brandy 只为自身进程和子进程设置 `PI_CODING_AGENT_DIR` 和 `PI_CODING_AGENT_SESSION_DIR`。诊断、配置读写、模型发现、登录和 RPC 使用同一档案。「设置 → 诊断」显示 brandy 档案和应用设置路径；「设置 → pi 配置 → 默认值」显示 agent 目录和配置文件路径。
@@ -237,6 +238,7 @@ pi 拥有：
 brandy 拥有：
 
 - `~/.brandy-agent/settings.json`。
+- `~/.brandy-agent/agent/companions.json`。`agents/` 中的伙伴文件与 pi 的 agent 类扩展共用。
 - `~/.brandy-agent/extensions/` 中的内置 bridge。
 - 系统配置目录的 `brandy-agent` 子目录内的 `window-state.json`。Windows 的 WebView2 使用单独的 `~/.brandy-agent/WebView2` 目录。
 - WebView 本地存储中的草稿和最近会话记录，不在 `~/.brandy-agent/` 备份范围内。
@@ -247,6 +249,7 @@ brandy 写入的每个文件都经过 `internal/atomicfile`（[ADR-023](decision
 
 - pi 的个人 `settings.json`、`models.json` 和 `mcp.json`：解析链接并替换其目标，dotfile 链接照常可用。
 - 项目的 `.pi/mcp.json`：解析目标，目标必须在工作区内；锁和写入都使用这个检查过的目标。
+- 伙伴文件：用户文件解析链接并替换其目标；项目文件的目标必须在包含其 `.brandy-agent` 的文件夹内。新建或改名的文件以独占方式创建，从不替换其他文件。
 - `~/.brandy-agent/settings.json` 和 bridge 扩展：替换路径本身。
 
 替换产生的是新文件：旧文件的所有者、ACL、扩展属性和硬链接不会保留，只保留 brandy 设置的权限。
@@ -255,11 +258,22 @@ brandy 不写 pi 的 `trust.json`、`auth.json` 或会话内容。自定义提�
 
 ### 伙伴
 
-brandy 把伙伴 ID、名称、角色提示词和可选的 PNG 头像保存在自己的 `settings.json` 中，桌面服务原子写入修改。新建伙伴对话时，agent manager 根据该文件对应的设置校验伙伴 ID，再把伙伴 ID、目标 pi 会话 ID 和应用设置文件路径交给 bridge。启动参数和环境变量都不包含提示词原文。
+一个伙伴就是一个 Markdown agent 文件，格式与 pi 的 agent 类扩展读取的相同（pi 的示例扩展 `subagent`；核心 pi 1.7 本身不读取 agent 文件）：YAML frontmatter 写 `name`（必需）、`description`、`model` 和 `tools`，正文是角色提示词。brandy 读取 `name`、`description` 和正文；`model`、`tools` 和其他键保留在文件中，但不应用。格式、发现、索引、编辑和迁移由 `internal/companions` 负责（[ADR-029](decisions.zh.md)）。
 
-bridge 使用只含伙伴 ID 的 `brandy-agent:companion` 自定义条目关联对话。pi 保存对话时一并保存该条目。恢复或切换会话时，bridge 读取目标条目，不复用进程启动时的伙伴关联。前端通过扩展状态事件收到正在使用的伙伴 ID，再查找对应的伙伴。会话索引也在读取上限内从 JSONL 元数据提取该 ID，用于显示已关闭会话的头像。bridge 只在新会话启动时写入该条目，所以它总在索引前缀之内。头像只保存在 brandy 设置中，不会发送给模型，也不会写入会话文件。
+- 文件位置：用户的 `~/.brandy-agent/agent/agents/*.md`（即 `<PI_CODING_AGENT_DIR>/agents`），以及工作目录及其上级中最近的项目 `.brandy-agent/agents/*.md`。只认最近的一个项目目录，`~/.brandy-agent` 本身从不当作项目。只读取平铺的 `*.md`：不进入子目录，跳过点文件和 `SKILL.md`。指向文件的链接会被跟随。项目文件覆盖同名（`name`）的用户文件。不读取终端 pi 的 `~/.pi/agent/agents` 和 `~/.agents/agents`。
+- 读取：按 pi 的规则切分（`Split`，与 `extractFrontmatter` 相同），YAML 用 `go.yaml.in/yaml/v3` 解析，`name` 和 `description` 在 pi 的 YAML 1.2 读法下必须是字符串。文件不超过 256 KiB，名称不超过 80 个字符，简介不超过 1000 个，提示词 1 到 16000 个码点。无法使用的文件连同路径和原因代码一起列出（`ListCompanions` 的 `issues`）；同一目录中名称已被占用的后一个文件报告为 `duplicate-name`。
+- 索引：`~/.brandy-agent/agent/companions.json` 把伙伴 UUID 映射到文件名、项目文件所在的规范化项目 agents 目录，以及头像（不超过 96 KiB、128 × 128 的 PNG data URL）。对话按 UUID 关联，改名不影响历史。手写的文件在第一次使用（`AdoptCompanion`）或保存前没有 UUID。索引不存在时视为空。无法解析的索引会阻止所有伙伴写入，直到用户选择「重置索引」，重置时把它保留为 `companions.json.corrupt-<时间>`；无法读取的索引从不被替换。
+- 项目信任：项目受信任时才加载项目伙伴，`.brandy-agent/agents` 也是信任资源（见[信任](#信任)）。项目未受信任或资源有变化时，项目伙伴不显示，伙伴区会说明原因。
+- 编辑：`Edit` 只改动 `name`、`description` 的值所在的行和正文。注释、空行、未知键、BOM 和 CRLF 换行都保留。结果必须读回新值，其他键必须解码为相同的值，注释行也必须不变；否则不写入，错误以 `edit it by hand` 结尾。保存时附带编辑器读到的文件 sha256，文件在磁盘上已变化时拒绝保存。改名会把文件改为新的文件名（NFC、大小写不敏感的冲突检查、独占创建）；链接文件保留原文件名。新伙伴创建在用户目录中。项目文件在 `trust.AfterAppWrite` 内写入，目标必须在项目内。删除会把文件移到系统废纸篓并删除索引条目。
+- 迁移：设置版本 8 之前，伙伴保存在 `settings.json` 的 `companions` 中。启动时、绑定任何服务之前，`Store.Migrate` 为每个伙伴写一个文件和索引条目，保留 UUID、名称、提示词和有效的头像。名称已被占用的后一个伙伴改名为「名称 (2)」。设置中的列表原样保留，作为原始记录；所有伙伴都进入索引后设置 `companionsMigrated`。失败时保留已写入的内容，不设置标记；伙伴区显示错误和「重试」，重试会从中断处继续。成功之前，恢复伙伴仍只在设置列表中的对话会被拒绝，错误提示使用「重试」。无法解析的 `settings.json` 会被替换为默认值且标记已开启，只存在于该文件中的伙伴留在它的 `.corrupt-<时间>` 副本里。
 
-`before_agent_start` 读取并固定本次运行的角色提示词。`context_with_system` 把它追加到发给模型的系统消息，不修改 pi 持久化的系统提示词。其他扩展仍可通过 pi 显式替换整条系统提示词。删除伙伴后，对话仍在原项目历史中，bridge 不再追加提示词。普通对话不读取伙伴设置。信任和审批规则不变。
+新建伙伴对话时，agent manager 在启动 pi 之前解析 UUID（索引条目存在、文件可读、项目伙伴属于工作目录所在的受信项目），再把 UUID、目标 pi 会话 ID、索引路径、受信项目的 agents 目录交给 bridge；对话自己的伙伴是项目文件时，再附上该文件的 sha256。其他项目文件不计算哈希，所以无论项目有多少文件，环境变量都很小。只有存在受信项目 agents 目录或迁移尚未完成时，才从会话文件读取恢复对话的伙伴。启动参数和环境变量都不包含提示词原文。
+
+bridge 使用只含伙伴 ID 的 `brandy-agent:companion` 自定义条目关联对话。pi 保存对话时一并保存该条目。恢复或切换会话时，bridge 读取目标条目，不复用进程启动时的伙伴关联。前端通过扩展状态事件收到正在使用的伙伴 ID，再在 `ListCompanions` 的 `known` 中查找；`known` 包含所有文件可读的已索引伙伴，不限当前项目。会话索引也在读取上限内从 JSONL 元数据提取该 ID，用于显示已关闭会话的头像。bridge 只在新会话启动时写入该条目，所以它总在索引前缀之内。头像只保存在索引中，不会发送给模型，也不会写入会话文件。
+
+`before_agent_start` 重新读取索引和文件，固定本次运行的角色提示词，所以保存的修改从下一次运行起生效。bridge 按 pi 的规则切分文件，不解析 YAML。项目文件只有在哈希与 Go 启动时检查的一致时才使用；在 brandy 之外做的修改要等下一次启动及其信任检查。被暂停使用的项目伙伴不会被静默丢弃：bridge 对每个对话的每种原因发出一次警告通知。进程没有它的哈希时（扩展把进程切换到另一个项目伙伴的对话）提示「重新打开此对话后才会应用伙伴 <名称>」，文件已变化时提示「伙伴 <名称> 已变化，项目通过信任审核后才会再次应用」。页面按界面语言显示这些通知（`lib/bridge-notices.ts`）。`context_with_system` 把提示词追加到发给模型的系统消息，不修改 pi 持久化的系统提示词。其他扩展仍可通过 pi 显式替换整条系统提示词。删除伙伴后，对话仍在原项目历史中，bridge 不再追加提示词。普通对话不读取伙伴文件。信任和审批规则不变。
+
+页面在启动、切换项目、做出信任决定、保存、删除、重试或重置之后，以及窗口的 `focus` 和 `visibilitychange` 事件时重新读取列表，所以手写的文件在窗口重新获得焦点时出现。不监视文件，也不轮询。
 
 ## 信任
 
@@ -272,6 +286,7 @@ bridge 使用只含伙伴 ID 的 `brandy-agent:companion` 自定义条目关联�
 - 项目根目录的 `SYSTEM.md` 和 `APPEND_SYSTEM.md`。
 - 项目根目录和所有上级目录的 `.agents/skills`。
 - 用户自己的 `~/.agents/skills` 被排除。
+- brandy 的项目伙伴：项目根目录及其上级中最近的 `.brandy-agent/agents`，档案根目录 `~/.brandy-agent` 除外。pi 不对这个目录做信任检查，由 brandy 检查自己对它的使用。已受信任且含有该目录的项目需要重新审核一次。
 
 决定来源优先级：
 

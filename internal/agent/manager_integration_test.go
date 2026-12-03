@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"brandy-agent/internal/bridge"
+	"brandy-agent/internal/companions"
 	"brandy-agent/internal/piinfo"
 	"brandy-agent/internal/settings"
 )
@@ -76,7 +77,7 @@ func TestStartAndInspectRealCompanion(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
 	t.Setenv("BRANDY_AGENT_COMPANION_ID", "inherited-companion")
-	t.Setenv("BRANDY_AGENT_SETTINGS_PATH", "inherited-settings-path")
+	t.Setenv("BRANDY_AGENT_COMPANIONS_INDEX", "inherited-index-path")
 	t.Setenv("BRANDY_AGENT_COMPANION_SESSION_ID", "inherited-session-id")
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -89,7 +90,8 @@ func TestStartAndInspectRealCompanion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	companion, err := store.SaveCompanion("", "Name for the sidebar", "A private persona prompt", "")
+	comps := companions.New(store, os.Getenv("PI_CODING_AGENT_DIR"))
+	companion, err := comps.Save(companions.SaveRequest{Name: "Name for the sidebar", Prompt: "A private persona prompt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +102,7 @@ func TestStartAndInspectRealCompanion(t *testing.T) {
 	m := NewManager(store, fixedExecutable(st.Path), func(Event) {})
 	t.Cleanup(m.shutdown)
 	m.setBridgePath(path)
+	SetCompanions(m, comps)
 	req := StartRequest{ID: "ui-session-id", Cwd: t.TempDir(), CompanionID: companion.ID}
 	info, err := m.Start(ctx, req)
 	if err != nil {

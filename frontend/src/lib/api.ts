@@ -21,6 +21,7 @@ import {
   type FileView,
   type Hit,
   type Info,
+  type List as CompanionList,
   type Listing,
   type ListModelsRequest,
   type ListModelsResult,
@@ -31,6 +32,7 @@ import {
   type Preferences,
   type PromptRequest,
   type QueuedMessages,
+  type SaveRequest,
   type ProviderInput,
   type SearchHit,
   type Snapshot as PiConfigSnapshot,
@@ -119,18 +121,29 @@ export const api = {
     }
     await Desktop.setPreferences(p);
   },
-  async saveCompanion(
-    id: string,
-    name: string,
-    prompt: string,
-    avatar: string,
-  ): Promise<Companion> {
-    if (!insideShell && MOCK) return (await loadMock()).mockSaveCompanion(id, name, prompt, avatar);
-    return Desktop.saveCompanion(id, name, prompt, avatar);
+  async listCompanions(cwd: string): Promise<CompanionList> {
+    if (!insideShell && MOCK) return (await loadMock()).mockListCompanions(cwd);
+    return Desktop.listCompanions(cwd);
   },
-  async deleteCompanion(id: string): Promise<void> {
+  async saveCompanion(req: SaveRequest): Promise<Companion> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSaveCompanion(req);
+    return Desktop.saveCompanion(req);
+  },
+  async adoptCompanion(cwd: string, scope: string, file: string): Promise<Companion> {
+    if (!insideShell && MOCK) return (await loadMock()).mockAdoptCompanion(cwd, scope, file);
+    return Desktop.adoptCompanion(cwd, scope, file);
+  },
+  async deleteCompanion(id: string, cwd: string): Promise<void> {
     if (!insideShell && MOCK) return (await loadMock()).mockDeleteCompanion(id);
-    await Desktop.deleteCompanion(id);
+    await Desktop.deleteCompanion(id, cwd);
+  },
+  async retryCompanionMigration(cwd: string): Promise<CompanionList> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRetryCompanionMigration(cwd);
+    return Desktop.retryCompanionMigration(cwd);
+  },
+  async resetCompanionIndex(cwd: string): Promise<CompanionList> {
+    if (!insideShell && MOCK) return (await loadMock()).mockResetCompanionIndex(cwd);
+    return Desktop.resetCompanionIndex(cwd);
   },
   async notify(id: string, title: string, body: string): Promise<void> {
     if (!insideShell) return;

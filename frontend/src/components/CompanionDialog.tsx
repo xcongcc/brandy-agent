@@ -10,6 +10,9 @@ import * as Dialog from "./ui/dialog-compat";
 import { DialogHeader, DialogOverlay, DialogSurface } from "./ui/dialog-shell";
 import { Field, Textarea, TextInput } from "./ui/field";
 
+/** What the dialog saves; the caller adds the file, revision, and project. */
+export type CompanionForm = { name: string; description: string; prompt: string; avatar: string };
+
 export function CompanionDialog({
   companion,
   onClose,
@@ -18,11 +21,12 @@ export function CompanionDialog({
 }: {
   companion: Companion | null;
   onClose: () => void;
-  onSave: (name: string, prompt: string, avatar: string) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
+  onSave: (form: CompanionForm) => Promise<void>;
+  onDelete: (companion: Companion) => Promise<void>;
 }) {
   const [open, setOpen] = useState(true);
   const [name, setName] = useState(companion?.name ?? "");
+  const [description, setDescription] = useState(companion?.description ?? "");
   const [prompt, setPrompt] = useState(companion?.prompt ?? "");
   const [avatar, setAvatar] = useState(companion?.avatar ?? "");
   const [readingAvatar, setReadingAvatar] = useState(false);
@@ -34,7 +38,9 @@ export function CompanionDialog({
   const nameInput = useRef<HTMLInputElement>(null);
   const [opener] = useState(() => document.activeElement);
   const nameId = useId();
+  const descriptionId = useId();
   const promptId = useId();
+  const project = companion?.scope === "project";
 
   async function chooseAvatar(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -60,8 +66,8 @@ export function CompanionDialog({
     setBusy(true);
     setError("");
     try {
-      if (confirmDelete && companion) await onDelete(companion.id);
-      else await onSave(name, prompt, avatar);
+      if (confirmDelete && companion) await onDelete(companion);
+      else await onSave({ name, description, prompt, avatar });
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -94,8 +100,14 @@ export function CompanionDialog({
             icon={<Sparkles size={16} aria-hidden />}
             description={
               confirmDelete
-                ? t("Your chats stay in the project list but stop using this role prompt.")
-                : t("Use a saved role prompt in any project.")
+                ? t(
+                    "The file moves to the Trash, so pi extensions stop seeing it too. Your chats stay in the project list but stop using this role prompt.",
+                  )
+                : project
+                  ? t(
+                      "Saved in this project's .brandy-agent/agents folder. Only this project uses it.",
+                    )
+                  : t("Saved as a Markdown file in your brandy profile. Use it in any project.")
             }
           />
           <form className="flex min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
@@ -158,6 +170,15 @@ export function CompanionDialog({
                       placeholder={t("e.g. Code reviewer")}
                     />
                   </Field>
+                  <Field label={t("Description")} htmlFor={descriptionId} hint={t("Optional.")}>
+                    <TextInput
+                      id={descriptionId}
+                      value={description}
+                      disabled={busy}
+                      onChange={(event) => setDescription(event.target.value)}
+                      placeholder={t("e.g. Reviews diffs for regressions")}
+                    />
+                  </Field>
                   <Field
                     label={t("Role prompt")}
                     htmlFor={promptId}
@@ -173,6 +194,17 @@ export function CompanionDialog({
                       placeholder={t("Describe how this companion should respond.")}
                     />
                   </Field>
+                  {companion?.hasModel || companion?.hasTools ? (
+                    <p className="text-micro text-subtle">
+                      {t("Model and tools in this file are kept but not applied by brandy.")}
+                    </p>
+                  ) : null}
+                  {companion?.path ? (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-micro font-medium text-faint">{t("File")}</span>
+                      <span className="break-all text-micro text-subtle">{companion.path}</span>
+                    </div>
+                  ) : null}
                 </>
               ) : null}
               {error ? (
