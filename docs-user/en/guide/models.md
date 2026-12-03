@@ -110,6 +110,57 @@ Models and providers:
   reasoning flag.
 - The model picker switches one session. The default affects new sessions.
 
+### Fetch a provider's models {#fetch-models}
+
+Instead of typing each model ID, you can ask the provider which models it has:
+
+1. In Add provider or Edit, fill in the API type, base URL, and key.
+2. Click **Fetch models** next to Models. While it runs, **Cancel fetch**
+   stops it.
+3. Search the list and check the models you want. Each check adds a model row
+   to the form; unchecking removes that row. Model IDs you typed yourself
+   stay.
+4. Set context, maximum output, and reasoning on the rows if you need them,
+   then click **Save provider**. Nothing is saved before that, and the default
+   model does not change.
+
+Fetching works for these API types:
+
+| API type | Request |
+| --- | --- |
+| `openai-completions`, `openai-responses` | `<base URL>/models` with the key as `Authorization: Bearer` |
+| `anthropic-messages` | `<base URL>/v1/models` with the key as `x-api-key`. Anthropic base URLs end without `/v1`, as pi expects. |
+
+Other API types cannot list models; add them by hand.
+
+Which key is sent:
+
+- A key you type is sent as written. `$NAME` or `${NAME}` uses the environment
+  variable that brandy, and so pi, sees. A variable that is not set, or is
+  empty, stops the fetch with its name.
+- A key that starts with `!` (a command) is not run for fetching. Type the
+  key itself to fetch, or add the models by hand.
+- When you edit a provider and leave the key blank, brandy uses the stored key,
+  and any `headers` stored for the provider, only if the base URL still points
+  to the same host, port, and scheme. For another host, type the key again.
+- Without a key (a new provider, or **Remove stored key**), the request has
+  no key. Local servers such as LM Studio often need none.
+
+brandy makes the request itself, from your computer, only when you click
+Fetch models. It uses the same proxy settings as pi: the `HTTPS_PROXY`,
+`HTTP_PROXY`, and `NO_PROXY` environment variables, or pi's `httpProxy` setting
+when they are not set; brandy does not use the system proxy. Certificates in
+`NODE_EXTRA_CA_CERTS` are trusted as pi trusts them. The key never appears in
+the app, logs, or diagnostics.
+
+The list shows the first 200 matches; type to narrow it. brandy reads at most
+5,000 models. Changing the base URL, key, or API type clears the list; fetch
+again for the new values. Unchecking a model also removes the context and
+output limits you set on its row.
+
+If the fetch fails, a note says why, and you can still add models by hand. See
+[Fetching models fails](/reference/troubleshooting#fetching-models-fails).
+
 Available model names come from `pi --list-models`. Built-in providers use pi
 sign-in; `models.json` adds compatible endpoints and model overrides.
 
@@ -200,6 +251,8 @@ If models are still missing, check pi model configuration and sign-in state. See
 - brandy does not read that sign-in file.
 - A custom provider key that you save goes to `~/.brandy-agent/agent/models.json`. brandy does not
   show it again and does not store it in its own settings.
+- Fetch models sends the key only to the provider's model-list address, and
+  a stored key only to the host it was saved for.
 - brandy does not write credentials to logs, diagnostics, or session files.
 - Do not save API keys in project files.
 - Do not post screenshots or logs with secrets to a public issue.

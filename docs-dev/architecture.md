@@ -342,7 +342,7 @@ Plan mode is a rule guard. Interpreter commands and unknown extension tools can 
 
 ## One-off model calls
 
-Go holds no provider credentials and pi's RPC has no completion command, so the bridge makes one-off model calls itself through `ctx.modelRegistry.streamSimple` (ADR-025). `callModelOnce` in `bridge.ts` is the only entry point:
+Go never calls a model (it resolves a provider key only to list a provider's models, see [Provider model list](#provider-model-list)) and pi's RPC has no completion command, so the bridge makes one-off model calls itself through `ctx.modelRegistry.streamSimple` (ADR-025). `callModelOnce` in `bridge.ts` is the only entry point:
 
 - It uses the session's current model, so the user's provider pays. Without a model or registry it returns `no_model` and makes no call.
 - One attempt, no retry. `cacheRetention: "none"`, a fresh `sessionId`, and for reasoning models `reasoning: "minimal"` with 1,536 extra output tokens.
@@ -359,6 +359,18 @@ Generated session titles are its first user:
 
 The AI check of the Auto permission mode is its second user; see [Approvals and plan mode](#approvals-and-plan-mode) and ADR-026.
 
+## Provider model list
+
+"Fetch models" in the custom provider form calls `PiConfig.ListModels` (`internal/piconf/listmodels.go`, ADR-028) with the form's draft. Go sends the request; the key never reaches the page or its network log.
+
+- API types: `openai-completions` and `openai-responses` ask `GET <baseUrl>/models` with `Authorization: Bearer <key>` and read `{"data":[{"id"}]}` or a top-level array. `anthropic-messages` asks `GET <baseUrl>/v1/models?limit=1000` with `x-api-key` and `anthropic-version: 2023-06-01` and follows `has_more`/`last_id` through `after_id`. Other types return `unsupported_api` without a request; the page has no copy of this list.
+- Key (`configvalue.go`, pi's rules): a typed key is trimmed; `$NAME`/`${NAME}` read brandy's environment, `$$` and `$!` are literal, and an unset or empty variable gives `missing_env` with the variable's name. A `!command` key or header gives `command_value` and is not run. An empty draft key on an existing provider uses the stored key only if the draft base URL has the stored URL's origin (`key_host_changed` otherwise); `clearKey` or a new provider sends no key.
+- Stored `headers` (resolved the same way) and `authHeader: true` are sent only to the stored origin, whatever the key's source, and override brandy's headers as pi merges them last. Model-level headers are ignored.
+- `urlOrigin` (`httpclient.go`) is the one origin rule: lowercased scheme and hostname plus the port, with 443/80 filled in. It serves the stored-key rule and `checkListRedirect` (at most 3 redirects, same origin, no user info). A base URL with user info or a fragment is `invalid_url`.
+- Proxy and TLS follow pi, not the OS: `http_proxy`/`HTTP_PROXY`, `https_proxy`/`HTTPS_PROXY` (falling back to the http proxy), `no_proxy`/`NO_PROXY`, and pi's `settings.json` `httpProxy` for an unset upper-case variable. Go never proxies localhost or loopback addresses. Roots are the system's plus `NODE_EXTRA_CA_CERTS`; TLS 1.2 or later.
+- Limits: 20 s per call (the page's abort signal cancels earlier), 10 s dial and TLS handshake, 15 s to headers, 16 MiB read across all pages, 10 Anthropic pages, 5,000 IDs (`truncated`). IDs are trimmed, at most 200 bytes, free of control characters, de-duplicated, and sorted; an ID or name containing the key or a header value is dropped.
+- Answers are problem codes (`ListModelsResult.problem`) with an HTTP status, a hint, and a `detail`: the provider's own JSON error message, redacted and cut to 300 characters, or a variable name. Raw Go errors and URLs are never returned; nothing on this path is logged.
+
 ## Security boundaries
 
 - Project trust controls whether project resources load and whether brandy runs Git in the project.
@@ -368,7 +380,7 @@ The AI check of the Auto permission mode is its second user; see [Approvals and 
 
 Other facts:
 
-- Only pi stores credentials.
+- Only pi stores credentials. Go resolves a custom provider's key in memory only for the model list, on the user's request; besides the update check, that is the only request Go sends.
 - Diagnostics contains no prompts or session content.
 - File preview and untracked diff resolve symlinks and check the workspace boundary.
 - Markdown remote images load directly. ADR-019 records this tradeoff.

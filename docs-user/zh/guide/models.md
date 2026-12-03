@@ -106,6 +106,37 @@ pi auth login <provider> --api-key
 - 每个模型有 ID、可选名称、上下文窗口、最大输出和推理标记。
 - 模型选择器只切换当前会话。默认值影响新会话。
 
+### 获取提供商的模型列表 {#fetch-models}
+
+不必逐个输入模型 ID，可以直接向提供商查询它有哪些模型：
+
+1. 在「添加提供商」或「编辑」中填写 API 类型、Base URL 和密钥。
+2. 点击「模型」旁的**获取模型列表**。获取过程中可以点**取消获取**停止。
+3. 搜索列表并勾选需要的模型。每勾选一个，表单中就添加一行模型；取消勾选会移除这一行。你自己输入的模型 ID 保持不变。
+4. 按需在模型行上设置上下文、最大输出和推理，然后点击**保存提供商**。在此之前不会保存任何内容，默认模型也不会改变。
+
+支持获取列表的 API 类型：
+
+| API 类型 | 请求 |
+| --- | --- |
+| `openai-completions`、`openai-responses` | `<Base URL>/models`，密钥作为 `Authorization: Bearer` 发送 |
+| `anthropic-messages` | `<Base URL>/v1/models`，密钥作为 `x-api-key` 发送。按 pi 的约定，Anthropic 的 Base URL 不以 `/v1` 结尾。 |
+
+其他 API 类型无法获取模型列表，请手动添加。
+
+发送哪个密钥：
+
+- 输入的密钥按原样发送。`$NAME` 或 `${NAME}` 使用 brandy（也就是 pi）能看到的环境变量。变量未设置或为空时停止获取，并提示变量名。
+- 以 `!` 开头的密钥（命令）在获取列表时不会运行。请直接输入密钥再获取，或手动添加模型。
+- 编辑提供商且密钥留空时，只有 Base URL 仍指向相同的主机、端口和协议，brandy 才使用已保存的密钥以及该提供商保存的 `headers`。换了主机时请重新输入密钥。
+- 没有密钥时（新提供商，或勾选了**移除已保存的密钥**），请求不带密钥。LM Studio 等本地服务通常不需要密钥。
+
+只有点击「获取模型列表」时，brandy 才从你的电脑直接发出请求。它使用与 pi 相同的代理设置：环境变量 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY`，未设置时使用 pi 的 `httpProxy` 设置；brandy 不使用系统代理。`NODE_EXTRA_CA_CERTS` 中的证书会像 pi 一样被信任。密钥不会出现在应用界面、日志或诊断中。
+
+列表显示前 200 个匹配项，输入关键词可以缩小范围。brandy 最多读取 5,000 个模型。修改 Base URL、密钥或 API 类型会清空列表，请用新的值重新获取。取消勾选某个模型也会移除你在该行设置的上下文和输出上限。
+
+获取失败时，提示会说明原因，你仍可以手动添加模型。参见[获取模型列表失败](/reference/troubleshooting#fetching-models-fails)。
+
 可用模型名称来自 `pi --list-models`。内置提供商使用 pi 登录；`models.json` 用于兼容端点和模型覆盖。
 
 保存自定义提供商密钥时，密钥写入 pi 的 `models.json`。brandy 不会再次读取它，下次编辑时输入框为空。`$NAME` 表示 pi 启动时读取环境变量。`compat`、`headers`、`cost` 和 `modelOverrides` 等高级字段仍在 `models.json` 中编辑。
@@ -182,6 +213,7 @@ pi 可以在上下文接近上限时自动压缩。
 - pi 的登录状态保存在 `~/.brandy-agent/agent/auth.json`。
 - brandy 不读取该登录文件。
 - 你保存的自定义提供商密钥写入 `~/.brandy-agent/agent/models.json`。brandy 不会再次显示它，也不保存到自己的设置。
+- 「获取模型列表」只把密钥发送到提供商的模型列表地址，已保存的密钥只发往保存时的主机。
 - brandy 不把凭据写入日志、诊断或会话文件。
 - 不得在项目文件中保存 API key。
 - 不得把包含密钥的截图或日志发到公开 issue。

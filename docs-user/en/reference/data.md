@@ -25,6 +25,8 @@ pi sends your conversation to the provider of the session's model. With **Genera
 
 In Auto permission mode, each tool call that the built-in checks flag, and that is not one of the calls that always ask, sends one more request to the session's model: the tool name, the command or the extension tool's input (up to 2 KB), the reasons it was flagged, the workspace path, the operating system, and your latest message (up to 1 KB). File contents are not sent. The usage is billed by your provider and is not shown in the session's usage. brandy saves the model's reason for each automatic approval in the session file as an entry that is not sent back to the model. See [Auto](/guide/approvals#auto).
 
+When you click **Fetch models** for a custom provider, brandy sends one request from your computer to the provider's model-list address, with the key from the form or the key stored for that host. It sends no conversation content and keeps nothing from the answer except the model IDs you pick. See [Fetch a provider's models](/guide/models#fetch-models).
+
 ## Settings file
 
 If the app settings file is malformed, brandy saves its bytes next to it as `settings.json.corrupt-<time>`. At startup it uses defaults; during an open session it keeps the current settings in memory. If the file cannot be read, brandy does not overwrite it. See [Settings](/guide/settings) for reset and restore steps.

@@ -1,6 +1,6 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { Check, ChevronsUpDown } from "lucide-react";
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { cn } from "../../lib/cn";
 import { isImeEnter } from "../../lib/ime";
@@ -35,6 +35,30 @@ export type ComboboxOption = {
   label: string;
   detail?: string;
 };
+
+/** Matches an option whose label or detail contains the query, ignoring case. */
+export function comboboxFilter(option: ComboboxOption, query: string): boolean {
+  return `${option.label} ${option.detail ?? ""}`.toLowerCase().includes(query.toLowerCase());
+}
+
+/** One list row: a check indicator, the label, and the detail below it. */
+function ComboboxOptionItem({ option }: { option: ComboboxOption }) {
+  return (
+    <ComboboxPrimitive.Item value={option} className={comboboxItemClass}>
+      <span className="flex w-3 shrink-0 justify-center">
+        <ComboboxPrimitive.ItemIndicator className="text-brand-ink">
+          <Check size={12} />
+        </ComboboxPrimitive.ItemIndicator>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{option.label}</span>
+        {option.detail ? (
+          <span className="block truncate text-micro text-faint">{option.detail}</span>
+        ) : null}
+      </span>
+    </ComboboxPrimitive.Item>
+  );
+}
 
 /** A single-select combobox. Type in the field to filter the list. */
 export function Combobox({
@@ -78,9 +102,7 @@ export function Combobox({
       }}
       itemToStringLabel={(option) => option.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
-      filter={(option, query) =>
-        `${option.label} ${option.detail ?? ""}`.toLowerCase().includes(query.toLowerCase())
-      }
+      filter={comboboxFilter}
       disabled={disabled}
     >
       <div className={cn("relative", className)}>
@@ -106,29 +128,107 @@ export function Combobox({
                 </ComboboxPrimitive.Empty>
                 <ComboboxPrimitive.List className={comboboxListClass}>
                   {(option: ComboboxOption) => (
-                    <ComboboxPrimitive.Item
-                      key={option.value}
-                      value={option}
-                      className={comboboxItemClass}
-                    >
-                      <span className="flex w-3 shrink-0 justify-center">
-                        <ComboboxPrimitive.ItemIndicator className="text-brand-ink">
-                          <Check size={12} />
-                        </ComboboxPrimitive.ItemIndicator>
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">{option.label}</span>
-                        {option.detail ? (
-                          <span className="block truncate text-micro text-faint">
-                            {option.detail}
-                          </span>
-                        ) : null}
-                      </span>
-                    </ComboboxPrimitive.Item>
+                    <ComboboxOptionItem key={option.value} option={option} />
                   )}
                 </ComboboxPrimitive.List>
               </div>
             </div>
+          </ComboboxPrimitive.Popup>
+        </ComboboxPrimitive.Positioner>
+      </ComboboxPrimitive.Portal>
+    </ComboboxPrimitive.Root>
+  );
+}
+
+/**
+ * A multi-select combobox: the field searches, and each item toggles. It
+ * shares Combobox's rows and filter. With `limit`, the list shows that many
+ * matches and `limitLabel` says how many matched in all.
+ */
+export function MultiCombobox({
+  values,
+  options,
+  onValuesChange,
+  ariaLabel,
+  placeholder,
+  emptyLabel,
+  limit,
+  limitLabel,
+  disabled,
+  inputRef,
+  open,
+  onOpenChange,
+  className,
+}: {
+  values: readonly string[];
+  options: ComboboxOption[];
+  onValuesChange: (values: string[]) => void;
+  ariaLabel: string;
+  placeholder?: string;
+  emptyLabel: string;
+  limit?: number;
+  limitLabel?: (shown: number, total: number) => string;
+  disabled?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  className?: string;
+}) {
+  const [query, setQuery] = useState("");
+  const selected = useMemo(() => {
+    const chosen = new Set(values);
+    return options.filter((option) => chosen.has(option.value));
+  }, [options, values]);
+  const matches = useMemo(
+    () =>
+      limit === undefined ? 0 : options.filter((option) => comboboxFilter(option, query)).length,
+    [limit, options, query],
+  );
+
+  return (
+    <ComboboxPrimitive.Root
+      multiple
+      items={options}
+      value={selected}
+      onValueChange={(next: ComboboxOption[]) => onValuesChange(next.map((option) => option.value))}
+      inputValue={query}
+      onInputValueChange={setQuery}
+      open={open}
+      onOpenChange={(next) => onOpenChange?.(next)}
+      itemToStringLabel={(option: ComboboxOption) => option.label}
+      isItemEqualToValue={(a: ComboboxOption, b: ComboboxOption) => a.value === b.value}
+      filter={comboboxFilter}
+      limit={limit}
+      disabled={disabled}
+    >
+      <div className={cn("relative", className)}>
+        <ComboboxPrimitive.Input
+          ref={inputRef}
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          onKeyDown={blockImeKeys}
+          className={comboboxInputClass}
+        />
+        <ComboboxPrimitive.Trigger aria-label={ariaLabel} className={comboboxTriggerClass}>
+          <ChevronsUpDown size={12} />
+        </ComboboxPrimitive.Trigger>
+      </div>
+      <ComboboxPrimitive.Portal>
+        <ComboboxPrimitive.Positioner sideOffset={4} className="z-[60]">
+          <ComboboxPrimitive.Popup className={comboboxPopupClass}>
+            <ComboboxPrimitive.Empty className="text-center text-label text-faint">
+              <span className="block px-2 py-4">{emptyLabel}</span>
+            </ComboboxPrimitive.Empty>
+            <ComboboxPrimitive.List className={comboboxListClass}>
+              {(option: ComboboxOption) => (
+                <ComboboxOptionItem key={option.value} option={option} />
+              )}
+            </ComboboxPrimitive.List>
+            {limit !== undefined && limitLabel && matches > limit ? (
+              <p className="border-t border-border px-2 pt-1.5 pb-1 text-micro text-faint">
+                {limitLabel(limit, matches)}
+              </p>
+            ) : null}
           </ComboboxPrimitive.Popup>
         </ComboboxPrimitive.Positioner>
       </ComboboxPrimitive.Portal>

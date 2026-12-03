@@ -721,8 +721,9 @@ CI).
 ## ADR-025 — One-off model calls in the bridge
 
 **Context.** Generating a session title (#68), and later judging an approval
-(#50), needs a single model request outside the conversation. Go holds no
-provider credentials and pi's RPC has no completion command. pi has no title
+(#50), needs a single model request outside the conversation. Go never
+calls a model; it resolves a provider key only to list a provider's models
+(ADR-028). pi's RPC has no completion command. pi has no title
 feature; its own one-off calls (compaction and branch summaries) run inside
 the pi process through the model registry.
 
@@ -749,7 +750,9 @@ calls fail with `length` and the feature is skipped. A pi without
 `modelRegistry.streamSimple` returns `no_model`. A new user of the helper
 documents what it sends in the user guide.
 
-**Alternatives.** Calls from Go (needs credentials Go must not hold); a new
+**Alternatives.** Calls from Go (Go would resolve every provider's
+credentials, pi's sign-ins included, and speak every model API pi supports;
+it resolves a key only for the model list, ADR-028); a new
 RPC command (pi has none, and brandy does not patch pi); pi's
 `retryAssistantCall` (a background extra must not repeat a paid request);
 generating titles on `agent_end` or `turn_end` (not final: pi may still
@@ -1065,3 +1068,66 @@ of the configuration); format the whole file with `hujson.Format`
 JSONC editor (more code than the patch layer on top of hujson); match
 renamed models by position (a comment about the old id would stay on a
 different model).
+
+---
+
+## ADR-028 — List provider models from Go
+
+**Context.** Adding a custom provider means typing each model ID by hand,
+which is slow and error-prone (#8). Most providers publish a model list:
+OpenAI-compatible endpoints at `GET <baseUrl>/models`, Anthropic at
+`GET <baseUrl>/v1/models` (the Anthropic SDK adds `/v1`, so pi's Anthropic
+base URLs end without it). The provider form's draft (API type, base URL,
+key) is not saved yet, so pi cannot list it, and `pi --list-models` lists only
+configured models.
+
+**Decision.** `PiConfig.ListModels` in `internal/piconf` sends the one listing
+request from Go when the user presses "Fetch models". It supports
+`openai-completions` and `openai-responses` (OpenAI shape, `Authorization:
+Bearer`, a `data` array or a top-level array) and `anthropic-messages`
+(`x-api-key`, `anthropic-version: 2023-06-01`, pages of 1,000 through
+`after_id`); every other API type gets `unsupported_api` without a request.
+The key follows pi's rules: a typed key is trimmed; `$NAME` and `${NAME}`
+read brandy's environment, which pi sessions inherit, and an empty variable
+counts as unset; a `!command` key or header is refused (`command_value`):
+running a command from a form fetch is surprising and slow, and the user can
+type the key once. An empty draft key on an existing provider uses the stored
+key only when the draft base URL has the stored URL's origin; the stored
+`headers` and `authHeader` follow the same origin rule whatever the key's
+source. One origin function (lowercased scheme and hostname, default ports
+443 and 80, nothing else normalised) serves this rule and the redirect check:
+at most 3 redirects, all within the first origin. A base URL with user info
+is refused, because Go would send it as Basic auth. The proxy matches pi's:
+`http_proxy`/`HTTP_PROXY`, `https_proxy`/`HTTPS_PROXY` (falling back to the
+http proxy), `no_proxy`/`NO_PROXY`, and pi's `httpProxy` setting for unset
+upper-case variables; TLS trusts the system roots plus `NODE_EXTRA_CA_CERTS`.
+Limits: 20 s per call, 10 s dial and TLS handshake, 15 s to response headers,
+16 MiB read in total, 10 pages, 5,000 IDs (`truncated`), IDs of at most 200
+characters without control characters. Answers are problem codes the page
+translates; a provider's own error message is redacted (the key, header
+values, and their URL-escaped forms, Bearer tokens, `sk-` keys) and cut to 300
+characters. Raw Go errors, which name the URL, are never returned, and
+nothing on this path is logged. An ID or name that contains the key or a
+header value is dropped, so an echoing provider cannot hand a stored key to
+the page. The page cancels the call through mygo's abort signal when the
+draft changes or the form closes. Picked IDs only change the draft; saving
+stays `SaveProvider` and the default model is not touched.
+
+**Consequences.** Go now resolves a provider key in memory for this one
+request; it does not store, log, or return it. The page is already inside the
+trust boundary: it answers approvals through `respondUI` and can save a new
+base URL or a `!command` key with `SaveProvider`, which pi then sends or runs.
+The same-origin, no-command, and redaction rules therefore guard against user
+mistakes and accidental leaks (a changed host, a provider that echoes the
+key), not against a compromised page. A provider that echoes a transformed
+key (for example base64) inside its error message is not caught. Go never
+proxies localhost or loopback addresses, where pi's undici would. Gateways
+with another list format (Ollama's `/api/tags`) show `not_found` or
+`bad_response`; the user adds models by hand, as before.
+
+**Alternatives.** A `fetch` in the webview (CORS, the key in the devtools
+network log, and the stored key would have to reach the page); the bridge
+(needs a running session, and the dialog works without one);
+`pi --list-models` (lists configured models only); mygo's OS proxy lookup
+(pi does not use the OS proxy, so a list could work where chat fails); running
+`!command` keys like pi (a command started by a form fetch).

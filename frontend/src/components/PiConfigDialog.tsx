@@ -40,6 +40,7 @@ import type {
 } from "../mygo";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoginUnsupportedNote } from "./LoginUnsupported";
+import { ProviderModelFetch } from "./ProviderModelFetch";
 
 const THINKING_LEVELS = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -1163,7 +1164,11 @@ export function ProviderForm({
       ) : null}
 
       <div className="mt-3 border-t border-border pt-2.5">
-        <SectionLabel>{t("Models")}</SectionLabel>
+        <ProviderModelFetch
+          input={input}
+          busy={busy}
+          onModelsChange={(models) => patch({ models })}
+        />
         <div className="mt-1.5 space-y-1.5">
           {input.models.map((model, index) => (
             <div

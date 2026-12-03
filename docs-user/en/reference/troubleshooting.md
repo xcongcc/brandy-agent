@@ -72,6 +72,22 @@ When the chat area shows "No models are available":
 
 If models are still missing, use Settings → Pi configuration → Defaults to confirm the agent directory, then check model configuration and sign-in state in the brandy profile. See the [pi model documentation](https://pi.dev/docs/latest/models).
 
+## Fetching models fails {#fetching-models-fails}
+
+Fetch models in a custom provider shows why it failed. You can always add models by hand instead.
+
+| Message | What to do |
+| --- | --- |
+| The provider rejected the key | Check the key, or the environment variable it names. Some gateways need a header; add it to `headers` in `models.json` and fetch again while editing that provider. |
+| This provider doesn't offer a model list at this address | Check the base URL. OpenAI-compatible base URLs usually end in `/v1`. Anthropic base URLs usually end without `/v1`. Some servers (for example Ollama's own API) have no compatible list; add models by hand. |
+| The environment variable is not set | Set it where brandy starts (on macOS, apps started from the Dock do not read your shell profile), or type the key. |
+| The key or a header runs a command | brandy does not run `!command` values for fetching. Type the key, or add models by hand. |
+| Type the API key again to fetch models from a different host | The stored key belongs to the saved base URL's host. Type the key for the new host. |
+| Couldn't reach the provider | Check the base URL and your network. brandy uses `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and pi's `httpProxy` setting, not the system proxy. |
+| The provider's certificate isn't trusted | For a company certificate, set `NODE_EXTRA_CA_CERTS` to its PEM file where brandy starts; pi needs the same. |
+| The provider redirected to another address | Use the final address as the base URL. brandy does not follow redirects to another host. |
+| The provider's answer isn't a model list | The endpoint does not return the OpenAI or Anthropic list format. Add models by hand. |
+
 ## Project extensions or skills do not load
 
 The project is usually not trusted.

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   mockBootstrap,
   mockLanguage,
+  mockPiListModels,
   mockTakeTitle,
   mockTrackTitle,
   setMockPreferences,
@@ -45,5 +46,42 @@ describe("the preview's language", () => {
     browserLanguages(["zh-Hans"]);
     mockTrackTitle("mock-title", true);
     expect(mockTakeTitle("mock-title")).toBe("修复重命名时的缓存");
+  });
+});
+
+describe("the preview's model list", () => {
+  const req = {
+    providerId: "",
+    create: true,
+    api: "openai-completions",
+    baseUrl: "https://gw.example/v1",
+    apiKey: "",
+    clearKey: false,
+  };
+  const signal = () => new AbortController().signal;
+
+  it("reaches every state from the draft", async () => {
+    expect((await mockPiListModels(req, signal())).models.length).toBeGreaterThan(30);
+    const claude = await mockPiListModels({ ...req, api: "anthropic-messages" }, signal());
+    expect(claude.models.every((m) => m.name)).toBe(true);
+    expect((await mockPiListModels({ ...req, api: "google-vertex" }, signal())).problem).toBe(
+      "unsupported_api",
+    );
+    expect(
+      (await mockPiListModels({ ...req, baseUrl: "https://empty.example" }, signal())).problem,
+    ).toBe("empty");
+    expect(
+      await mockPiListModels({ ...req, baseUrl: "https://fail.example" }, signal()),
+    ).toMatchObject({
+      problem: "unauthorized",
+      status: 401,
+    });
+  });
+
+  it("ends a slow call only when it is aborted", async () => {
+    const controller = new AbortController();
+    const call = mockPiListModels({ ...req, baseUrl: "https://slow.example" }, controller.signal);
+    controller.abort(new Error("stopped"));
+    await expect(call).rejects.toThrow("stopped");
   });
 });
