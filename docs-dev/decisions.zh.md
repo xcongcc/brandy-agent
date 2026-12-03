@@ -117,7 +117,7 @@ Q6 扩展冲突约束适用于 ADR-008、ADR-009 和 ADR-010。
 
 **决策。** 编辑框开关进入计划模式。bridge 扩展把活动工具集切换为只读内置工具（以及已知的只读扩展工具），通过 `before_agent_start` 注入计划指令，阻止变更工具。模型在聊天中写计划。"Approve plan" 退出计划模式并发送执行指令。模式持久化在自定义会话条目中，并反映到 UI。
 
-**批准流程（#35）。** 由 bridge 判定哪条回复是计划：分支上最后一条消息是带文本、正常结束的助手回复，它之前最近的 `brandy-agent-plan` 条目为 `{plan:true}`，它之后没有计划条目或自定义消息，且计划模式开启。bridge 在 `agent_end`、`session_start`、`session_tree` 和计划命令时把该条目 id 发布为状态 `brandy-agent:plan-candidate`，运行开始时清除。页面在会话空闲时根据这个状态显示批准卡片。`/brandy-agent-plan approve <entryId>` 复用同一判定：计划模式已关闭时不做任何事（重复请求）；id 不是当前计划时只发出警告；否则关闭计划模式（`{plan:false}`），并以 `brandy-agent-plan-execute` 自定义消息（`details.planEntryId`，`triggerTurn: true`）调用 `pi.sendMessage`。这条消息在会话中记录批准，并在同一会话中开始执行，计划、已探索的上下文和缓存都得以保留。权限模式不变，对这次运行与其他运行一样生效。pi 在后台保存消息并开始运行，失败由 pi 自己报告，所以不做回滚：模型或登录错误显示为回复，批准记录保留；pi 准备运行时失败（压缩或 `before_agent_start` 处理器）则计划模式已关闭、不保存消息、也不运行。`session_start` 恢复计划模式时不再追加条目，打开会话不会写入文件，也不会隐藏其中的计划。
+**批准流程（#35）。** 由 bridge 判定哪条回复是计划：分支上最后一条消息是带文本、正常结束的助手回复，它之前最近的 `brandy-agent-plan` 条目为 `{plan:true}`，它之后既没有计划条目也没有 `brandy-agent-plan-execute` 消息（其他扩展的自定义消息不算），且计划模式开启。bridge 在 `agent_end`、`session_start`、`session_tree` 和计划命令时把该条目 id 发布为状态 `brandy-agent:plan-candidate`，运行开始时清除。页面在会话空闲时根据这个状态显示批准卡片。`/brandy-agent-plan approve <entryId>` 复用同一判定：计划模式已关闭时不做任何事（重复请求）；id 不是当前计划时只发出警告；否则关闭计划模式（`{plan:false}`），并以 `brandy-agent-plan-execute` 自定义消息（`details.planEntryId`，`triggerTurn: true`）调用 `pi.sendMessage`。这条消息在会话中记录批准，并在同一会话中开始执行，计划、已探索的上下文和缓存都得以保留。权限模式不变，对这次运行与其他运行一样生效。pi 在后台保存消息并开始运行，失败由 pi 自己报告，所以不做回滚：模型或登录错误显示为回复，批准记录保留；pi 准备运行时失败（压缩或 `before_agent_start` 处理器）则计划模式已关闭、不保存消息、也不运行。`session_start` 恢复计划模式时不再追加条目，打开会话不会写入文件，也不会隐藏其中的计划。
 
 **后果。** 安全探索和显式批准。Bash 仍强大；计划模式下变更类 bash 命令被拒绝/询问。计划模式不是安全边界；批准和操作系统才是边界。
 

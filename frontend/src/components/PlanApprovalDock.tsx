@@ -18,6 +18,7 @@ type Props = {
  * The card above the composer that offers the finished plan for approval. It
  * shares the slot of the dialog dock and is shown only while no dialog waits.
  * Approving turns plan mode off and starts the plan's run in this session.
+ * `PlanAnnouncer` announces it.
  */
 export function PlanApprovalDock({ onApprove, onKeepPlanning, onExit }: Props) {
   const [pending, setPending] = useState(false);
@@ -65,9 +66,19 @@ export function PlanApprovalDock({ onApprove, onKeepPlanning, onExit }: Props) {
           </Button>
         </div>
       </section>
-      <span role="status" className="sr-only">
-        {t("Plan ready")}
-      </span>
     </div>
+  );
+}
+
+/**
+ * A status region that stays mounted in the dock slot, so screen readers
+ * already watch it when a plan is offered; the text goes in when the card
+ * appears and is cleared when it goes.
+ */
+export function PlanAnnouncer({ candidate }: { candidate: string | null }) {
+  return (
+    <span role="status" className="sr-only" data-plan-announcer>
+      {candidate ? t("Plan ready") : ""}
+    </span>
   );
 }

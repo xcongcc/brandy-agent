@@ -197,8 +197,9 @@ and is reflected in the UI.
 
 **Approval flow (#35).** The bridge decides which reply is the plan: the last
 message on the branch is a finished assistant reply with text, the last
-`brandy-agent-plan` entry before it is `{plan:true}`, no plan entry or custom
-message follows it, and plan mode is on. It publishes that entry id as the
+`brandy-agent-plan` entry before it is `{plan:true}`, neither a plan entry nor
+a `brandy-agent-plan-execute` message follows it (another extension's custom
+message does not count), and plan mode is on. It publishes that entry id as the
 `brandy-agent:plan-candidate` status on `agent_end`, `session_start`,
 `session_tree`, and the plan command, and clears it when a run starts. The page
 shows the approval card from that status while the session is idle.

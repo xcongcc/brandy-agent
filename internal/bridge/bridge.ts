@@ -97,14 +97,17 @@ function hasText(content: unknown): boolean {
 /**
  * The entry id of the plan reply on a branch: the last message is a finished
  * assistant reply with text, the last plan entry before it turned plan mode
- * on, and no plan entry or custom message (such as an approval record)
- * follows it. Other entries after the reply, such as a mode change or a
- * compaction, do not matter.
+ * on, and neither a plan entry nor an approval record (`PLAN_EXECUTE_KEY`)
+ * follows it. Other entries after the reply, such as a mode change, a
+ * compaction, or another extension's custom message, do not matter.
  */
 export function planReply(branch: readonly any[]): string | undefined {
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
-    if (entry?.type === "custom_message") return undefined;
+    if (entry?.type === "custom_message") {
+      if (entry.customType === PLAN_EXECUTE_KEY) return undefined;
+      continue;
+    }
     if (entry?.type === "custom" && entry.customType === PLAN_KEY) return undefined;
     if (entry?.type !== "message") continue;
     const msg = entry.message;
@@ -4746,8 +4749,8 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
 
   // Recomputed on agent_end, session_start, session_tree, and the plan
   // command, and cleared when a run starts. An entry added without one of
-  // these (a `!bash` message, another extension's message) can leave a stale
-  // id published; approving it then reports that the plan changed.
+  // these (a `!bash` message) can leave a stale id published; approving it
+  // then reports that the plan changed.
   let publishedCandidate: string | undefined;
   const publishCandidate = (ctx: any, id: string | undefined, force = false) => {
     if (!force && id === publishedCandidate) return;

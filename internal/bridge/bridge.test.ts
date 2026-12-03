@@ -302,13 +302,12 @@ describe("bridge plan approval", () => {
       (entries: Entry[]) => entries.push(user("u2"), reply("a2")),
       // The user sent feedback that has no reply yet.
       (entries: Entry[]) => entries.push(user("u2")),
-      // Another extension or `!bash` added a message without a recompute.
+      // A `!bash` message was added without a recompute.
       (entries: Entry[]) =>
         entries.push({
-          id: "c1",
-          type: "custom_message",
-          customType: "other-extension",
-          content: "note",
+          id: "b1",
+          type: "message",
+          message: { role: "bashExecution", content: "ls" },
         }),
     ]) {
       const session = await planned();
@@ -324,6 +323,57 @@ describe("bridge plan approval", () => {
       expect(session.sent).toEqual([]);
       expect((await session.edit())?.block).toBe(true);
     }
+  });
+
+  it("keeps offering the plan after another extension's custom message", async () => {
+    const session = await planned();
+    session.entries.push({
+      id: "c1",
+      type: "custom_message",
+      customType: "other-extension",
+      content: "note",
+    });
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+    await session.plan("approve a1");
+    expect(session.notices).toEqual([]);
+    expect(session.sent).toHaveLength(1);
+  });
+
+  it("stays out of plan mode when the approved run fails with a model error", async () => {
+    const session = await planned();
+    await session.plan("approve a1");
+    // pi saved the approval record, then the model call failed.
+    session.entries.push(
+      {
+        id: "x1",
+        type: "custom_message",
+        customType: "brandy-agent-plan-execute",
+        content: "The user approved the plan above.",
+      },
+      reply("a2", "error", "401 Unauthorized"),
+    );
+    session.handlers.get("before_agent_start")!({ systemPrompt: "" }, session.ctx);
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    expect(session.ctx.statuses.get(PLAN)).toBeUndefined();
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    expect(session.activeTools).toEqual(["bash", "read"]);
+    expect(await session.edit()).toBeUndefined();
+  });
+
+  it("reopens without plan mode when the approved run never started", async () => {
+    const first = await planned();
+    await first.plan("approve a1");
+    // pi failed while preparing the run: no execute message was saved.
+    const saved = [...first.entries];
+    expect(saved.at(-1)).toEqual(planEntry(false));
+    const reopened = planSession(saved);
+    reopened.handlers.get("session_start")!({ reason: "resume" }, reopened.ctx);
+    expect(reopened.entries).toEqual(saved);
+    expect(reopened.ctx.statuses.get(PLAN)).toBeUndefined();
+    expect(reopened.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    expect(reopened.sent).toEqual([]);
+    expect(await reopened.edit()).toBeUndefined();
   });
 
   it("warns when the approve request names no reply", async () => {
@@ -360,6 +410,17 @@ describe("bridge plan approval", () => {
         }),
       ),
     ).toBeUndefined();
+    // Another extension's custom message after the reply does not matter.
+    expect(
+      planReply(
+        branch(reply("a1"), {
+          id: "c1",
+          type: "custom_message",
+          customType: "other-extension",
+          content: "note",
+        }),
+      ),
+    ).toBe("a1");
     // A mode change after the reply does not matter.
     expect(
       planReply(

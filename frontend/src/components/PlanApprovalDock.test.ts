@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { setLocale } from "../lib/i18n";
-import { PlanApprovalDock } from "./PlanApprovalDock";
+import { PlanAnnouncer, PlanApprovalDock } from "./PlanApprovalDock";
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 
@@ -59,7 +59,8 @@ it("names the region and lists the actions in order, without taking focus", () =
     "Keep planning",
     "Exit plan mode",
   ]);
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("Plan ready");
+  // The announcement lives in PlanAnnouncer, which outlives the card.
+  expect(host.querySelector('[role="status"]')).toBeNull();
   expect(document.activeElement).toBe(focused);
 });
 
@@ -98,4 +99,21 @@ it("moves to the composer or exits plan mode", () => {
   expect(onKeepPlanning).toHaveBeenCalledOnce();
   act(() => button("Exit plan mode").click());
   expect(onExit).toHaveBeenCalledOnce();
+});
+
+it("keeps an empty status region and fills it when a plan is offered", () => {
+  const announce = (candidate: string | null) =>
+    act(() => root.render(createElement(PlanAnnouncer, { candidate })));
+  announce(null);
+  const region = host.querySelector('[role="status"]');
+  expect(region?.textContent).toBe("");
+  announce("a1");
+  // The same element, so a screen reader already watching it reads the change.
+  expect(host.querySelector('[role="status"]')).toBe(region);
+  expect(region?.textContent).toBe("Plan ready");
+  announce(null);
+  expect(region?.textContent).toBe("");
+  setLocale("zh");
+  announce("a2");
+  expect(region?.textContent).toBe("计划已就绪");
 });

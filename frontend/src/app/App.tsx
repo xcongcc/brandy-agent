@@ -48,7 +48,7 @@ import {
 } from "../components/ErrorBoundary";
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
-import { PlanApprovalDock } from "../components/PlanApprovalDock";
+import { PlanAnnouncer, PlanApprovalDock } from "../components/PlanApprovalDock";
 import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
@@ -1578,6 +1578,7 @@ export function App() {
                 }
               />
             ) : null}
+            <PlanAnnouncer candidate={planReply} />
             {active && planReply ? (
               <ErrorBoundary
                 region="plan-approval"
