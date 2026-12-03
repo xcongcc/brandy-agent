@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -208,14 +207,21 @@ func TestRunArgv(t *testing.T) {
 	}
 }
 
+// fileURL returns the file:// URL of a local path; a Windows path gets the
+// leading slash of file:///C:/dir.
+func fileURL(path string) string {
+	slashed := filepath.ToSlash(path)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return "file://" + slashed
+}
+
 // TestPartialCloneSkipsLazyFetch arms a blobless clone whose HEAD blobs are
 // missing and whose remote goes through core.sshCommand. Showing a diff or
 // reverting must not fetch them and so must not run that command.
 func TestPartialCloneSkipsLazyFetch(t *testing.T) {
 	gitPath := isolatedGit(t)
-	if runtime.GOOS == "windows" {
-		t.Skip("the transport command is a shell command")
-	}
 	src := t.TempDir()
 	plainGit(t, gitPath, src, "init", "-q", "-b", "main")
 	writeFile(t, filepath.Join(src, "a.txt"), "one\n")
@@ -229,11 +235,11 @@ func TestPartialCloneSkipsLazyFetch(t *testing.T) {
 	// a modified a.txt in the working tree, and an armed transport.
 	clone := func() string {
 		dir := filepath.Join(t.TempDir(), "clone")
-		plainGit(t, gitPath, t.TempDir(), "clone", "-q", "--no-checkout", "--filter=blob:none", "file://"+src, dir)
+		plainGit(t, gitPath, t.TempDir(), "clone", "-q", "--no-checkout", "--filter=blob:none", fileURL(src), dir)
 		plainGit(t, gitPath, dir, "read-tree", "HEAD")
 		writeFile(t, filepath.Join(dir, "a.txt"), "one\ntwo\n")
 		plainGit(t, gitPath, dir, "config", "remote.origin.url", "ssh://example.invalid/repo.git")
-		plainGit(t, gitPath, dir, "config", "core.sshCommand", "touch '"+marker+"'; false")
+		plainGit(t, gitPath, dir, "config", "core.sshCommand", "touch "+shellPath(marker)+"; false")
 		return dir
 	}
 	plainRun := func(dir string, args ...string) {

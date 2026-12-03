@@ -5,14 +5,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"brandy-agent/internal/gittest"
 	"brandy-agent/internal/ostest"
 )
+
+func TestMain(m *testing.M) {
+	gittest.RunChild()
+	os.Exit(m.Run())
+}
 
 // allowAll is the gate of a trusted project.
 var allowAll = Gate{Allowed: func(string) bool { return true }}
@@ -55,13 +60,11 @@ type armed struct {
 
 var armedHooks = []string{"post-checkout", "post-index-change", "reference-transaction"}
 
-// armedRepo creates the armed repository with a.txt committed. The hooks
-// need a POSIX shell, so it skips on Windows.
+// armedRepo creates the armed repository with a.txt committed. Git runs the
+// commands and hooks with a POSIX shell, on Windows the sh of Git for
+// Windows.
 func armedRepo(t *testing.T, gitPath string) armed {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the armed fixture uses shell hooks")
-	}
 	dir := t.TempDir()
 	markers := t.TempDir()
 	plainGit(t, gitPath, dir, "init", "-q", "-b", "main")
@@ -71,7 +74,7 @@ func armedRepo(t *testing.T, gitPath string) armed {
 	// The attributes are untracked so `restore` and `worktree add` leave
 	// them alone; git still reads them from the working tree.
 	writeFile(t, filepath.Join(dir, ".gitattributes"), "*.txt diff=evil filter=evil\n")
-	touch := func(name string) string { return "touch '" + filepath.Join(markers, name) + "'" }
+	touch := func(name string) string { return "touch " + shellPath(filepath.Join(markers, name)) }
 	plainGit(t, gitPath, dir, "config", "core.fsmonitor", touch("fsmonitor"))
 	plainGit(t, gitPath, dir, "config", "diff.evil.textconv", touch("textconv")+"; echo CONVERTED; cat")
 	plainGit(t, gitPath, dir, "config", "filter.evil.clean", touch("clean")+"; cat")
@@ -82,6 +85,12 @@ func armedRepo(t *testing.T, gitPath string) armed {
 		}
 	}
 	return armed{dir: dir, markers: markers, gitPath: gitPath}
+}
+
+// shellPath quotes path for the POSIX shell git runs commands with. Forward
+// slashes keep a Windows path intact in that shell.
+func shellPath(path string) string {
+	return "'" + filepath.ToSlash(path) + "'"
 }
 
 var dirtyCount int

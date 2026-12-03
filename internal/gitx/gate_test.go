@@ -6,21 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-)
 
-// fakeGitOnPath puts a git first on PATH that logs its arguments and fails.
-// It returns the log path, which exists only if the fake ran.
-func fakeGitOnPath(t *testing.T) string {
-	t.Helper()
-	bin := t.TempDir()
-	log := filepath.Join(t.TempDir(), "fake-git.log")
-	script := "#!/bin/sh\necho \"$@\" >> '" + log + "'\nexit 1\n"
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return log
-}
+	"brandy-agent/internal/gittest"
+)
 
 func TestUntrustedRunsNoGit(t *testing.T) {
 	gitPath := isolatedGit(t)
@@ -30,7 +18,7 @@ func TestUntrustedRunsNoGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo.dirty(t)
-	log := fakeGitOnPath(t)
+	log := gittest.OnPath(t, "")
 	rec := record(t)
 	ctx := context.Background()
 

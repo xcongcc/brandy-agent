@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"brandy-agent/internal/permtest"
 )
 
 func write(t *testing.T, path, content string) {
@@ -135,15 +137,7 @@ func TestInitializeRejectsUnwritableSessionRoot(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0500); err != nil {
-		t.Skipf("test needs a read-only directory: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-	if f, err := os.CreateTemp(dir, ".fixture-*"); err == nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-		t.Skip("this platform or account can write to an otherwise read-only directory")
-	}
+	permtest.DenyWrite(t, dir)
 	if _, err := Initialize(home); err == nil {
 		t.Fatal("started with an unwritable session directory")
 	}

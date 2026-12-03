@@ -148,11 +148,13 @@ go test ./internal/...
 
 `agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
-`shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
+`shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。在 Windows 上，假 pi 自己启动这个进程，它继承 pi 的输出句柄，两者都通过回环监听向测试报告；登录 shell 探测在那里不做任何事。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
 
 Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
 
 夹具不假定宿主的目录布局。工作区到达 brandy 时已解析符号链接，所以 `trust`、`mcp`、`piconf` 的测试在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`，此后 `t.TempDir` 返回规范路径（macOS 上不是 `/var`，Windows 上不是 `RUNNER~1` 这类 8.3 短名）。`ostest.SetHome` 设置 `HOME`，在 Windows 上还设置 `os.UserHomeDir` 读取的 `USERPROFILE`。`ostest.JSONPath` 给写入 JSON 夹具的路径加引号并转义，因为 Windows 路径含反斜杠。`agent` 中 pi 的工作目录来自 `workDir`，它在删除目录之前先停止管理器的会话：Windows 无法删除正在运行的进程的工作目录。`gitx` 集成测试使用 `isolatedGit`，Git for Windows 系统配置中的 `core.autocrlf` 就不会改写测试文件。
+
+`internal/permtest` 在测试的剩余时间内收回访问权限：`DenyRead` 让文件不可读，`DenyWrite` 禁止在目录中新建条目。在 Unix 上它修改权限位，以 root 运行时跳过；在 Windows 上它在访问控制列表中为当前用户加一条拒绝项，对 CI 运行器这样的管理员同样生效。两种情况下访问仍然可行时都让测试失败，并在清理时恢复原来的权限位或列表。`internal/gittest.OnPath` 为 `files` 和 `gitx` 的信任测试在 `PATH` 最前面放一个假 git：名为 `git` 的测试二进制副本（Windows 上为 `git.exe`，那里名为 `git` 的 shell 脚本永远不会被找到），它记录参数，然后失败或调用真实的 git。brandy 每条命令都在 `PATH` 上查找 git，所以假 git 能看到每次调用。
 
 ### Windows 上的跳过
 
@@ -163,11 +165,10 @@ CI 的 `windows-go` 任务在 Windows 上对整个模块运行 `go vet` 和 `go 
 - 登录 shell 的 `PATH` 解析，在 Windows 上不做任何事。
 - 目录的搜索权限位，Windows 没有。
 - 真实 pi 和真实会话的测试，在 CI 的所有系统上都跳过。
-- 只有夹具依赖 POSIX、功能本身不依赖的测试（用 chmod 制造不可读文件、shell 脚本假 git、shell 钩子、Unix 描述符传递）。#12 在后续 PR 中移植它们，在此之前清单项会写明。
 
 只有添加清单项并写明原因，才能让测试在 Windows 上跳过；测试能运行后删除清单项。
 
-Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设为空设备并设置 `GIT_CONFIG_NOSYSTEM=1`，不并行运行，标记文件写在 `t.TempDir()` 下。带陷阱的夹具（`internal/gitx/fixture_test.go`）设置 `core.fsmonitor`、`diff=evil` textconv、`filter=evil` clean 过滤器，以及 `post-checkout`、`post-index-change` 和 `reference-transaction` 钩子，每项都会创建一个标记文件。每个加固测试先运行普通 git 并要求标记出现，证明夹具确实生效，再运行 brandy 的命令并要求标记不出现。夹具使用 shell 钩子，在 Windows 上跳过；`TestRunArgv` 仍通过可替换的 `command` 函数记录每条命令的参数和环境。`TestPartialCloneSkipsLazyFetch` 准备一个无 blob 的部分克隆，其 `core.sshCommand` 会创建标记文件：普通的 `diff --numstat`、`diff` 和 `restore` 会通过按需获取运行它，brandy 的命令不会。`TestFindGitRepoMatchesGit` 在去除空白和 `.git` 文件大小上限有影响的布局上，把 `FindGitRepo` 与 `git rev-parse --absolute-git-dir` 的结果对比。`TestOnlyRunGoStartsGit` 解析模块中的非测试 Go 文件，在 `internal/gitx/run.go` 之外直接启动 git 时失败，包括以 git 路径或同一包中声明的字符串常量给出程序、`exec.Cmd{Path}` 字面量、点导入 `os/exec`，以及以直接调用以外的方式使用 `exec` 函数。它只检查源码，不解析其他包的常量。
+Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设为空设备并设置 `GIT_CONFIG_NOSYSTEM=1`，不并行运行，标记文件写在 `t.TempDir()` 下。带陷阱的夹具（`internal/gitx/fixture_test.go`）设置 `core.fsmonitor`、`diff=evil` textconv、`filter=evil` clean 过滤器，以及 `post-checkout`、`post-index-change` 和 `reference-transaction` 钩子，每项都会创建一个标记文件。每个加固测试先运行普通 git 并要求标记出现，证明夹具确实生效，再运行 brandy 的命令并要求标记不出现。Git 用 POSIX shell 运行钩子和配置的命令，在 Windows 上是 Git for Windows 自带的 `sh`，所以夹具在那里也运行；标记文件路径用正斜杠写入。`TestRunArgv` 还通过可替换的 `command` 函数记录每条命令的参数和环境。`TestPartialCloneSkipsLazyFetch` 准备一个无 blob 的部分克隆，其 `core.sshCommand` 会创建标记文件：普通的 `diff --numstat`、`diff` 和 `restore` 会通过按需获取运行它，brandy 的命令不会。`TestFindGitRepoMatchesGit` 在去除空白和 `.git` 文件大小上限有影响的布局上，把 `FindGitRepo` 与 `git rev-parse --absolute-git-dir` 的结果对比。`TestOnlyRunGoStartsGit` 解析模块中的非测试 Go 文件，在 `internal/gitx/run.go` 之外直接启动 git 时失败，包括以 git 路径或同一包中声明的字符串常量给出程序、`exec.Cmd{Path}` 字面量、点导入 `os/exec`，以及以直接调用以外的方式使用 `exec` 函数。它只检查源码，不解析其他包的常量。
 
 ## 真实 pi 测试
 
