@@ -2,9 +2,11 @@ import { CheckboxField } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { TextInput } from "@/components/ui/field";
 import { Select, type SelectOption } from "@/components/ui/select";
+import { StatusPill } from "@/components/ui/status-pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChevronRight, Trash2 } from "lucide-react";
 
+import { issueMessage, type FetchNote } from "../lib/fetched-params";
 import { t } from "../lib/i18n";
 import {
   isOptIn,
@@ -24,17 +26,21 @@ import type { ConfiguredModel, ProviderModel } from "../mygo";
  * One model of the provider form: id, name, token counts, Reasoning, and the
  * thinking-level editor. `loaded` is the model as models.json held it when
  * the form opened (matched by `prevId`); it supplies the read-only sampling
- * parameters and the values that are not validated again.
+ * parameters and the values that are not validated again. `note` is what a
+ * fetched list said about a row it added: invalid declared values and token
+ * fields the provider did not declare.
  */
 export function ProviderModelRow({
   model,
   loaded,
+  note,
   busy,
   onChange,
   onRemove,
 }: {
   model: ProviderModel;
   loaded?: ConfiguredModel;
+  note?: FetchNote;
   busy: boolean;
   onChange: (next: Partial<ProviderModel>) => void;
   onRemove: () => void;
@@ -42,6 +48,9 @@ export function ProviderModelRow({
   const errors = validateLevels(model.thinkingLevelMap, loaded?.thinkingLevelMap);
   const hasErrors = Object.keys(errors).length > 0;
   const hasMap = Object.keys(model.thinkingLevelMap ?? {}).length > 0;
+  const undeclared = (field: "contextWindow" | "maxTokens") => !!note?.undeclared.includes(field);
+  const undeclaredHint = (field: "contextWindow" | "maxTokens") =>
+    undeclared(field) ? t("Not declared by the provider; pi uses its default") : undefined;
   return (
     <div className="space-y-1.5 rounded-md border border-border bg-surface px-2 py-1.5">
       <div className="flex gap-1.5">
@@ -81,8 +90,9 @@ export function ProviderModelRow({
             onChange={(e) =>
               onChange({ contextWindow: e.target.value ? Number(e.target.value) : 0 })
             }
-            placeholder="128000"
-            className="w-24 text-label"
+            placeholder={undeclared("contextWindow") ? t("Not declared") : "128000"}
+            aria-description={undeclaredHint("contextWindow")}
+            className="w-28 text-label"
           />
         </label>
         <label className="flex items-center gap-1">
@@ -92,8 +102,9 @@ export function ProviderModelRow({
             min={0}
             value={model.maxTokens ?? ""}
             onChange={(e) => onChange({ maxTokens: e.target.value ? Number(e.target.value) : 0 })}
-            placeholder="16384"
-            className="w-24 text-label"
+            placeholder={undeclared("maxTokens") ? t("Not declared") : "16384"}
+            aria-description={undeclaredHint("maxTokens")}
+            className="w-28 text-label"
           />
         </label>
         <CheckboxField
@@ -106,6 +117,12 @@ export function ProviderModelRow({
           {t("Reasoning")}
         </CheckboxField>
       </div>
+      {note && note.issues.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusPill tone="warning">{t("Needs manual check")}</StatusPill>
+          <span className="text-micro text-warning">{note.issues.map(issueMessage).join(" ")}</span>
+        </div>
+      ) : null}
       {model.reasoning || hasErrors ? (
         <ThinkingLevels
           model={model}

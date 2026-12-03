@@ -147,12 +147,24 @@ Instead of typing each model ID, you can ask the provider which models it has:
 1. In Add provider or Edit, fill in the API type, base URL, and key.
 2. Click **Fetch models** next to Models. While it runs, **Cancel fetch**
    stops it.
-3. Search the list and check the models you want. Each check adds a model row
-   to the form; unchecking removes that row. Model IDs you typed yourself
-   stay.
-4. Set context, maximum output, and reasoning on the rows if you need them,
-   then click **Save provider**. Nothing is saved before that, and the default
-   model does not change.
+3. Search the list and check the models you want, or click **Add all (N)** to
+   add every listed model that is not in the form yet. Each check adds a model
+   row to the form; unchecking removes that row. Model IDs you typed yourself
+   stay, and rows already in the form are not changed. A provider can have at
+   most 500 models; when Add all reaches that limit, or the form is already
+   full, a note says how many it added and how many it skipped.
+4. Check context, maximum output, and reasoning on the new rows, then click
+   **Save provider**. Nothing is saved before that, and the default model does
+   not change.
+
+A new row is filled with what the provider declares about the model: its
+context window, its maximum output, and reasoning when the provider says the
+model supports it. Fields the provider does not declare stay empty and show
+**Not declared**; pi then uses its default. A line under the list says how
+many added models have such fields. When the provider declares a value
+brandy cannot use, such as a negative number, text, or a maximum output larger
+than the context window, the field stays empty and the row shows **Needs
+manual check** with the reason. Fill it in yourself.
 
 Fetching works for these API types:
 

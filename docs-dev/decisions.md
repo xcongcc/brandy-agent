@@ -1197,6 +1197,29 @@ and a chat with the same provider then fail through the proxy. Adding
 with another list format (Ollama's `/api/tags`) show `not_found` or
 `bad_response`; the user adds models by hand, as before.
 
+**Amendment (#130): declared parameters.** A listed model also carries the
+context window, output limit, and reasoning flag its item declares
+(`internal/piconf/listparams.go`), so a model added from the list is prefilled.
+Known names are read in a fixed precedence (context: `context_length`,
+`context_window`, `max_context_length`, `max_model_len`, `max_input_tokens`,
+`top_provider.context_length`; output: `max_output_tokens`,
+`max_completion_tokens`, `top_provider.max_completion_tokens`, `max_tokens`);
+the first name present and not `null` is the declaration, and `null` means not
+declared. Reasoning is set only by an explicit declaration: `reasoning`,
+`capabilities.reasoning`/`thinking` (`true` or `{"supported": true}`), a
+capabilities list naming `reasoning` or `thinking`, or `supported_parameters`
+with `reasoning`, `reasoning_effort`, or `include_reasoning`. An invalid value
+(not a number, not positive, not a whole number, above 100,000,000, a
+non-boolean flag, an unexpected nesting) is never replaced by another name or a
+default: the field stays empty and the model carries an issue (field, key
+path, code); an output limit above the declared context window is not
+prefilled either. A value that cannot be read drops only that parameter, never
+the model. The credential boundary is unchanged: the parameters are integers
+and a flag, an issue's key path comes from brandy's own table, and its value is
+only the JSON number text of at most 32 characters (a longer text is dropped,
+not cut, so a cut copy of an echoed key cannot slip past the check) and is
+dropped when it contains a resolved secret, so no provider string reaches the page through them.
+
 **Alternatives.** A `fetch` in the webview (CORS, the key in the devtools
 network log, and the stored key would have to reach the page); the bridge
 (needs a running session, and the dialog works without one);

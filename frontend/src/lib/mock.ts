@@ -361,6 +361,23 @@ export function mockPiConfig(): PiConfigSnapshot {
   };
 }
 
+// Declared parameters of a few mock models: valid, invalid, and partly declared.
+const MOCK_DECLARED: Record<string, Omit<ListedModel, "id">> = {
+  "gpt-5": { contextWindow: 400000, maxTokens: 128000, reasoning: true },
+  "gpt-4.1": { contextWindow: 1047576, maxTokens: 32768 },
+  "deepseek-reasoner": {
+    contextWindow: 131072,
+    reasoning: true,
+    issues: [{ field: "maxTokens", source: "max_tokens", code: "not_positive", value: "0" }],
+  },
+  "qwen3-coder": {
+    issues: [
+      { field: "contextWindow", source: "context_length", code: "not_number" },
+      { field: "reasoning", source: "capabilities", code: "bad_shape" },
+    ],
+  },
+};
+
 const MOCK_OPENAI_MODELS = [
   "gpt-5",
   "gpt-5-mini",
@@ -440,13 +457,25 @@ export function mockPiListModels(
   if (api === "anthropic-messages") {
     return result({
       models: [
-        { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
-        { id: "claude-opus-4-1", name: "Claude Opus 4.1" },
-        { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" },
+        {
+          id: "claude-haiku-4-5",
+          name: "Claude Haiku 4.5",
+          contextWindow: 200000,
+          maxTokens: 64000,
+          reasoning: true,
+        },
+        {
+          id: "claude-opus-4-1",
+          name: "Claude Opus 4.1",
+          contextWindow: 200000,
+          maxTokens: 32000,
+          reasoning: true,
+        },
+        { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", contextWindow: 1000000 },
       ],
     });
   }
-  return result({ models: MOCK_OPENAI_MODELS.map((id) => ({ id })) });
+  return result({ models: MOCK_OPENAI_MODELS.map((id) => ({ id, ...MOCK_DECLARED[id] })) });
 }
 
 export function mockPiModels(): AvailableModel[] {

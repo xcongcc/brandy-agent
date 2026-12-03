@@ -305,11 +305,17 @@ export interface ListModelsResult {
 
 /**
  * ListedModel is one model the endpoint reported. Name is set when the
- * endpoint gives one (Anthropic display_name).
+ * endpoint gives one (Anthropic display_name). ContextWindow, MaxTokens, and
+ * Reasoning are the parameters the endpoint declares (listparams.go); zero or
+ * false means not declared or invalid, and Issues says which were invalid.
  */
 export interface ListedModel {
   id: string;
   name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  issues?: ParamIssue[];
 }
 
 /** Listing is the MCP dialog's view of one workspace. */
@@ -356,6 +362,19 @@ export interface Package {
 }
 
 export type Palette = string;
+
+/**
+ * ParamIssue says why a declared parameter was not used. Source is a key path
+ * from the fixed tables in this file, never a key the provider chose; Value is the
+ * JSON number text of a numeric value and empty otherwise, so no provider text
+ * reaches the page through it.
+ */
+export interface ParamIssue {
+  field: string;
+  source: string;
+  code: string;
+  value?: string;
+}
 
 export type PermissionPolicy = string;
 
