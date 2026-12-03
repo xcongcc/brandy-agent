@@ -2,7 +2,7 @@
 
 [English](testing.md) | [简体中文](testing.zh.md)
 
-brandy has five test layers: frontend unit tests, bridge tests, Go tests, real pi tests, and manual QA.
+brandy has six test layers: frontend unit tests, bridge tests, Go tests, the browser smoke, real pi tests, and manual QA.
 
 Full gate:
 
@@ -16,7 +16,10 @@ Frontend only:
 bun run test
 bun run test:bridge
 bun run check:web
+bun run test:smoke
 ```
+
+`bun run test:smoke` is not in `bun run check` or the pre-commit hook: it needs Google Chrome and a free port, and adds about half a minute. CI runs it; run it yourself after interface changes. See [Browser smoke](#browser-smoke).
 
 ## Layers
 
@@ -29,6 +32,7 @@ bun run check:web
 | Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, release asset staging and assembly, release candidate update notes |
 | Workflows | `bun test scripts/workflows.test.ts` | Actions pinned to commit SHAs; the release waits for the full CI; the update key only in the npm-free `package` step. Built-in failing examples show each rule catches its regression |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
+| Browser smoke | `bun run test:smoke` | On the mock page in Google Chrome: loads without console errors, switches a chat, sends a message and waits for the streamed reply, runs a palette command by keyboard, an approval takes focus and is answered by keyboard, Settings by shortcut, English to Chinese, and axe on the start page |
 | Real pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC start, state, commands, real session |
 | Manual QA | `bun run dev` | Interface, tools, approvals, layout, and cross-platform behavior |
 
@@ -263,6 +267,25 @@ Check:
 
 Browser mode uses mock data. It does not replace a real pi test.
 
+## Browser smoke
+
+`frontend/e2e/smoke.spec.ts` drives the `dev:web` mock page with Playwright in the system Google Chrome (`channel: "chrome"`; Playwright downloads no browser). Config: `frontend/e2e/playwright.config.ts`.
+
+```sh
+bun run test:smoke
+```
+
+- Needs Google Chrome installed the usual way. If Playwright suggests `npx playwright install chrome`, ignore it and install Chrome normally.
+- Starts its own Vite server on port 5179 and stops it afterwards. A `dev:web` on 5173 does not interfere; if 5179 is taken, the run fails (`strictPort`) instead of testing another server.
+- Pages open at `/?platform=linux&lang=en`, so shortcuts use `Ctrl` and the interface starts in English. Locators use roles and the English source strings.
+- Any console error or uncaught page error fails the test; warnings do not.
+- The accessibility test runs axe on the start page with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22a`, and `wcag22aa`, and expects no violations.
+- On failure, `test-results/<test>/` holds `trace.zip` (`bunx playwright show-trace <path>`) and a screenshot. In CI the `browser-smoke-results` artifact holds the same files.
+
+It uses mock data: it does not replace `bun run dev`, a real pi test, or the manual WebKit checks (the packaged app runs in WKWebView or WebKitGTK, not Chrome).
+
+Flake policy: no retries, locally or in CI. A smoke failure on a pull request is a real failure. If the test itself is wrong (locator, ordering), fix it in that pull request or a follow-up before merging other work; do not add retries, fixed waits, `test.skip`, or `test.fixme`. Waits are web-first assertions on the page's own state, never sleeps. Record the cause of a fixed flake in [pitfalls](pitfalls.md).
+
 ## Record verification
 
 Record the version, commit, operating system, architecture, and commands for the build you tested. Report skipped platforms and whether the checks used real pi, fixtures, or the browser preview. Do not reuse results from a different build.
@@ -309,7 +332,7 @@ Recorded measurements:
 
 - Go format, module tidiness, build, vet, and tests under `-race`.
 - Six cross-compile targets (build only).
-- Frontend format, lint, type checks, bridge tests, Vitest, release helper and workflow tests, and build.
+- Frontend format, lint, type checks, bridge tests, Vitest, the browser smoke (after `google-chrome --version`), release helper and workflow tests, and build. The browser smoke uses the runner image's Google Chrome; `release.yml` calls `ci.yml`, so a broken Chrome on the runner image also blocks a release.
 - Documentation build.
 - Windows Go tests for `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown) and `internal/app` (pi resolution with the fake pi).
 - macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, `internal/agent`, and `internal/app` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.

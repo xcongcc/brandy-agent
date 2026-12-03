@@ -82,41 +82,82 @@ function render(p = props()) {
 
 const tree = () => host.querySelector<HTMLElement>('[role="tree"]')!;
 const items = () => [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')];
-/** The accessible name: the text of the aria-labelledby elements. */
-const nameOf = (el: Element) =>
+const labels = (el: Element) =>
   (el.getAttribute("aria-labelledby") ?? "")
     .split(" ")
-    .map((id) => document.getElementById(id)?.textContent ?? "")
-    .join(" ");
-const item = (name: string) => items().find((el) => nameOf(el) === name)!;
-const focused = () => (document.activeElement ? nameOf(document.activeElement) : null);
+    .map((id) => document.getElementById(id)?.textContent ?? "");
+/** The accessible name: the text of the aria-labelledby elements. */
+const nameOf = (el: Element) => labels(el).join(" ");
+/** The first labelling element: the item's title. */
+const titleOf = (el: Element) => labels(el)[0];
+/** A project item is its row; a chat item contains its row. */
+const rowOf = (el: Element) =>
+  el.matches("[data-tree-row]") ? el : el.querySelector(":scope > [data-tree-row]")!;
+/** Elements below `root` that WebKit does not allow in a tree, up to each tree item. */
+function webKitTreeProblems(root: Element): string[] {
+  const problems: string[] = [];
+  const queue = [...root.children];
+  while (queue.length > 0) {
+    const el = queue.shift()!;
+    const role = el.getAttribute("role");
+    if (role === "treeitem") continue;
+    const allowed =
+      role === "group" ||
+      role === "presentation" ||
+      (role === null && (el.tagName === "DIV" || el.tagName === "SPAN"));
+    if (!allowed) problems.push(`${el.tagName.toLowerCase()}[role=${role}]`);
+    queue.push(...el.children);
+  }
+  return problems;
+}
+const item = (title: string) => items().find((el) => titleOf(el) === title)!;
+const focused = () => (document.activeElement ? titleOf(document.activeElement) : null);
 const press = (keys: string) => act(() => userEvent.keyboard(keys));
 
 describe("the project tree", () => {
-  it("names every item by its title and hides the chevron, trash, and meta", () => {
+  it("names every item by its visible text, title first, and hides the chevron, trash, and meta", () => {
     render();
     expect(host.querySelector("aside")?.getAttribute("aria-label")).toBe("Sidebar");
     expect(tree().getAttribute("aria-label")).toBe("Projects and chats");
-    expect(items().map(nameOf)).toEqual(["alpha", "Second chat", "First chat", "beta"]);
+    expect(items().map(titleOf)).toEqual(["alpha", "Second chat", "First chat", "beta"]);
+    expect(nameOf(item("alpha"))).toBe("alpha");
+    expect(nameOf(item("Second chat"))).toBe("Second chat Open");
+    // WCAG 2.5.3: the name is the row's visible text, so it contains the label.
+    for (const el of items()) {
+      expect(nameOf(el).replace(/\s+/g, "")).toBe(rowOf(el).textContent?.replace(/\s+/g, ""));
+    }
     expect(items().map((el) => el.getAttribute("aria-level"))).toEqual(["1", "2", "2", "1"]);
     expect(item("alpha").getAttribute("aria-expanded")).toBe("true");
     expect(item("beta").getAttribute("aria-expanded")).toBe("false");
+    expect(item("beta").hasAttribute("aria-owns")).toBe(false);
     expect(item("Second chat").getAttribute("aria-current")).toBe("true");
-    expect(item("alpha").querySelector('[role="group"]')?.children).toHaveLength(2);
+    // The project item owns its chats' group.
+    const group = document.getElementById(item("alpha").getAttribute("aria-owns")!);
+    expect(group?.getAttribute("role")).toBe("group");
+    expect(group?.children).toHaveLength(2);
     // Nothing inside an item is a tab stop or read on its own.
     for (const el of items()) {
-      const row = el.querySelector(":scope > [data-tree-row]")!;
-      for (const control of row.querySelectorAll("button, [role=checkbox]")) {
+      for (const control of rowOf(el).querySelectorAll("button, [role=checkbox]")) {
         expect((control as HTMLElement).tabIndex).toBe(-1);
         expect(control.closest("[aria-hidden]")).not.toBeNull();
       }
     }
-    // The live chat's meta reads "Open".
-    const row = item("Second chat").querySelector(":scope > [data-tree-row]")!;
+    // The live chat's meta reads "Open"; the name reads it, the page does not twice.
+    const row = rowOf(item("Second chat"));
     const meta = [...row.querySelectorAll("span")].find((span) => span.textContent === "Open")!;
     expect(meta.getAttribute("aria-hidden")).toBe("true");
     expect(row.querySelector("button")?.getAttribute("aria-hidden")).toBe("true");
     expect(item("First chat").getAttribute("aria-keyshortcuts")).toBe("Delete Backspace");
+  });
+
+  it("holds only what WebKit accepts in a tree, or VoiceOver loses it", () => {
+    // WebKit's isValidTree: below the tree, up to each tree item, every element
+    // is a treeitem, a group, role "presentation" (not "none"), or a div or
+    // span without a role. Otherwise the whole tree becomes a generic element.
+    render(props({ selected: beta, projectSessions: { [alpha.path]: [first], [beta.path]: [] } }));
+    expect(item("beta").getAttribute("aria-expanded")).toBe("true");
+    expect(tree().textContent).toContain("No chats yet.");
+    expect(webKitTreeProblems(tree())).toEqual([]);
   });
 
   it("is one tab stop that lands on the active chat and remembers the last item", async () => {
@@ -170,7 +211,7 @@ describe("the project tree", () => {
     expect(focused()).toBe("beta");
     await press("{ArrowLeft}");
     expect(item("beta").getAttribute("aria-expanded")).toBe("false");
-    expect(items().map(nameOf)).not.toContain("Third chat");
+    expect(items().map(titleOf)).not.toContain("Third chat");
     await press("{ArrowUp}{ArrowLeft}");
     expect(focused()).toBe("alpha");
   });
@@ -252,7 +293,7 @@ describe("the project tree", () => {
     )!;
     act(() => search.focus());
     await act(() => userEvent.keyboard("third"));
-    expect(items().map(nameOf)).toEqual(["beta", "Third chat"]);
+    expect(items().map(titleOf)).toEqual(["beta", "Third chat"]);
     await press("{ArrowDown}");
     expect(focused()).toBe("beta");
     await act(() => userEvent.clear(search));

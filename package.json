@@ -17,6 +17,7 @@
     "generate": "go tool mygo generate",
     "prepare": "vp config --no-agent",
     "test": "vitest run --config frontend/vitest.config.ts",
+    "test:smoke": "playwright test --config frontend/e2e/playwright.config.ts",
     "test:bridge": "bun test internal/bridge/bridge.test.ts",
     "cn:build": "cn build --css frontend/src/styles.css --out frontend/src/lib/cn-tables.ts --full && vp fmt frontend/src/lib/cn-tables.ts"
   },
@@ -41,6 +42,8 @@
     "zustand": "5.1.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.1",
     "@rspress/core": "2.1.4",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",

@@ -232,11 +232,12 @@
     outline-offset: 2px;
   }
 
-  /* A tree item contains its children, so its ring goes on its own row. */
+  /* A chat item's ring goes on its row; a project item is its row. */
   [role="treeitem"]:focus-visible {
     outline: none;
   }
-  [role="treeitem"]:focus-visible > [data-tree-row] {
+  [role="treeitem"]:focus-visible > [data-tree-row],
+  [role="treeitem"][data-tree-row]:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }

@@ -83,6 +83,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -92,6 +93,18 @@ jobs:
       - run: bun run check:web
       - run: bun run test:bridge
       - run: bun run test
+      # The runner image's Google Chrome; the version ties a failure to an image update.
+      - name: Browser smoke (mock page, system Chrome)
+        run: |
+          google-chrome --version
+          bun run test:smoke
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-smoke-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Release helper and workflow tests
         run: bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts
       - run: bun run build:web

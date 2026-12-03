@@ -48,6 +48,7 @@ bun run dev:web
 | `bun run audit` | 扫描 Go 和 npm 依赖的已知漏洞（需要联网） |
 | `bun run test` | 前端 Vitest |
 | `bun run test:bridge` | bridge Bun 测试 |
+| `bun run test:smoke` | 在 Google Chrome 里对 mock 页面做浏览器冒烟（见[测试](testing.zh.md#浏览器冒烟)） |
 | `bun run build` | 构建本机应用 |
 | `bun run build:web` | 只构建前端 |
 | `bun run generate` | 生成 `frontend/src/mygo.ts` |
@@ -67,6 +68,8 @@ bun run dev:web
 8. 前端 Vitest。
 9. 生产前端构建。
 10. 用户文档构建。
+
+浏览器冒烟（`bun run test:smoke`）不在 `scripts/check.sh` 和 pre-commit 钩子里，是门禁唯一没有包含的 CI `frontend` 步骤：它需要 Google Chrome 和一个空闲端口，还要多花半分钟左右。CI 在每个 PR 上运行它。改了界面后请自己运行；详见[测试](testing.zh.md#浏览器冒烟)。
 
 提交前运行：
 
