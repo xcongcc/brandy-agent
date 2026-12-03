@@ -27,6 +27,7 @@ import { messageTime } from "../lib/format";
 import { getLocale, subscribeLocale, t } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
+import { localizeStartError } from "../lib/start-errors";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
@@ -158,7 +159,9 @@ export function SessionTranscript({
               {t("Starting pi…")}
             </>
           ) : session.status === "error" ? (
-            <span className="max-w-[420px] text-center text-danger">{session.error}</span>
+            <span className="max-w-[420px] text-center text-danger">
+              {localizeStartError(session.error ?? "")}
+            </span>
           ) : session.truncated ? (
             truncatedNote
           ) : (

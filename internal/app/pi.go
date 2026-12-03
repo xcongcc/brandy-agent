@@ -45,16 +45,22 @@ func NewPiResolver(store *settings.Store) *PiResolver {
 // installation: when the resolved pi is missing or incompatible, it returns
 // an error with the reason.
 func (r *PiResolver) Executable(ctx context.Context) (string, error) {
+	pi, err := r.Resolve(ctx)
+	return pi.Path, err
+}
+
+// Resolve is Executable with the version the probe reported.
+func (r *PiResolver) Resolve(ctx context.Context) (piinfo.Executable, error) {
 	r.startDiscovery()
 	select {
 	case <-r.ready:
 	case <-ctx.Done():
-		return "", fmt.Errorf("pi is not ready: %w", ctx.Err())
+		return piinfo.Executable{}, fmt.Errorf("pi is not ready: %w", ctx.Err())
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.exe != "" {
-		return r.exe, nil
+		return piinfo.Executable{Path: r.exe, Version: r.status.Version}, nil
 	}
 	reason := r.status.Error
 	switch {
@@ -63,7 +69,7 @@ func (r *PiResolver) Executable(ctx context.Context) (string, error) {
 	case reason == "":
 		reason = "pi was not found"
 	}
-	return "", fmt.Errorf("pi is not ready: %s", reason)
+	return piinfo.Executable{}, fmt.Errorf("pi is not ready: %s", reason)
 }
 
 // Status returns the latest applied result.

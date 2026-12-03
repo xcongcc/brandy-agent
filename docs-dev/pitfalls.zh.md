@@ -70,8 +70,8 @@
 **规则。** pty 缓冲区只放在内存，关闭时清空；不要写入日志、诊断或崩溃报告。要提醒用户终端是凭据暴露面。
 
 ### P-015：扩展 API 漂移
-**证据。** pi 1.x 增加或修改扩展字段；bridge 必须在支持的版本范围内工作。
-**规则。** 固定一个测试过的次版本范围，对可选 API 做特性检测，捕获 bridge 错误，并上报 `extension_error`，不要弄挂会话。
+**证据。** pi 1.x 增加或修改扩展字段；bridge 必须在支持的版本范围内工作。在 pi 1.6.0 和 1.6.1 上，`session_start` 抛错的 bridge 只产生 `extension_error`，pi 仍响应 `get_state`，会话曾因此在审批只初始化一半时报告就绪；`pi.on` 注册未知事件名不会报错，所以 `tool_call` 改名会让审批无声失效。
+**规则。** bridge 检查自己调用的 API，Go 在会话就绪前要求 bridge 握手；缺少 API 或启动失败时拒绝会话（ADR-030）。只有标题与自动授权的 AI 判断（`streamSimple`）以及树导航（`navigateTree`）会降级。事件名无法在运行时检查：CI 在固定的最低版本和最新已测 pi 上证明九个 `pi.on` 事件都会触发（`bridgeEvents`、`scripts/test-real-pi.sh`）。对于 CI 尚未测过的 pi 版本，这个缺口要等对应的 Dependabot PR 运行测试后才补上。
 
 ## 前端与性能
 

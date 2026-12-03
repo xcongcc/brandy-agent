@@ -11,7 +11,7 @@ This page maps each user feature to its code path, data source, and tests. Read 
 - A new session uses a generated app id as `--session-id`.
 - A resume uses `--session <path>` and still gets a new app id.
 - `--approve` is added only after project trust.
-- The bridge loads with `-e <bridge>`.
+- The bridge loads with `-e <bridge>`; Start writes it first and requires its handshake before `ready` (see [Bridge handshake](architecture.md#bridge-handshake)).
 - `fetchState` fills the model, session file, session name, and run state.
 
 The manager maps the app id to the process. The process owns stdin, stdout, stderr, pending calls, and the stderr tail.

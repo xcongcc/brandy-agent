@@ -84,6 +84,7 @@ import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
 import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
+import { localizeStartError } from "../lib/start-errors";
 import { discardDraft, useChat } from "../store/chat";
 import {
   paletteOf,
@@ -1453,7 +1454,9 @@ export function App() {
             {active?.error ? (
               <div className="flex items-start gap-2 border-b border-danger/20 bg-danger/5 px-4 py-2 text-label leading-4 text-danger">
                 <AlertCircle size={13} className="mt-0.5 shrink-0" />
-                <span className="min-w-0 flex-1 whitespace-pre-wrap">{active.error}</span>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap">
+                  {localizeStartError(active.error)}
+                </span>
                 <button
                   type="button"
                   onClick={() => useChat.getState().close(active.key)}

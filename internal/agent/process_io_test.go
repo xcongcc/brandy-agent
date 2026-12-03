@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"brandy-agent/internal/pitest"
+
 	"bufio"
 	"context"
 	"encoding/json"
@@ -94,6 +96,7 @@ func runProcessFixture(mode string) {
 	case "stream-exit":
 		// Starts a run and crashes in the middle of its text.
 		in := bufio.NewReader(os.Stdin)
+		fmt.Fprintln(os.Stdout, pitest.HandshakeFrame())
 		id := readCommandFrom(in)
 		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true,"data":{}}`+"\n", id)
 		id = readCommandFrom(in)
@@ -504,7 +507,7 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 	t.Setenv(processModeEnv, "stream-exit")
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	events := make(chan Event, 256)
-	m := NewManager(nil, fixedExecutable(self), func(ev Event) { events <- ev })
+	m := newTestManager(t, nil, fixedExecutable(self), func(ev Event) { events <- ev })
 	t.Cleanup(m.shutdown)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

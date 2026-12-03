@@ -59,7 +59,8 @@ func newPiFixture(t *testing.T) *piFixture {
 		t.Fatal(err)
 	}
 	pi := NewPiResolver(store)
-	mgr := agent.NewManager(store, pi.Executable, func(agent.Event) {})
+	mgr := agent.NewManager(store, pi.Resolve, func(agent.Event) {})
+	agent.SetDataDir(mgr, t.TempDir())
 	t.Cleanup(func() { agent.Shutdown(mgr) })
 	login := auth.New(pi.Executable, func(auth.Output) {}, func(auth.Exit) {})
 	t.Cleanup(func() { auth.Shutdown(login) })

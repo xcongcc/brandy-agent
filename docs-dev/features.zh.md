@@ -11,7 +11,7 @@
 - 新会话用生成的 app id 作为 `--session-id`。
 - 恢复会话使用 `--session <path>`，同时分配新的 app id。
 - 项目信任后才加入 `--approve`。
-- bridge 通过 `-e <bridge>` 加载。
+- bridge 通过 `-e <bridge>` 加载；Start 先写出它，并在 `ready` 之前要求它的握手（见 [bridge 握手](architecture.zh.md#bridge-握手)）。
 - `fetchState` 填充模型、会话文件、会话名和运行状态。
 
 manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等待中的调用和 stderr 尾部。

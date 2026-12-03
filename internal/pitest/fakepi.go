@@ -43,6 +43,12 @@ type Program struct {
 	// Version is printed for `pi --version`, which then exits 0 without
 	// running any step. With no Version, --version exits 98.
 	Version string `json:"version,omitempty"`
+	// Handshake is what the fake says for the bridge when the host loads an
+	// extension with -e: "" sends a complete handshake before Startup, as
+	// the bridge does in session_start; "none" sends nothing; "missing"
+	// reports pi.setActiveTools as missing; "after-state" sends a complete
+	// handshake only after answering the first get_state.
+	Handshake string `json:"handshake,omitempty"`
 	// Startup runs before any input is read.
 	Startup []Step `json:"startup,omitempty"`
 	// Record names a file that gets every received command line.
@@ -193,6 +199,20 @@ func Copy(t *testing.T, path string) string {
 	return path
 }
 
+// HandshakeFrame is the bridge's handshake status request with the given
+// missing APIs.
+func HandshakeFrame(missing ...string) string {
+	if missing == nil {
+		missing = []string{}
+	}
+	text, _ := json.Marshal(map[string][]string{"missing": missing})
+	frame, _ := json.Marshal(map[string]string{
+		"type": "extension_ui_request", "id": "fake-handshake", "method": "setStatus",
+		"statusKey": "brandy-agent:bridge", "statusText": string(text),
+	})
+	return string(frame)
+}
+
 // RunChild plays the fake pi and exits when the script variable is set, and
 // returns at once otherwise.
 func RunChild() {
@@ -214,6 +234,21 @@ func RunChild() {
 		os.Exit(0)
 	}
 	f := &run{counts: map[string]int{}}
+	afterState := false
+	if slices.Contains(os.Args[1:], "-e") {
+		switch prog.Handshake {
+		case "":
+			writeLine(os.Stdout, HandshakeFrame())
+		case "missing":
+			writeLine(os.Stdout, HandshakeFrame("pi.setActiveTools"))
+		case "after-state":
+			afterState = true
+		case "none":
+		default:
+			fmt.Fprintln(os.Stderr, "fake pi: unknown handshake", prog.Handshake)
+			os.Exit(92)
+		}
+	}
 	f.steps(prog.Startup, command{})
 	in := bufio.NewReader(os.Stdin)
 	for {
@@ -251,6 +286,10 @@ func RunChild() {
 			continue
 		}
 		f.steps(prog.Rules[rule].Steps, cmd)
+		if afterState && cmd.Type == "get_state" {
+			afterState = false
+			writeLine(os.Stdout, HandshakeFrame())
+		}
 	}
 }
 
