@@ -471,9 +471,10 @@ export function Sidebar({
               const titleId = `${treeId}-${id}`;
               const groupId = `${titleId}-chats`;
               return (
-                // The item is the row and owns its chats, so its visible text
-                // is the project name alone, as is its name (WCAG 2.5.3).
-                <li key={project.path} role="none">
+                // The item is the row and owns its chats, so its visible text is
+                // the project name alone, as is its name (WCAG 2.5.3). The wrapper
+                // is "presentation", not "none": WebKit rejects the tree otherwise.
+                <li key={project.path} role="presentation">
                   <div
                     ref={roving.itemRef(id)}
                     role="treeitem"
@@ -532,9 +533,9 @@ export function Sidebar({
                   </div>
                   {isOpen ? (
                     chats.length === 0 ? (
-                      <p id={groupId} className="px-2 py-1.5 text-micro leading-4 text-faint">
+                      <div id={groupId} className="px-2 py-1.5 text-micro leading-4 text-faint">
                         {t("No chats yet. Start one above.")}
-                      </p>
+                      </div>
                     ) : (
                       <ul id={groupId} role="group" className="flex flex-col gap-0.5 py-0.5">
                         {chats.map((chat) => {

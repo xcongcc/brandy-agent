@@ -944,14 +944,18 @@ tab stops with their own names ("Expand project", "Delete …"), two per row.
 #16: the axe check then found that a project item's visible text was the whole
 group of chats, so its name could not contain it (WCAG 2.5.3, see P-097).
 **Rule.** A project item is its own row (`data-tree-row` on the `treeitem`)
-and owns its chats' group with `aria-owns`; the group is the row's sibling
-inside a `role="none"` list item. A chat item contains its `data-tree-row`.
+and owns its chats' group with `aria-owns`; the group (or the "No chats yet"
+`div`) is the row's sibling inside a `role="presentation"` list item. WebKit
+(`isValidTree`) turns the whole tree into a generic element, and VoiceOver
+loses it, if anything between the tree and its items is not a treeitem, a
+group, role `presentation` (it does not accept `none`), or a `div` or `span`
+without a role. A chat item contains its `data-tree-row`.
 `styles.css` draws the ring on the row in both cases. Name each item with
 `aria-labelledby`: a project by its title, a chat by its title and then its
 meta. Keep controls inside an item `tabIndex={-1}` and `aria-hidden`, with a
 key on the item for their action (Right/Left expand, Delete deletes).
-`Sidebar.test.ts` checks the names, the owned group, the single tab stop, and
-the keys.
+`Sidebar.test.ts` checks the names, the owned group, WebKit's rule for what a
+tree may hold, the single tab stop, and the keys.
 
 ### P-095 — A virtualized row that holds focus must stay mounted
 **Evidence.** #29: the transcript renders only the rows near the visible area.

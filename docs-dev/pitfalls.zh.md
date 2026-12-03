@@ -431,7 +431,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 
 ### P-094：树的项包含子项，焦点环要画在它自己的行上
 **证据。** #29：侧边栏树中，项目 `treeitem` 包含对话的 `role="group"`。所以项上的全局 `:focus-visible` 轮廓会把项目连同其下所有对话一起框住。改成树之前，行内的控件（展开按钮、垃圾桶按钮）是各自独立的 Tab 停靠点，有自己的名称（「展开项目」「删除 …」），每行两个。#16：axe 检查随后发现，项目项的可见文本是整组对话，名称不可能包含它（WCAG 2.5.3，见 P-097）。
-**规则。** 项目项就是它自己的行（`treeitem` 上带 `data-tree-row`），用 `aria-owns` 拥有它的对话组；对话组是这一行的兄弟节点，放在 `role="none"` 的列表项里。对话项包含自己的 `data-tree-row`。两种情况下 `styles.css` 都把焦点环画在行上。用 `aria-labelledby` 为每一项命名：项目用标题，对话用标题加其后的元信息。项内的控件设为 `tabIndex={-1}` 和 `aria-hidden`，它们的操作改由项上的按键完成（左右键展开收起，Delete 删除）。`Sidebar.test.ts` 检查名称、被拥有的组、唯一的 Tab 停靠点和这些按键。
+**规则。** 项目项就是它自己的行（`treeitem` 上带 `data-tree-row`），用 `aria-owns` 拥有它的对话组；对话组（或「还没有对话」的 `div`）是这一行的兄弟节点，放在 `role="presentation"` 的列表项里。树和它的项之间只要有一个元素不是 treeitem、group、role `presentation`（WebKit 不认 `none`），也不是没有 role 的 `div` 或 `span`，WebKit（`isValidTree`）就把整棵树当作普通元素，VoiceOver 随之失去这棵树。对话项包含自己的 `data-tree-row`。两种情况下 `styles.css` 都把焦点环画在行上。用 `aria-labelledby` 为每一项命名：项目用标题，对话用标题加其后的元信息。项内的控件设为 `tabIndex={-1}` 和 `aria-hidden`，它们的操作改由项上的按键完成（左右键展开收起，Delete 删除）。`Sidebar.test.ts` 检查名称、被拥有的组、WebKit 对树内元素的规则、唯一的 Tab 停靠点和这些按键。
 
 ### P-095：持有焦点的虚拟列表行必须保持挂载
 **证据。** #29：会话记录只渲染可见区域附近的行。焦点在某条消息的「复制」或「从这里分叉」按钮上时，用键盘或滚轮滚动列表会让这一行移出窗口，虚拟列表卸载它，焦点落回 `body`。去掉范围提取函数后，`SessionTranscript.test.ts` 中的「keeps a focused message mounted when it scrolls out of the window」就会这样失败。

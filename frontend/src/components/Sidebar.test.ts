@@ -93,6 +93,23 @@ const titleOf = (el: Element) => labels(el)[0];
 /** A project item is its row; a chat item contains its row. */
 const rowOf = (el: Element) =>
   el.matches("[data-tree-row]") ? el : el.querySelector(":scope > [data-tree-row]")!;
+/** Elements below `root` that WebKit does not allow in a tree, up to each tree item. */
+function webKitTreeProblems(root: Element): string[] {
+  const problems: string[] = [];
+  const queue = [...root.children];
+  while (queue.length > 0) {
+    const el = queue.shift()!;
+    const role = el.getAttribute("role");
+    if (role === "treeitem") continue;
+    const allowed =
+      role === "group" ||
+      role === "presentation" ||
+      (role === null && (el.tagName === "DIV" || el.tagName === "SPAN"));
+    if (!allowed) problems.push(`${el.tagName.toLowerCase()}[role=${role}]`);
+    queue.push(...el.children);
+  }
+  return problems;
+}
 const item = (title: string) => items().find((el) => titleOf(el) === title)!;
 const focused = () => (document.activeElement ? titleOf(document.activeElement) : null);
 const press = (keys: string) => act(() => userEvent.keyboard(keys));
@@ -131,6 +148,16 @@ describe("the project tree", () => {
     expect(meta.getAttribute("aria-hidden")).toBe("true");
     expect(row.querySelector("button")?.getAttribute("aria-hidden")).toBe("true");
     expect(item("First chat").getAttribute("aria-keyshortcuts")).toBe("Delete Backspace");
+  });
+
+  it("holds only what WebKit accepts in a tree, or VoiceOver loses it", () => {
+    // WebKit's isValidTree: below the tree, up to each tree item, every element
+    // is a treeitem, a group, role "presentation" (not "none"), or a div or
+    // span without a role. Otherwise the whole tree becomes a generic element.
+    render(props({ selected: beta, projectSessions: { [alpha.path]: [first], [beta.path]: [] } }));
+    expect(item("beta").getAttribute("aria-expanded")).toBe("true");
+    expect(tree().textContent).toContain("No chats yet.");
+    expect(webKitTreeProblems(tree())).toEqual([]);
   });
 
   it("is one tab stop that lands on the active chat and remembers the last item", async () => {
