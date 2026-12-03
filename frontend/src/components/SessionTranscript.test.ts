@@ -1,7 +1,10 @@
+import { getAllByRole, getByRole } from "@testing-library/dom";
+import userEvent from "@testing-library/user-event";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { messageTime } from "../lib/format";
 import { setLocale } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
 import type { ChatSession } from "../store/chat";
@@ -468,5 +471,95 @@ describe("long transcript", () => {
     expect(large).toBe(small);
     expect(large).toBeGreaterThan(0);
     expect(large).toBeLessThanOrEqual(Math.ceil(VIEW / ROW) + 2 * OVERSCAN);
+  });
+});
+
+describe("transcript semantics", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
+
+  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const users = (count: number): ChatItem[] =>
+    Array.from({ length: count }, (_, i) => ({
+      kind: "user" as const,
+      id: `u${i}`,
+      text: `message ${i}`,
+      images: [],
+      timestamp: "2026-01-01T09:30:00Z",
+    }));
+
+  async function renderTranscript(items: ChatItem[]) {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root!.render(createElement(SessionTranscript, { session, items, onFork: () => {} })),
+    );
+    return container;
+  }
+
+  it("labels each message with its author and time, and names its actions", async () => {
+    const time = messageTime("2026-01-01T09:30:00Z");
+    const container = await renderTranscript(users(1));
+    const article = getByRole(container, "article", { name: `You, ${time}` });
+    expect(getByRole(article, "heading", { level: 2, name: `You, ${time}` })).toBeDefined();
+    expect(getByRole(article, "button", { name: "Copy message" }).textContent).toBe("Copy");
+    expect(getByRole(article, "button", { name: "Fork from here" })).toBeDefined();
+    await act(async () => setLocale("zh"));
+    expect(
+      getByRole(container, "article", { name: `你，${messageTime("2026-01-01T09:30:00Z")}` }),
+    ).toBeDefined();
+    expect(getByRole(container, "button", { name: "复制消息" })).toBeDefined();
+    // The app root renders the transcript again in the new language.
+    await act(async () =>
+      root!.render(
+        createElement(SessionTranscript, { session, items: users(1), onFork: () => {} }),
+      ),
+    );
+    expect(getByRole(container, "region", { name: "消息" })).toBeDefined();
+  });
+
+  it("makes the history a named region the keyboard can focus and scroll", async () => {
+    const user = userEvent.setup();
+    const before = document.createElement("button");
+    document.body.append(before);
+    const container = await renderTranscript(users(3));
+    const scroller = getByRole(container, "region", { name: "Messages" });
+    expect(scroller.className).toContain("overflow-y-auto");
+    before.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(scroller);
+    // Tab then enters the rendered messages.
+    await user.tab();
+    expect(document.activeElement).toBe(
+      getAllByRole(container, "button", { name: "Copy message" })[0],
+    );
+  });
+
+  it("keeps a focused message mounted when it scrolls out of the window", async () => {
+    const items = users(300);
+    const container = await renderTranscript(items);
+    const scroller = getByRole(container, "region", { name: "Messages" });
+    // The transcript opens following the latest message.
+    const last = container.querySelector<HTMLElement>('[data-index="299"]')!;
+    expect(last).not.toBeNull();
+    const copy = getByRole(last, "button", { name: "Copy message" });
+    await act(async () => copy.focus());
+    const bound = Math.ceil(VIEW / ROW) + 2 * 8;
+
+    await act(async () => scroller.scrollTo({ top: 0 }));
+    await act(async () => {});
+    expect(container.querySelector('[data-index="0"]')).not.toBeNull();
+    expect(copy.isConnected).toBe(true);
+    expect(document.activeElement).toBe(copy);
+    // The window plus the one kept row.
+    expect(container.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(bound + 1);
+
+    // Once focus leaves the transcript, the next scroll lets the row go.
+    await act(async () => copy.blur());
+    await act(async () => scroller.scrollTo({ top: ROW }));
+    await act(async () => {});
+    expect(container.querySelector('[data-index="299"]')).toBeNull();
+    expect(container.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(bound);
   });
 });

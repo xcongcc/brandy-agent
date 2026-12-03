@@ -11,21 +11,35 @@ function MessageGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+/**
+ * One message as an article named by a visually hidden heading, so a screen
+ * reader can tell who wrote it and move between messages by heading.
+ */
 function Message({
   className,
   align = "start",
+  label,
+  children,
   ...props
-}: React.ComponentProps<"div"> & { align?: "start" | "end" }) {
+}: React.ComponentProps<"article"> & { align?: "start" | "end"; label: string }) {
+  const headingId = React.useId();
   return (
-    <div
+    <article
       data-slot="message"
       data-align={align}
+      aria-labelledby={headingId}
       className={cn(
         "group/message relative flex w-full min-w-0 gap-2 text-body-lg data-[align=end]:flex-row-reverse",
         className,
       )}
       {...props}
-    />
+    >
+      {/* Not selectable, so copying a stretch of the chat does not pick it up. */}
+      <h2 id={headingId} className="sr-only select-none">
+        {label}
+      </h2>
+      {children}
+    </article>
   );
 }
 

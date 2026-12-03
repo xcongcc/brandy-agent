@@ -63,6 +63,8 @@ The transcript shows the current session.
 
 Long sessions use a virtual list. brandy renders only the messages near the visible area.
 
+With a screen reader, each message is announced with its author and time ("You, 09:30" or "pi, 09:31"), and you can move between messages by heading. Press Tab to reach the message list, then scroll it with the arrow keys, Page Up, Page Down, Home, and End. The Copy buttons are read as "Copy message" and "Copy reply", and a tool card reads its status (Running, Failed, or Completed) and whether it is expanded.
+
 ### Find in chat
 
 Press `⌘F` (`Ctrl+F` on Windows and Linux), choose Session → Find in Chat… in the menu, or run Find in chat… from the command palette. A find bar opens at the top right of the conversation.

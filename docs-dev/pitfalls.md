@@ -947,3 +947,15 @@ its title, and keep controls inside an item `tabIndex={-1}` and `aria-hidden`,
 with a key on the item for their action (Right/Left expand, Delete deletes).
 `Sidebar.test.ts` checks the names, the single tab stop, and the keys.
 
+### P-095 — A virtualized row that holds focus must stay mounted
+**Evidence.** #29: the transcript renders only the rows near the visible area.
+With focus on a message's Copy or Fork button, scrolling the list with the
+keyboard or the wheel moved that row out of the window, the virtualizer
+unmounted it, and focus fell to `body`. In `SessionTranscript.test.ts`,
+"keeps a focused message mounted when it scrolls out of the window" fails that
+way without the range extractor.
+**Rule.** The transcript passes a `rangeExtractor` that adds the row holding
+focus to the virtualizer's window. It records the row's index and item id on
+`focusin` in a ref (no per-row subscription and no extra render) and clears it
+when focus leaves the list. The same test bounds the mounted rows to the window
+plus that one row.

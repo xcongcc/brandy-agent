@@ -73,7 +73,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
         ? t("Stopped at the token limit")
         : "";
   return (
-    <Message className="py-3">
+    <Message label={time ? t("pi, {time}", { time }) : t("pi")} className="py-3">
       <MessageContent className="gap-1">
         {item.blocks.map((block, i) => {
           if (block.kind === "text") {
@@ -149,6 +149,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
                 <Button
                   variant="ghost"
                   size="xs"
+                  aria-label={t("Copy reply")}
                   onClick={() => void copyText(markdown, "Message copied")}
                 >
                   <Copy size={11} />

@@ -13,7 +13,7 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -30,6 +30,8 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   crashCheck("tool", tool.id);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const outputId = useId();
   const questions = tool.name === "ask_user_question" ? parseQuestions(tool.args) : [];
   if (questions.length > 0) return <QuestionCard tool={tool} questions={questions} />;
   const result = tool.result;
@@ -44,52 +46,67 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   const Icon = iconFor(tool.name);
   const hasBody = Boolean(output || diff || result?.images.length || Object.keys(tool.args).length);
   const longOutput = output.length > 900 || output.split("\n").length > 12;
+  // The icon alone does not tell a screen reader whether the call failed.
+  const status = running ? t("Running") : failed ? t("Failed") : t("Completed");
+  const header = (
+    <>
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-subtle">
+        <Icon size={11} />
+      </span>
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="shrink-0 whitespace-nowrap text-label font-medium">
+          {label ? t(label) : tool.name}
+        </span>
+        {target ? (
+          <span className="min-w-0 truncate font-mono text-micro text-subtle">{target}</span>
+        ) : null}
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5 text-micro text-faint">
+        {running ? (
+          <span className="size-2.5 animate-spin rounded-full border border-border-strong border-t-brand" />
+        ) : failed ? (
+          <CircleAlert size={12} className="text-danger" />
+        ) : (
+          <Check size={12} className="text-success" />
+        )}
+        <span data-tool-status className="sr-only">
+          {status}
+        </span>
+        {result?.durationMs != null ? <span>{result.durationMs}ms</span> : null}
+        {hasBody ? open ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+      </span>
+    </>
+  );
 
   return (
     <div className="my-1.5 overflow-hidden rounded-lg border border-border/80 bg-surface/70">
       {/* The card clips its overflow, so the full-width header draws its focus ring inside. */}
       <div className="flex items-center">
-        <button
-          type="button"
-          onClick={() => hasBody && setOpen((v) => !v)}
-          className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors focus-visible:-outline-offset-2",
-            hasBody && "hover:bg-surface-2/60",
-          )}
-        >
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-subtle">
-            <Icon size={11} />
-          </span>
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="shrink-0 whitespace-nowrap text-label font-medium">
-              {label ? t(label) : tool.name}
-            </span>
-            {target ? (
-              <span className="min-w-0 truncate font-mono text-micro text-subtle">{target}</span>
-            ) : null}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5 text-micro text-faint">
-            {running ? (
-              <span className="size-2.5 animate-spin rounded-full border border-border-strong border-t-brand" />
-            ) : failed ? (
-              <CircleAlert size={12} className="text-danger" />
-            ) : (
-              <Check size={12} className="text-success" />
-            )}
-            {result?.durationMs != null ? <span>{result.durationMs}ms</span> : null}
-            {hasBody ? open ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
-          </span>
-        </button>
+        {hasBody ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? bodyId : undefined}
+            onClick={() => setOpen((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-surface-2/60 focus-visible:-outline-offset-2"
+          >
+            {header}
+          </button>
+        ) : (
+          // Nothing to expand: not a control, so not a tab stop.
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2">{header}</div>
+        )}
         {tool.approval ? <AutoApprovedBadge approval={tool.approval} /> : null}
       </div>
 
       {open ? (
-        <div className="border-t border-border/70 px-2.5 py-2">
+        <div id={bodyId} className="border-t border-border/70 px-2.5 py-2">
           {diff ? <DiffView diff={diff} /> : null}
           {!diff && output ? (
             <>
               <div className="relative">
                 <pre
+                  id={outputId}
                   className={cn(
                     "scroll-thin whitespace-pre-wrap break-words rounded-md border border-border bg-canvas px-2.5 py-2 font-mono code-text-dense leading-[1.55] text-subtle",
                     longOutput && !expanded
@@ -106,6 +123,8 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
               {longOutput ? (
                 <button
                   type="button"
+                  aria-expanded={expanded}
+                  aria-controls={outputId}
                   onClick={() => setExpanded((v) => !v)}
                   className="mt-1 flex h-6 w-full items-center justify-center rounded-md text-micro text-subtle transition-colors hover:bg-surface-2 hover:text-fg"
                 >

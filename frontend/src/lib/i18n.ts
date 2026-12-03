@@ -571,6 +571,12 @@ export const zh = {
   "Branch summary": "分支总结",
   "Earlier branch": "较早的分支",
   "Fork from here": "从这里分叉",
+  "You, {time}": "你，{time}",
+  You: "你",
+  "pi, {time}": "pi，{time}",
+  pi: "pi",
+  "Copy message": "复制消息",
+  "Copy reply": "复制回复",
   Attached: "附件",
   "Scroll to latest": "滚动到最新",
   "History is too long to read in full. Showing the beginning.":
