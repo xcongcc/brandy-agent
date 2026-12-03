@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,7 +58,7 @@ func decodedHit(t *testing.T, path, query string) (string, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, err := readFrom(strings.NewReader(string(data)), "", maxSearchBytes)
+	tr, err := readTranscript(t.Context(), bytes.NewReader(data), int64(len(data)), "", noLimits, false)
 	if err != nil {
 		t.Fatal(err)
 	}

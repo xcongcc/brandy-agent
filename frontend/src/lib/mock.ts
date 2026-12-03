@@ -629,6 +629,7 @@ export {
   mockDiff,
   mockGitStatus,
   mockModels,
+  mockReadEarlier,
   mockSearchSessions,
   mockStart,
   mockSummary,

@@ -26,6 +26,7 @@ import type { ChatSession } from "../store/chat";
 import type { Workspace } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffDialog } from "./DiffDialog";
+import { EarlierNotice } from "./EarlierNotice";
 import { FilePreviewDialog } from "./FilePreviewDialog";
 import { crashCheck } from "../lib/crash-switch";
 import { Button } from "./ui/button";
@@ -57,6 +58,7 @@ export function RightPanel({
   onClose,
   trustRevision = 0,
   onRequestTrust,
+  onLoadEarlier,
 }: {
   workspace: Workspace | null;
   session?: ChatSession | null;
@@ -65,6 +67,8 @@ export function RightPanel({
   trustRevision?: number;
   /** Opens the trust dialog for the panel's project. */
   onRequestTrust?: () => void;
+  /** Loads the session's earlier history page. */
+  onLoadEarlier?: () => void;
 }) {
   crashCheck("right-panel");
   const [tab, setTab] = useState<Tab>("changes");
@@ -78,6 +82,7 @@ export function RightPanel({
       onTab={setTab}
       trustRevision={trustRevision}
       onRequestTrust={onRequestTrust}
+      onLoadEarlier={onLoadEarlier}
     />
   );
 }
@@ -90,6 +95,7 @@ function ProjectPanel({
   onTab: setTab,
   trustRevision,
   onRequestTrust,
+  onLoadEarlier,
 }: {
   workspace: Workspace | null;
   session?: ChatSession | null;
@@ -98,6 +104,7 @@ function ProjectPanel({
   onTab: (tab: Tab) => void;
   trustRevision: number;
   onRequestTrust?: () => void;
+  onLoadEarlier?: () => void;
 }) {
   const path = workspace?.path ?? null;
   const [trust, setTrust] = useState<TrustState | null>(null);
@@ -198,7 +205,12 @@ function ProjectPanel({
     session?.streaming,
   ]);
   const searchResult = searchQuery !== "" && search?.query === searchQuery ? search : null;
-  const todos = useMemo(() => extractTodos(session?.entries ?? []), [session?.entries]);
+  // The snapshot is the latest todo set before the loaded history (ADR-031).
+  const todos = useMemo(() => {
+    const entries = session?.entries ?? [];
+    const snapshot = session?.todoSnapshot;
+    return extractTodos(snapshot ? [snapshot, ...entries] : entries);
+  }, [session?.entries, session?.todoSnapshot]);
   const subagents = useMemo(
     () => extractSubagents(session?.entries ?? [], session?.live?.blocks ?? []),
     [session?.entries, session?.live?.blocks],
@@ -320,7 +332,16 @@ function ProjectPanel({
           ) : tab === "plan" ? (
             <TodoList todos={todos} />
           ) : (
-            <SubagentList runs={subagents} />
+            <>
+              {session?.earlier && onLoadEarlier ? (
+                <EarlierNotice
+                  loading={session.loadingEarlier}
+                  onLoad={onLoadEarlier}
+                  className="px-2 py-1"
+                />
+              ) : null}
+              <SubagentList runs={subagents} />
+            </>
           )}
         </div>
       </TabsPanel>

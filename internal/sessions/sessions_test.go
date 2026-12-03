@@ -3,7 +3,6 @@ package sessions
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,7 +52,7 @@ func TestReadActiveBranch(t *testing.T) {
 		msg("f", "e", "assistant", "done"),
 		{"type": "session_info", "id": "g", "parentId": "f", "name": "Named session"},
 	}, cwd)
-	tr, err := Read(path)
+	tr, err := Read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +88,7 @@ func TestCustomMessageKeepsMetadata(t *testing.T) {
 			"details":    map[string]any{"name": "Build", "status": "failed"},
 		},
 	}, cwd)
-	tr, err := Read(path)
+	tr, err := Read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,13 +111,20 @@ func TestCustomMessageKeepsMetadata(t *testing.T) {
 	}
 }
 
+// System messages patch the prompt; a compaction's snapshot replaces what
+// came before it, as in pi's context.
 func TestContextBreakdownMergesSystemPrompt(t *testing.T) {
 	cwd := t.TempDir()
 	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{
 		{"type": "session", "version": 3, "id": "sess-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
 		{
-			"type": "message", "id": "s1", "parentId": "", "timestamp": "2026-01-01T00:00:00Z",
-			"message": map[string]any{
+			"type": "message", "id": "s0", "parentId": "", "timestamp": "2026-01-01T00:00:00Z",
+			"message": map[string]any{"role": "system", "content": strings.Repeat("x", 400)},
+		},
+		{
+			"type": "compaction", "id": "c1", "parentId": "s0", "timestamp": "2026-01-01T00:00:01Z",
+			"summary": "older work", "tokensBefore": 100,
+			"systemMessage": map[string]any{
 				"role":    "system",
 				"content": "",
 				"sections": map[string]any{
@@ -131,29 +137,19 @@ func TestContextBreakdownMergesSystemPrompt(t *testing.T) {
 			},
 		},
 		{
-			"type": "message", "id": "s2", "parentId": "s1", "timestamp": "2026-01-01T00:00:01Z",
+			"type": "message", "id": "s2", "parentId": "c1", "timestamp": "2026-01-01T00:00:02Z",
 			"message": map[string]any{
 				"role":    "system",
 				"content": "",
 				"sections": map[string]any{
 					"preamble": "abcdefghijkl",
 					"ponytail": nil,
-				},
-			},
-		},
-		{
-			"type": "compaction", "id": "c1", "parentId": "s2", "timestamp": "2026-01-01T00:00:02Z",
-			"summary": "older work", "tokensBefore": 100,
-			"systemMessage": map[string]any{
-				"role":    "system",
-				"content": "",
-				"sections": map[string]any{
-					"skills": "12345678",
+					"skills":   "12345678",
 				},
 			},
 		},
 	}, cwd)
-	tr, err := Read(path)
+	tr, err := Read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,14 +422,30 @@ func TestConfiguredHistoryRejectsSessionRootReplacedWithLink(t *testing.T) {
 	}
 }
 
-type countingReader struct {
-	r io.Reader
-	n int64
+// countingReaderAt counts the bytes and reads of a history read. lowest is
+// the lowest offset read after the first read, which is the header.
+type countingReaderAt struct {
+	r      io.ReaderAt
+	n      int64
+	reads  int
+	lowest int64
+	onRead func()
 }
 
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
+func newCounter(data []byte) *countingReaderAt {
+	return &countingReaderAt{r: bytes.NewReader(data), lowest: int64(len(data))}
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
 	c.n += int64(n)
+	c.reads++
+	if c.reads > 1 {
+		c.lowest = min(c.lowest, off)
+	}
+	if c.onRead != nil {
+		c.onRead()
+	}
 	return n, err
 }
 
@@ -457,91 +469,6 @@ func entryIDs(tr Transcript) string {
 		ids = append(ids, e.ID)
 	}
 	return strings.Join(ids, ",")
-}
-
-func TestReadBudgetBoundsOversizedLineAndFork(t *testing.T) {
-	prefix := jsonl(t,
-		map[string]any{"type": "session", "version": 3, "id": "s", "timestamp": "2026-01-01T00:00:00Z", "cwd": "/work"},
-		msg("a", "", "user", "hello"),
-		msg("b", "a", "assistant", "hi"),
-	)
-	// b is the last entry inside the budget; the active branch continues past
-	// an oversized line and forks away from c after the budget.
-	rest := jsonl(t,
-		msg("c", "b", "user", strings.Repeat("x", 256<<10)),
-		msg("d", "b", "user", "the real follow-up"),
-		msg("e", "d", "assistant", "done"),
-	)
-	data := append(append([]byte(nil), prefix...), rest...)
-	budget := int64(len(prefix) + 100)
-
-	counter := &countingReader{r: bytes.NewReader(data)}
-	tr, err := readFrom(counter, "", budget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if counter.n > budget+1 {
-		t.Fatalf("read %d bytes, budget %d", counter.n, budget)
-	}
-	if !tr.Truncated || tr.LeafID != "b" || entryIDs(tr) != "a,b" {
-		t.Fatalf("truncated read = truncated %v, leaf %q, entries %q", tr.Truncated, tr.LeafID, entryIDs(tr))
-	}
-
-	counter = &countingReader{r: bytes.NewReader(data)}
-	if _, err := readFrom(counter, "e", budget); !errors.Is(err, ErrLeafNotLoaded) {
-		t.Fatalf("leaf past the budget: err = %v, want ErrLeafNotLoaded", err)
-	}
-	if counter.n > budget+1 {
-		t.Fatalf("read %d bytes, budget %d", counter.n, budget)
-	}
-
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readAt(path, "e", budget); !errors.Is(err, ErrLeafNotLoaded) {
-		t.Fatalf("readAt leaf past the budget: err = %v, want ErrLeafNotLoaded", err)
-	}
-	tr, err = readAt(path, "e", int64(len(data)))
-	if err != nil || tr.Truncated || entryIDs(tr) != "a,b,d,e" {
-		t.Fatalf("full read = %q, truncated %v, err %v", entryIDs(tr), tr.Truncated, err)
-	}
-}
-
-// frontend/src/store/chat.ts matches this message, because mygo transports
-// only err.Error() to the page. Change both together.
-func TestLeafNotLoadedMessageIsStable(t *testing.T) {
-	if got := ErrLeafNotLoaded.Error(); got != "session leaf is not in the history read" {
-		t.Fatalf("ErrLeafNotLoaded = %q", got)
-	}
-}
-
-func TestReadMissingLeafWithinBudget(t *testing.T) {
-	data := jsonl(t,
-		map[string]any{"type": "session", "version": 3, "id": "s", "timestamp": "2026-01-01T00:00:00Z", "cwd": "/work"},
-		msg("a", "", "user", "hello"),
-	)
-	if _, err := readFrom(bytes.NewReader(data), "missing", int64(len(data))); !errors.Is(err, ErrLeafNotLoaded) {
-		t.Fatalf("err = %v, want ErrLeafNotLoaded", err)
-	}
-}
-
-func TestReadBudgetExactSize(t *testing.T) {
-	data := jsonl(t,
-		map[string]any{"type": "session", "version": 3, "id": "s", "timestamp": "2026-01-01T00:00:00Z", "cwd": "/work"},
-		msg("a", "", "user", "hello"),
-		msg("b", "a", "assistant", "hi"),
-	)
-	tr, err := readFrom(bytes.NewReader(data), "", int64(len(data)))
-	if err != nil || tr.Truncated || tr.LeafID != "b" || entryIDs(tr) != "a,b" {
-		t.Fatalf("exact budget = %q, leaf %q, truncated %v, err %v", entryIDs(tr), tr.LeafID, tr.Truncated, err)
-	}
-	// One byte short: the last line's newline crosses the limit, so the line
-	// is discarded even though its JSON is complete.
-	tr, err = readFrom(bytes.NewReader(data), "", int64(len(data)-1))
-	if err != nil || !tr.Truncated || tr.LeafID != "a" || entryIDs(tr) != "a" {
-		t.Fatalf("short budget = %q, leaf %q, truncated %v, err %v", entryIDs(tr), tr.LeafID, tr.Truncated, err)
-	}
 }
 
 func TestSearchMatchesOnlyTitleOfTruncatedSession(t *testing.T) {
@@ -812,7 +739,7 @@ func TestTranscriptTitleMatchesListAcrossBranches(t *testing.T) {
 		msg("b2", "b", "assistant", "reply B"),
 	}, cwd)
 
-	tr, err := ReadAt(path, "b2")
+	tr, err := ReadAt(t.Context(), path, "b2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -841,7 +768,7 @@ func TestTranscriptNameIsExplicitAndTrimmed(t *testing.T) {
 		{"type": "session_info", "id": "b", "parentId": "a", "name": "  Named  "},
 		{"type": "session_info", "id": "c", "parentId": "b", "name": "   "},
 	}, cwd)
-	tr, err := Read(path)
+	tr, err := Read(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,7 +790,7 @@ func TestSummaryTitleEmptyWithoutNameOrText(t *testing.T) {
 	if err != nil || sum.Title != "" {
 		t.Fatalf("summary title = %q, %v; want empty for the frontend's placeholder", sum.Title, err)
 	}
-	tr, err := Read(path)
+	tr, err := Read(t.Context(), path)
 	if err != nil || tr.Name != "" || tr.FirstMessage != "" {
 		t.Fatalf("transcript = %+v, %v", tr, err)
 	}

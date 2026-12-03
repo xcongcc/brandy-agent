@@ -211,14 +211,14 @@ Errors are logged with `console.error` and kept in memory (`lib/ui-errors.ts`, l
 
 brandy does not wait for pi to rebuild context. When a session opens:
 
-1. Read the pi session JSONL directly.
-2. Build the active branch.
+1. Read the newest page of the active branch from the end of the pi session JSONL (ADR-031).
+2. Build the rows of that page.
 3. Show messages, tool results, compaction summaries, and branch summaries.
 4. Start the pi process in parallel.
 
 Read limits:
 
-- One display read: 128 MB.
+- One display page: 1,000 entries or 2 MiB of lines, at least one entry, read backward in 64 KB blocks. A page that is full grows back to the calls of its tool results and approvals, up to twice the limits. The first page also walks back to the nearest compaction with a prompt snapshot (context breakdown) and the newest todo set (`todoSnapshot`), or to the root. `ReadEarlier` takes the cursor `{before, offset, header}` and returns `session history changed` when the header, the line start at the offset, or the id there does not match.
 - File search: 2 MB per session.
 - Summary scan: a 4 MB prefix per file for the header, the first user message, and the companion marker.
 - Session title: the latest `session_info` record anywhere in the file, as pi's `getSessionName` reads it; an empty name falls back to the first user message with text in file order, and a session with neither has an empty title, which the frontend shows as "New chat" in the UI language. The rest of the file after the prefix is scanned backwards in 64 KB blocks. Only blocks that contain the `"session_info"` token are split into lines; lines over 1 MB and a final line without a newline are skipped. The session list scans tails only for the rows it returns after sorting and limiting.

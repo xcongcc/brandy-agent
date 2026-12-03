@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Event, SessionInfo } from "../mygo";
+import type { Cursor, Entry, Event, SessionInfo } from "../mygo";
 import { setLocale } from "../lib/i18n";
 import { composerPermission } from "../lib/permission-mode";
 import { sessionTitle } from "../lib/session-title";
@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   startSession: vi.fn(),
   readSession: vi.fn(),
   readSessionAt: vi.fn(),
+  readSessionEarlier: vi.fn(),
   setName: vi.fn(),
   setModel: vi.fn(),
   setThinking: vi.fn(),
@@ -43,6 +44,46 @@ vi.mock("../lib/api", () => ({ api: mocks }));
 vi.mock("../lib/toast", () => ({
   toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), promise: vi.fn() },
 }));
+
+function entry(id: string): Entry {
+  return {
+    id,
+    type: "message",
+    role: "user",
+    message: { role: "user", content: id, timestamp: 1 },
+  };
+}
+
+function cursor(before: string): Cursor {
+  return { before, offset: before.charCodeAt(0), header: "h" };
+}
+
+function ids(entries: Entry[]): string[] {
+  return entries.map((e) => e.id);
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+/** A started session with a file, these loaded entries, and a cursor before them. */
+async function pagedSession(id: string, loaded: string[], earlier?: Cursor) {
+  mocks.startSession.mockResolvedValue(info(id));
+  await useChat.getState().startNew({ cwd: "/work" });
+  useChat.setState((state) => ({
+    sessions: {
+      ...state.sessions,
+      [id]: {
+        ...state.sessions[id]!,
+        path: `/sessions/${id}.jsonl`,
+        entries: loaded.map(entry),
+        earlier,
+      },
+    },
+  }));
+}
 
 function info(id: string): SessionInfo {
   return {
@@ -724,79 +765,224 @@ describe("chat store", () => {
     });
   });
 
-  it("marks a session opened from a truncated transcript", async () => {
-    mocks.startSession.mockResolvedValue(info("trunc-1"));
-    mocks.readSession.mockResolvedValue({ entries: [], name: "Session", truncated: true });
+  it("keeps the earlier cursor and the todo snapshot of an opened session", async () => {
+    mocks.startSession.mockResolvedValue(info("page-1"));
+    mocks.readSession.mockResolvedValue({
+      entries: [entry("a")],
+      name: "Session",
+      earlier: cursor("a"),
+      todoSnapshot: entry("todo"),
+    });
 
     await useChat.getState().openSummary({
-      path: "/sessions/trunc-1.jsonl",
+      path: "/sessions/page-1.jsonl",
       title: "Session",
       cwd: "/work",
     });
 
-    expect(useChat.getState().sessions["trunc-1"]?.truncated).toBe(true);
+    expect(mocks.readSession).toHaveBeenCalledWith(
+      "/sessions/page-1.jsonl",
+      expect.any(AbortSignal),
+    );
+    expect(useChat.getState().sessions["page-1"]).toMatchObject({
+      earlier: cursor("a"),
+      todoSnapshot: { id: "todo" },
+    });
   });
 
-  it("clears a stale truncated note when a refresh reads the whole transcript", async () => {
-    mocks.startSession.mockResolvedValue(info("trunc-2"));
-    await useChat.getState().startNew({ cwd: "/work" });
-    useChat.setState((state) => ({
-      sessions: {
-        ...state.sessions,
-        "trunc-2": {
-          ...state.sessions["trunc-2"]!,
-          path: "/sessions/trunc-2.jsonl",
-          truncated: true,
-        },
-      },
-    }));
-    mocks.readSessionAt.mockResolvedValue({ entries: [], name: "", truncated: false });
-
-    await useChat.getState().refreshTranscript("trunc-2", "x");
-
-    expect(useChat.getState().sessions["trunc-2"]?.truncated).toBe(false);
-  });
-
-  it("keeps the shown history when the navigated leaf is beyond the read limit", async () => {
-    mocks.startSession.mockResolvedValue(info("trunc-3"));
-    await useChat.getState().startNew({ cwd: "/work" });
-    const entries = [
-      {
-        id: "a",
-        type: "message",
-        role: "user",
-        message: { role: "user", content: "hello", timestamp: 1 },
-      },
-    ];
-    useChat.setState((state) => ({
-      sessions: {
-        ...state.sessions,
-        "trunc-3": { ...state.sessions["trunc-3"]!, path: "/sessions/trunc-3.jsonl", entries },
-      },
-    }));
+  it("keeps the shown history when the navigated leaf is not in the file", async () => {
+    await pagedSession("leaf-1", ["a"]);
+    const entries = useChat.getState().sessions["leaf-1"]!.entries;
     mocks.navigateTree.mockResolvedValue(undefined);
     mocks.getEntries.mockResolvedValue({ leafId: "far" });
-    mocks.readSessionAt.mockRejectedValue(new Error("session leaf is not in the history read"));
+    mocks.readSessionAt.mockRejectedValue(new Error("session leaf is not in the session file"));
 
-    await expect(useChat.getState().navigateTree("trunc-3", "far", false)).rejects.toThrow(
-      "Moved in pi, but that point is beyond the history brandy can read. The shown history is unchanged.",
+    await expect(useChat.getState().navigateTree("leaf-1", "far", false)).rejects.toThrow(
+      "Moved in pi, but that point is not in the session file yet. The shown history is unchanged.",
     );
 
-    expect(mocks.readSessionAt).toHaveBeenCalledWith("/sessions/trunc-3.jsonl", "far");
-    const session = useChat.getState().sessions["trunc-3"];
-    expect(session?.entries).toBe(entries);
-    expect(session?.truncated).toBe(true);
+    expect(mocks.readSessionAt).toHaveBeenCalledWith("/sessions/leaf-1.jsonl", "far");
+    expect(useChat.getState().sessions["leaf-1"]?.entries).toBe(entries);
   });
 
   it("passes other transcript read errors through unchanged", async () => {
-    mocks.startSession.mockResolvedValue(info("trunc-4"));
+    mocks.startSession.mockResolvedValue(info("read-4"));
     await useChat.getState().startNew({ cwd: "/work" });
     mocks.readSessionAt.mockRejectedValue(new Error("open failed"));
 
-    await expect(useChat.getState().refreshTranscript("trunc-4", "x")).rejects.toThrow(
+    await expect(useChat.getState().refreshTranscript("read-4", "x")).rejects.toThrow(
       "open failed",
     );
-    expect(useChat.getState().sessions["trunc-4"]?.truncated).toBeUndefined();
+  });
+
+  describe("earlier pages", () => {
+    it("prepends a page once even when asked twice", async () => {
+      await pagedSession("pg-1", ["c", "d"], cursor("c"));
+      const read = deferred<unknown>();
+      mocks.readSessionEarlier.mockReturnValue(read.promise);
+
+      const first = useChat.getState().loadEarlier("pg-1");
+      const second = useChat.getState().loadEarlier("pg-1");
+      expect(useChat.getState().sessions["pg-1"]?.loadingEarlier).toBe(true);
+      read.resolve({ entries: [entry("a"), entry("b")], earlier: cursor("a") });
+      await Promise.all([first, second]);
+
+      expect(mocks.readSessionEarlier).toHaveBeenCalledExactlyOnceWith(
+        "/sessions/pg-1.jsonl",
+        cursor("c"),
+        expect.any(AbortSignal),
+      );
+      const session = useChat.getState().sessions["pg-1"]!;
+      expect(ids(session.entries)).toEqual(["a", "b", "c", "d"]);
+      expect(session.earlier).toEqual(cursor("a"));
+      expect(session.loadingEarlier).toBe(false);
+    });
+
+    it("aborts the read when the session closes", async () => {
+      await pagedSession("pg-2", ["c"], cursor("c"));
+      let signal: AbortSignal | undefined;
+      mocks.readSessionEarlier.mockImplementation(
+        (_path: string, _cursor: unknown, s: AbortSignal) => {
+          signal = s;
+          return new Promise((_, reject) => s.addEventListener("abort", () => reject(s.reason)));
+        },
+      );
+
+      const load = useChat.getState().loadEarlier("pg-2");
+      await useChat.getState().close("pg-2");
+      await load;
+
+      expect(signal?.aborted).toBe(true);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("reads the newest page again when the file was rewritten", async () => {
+      await pagedSession("pg-3", ["c", "d"], cursor("c"));
+      mocks.readSessionEarlier.mockRejectedValue(new Error("session history changed"));
+      mocks.getEntries.mockResolvedValue({ leafId: "d2" });
+      mocks.readSessionAt.mockResolvedValue({
+        entries: [entry("c2"), entry("d2")],
+        name: "",
+        earlier: cursor("c2"),
+      });
+
+      await useChat.getState().loadEarlier("pg-3");
+
+      expect(mocks.readSessionAt).toHaveBeenCalledWith("/sessions/pg-3.jsonl", "d2");
+      const session = useChat.getState().sessions["pg-3"]!;
+      expect(ids(session.entries)).toEqual(["c2", "d2"]);
+      expect(session.earlier).toEqual(cursor("c2"));
+      expect(toast.info).toHaveBeenCalledWith(
+        "The session file changed. Showing its latest messages.",
+      );
+    });
+
+    it("puts live entries that arrive during a load after the page", async () => {
+      await pagedSession("pg-4", ["c"], cursor("c"));
+      const read = deferred<unknown>();
+      mocks.readSessionEarlier.mockReturnValue(read.promise);
+
+      const load = useChat.getState().loadEarlier("pg-4");
+      useChat.getState().applyEvent({
+        sessionId: "pg-4",
+        kind: "event",
+        raw: { type: "message_end", message: { role: "user", content: "live", timestamp: 7 } },
+      });
+      read.resolve({ entries: [entry("a"), entry("b")] });
+      await load;
+
+      const session = useChat.getState().sessions["pg-4"]!;
+      expect(ids(session.entries).slice(0, 3)).toEqual(["a", "b", "c"]);
+      expect(session.entries).toHaveLength(4);
+      expect(session.entries[3]?.id).toMatch(/^live-7-/);
+      expect(session.earlier).toBeUndefined();
+    });
+
+    it("forks from an entry of an earlier page with its persisted id", async () => {
+      await pagedSession("pg-5", ["c"], cursor("c"));
+      mocks.readSessionEarlier.mockResolvedValue({ entries: [entry("a")] });
+      await useChat.getState().loadEarlier("pg-5");
+      mocks.forkSession.mockResolvedValueOnce({ ...info("pg-5"), file: "/sessions/fork.jsonl" });
+
+      await expect(useChat.getState().fork("pg-5", "a")).resolves.toBe(true);
+
+      expect(mocks.forkSession).toHaveBeenCalledExactlyOnceWith("pg-5", "a");
+      expect(mocks.getEntries).not.toHaveBeenCalled();
+    });
+
+    it("keeps the loaded pages when a re-read starts inside them", async () => {
+      await pagedSession("pg-6", ["a", "b", "c", "d"], cursor("a"));
+      mocks.readSessionAt.mockResolvedValue({
+        entries: [entry("c"), entry("d2")],
+        name: "",
+        earlier: cursor("c"),
+        todoSnapshot: entry("todo"),
+      });
+
+      await useChat.getState().refreshTranscript("pg-6", "d2");
+
+      const session = useChat.getState().sessions["pg-6"]!;
+      expect(ids(session.entries)).toEqual(["a", "b", "c", "d2"]);
+      // The oldest loaded page's cursor, not the new page's.
+      expect(session.earlier).toEqual(cursor("a"));
+      expect(session.todoSnapshot?.id).toBe("todo");
+    });
+
+    it("replaces the history when a re-read starts outside it", async () => {
+      await pagedSession("pg-7", ["a", "b"], cursor("a"));
+      mocks.readSessionAt.mockResolvedValue({
+        entries: [entry("x"), entry("y")],
+        name: "",
+        earlier: cursor("x"),
+      });
+
+      await useChat.getState().refreshTranscript("pg-7", "y");
+
+      const session = useChat.getState().sessions["pg-7"]!;
+      expect(ids(session.entries)).toEqual(["x", "y"]);
+      expect(session.earlier).toEqual(cursor("x"));
+    });
+
+    it("drops a page read before a re-read replaced the history", async () => {
+      await pagedSession("pg-8", ["c"], cursor("c"));
+      const read = deferred<unknown>();
+      mocks.readSessionEarlier.mockReturnValue(read.promise);
+      mocks.readSessionAt.mockResolvedValue({
+        entries: [entry("x")],
+        name: "",
+        earlier: cursor("x"),
+      });
+
+      const load = useChat.getState().loadEarlier("pg-8");
+      await useChat.getState().refreshTranscript("pg-8", "x");
+      read.resolve({ entries: [entry("a"), entry("b")] });
+      await load;
+
+      const session = useChat.getState().sessions["pg-8"]!;
+      expect(ids(session.entries)).toEqual(["x"]);
+      expect(session.earlier).toEqual(cursor("x"));
+      expect(session.loadingEarlier).toBe(false);
+    });
+
+    it("loads the page before a splice without repeating an entry", async () => {
+      await pagedSession("pg-9", ["c", "d"], cursor("c"));
+      mocks.readSessionAt.mockResolvedValue({
+        entries: [entry("d"), entry("e")],
+        name: "",
+        earlier: cursor("d"),
+      });
+      await useChat.getState().refreshTranscript("pg-9", "e");
+      mocks.readSessionEarlier.mockResolvedValue({ entries: [entry("a"), entry("b")] });
+
+      await useChat.getState().loadEarlier("pg-9");
+
+      expect(mocks.readSessionEarlier).toHaveBeenCalledWith(
+        "/sessions/pg-9.jsonl",
+        cursor("c"),
+        expect.any(AbortSignal),
+      );
+      expect(ids(useChat.getState().sessions["pg-9"]!.entries)).toEqual(["a", "b", "c", "d", "e"]);
+    });
   });
 
   it("refreshes the context breakdown on demand", async () => {

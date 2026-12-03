@@ -779,6 +779,10 @@ export function App() {
   );
   // Stable, so memoized transcript rows do not re-render on every App render.
   const forkEntry = useCallback((entryId: string) => void handleFork(entryId), [handleFork]);
+  const loadEarlier = useCallback(() => {
+    const key = useChat.getState().activeKey;
+    if (key) void useChat.getState().loadEarlier(key);
+  }, []);
 
   const handleRename = useCallback(
     async (name: string) => {
@@ -1492,7 +1496,7 @@ export function App() {
               (items.length > 0 ||
                 active.streaming ||
                 active.status === "loading" ||
-                active.truncated ||
+                active.earlier ||
                 active.error) ? (
                 <ErrorBoundary
                   region="transcript"
@@ -1508,6 +1512,7 @@ export function App() {
                     uiFontSize={boot.settings.uiFontSize}
                     findSignal={findSignal}
                     onFork={forkEntry}
+                    onLoadEarlier={loadEarlier}
                   />
                 </ErrorBoundary>
               ) : (
@@ -1732,6 +1737,7 @@ export function App() {
                   <RightPanel
                     workspace={displayWorkspace}
                     session={active}
+                    onLoadEarlier={loadEarlier}
                     onClose={() => setRightOpen(false)}
                     trustRevision={trustRevision}
                     onRequestTrust={() => {

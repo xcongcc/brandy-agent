@@ -472,3 +472,6 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-105：被取代的面板搜索仍在解码每个会话
 **证据。** #22：一个工作区中有 150 个约 1.8 MB 的会话时，在 2 vCPU 的开发主机上，一次没有匹配的面板查询耗时 4.9–5.7 s（有负载时 6.7–16.8 s），其中 85% 花在 `encoding/json` 上，每行被解码三到四次。`Sessions.Search` 不接收上下文，页面也不传信号，所以每次防抖后的按键（180 ms）都会启动新的完整扫描，被取代的扫描则一直跑完。
 **规则。** 交互式查询接收调用的上下文；新的查询、关闭的界面或另一个工作区取代它时，由页面中止它（`.with({ signal })`，与 `PiConfig.listModels` 相同）。读取文件的循环在每次读取之前检查上下文，并限制单次读取的大小（`Search` 中为 64 KB）。解码 JSON 之前先过滤原始字节，并且不能让过滤拒绝真实的匹配：转小写写入单独的缓冲区，解码原始字节；查询含 JSON 会转义的字符（`"`、`\`、控制字符）或 U+FFFD 时不做过滤；会话中有其他字符的真实转义时直接解码；处理 ASCII 之外转小写后落入 ASCII 的字符（U+212A、U+0130）。由 `TestSearchStopsReadingAfterCancel`、`TestSearchPrefilterNeverRejectsAMatch` 和 `TestSearchDecodesOnlyCandidateSessions` 固定。
+### P-106：超大会话显示的是开头
+**证据。** #22：显示读取从 JSONL 开头开始，到 128 MB 停止，所以 200 MB 的会话显示的是最早的消息并附一条提示，永远看不到最新的消息。在 2 vCPU 的开发主机上它读取了 1.55 s，内存峰值 945 MB，向页面发送了 129 MB 的 JSON。
+**规则。** 从末尾按页读取只追加的日志，第一页按条目数和字节数设上限，而不是按文件大小。指向文件的游标保存偏移、该偏移处的 id 和会话头 id；使用前三者都要检查，并确认偏移位于行首。跳过没有换行结尾的最后一行。页面从整个历史推导的内容（上下文构成、待办）随第一页发送；只覆盖已加载条目的视图要说明这一点。由 `TestFirstPageReadsSameBytesForAnyHistoryLength`、`TestPagesConcatenateToActiveBranch` 和 `TestReadEarlierAfterRewrite` 固定。

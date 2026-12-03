@@ -1,4 +1,4 @@
-import type { ContextBreakdown, Entry, Model } from "../mygo";
+import type { ContextBreakdown, Cursor, Entry, Model } from "../mygo";
 import { APPROVAL_ENTRY } from "../lib/approval";
 import type { PermissionPolicy } from "../lib/types";
 import { oneLineTitle, userText } from "../lib/session-title";
@@ -52,9 +52,10 @@ export type ChatSession = {
   firstMessage: string;
   /**
    * Settled entries. They change only by appending to a copy of the same array
-   * (earlier entry objects kept, in order) or by replacing the array with a
-   * fresh read. Nothing edits an entry in place; the incremental transcript
-   * fold (createTranscriptFolder) relies on this.
+   * (earlier entry objects kept, in order), by prepending an earlier page into
+   * a new array, or by replacing the array with a fresh read. Nothing edits an
+   * entry in place; the incremental transcript fold (createTranscriptFolder)
+   * relies on this.
    */
   entries: Entry[];
   live: LiveAssistant | null;
@@ -73,8 +74,18 @@ export type ChatSession = {
   draftRevision?: number;
   stats?: SessionStats;
   context?: ContextBreakdown;
-  /** The transcript read stopped at the display limit; entries are its beginning. */
-  truncated?: boolean;
+  /**
+   * Where the loaded history begins: the cursor of the oldest loaded page, or
+   * undefined once the branch root is loaded (ADR-031).
+   */
+  earlier?: Cursor;
+  /** An earlier page is being read. */
+  loadingEarlier?: boolean;
+  /**
+   * The latest entry before the loaded history that carries a todo set, when
+   * the newest page has none; the todo list reads it before `entries`.
+   */
+  todoSnapshot?: Entry;
   commands: CommandInfo[];
   queues: { steering: string[]; followUp: string[] };
   /** pi's automatic retry after a model error; `retryAt` is when the next attempt starts. */

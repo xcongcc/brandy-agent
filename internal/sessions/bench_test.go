@@ -37,7 +37,7 @@ func BenchmarkRead1000Messages(b *testing.B) {
 	_ = f.Close()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		tr, err := Read(path)
+		tr, err := Read(b.Context(), path)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -121,4 +121,22 @@ func BenchmarkScanFileLargeNoTailRename(b *testing.B) {
 
 func BenchmarkScanFileLargeTailRename(b *testing.B) {
 	benchmarkScanFileLarge(b, true, "late title")
+}
+
+// BenchmarkReadFirstPageLarge reads the first page of a 64 MB session. Its
+// tool results have no assistant call, so the page grows to twice the limits
+// looking for one. Run it manually; testing.md records the numbers.
+func BenchmarkReadFirstPageLarge(b *testing.B) {
+	path, info := largeSession(b, false)
+	b.SetBytes(info.Size())
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tr, err := Read(b.Context(), path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if tr.Earlier == nil || len(tr.Entries) == 0 {
+			b.Fatalf("first page: %d entries, earlier %v", len(tr.Entries), tr.Earlier)
+		}
+	}
 }

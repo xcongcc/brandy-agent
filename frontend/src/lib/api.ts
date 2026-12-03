@@ -15,6 +15,7 @@ import {
   type AvailableModel,
   type Bootstrap,
   type Companion,
+  type Cursor,
   type Diagnostics,
   type Event,
   type Exit,
@@ -28,6 +29,7 @@ import {
   type MenuCommand,
   type Model,
   type Output,
+  type Page,
   type PiStatus,
   type Preferences,
   type PromptRequest,
@@ -200,9 +202,21 @@ export const api = {
     if (!insideShell && MOCK) return (await loadMock()).mockSearchSessions(query, signal);
     return Sessions.search.with({ signal })(workspace, query, limit);
   },
-  async readSession(path: string): Promise<Transcript> {
+  /**
+   * Reads the newest page of a session's history. Aborting the signal
+   * cancels the Go read and rejects the promise.
+   */
+  async readSession(path: string, signal?: AbortSignal): Promise<Transcript> {
     if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
-    return Sessions.read(path);
+    return signal ? Sessions.read.with({ signal })(path) : Sessions.read(path);
+  },
+  /**
+   * Reads the page of history before `cursor`. It rejects with "session
+   * history changed" when the file no longer matches the cursor.
+   */
+  async readSessionEarlier(path: string, cursor: Cursor, signal: AbortSignal): Promise<Page> {
+    if (!insideShell && MOCK) return (await loadMock()).mockReadEarlier(cursor, signal);
+    return Sessions.readEarlier.with({ signal })(path, cursor);
   },
   async summarySession(path: string): Promise<Summary> {
     if (!insideShell && MOCK) return (await loadMock()).mockSummary();

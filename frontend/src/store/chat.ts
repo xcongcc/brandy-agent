@@ -1,7 +1,7 @@
 import { toast } from "../lib/toast";
 import { create } from "zustand";
 
-import type { Event, Model, SessionInfo, Transcript } from "../mygo";
+import type { Cursor, Event, Model, Page, SessionInfo, Transcript } from "../mygo";
 import { api } from "../lib/api";
 import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
@@ -27,8 +27,14 @@ import {
 
 export type { ChatSession, SessionStatus } from "./session-reducer";
 
-// Message of sessions.ErrLeafNotLoaded in internal/sessions.
-const LEAF_NOT_LOADED = "session leaf is not in the history read";
+// Messages of sessions.ErrLeafNotFound and sessions.ErrHistoryChanged in
+// internal/sessions.
+const LEAF_NOT_FOUND = "session leaf is not in the session file";
+const HISTORY_CHANGED = "session history changed";
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** The draft of a chat that has not started yet. */
 export type BlankDraft = { text: string; attachments: Attachment[] };
@@ -74,6 +80,12 @@ type Store = {
   ) => Promise<void>;
   dismissDialog: (key: string, dialogId: string) => void;
   refreshTranscript: (key: string, leafId?: string) => Promise<void>;
+  /**
+   * Prepends the page of history before the oldest loaded entry. A call while
+   * one is loading, or without an earlier page, does nothing; failures are
+   * shown as toasts.
+   */
+  loadEarlier: (key: string) => Promise<void>;
   refreshContext: (key: string) => Promise<void>;
   fork: (key: string, entryId: string) => Promise<boolean>;
   clone: (key: string) => Promise<boolean>;
@@ -114,6 +126,54 @@ const closedSessions = new Set<string>();
 // running from before a window reload) are dropped.
 let pendingStarts = 0;
 const MAX_EARLY_EVENTS = 256;
+
+// History reads in flight by session key. Closing or replacing the session
+// aborts them, which cancels the Go read.
+const historyReads = new Map<string, Set<AbortController>>();
+
+function trackRead(key: string): AbortController {
+  const controller = new AbortController();
+  let reads = historyReads.get(key);
+  if (!reads) historyReads.set(key, (reads = new Set()));
+  reads.add(controller);
+  return controller;
+}
+
+function untrackRead(key: string, controller: AbortController) {
+  const reads = historyReads.get(key);
+  reads?.delete(controller);
+  if (reads?.size === 0) historyReads.delete(key);
+}
+
+function abortReads(key: string) {
+  for (const controller of historyReads.get(key) ?? []) controller.abort();
+  historyReads.delete(key);
+}
+
+function sameCursor(a: Cursor | undefined, b: Cursor): boolean {
+  return a?.before === b.before && a.offset === b.offset && a.header === b.header;
+}
+
+/**
+ * The history after the newest page is read again. When the page starts at
+ * an entry already loaded, the earlier pages stay and the page replaces what
+ * follows that entry, so the view does not jump; `earlier` keeps the cursor
+ * of the oldest loaded page. Otherwise the page replaces the history: the
+ * leaf moved to another branch, or more than a page was written since.
+ */
+function withNewestPage(
+  cur: ChatSession,
+  tr: Transcript,
+): Pick<ChatSession, "entries" | "earlier" | "todoSnapshot"> {
+  const first = tr.entries[0];
+  const at = first ? cur.entries.findIndex((entry) => entry.id === first.id) : -1;
+  if (at < 0) return { entries: tr.entries, earlier: tr.earlier, todoSnapshot: tr.todoSnapshot };
+  return {
+    entries: [...cur.entries.slice(0, at), ...tr.entries],
+    earlier: cur.earlier,
+    todoSnapshot: tr.todoSnapshot,
+  };
+}
 
 function releaseStart() {
   pendingStarts--;
@@ -225,7 +285,11 @@ export const useChat = create<Store>((set, get) => ({
     }));
 
     // Fast transcript first; pi starts in parallel.
-    const readPromise = api.readSession(path).catch(() => null);
+    const read = trackRead(tempKey);
+    const readPromise = api
+      .readSession(path, read.signal)
+      .catch(() => null)
+      .finally(() => untrackRead(tempKey, read));
     pendingStarts++;
     const startPromise = api.startSession({ path, cwd });
     void readPromise.then((tr) => {
@@ -242,7 +306,8 @@ export const useChat = create<Store>((set, get) => ({
               name: tr.name,
               firstMessage: tr.firstMessage,
               context: tr.context,
-              truncated: tr.truncated,
+              earlier: tr.earlier,
+              todoSnapshot: tr.todoSnapshot,
             },
           },
         };
@@ -269,7 +334,10 @@ export const useChat = create<Store>((set, get) => ({
           name: info.name,
           firstMessage: transcript ? transcript.firstMessage : s.firstMessage,
           context: s.context ?? transcript?.context,
-          truncated: s.entries.length > 0 ? s.truncated : transcript?.truncated,
+          earlier: s.entries.length > 0 ? s.earlier : transcript?.earlier,
+          todoSnapshot: s.entries.length > 0 ? s.todoSnapshot : transcript?.todoSnapshot,
+          // An earlier page read under the provisional key is aborted below.
+          loadingEarlier: undefined,
           draft: s.draft || loadDraft({ ...s, path: info.file || path }),
           model: info.model,
           thinking: info.thinkingLevel,
@@ -290,6 +358,7 @@ export const useChat = create<Store>((set, get) => ({
           orphan: withoutOrphan(state.orphan, info.id),
         };
       });
+      abortReads(tempKey);
       if (!kept) {
         closeLateStart(info.id);
         return;
@@ -415,6 +484,7 @@ export const useChat = create<Store>((set, get) => ({
   async close(key) {
     const s = get().sessions[key];
     if (!s) return;
+    abortReads(key);
     if (s.appId) {
       closedSessions.add(s.appId);
       await api.closeSession(s.appId).catch(() => {});
@@ -553,37 +623,63 @@ export const useChat = create<Store>((set, get) => ({
     try {
       tr = await api.readSessionAt(s.path, leafId ?? "");
     } catch (error) {
-      if (!String(error instanceof Error ? error.message : error).includes(LEAF_NOT_LOADED)) {
-        throw error;
-      }
-      // pi has already moved; keep the shown history and say it is partial.
-      set((state) => {
-        const cur = state.sessions[key];
-        if (!cur) return state;
-        return { sessions: { ...state.sessions, [key]: { ...cur, truncated: true } } };
-      });
+      if (!errorText(error).includes(LEAF_NOT_FOUND)) throw error;
+      // pi has moved to an entry it has not written; keep the shown history.
       throw new Error(
         t(
-          "Moved in pi, but that point is beyond the history brandy can read. The shown history is unchanged.",
+          "Moved in pi, but that point is not in the session file yet. The shown history is unchanged.",
         ),
         { cause: error },
       );
     }
     set((state) => {
       const cur = state.sessions[key];
-      if (!cur) return state;
+      if (!cur || cur.path !== s.path) return state;
       return {
         sessions: {
           ...state.sessions,
-          [key]: {
-            ...cur,
-            entries: tr.entries,
-            context: tr.context,
-            truncated: tr.truncated,
-          },
+          [key]: { ...cur, ...withNewestPage(cur, tr), context: tr.context },
         },
       };
     });
+  },
+
+  async loadEarlier(key) {
+    const s = get().sessions[key];
+    const cursor = s?.earlier;
+    if (!s?.path || !cursor || s.loadingEarlier) return;
+    const path = s.path;
+    const read = trackRead(key);
+    const update = (change: (cur: ChatSession) => Partial<ChatSession>) =>
+      set((state) => {
+        const cur = state.sessions[key];
+        if (!cur) return state;
+        return { sessions: { ...state.sessions, [key]: { ...cur, ...change(cur) } } };
+      });
+    update(() => ({ loadingEarlier: true }));
+    let page: Page;
+    try {
+      page = await api.readSessionEarlier(path, cursor, read.signal);
+    } catch (error) {
+      untrackRead(key, read);
+      update(() => ({ loadingEarlier: false }));
+      if (read.signal.aborted) return;
+      if (errorText(error).includes(HISTORY_CHANGED)) await readNewestAgain(key, path);
+      else toast.error(t("Could not load earlier messages"), { description: errorText(error) });
+      return;
+    }
+    untrackRead(key, read);
+    // A re-read that replaced the history, or a replaced session, made the
+    // page stale; the entries it would prepend are gone or already shown.
+    update((cur) =>
+      cur.path === path && sameCursor(cur.earlier, cursor)
+        ? {
+            entries: [...page.entries, ...cur.entries],
+            earlier: page.earlier,
+            loadingEarlier: false,
+          }
+        : { loadingEarlier: false },
+    );
   },
 
   async refreshContext(key) {
@@ -864,11 +960,47 @@ export function startAgentEvents(): () => void {
   return agentEvents;
 }
 
+/**
+ * Replaces the history with the newest page after pi rewrote the session
+ * file (a migration on open) or the file was replaced, and says so. The
+ * leaf is pi's current one, which tree navigation may have moved off the
+ * file's last entry.
+ */
+async function readNewestAgain(key: string, path: string) {
+  try {
+    const appId = useChat.getState().sessions[key]?.appId;
+    const raw = appId ? ((await api.getEntries(appId)) as { leafId?: string } | null) : null;
+    const tr = await api.readSessionAt(path, raw?.leafId ?? "");
+    let replaced = false;
+    useChat.setState((state) => {
+      const cur = state.sessions[key];
+      if (!cur || cur.path !== path) return state;
+      replaced = true;
+      return {
+        sessions: {
+          ...state.sessions,
+          [key]: {
+            ...cur,
+            entries: tr.entries,
+            earlier: tr.earlier,
+            todoSnapshot: tr.todoSnapshot,
+            context: tr.context,
+          },
+        },
+      };
+    });
+    if (replaced) toast.info(t("The session file changed. Showing its latest messages."));
+  } catch (error) {
+    toast.error(t("Could not load earlier messages"), { description: errorText(error) });
+  }
+}
+
 // pi reuses the app id but reports the destination's companion before the
 // fork/clone response returns its path. Commit the two together.
 async function replaceSession(key: string, switchPi: (appId: string) => Promise<SessionInfo>) {
   const current = useChat.getState().sessions[key];
   if (!current?.appId || current.replacement || current.submitting) return false;
+  abortReads(key);
   useChat.setState((state) => ({
     sessions: { ...state.sessions, [key]: { ...current, replacement: {} } },
   }));
@@ -903,7 +1035,9 @@ async function replaceSession(key: string, switchPi: (appId: string) => Promise<
               model: info.model,
               entries: tr?.entries ?? [],
               context: tr?.context,
-              truncated: tr?.truncated,
+              earlier: tr?.earlier,
+              todoSnapshot: tr?.todoSnapshot,
+              loadingEarlier: undefined,
               live: null,
               streaming: info.streaming,
               persisted: true,

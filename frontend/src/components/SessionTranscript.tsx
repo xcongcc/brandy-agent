@@ -4,7 +4,7 @@ import {
   useVirtualizer,
   type Range,
 } from "@tanstack/react-virtual";
-import { ArrowDown, Check, CircleAlert, Copy, GitFork, Loader2 } from "lucide-react";
+import { ArrowDown, Check, CircleAlert, Copy, GitFork, History, Loader2 } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -24,11 +24,13 @@ import type { ChatSession } from "../store/chat";
 import { cn } from "../lib/cn";
 import { copyText } from "../lib/clipboard";
 import { messageTime } from "../lib/format";
+import { focusIsLost } from "../lib/focus-return";
 import { getLocale, subscribeLocale, t } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { localizeStartError } from "../lib/start-errors";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
+import { EarlierNotice } from "./EarlierNotice";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
 
@@ -38,6 +40,7 @@ export function SessionTranscript({
   uiFontSize,
   findSignal = 0,
   onFork,
+  onLoadEarlier,
 }: {
   session: ChatSession;
   items: ChatItem[];
@@ -46,12 +49,23 @@ export function SessionTranscript({
   /** Changes when the user asks to find in the chat; the find bar opens or takes focus. */
   findSignal?: number;
   onFork?: (entryId: string) => void;
+  /** Loads the page of history before the loaded entries (ADR-031). */
+  onLoadEarlier?: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const viewportBinding = useRef<ReturnType<typeof bindTranscriptViewport> | null>(null);
   const [following, setFollowing] = useState(true);
   const hasItems = items.length > 0;
+  const canLoadEarlier = Boolean(session.earlier && onLoadEarlier);
+  // Reaching the top loads the earlier page only once the first scroll to the
+  // latest message has happened; before it the window starts at the top.
+  const settled = useRef(false);
+  const loadFromTop = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    loadFromTop.current = canLoadEarlier && !session.loadingEarlier ? onLoadEarlier : undefined;
+  }, [canLoadEarlier, session.loadingEarlier, onLoadEarlier]);
+  const [focusFirstRow, setFocusFirstRow] = useState(false);
   // The row that holds keyboard focus stays mounted when it scrolls out of the
   // window, or its focused Copy or Fork button would drop focus to the page
   // (P-095). Focus is tracked in a ref, so focus moves render nothing.
@@ -65,6 +79,8 @@ export function SessionTranscript({
   const rangeExtractor = useCallback(
     (range: Range) => {
       const indexes = defaultRangeExtractor(range);
+      // The first row is about to take focus from the Load earlier button.
+      if (focusFirstRow && items.length > 0 && !indexes.includes(0)) indexes.unshift(0);
       const focused = focusedRow.current;
       if (!focused) return indexes;
       // Rows shift when a standalone result row is folded into its call, so
@@ -78,7 +94,7 @@ export function SessionTranscript({
       if (indexes.includes(index)) return indexes;
       return [...indexes, index].sort((a, b) => a - b);
     },
-    [items],
+    [items, focusFirstRow],
   );
   const trackFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const row = (event.target as Element).closest<HTMLElement>("[data-index]");
@@ -99,8 +115,15 @@ export function SessionTranscript({
     getItemKey: (index) => items[index]?.id ?? index,
     overscan: 8,
     rangeExtractor,
-    paddingStart: 24,
+    paddingStart: canLoadEarlier ? PADDING_START + LOAD_EARLIER_HEIGHT : PADDING_START,
     paddingEnd: 40,
+    // A scroll event, not polling: the window reaching the first row loads
+    // the earlier page.
+    onChange(instance) {
+      if (settled.current && instance.range?.startIndex === 0 && loadFromTop.current) {
+        queueMicrotask(() => loadFromTop.current?.());
+      }
+    },
     scrollToFn(offset, options, instance) {
       const write = () => elementScroll(offset, options, instance);
       const binding = viewportBinding.current;
@@ -142,12 +165,69 @@ export function SessionTranscript({
     viewportBinding.current?.remeasure();
   }, [uiFontSize]);
 
-  const truncatedNote = (
-    <span className="flex items-center gap-1.5 text-label text-subtle">
-      <CircleAlert size={13} className="shrink-0" />
-      {t("History is too long to read in full. Showing the beginning.")}
-    </span>
-  );
+  // An earlier page prepends rows, and the root page removes the Load earlier
+  // row. The rows already shown keep their place on screen: every one of them
+  // moved by the same amount, so the scroll offset moves with the old first
+  // row. Sizes are cached by row id, so the
+  // old rows keep their measured heights.
+  const firstRow = useRef<{ id: string; start: number } | null>(null);
+  const loadButtonFocused = useRef(false);
+  const hadLoadButton = useRef(canLoadEarlier);
+  useLayoutEffect(() => {
+    const prev = firstRow.current;
+    if (prev) {
+      const index = items[0]?.id === prev.id ? 0 : items.findIndex((item) => item.id === prev.id);
+      const moved = index >= 0 ? virtualizer.measurementsCache[index] : undefined;
+      const viewport = scrollRef.current;
+      if (moved && viewport && moved.start !== prev.start) {
+        virtualizer.scrollToOffset(viewport.scrollTop + moved.start - prev.start);
+      }
+    }
+    const first = virtualizer.measurementsCache[0];
+    firstRow.current = first && items[0] ? { id: items[0].id, start: first.start } : null;
+    // The Load earlier button leaves once the root is loaded. If it held
+    // focus, focus moves to the first new row instead of falling to the page.
+    if (hadLoadButton.current && !canLoadEarlier && loadButtonFocused.current && focusIsLost()) {
+      setFocusFirstRow(true);
+    }
+    if (!canLoadEarlier) loadButtonFocused.current = false;
+    hadLoadButton.current = canLoadEarlier;
+  }, [items, canLoadEarlier, virtualizer]);
+  useLayoutEffect(() => {
+    if (!focusFirstRow) return;
+    const row = contentRef.current?.querySelector<HTMLElement>('[data-index="0"]');
+    if (row) {
+      row.tabIndex = -1;
+      row.focus();
+    }
+    setFocusFirstRow(false);
+  }, [focusFirstRow]);
+
+  const settleOnScroll = useCallback(() => {
+    const viewport = scrollRef.current;
+    if (!settled.current && viewport) {
+      settled.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1;
+    }
+  }, []);
+
+  const loadEarlierButton = canLoadEarlier ? (
+    <Button
+      variant="ghost"
+      size="sm"
+      // Not disabled while loading: a disabled button drops keyboard focus.
+      aria-disabled={session.loadingEarlier || undefined}
+      onFocus={() => (loadButtonFocused.current = true)}
+      onBlur={(event) => {
+        if (event.relatedTarget) loadButtonFocused.current = false;
+      }}
+      onClick={() => {
+        if (!session.loadingEarlier) onLoadEarlier?.();
+      }}
+    >
+      {session.loadingEarlier ? <Loader2 className="animate-spin" /> : <History />}
+      {session.loadingEarlier ? t("Loading earlier messages…") : t("Load earlier messages")}
+    </Button>
+  ) : null;
 
   if (!hasItems) {
     return (
@@ -162,8 +242,8 @@ export function SessionTranscript({
             <span className="max-w-[420px] text-center text-danger">
               {localizeStartError(session.error ?? "")}
             </span>
-          ) : session.truncated ? (
-            truncatedNote
+          ) : loadEarlierButton ? (
+            loadEarlierButton
           ) : (
             <>
               <span className="text-body text-subtle">{t("New chat")}</span>
@@ -177,12 +257,9 @@ export function SessionTranscript({
 
   return (
     <div className="relative flex h-full flex-col">
-      {session.truncated ? (
-        <div className="mx-auto w-full max-w-chat shrink-0 px-7 pt-3">{truncatedNote}</div>
-      ) : null}
       {find.open ? (
         <div className="pointer-events-none absolute inset-x-0 top-2 z-10">
-          <div className="mx-auto flex w-full max-w-chat justify-end px-5">
+          <div className="mx-auto flex w-full max-w-chat flex-col items-end gap-1 px-5">
             <ErrorBoundary
               region="transcript-find"
               fallback={({ reset, repeated }) => (
@@ -197,6 +274,13 @@ export function SessionTranscript({
             >
               <TranscriptFindBar find={find} />
             </ErrorBoundary>
+            {canLoadEarlier && onLoadEarlier ? (
+              <EarlierNotice
+                loading={session.loadingEarlier}
+                onLoad={onLoadEarlier}
+                className="pointer-events-auto rounded-lg border border-border bg-surface px-2 py-1 shadow-popover"
+              />
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -210,6 +294,7 @@ export function SessionTranscript({
         aria-label={t("Messages")}
         onFocus={trackFocus}
         onBlur={clearFocus}
+        onScroll={settleOnScroll}
         className="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2"
       >
         <div
@@ -217,6 +302,14 @@ export function SessionTranscript({
           className="relative w-full"
           style={{ height: virtualizer.getTotalSize() }}
         >
+          {loadEarlierButton ? (
+            <div
+              className="absolute inset-x-0 top-0 flex items-end justify-center"
+              style={{ height: PADDING_START + LOAD_EARLIER_HEIGHT }}
+            >
+              {loadEarlierButton}
+            </div>
+          ) : null}
           {virtualizer.getVirtualItems().map((virtualRow) => {
             const item = items[virtualRow.index];
             if (!item) return null;
@@ -271,6 +364,10 @@ export function SessionTranscript({
     </div>
   );
 }
+
+// The space above the first row, and the Load earlier row above it.
+const PADDING_START = 24;
+const LOAD_EARLIER_HEIGHT = 40;
 
 // Memoized so a settled row whose object is unchanged does not render again
 // while the chat streams. memo also stops LocaleRoot's re-render here, and rows

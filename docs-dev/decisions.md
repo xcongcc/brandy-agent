@@ -339,6 +339,7 @@ defaults and is reported, never silently overwritten.
 | App bundle excluding pi | < 30 MB |
 | Session switch (cached) | < 100 ms |
 | Session list title scan, 64 MB file without a tail rename (warm) | < 50 ms |
+| First history page of any session (warm), excluding the walk back to the latest compaction and todo set (ADR-031) | < 150 ms |
 
 Measured on the delivery machine. Regressions are recorded in `testing.md`.
 
@@ -1320,3 +1321,60 @@ exchange (nothing independent to compare); partial degradation per API
 (partial approvals are worse than none); typechecking the bridge against
 pi's `.d.ts` (the bridge reads events as `any`, so it catches almost
 nothing).
+
+---
+
+## ADR-031 — Read session history tail-first in pages
+
+**Context.** Opening a session read the JSONL from the start, up to 128 MB,
+and sent the whole active branch to the page. On a 2 vCPU development host a
+200 MB session took 1.55 s to read and 0.78 s to encode, peaked at 945 MB of
+Go memory, sent 129 MB of JSON (267 ms to parse in JSC), and still showed only
+the beginning of the history with a note, never the latest messages (#22).
+
+**Decision.** `Sessions.Read` and `ReadAt` return only the newest page of the
+active branch, and `Sessions.ReadEarlier` returns the page before a cursor.
+
+- A page holds at most 1,000 entries or 2 MiB of lines, and always at least
+  one entry, so an oversized leaf line is still shown.
+- Go reads the file backward from the end in 64 KB blocks, follows
+  `parentId` from the leaf, and decodes only the lines that hold the wanted
+  id (or a JSON escape). A final line without a newline, or one that does not
+  decode, is being written and is skipped.
+- A page does not start with a tool result or approval whose call is on an
+  earlier page: when a page is full it grows back to the calls of its
+  results, up to twice the limits. A user message ends that search.
+- The cursor is `{before, offset, header}`: the id of the oldest loaded entry,
+  the offset of its line, and the header id. `ReadEarlier` checks that the
+  header is the same, that the offset is inside the file and at a line start,
+  and that the line there has the id. Otherwise it returns `session history
+  changed`; the page reads the newest page again and says so. Appends keep
+  cursors valid; a rewrite invalidates them.
+- The first page also carries what the page cannot rebuild from loaded
+  entries. The context breakdown folds the system lines back to the nearest
+  compaction with a prompt snapshot, which replaces everything before it, as
+  in pi. `todoSnapshot` is the newest entry before the page that sets the todo
+  list, as a raw entry; only lines that hold `"tasks"` or `"todos"` (or an
+  escape) are decoded. The page folds it before its own entries.
+- The page prepends an earlier page when the reader reaches the top, after
+  the first scroll to the latest message, or on Load earlier. It applies a
+  page only if the path and cursor still match. A re-read after a turn or a
+  tree move splices: when the new page's oldest entry is already loaded, the
+  loaded entries before it stay, with the oldest cursor.
+- There is no index file. Name and first message come from the cached
+  summary scan.
+
+**Consequences.** On the same host the first page of a 200 MB session with a
+compaction and a todo set in its last 4 MB reads in about 100 ms, peaks at
+18 MB, and sends 2 MB (4 ms to parse, 1.4 ms to fold). The cost is the page
+plus the bytes since the latest compaction and todo set. A session that never
+set a todo list walks to its root to prove that, about 4.3 ms per MB here
+(860 ms at 200 MB), with constant memory. Find in chat and the Agents tab
+cover loaded entries only and say so, with a Load earlier action. Leaf moves
+to an entry not yet written are reported as not found instead of not loaded.
+
+**Alternatives.** Keep the 128 MB front read (shows the wrong end of the
+history); an index sidecar of entry offsets (a second file to keep in step
+with pi's writes, for little gain over a backward read); send the whole
+branch and virtualize only the DOM (the cost is in reading, encoding, and
+parsing, not rendering); compute todos in Go (duplicates `extractTodos`).

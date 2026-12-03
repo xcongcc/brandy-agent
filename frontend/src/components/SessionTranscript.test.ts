@@ -188,7 +188,7 @@ describe("find in chat", () => {
   beforeEach(stubLayout);
   afterEach(restoreLayout);
 
-  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const session = { status: "ready" } as unknown as ChatSession;
 
   function transcript(count: number, texts: Record<number, string>): ChatItem[] {
     return Array.from({ length: count }, (_, i) => ({
@@ -376,7 +376,7 @@ describe("transcript rows", () => {
   });
   afterEach(restoreLayout);
 
-  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const session = { status: "ready" } as unknown as ChatSession;
   const user: ChatItem = {
     kind: "user",
     id: "u1",
@@ -446,7 +446,7 @@ describe("long transcript", () => {
 
   // Mirrors the overscan passed to useVirtualizer in SessionTranscript.
   const OVERSCAN = 8;
-  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const session = { status: "ready" } as unknown as ChatSession;
 
   async function mountedRows(count: number) {
     const items: ChatItem[] = Array.from({ length: count }, (_, i) => ({
@@ -478,7 +478,7 @@ describe("transcript semantics", () => {
   beforeEach(stubLayout);
   afterEach(restoreLayout);
 
-  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const session = { status: "ready" } as unknown as ChatSession;
   const users = (count: number): ChatItem[] =>
     Array.from({ length: count }, (_, i) => ({
       kind: "user" as const,
@@ -571,7 +571,7 @@ describe("focused row after the list shifts", () => {
   beforeEach(stubLayout);
   afterEach(restoreLayout);
 
-  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+  const session = { status: "ready" } as unknown as ChatSession;
 
   it("keeps the focused message when an earlier row is removed", async () => {
     const items: ChatItem[] = Array.from({ length: 300 }, (_, i) => ({
@@ -599,5 +599,129 @@ describe("focused row after the list shifts", () => {
     expect(copy.isConnected).toBe(true);
     expect(document.activeElement).toBe(copy);
     expect(copy.closest("[data-index]")?.getAttribute("data-index")).toBe("298");
+  });
+});
+
+// History loads tail-first in pages (ADR-031).
+describe("earlier pages", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
+
+  const earlier = { before: "u0", offset: 100, header: "h" };
+  const rows = (from: number, to: number): ChatItem[] =>
+    Array.from({ length: to - from }, (_, i) => ({
+      kind: "user" as const,
+      id: `u${from + i}`,
+      text: `message ${from + i}`,
+      images: [],
+    }));
+
+  async function draw(
+    items: ChatItem[],
+    session: Partial<ChatSession>,
+    onLoadEarlier: () => void,
+    findSignal = 0,
+  ) {
+    if (!root) {
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+    }
+    await act(async () =>
+      root!.render(
+        createElement(SessionTranscript, {
+          session: { status: "ready", ...session } as ChatSession,
+          items,
+          onLoadEarlier,
+          findSignal,
+        }),
+      ),
+    );
+    return getByRole(document.body, "region", { name: "Messages" });
+  }
+
+  async function scroll(scroller: HTMLElement, top: number) {
+    await act(async () => {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => {});
+  }
+
+  const bottom = (scroller: HTMLElement) => scroller.scrollHeight - scroller.clientHeight;
+  const rowTop = (id: string, scroller: HTMLElement) => {
+    const row = [...document.querySelectorAll<HTMLElement>("[data-index]")].find((el) =>
+      el.textContent?.includes(`message ${id.slice(1)}`),
+    );
+    return Number.parseFloat(row!.style.transform.replace("translateY(", "")) - scroller.scrollTop;
+  };
+
+  it("loads from the top only after the first scroll to the latest message", async () => {
+    const onLoadEarlier = vi.fn();
+    // The first render shows the top rows before the scroll to the latest.
+    const scroller = await draw(rows(100, 400), { earlier }, onLoadEarlier);
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    await scroll(scroller, bottom(scroller));
+    await scroll(scroller, ROW * 3);
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    await scroll(scroller, 0);
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+
+    // Without an earlier page, reaching the top loads nothing.
+    await draw(rows(100, 400), {}, onLoadEarlier);
+    await scroll(scroller, bottom(scroller));
+    await scroll(scroller, 0);
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the shown rows in place and the window bounded when a page is prepended", async () => {
+    const onLoadEarlier = vi.fn();
+    const scroller = await draw(rows(100, 400), { earlier }, onLoadEarlier);
+    await scroll(scroller, ROW * 20);
+    const before = rowTop("u125", scroller);
+
+    await draw(rows(50, 400), { earlier }, onLoadEarlier);
+    await act(async () => {});
+    expect(rowTop("u125", scroller)).toBe(before);
+    // The window, a row cut at each edge, and the overscan.
+    const bound = Math.ceil(VIEW / ROW) + 1 + 2 * 8;
+    expect(document.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(bound);
+
+    // The root page also removes the Load earlier row above the rows.
+    await draw(rows(0, 400), {}, onLoadEarlier);
+    await act(async () => {});
+    expect(rowTop("u125", scroller)).toBe(before);
+  });
+
+  it("moves focus to the first new row when the Load earlier button leaves", async () => {
+    const onLoadEarlier = vi.fn();
+    await draw(rows(100, 110), { earlier }, onLoadEarlier);
+    const button = getByRole(document.body, "button", { name: "Load earlier messages" });
+    await act(async () => button.focus());
+    await act(async () => button.click());
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+
+    await draw(rows(100, 110), { earlier, loadingEarlier: true }, onLoadEarlier);
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+
+    await draw(rows(90, 110), {}, onLoadEarlier);
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement?.getAttribute("data-index")).toBe("0");
+    expect(document.activeElement?.textContent).toContain("message 90");
+  });
+
+  it("tells find in chat that earlier messages are not loaded", async () => {
+    const onLoadEarlier = vi.fn();
+    await draw(rows(100, 110), { earlier }, onLoadEarlier, 0);
+    await draw(rows(100, 110), { earlier }, onLoadEarlier, 1);
+    const notice = document.querySelector<HTMLElement>('[data-slot="earlier-notice"]');
+    expect(notice?.textContent).toContain("Earlier messages are not loaded.");
+    await act(async () => getByRole(notice!, "button", { name: "Load earlier" }).click());
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+
+    await draw(rows(0, 110), {}, onLoadEarlier, 1);
+    expect(document.querySelector('[data-slot="earlier-notice"]')).toBeNull();
   });
 });
