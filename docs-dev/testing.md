@@ -29,8 +29,8 @@ bun run test:smoke
 | bridge | `bun run test:bridge` | Approval rules, plan mode, path checks |
 | Go unit | `go test ./internal/... .` | Settings, trust, sessions, MCP, pi configuration, files, Git, auth, process, menu labels |
 | Release script | `sh scripts/test-release-verify.sh` | Draft asset checks in `scripts/release.sh` against synthetic drafts and a stub `gh`; release candidate versions in `publish` and the suggested version |
-| Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, release asset staging and assembly, release candidate update notes |
-| Workflows | `bun test scripts/workflows.test.ts` | Actions pinned to commit SHAs; the release waits for the full CI; the update key only in the npm-free `package` step. Built-in failing examples show each rule catches its regression |
+| Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, installer payloads against the update archive, Debian and rpm metadata, release asset staging and assembly (including the update key check), release candidate update notes |
+| Workflows | `bun test scripts/workflows.test.ts` | Actions pinned to commit SHAs; the release waits for the full CI; the update key only in the npm-free `package.yml` step; CI packages with a disposable key and no secrets; the signing step's script under each mode. Built-in failing examples show each rule catches its regression |
 | Go test report | `bun test scripts/go-test-report.test.ts` | The Windows skip check: failed test output, unlisted and stale skips, package-level skips ignored, no comparison when a package has no result, subtest names with spaces, the build-tagged file list |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
 | Browser smoke | `bun run test:smoke` | On the mock page in Google Chrome: loads without console errors, switches a chat, sends a message and waits for the streamed reply, runs a palette command by keyboard, an approval takes focus and is answered by keyboard, Settings by shortcut, English to Chinese, and axe on the start page |
@@ -371,8 +371,9 @@ Recorded measurements:
 
 - Go format, module tidiness, build, vet, and tests under `-race`.
 - Six cross-compile targets (build only).
-- Frontend format, lint, type checks, bridge tests, the real pi tests (`scripts/test-real-pi.sh`, with Go from `go.mod` without the Go cache and Node 22.23.5), Vitest, the browser smoke (after `google-chrome --version`), release helper and workflow tests, and build. The browser smoke uses the runner image's Google Chrome; `release.yml` calls `ci.yml`, so a broken Chrome on the runner image also blocks a release.
+- Frontend format, lint, type checks, bridge tests, the real pi tests (`scripts/test-real-pi.sh`, with Go from `go.mod` without the Go cache and Node 22.23.5), Vitest, the browser smoke (after `google-chrome --version`), release helper and workflow tests, and the release's web step (`release.sh web`: build, crash probe check, notices), uploaded as `ci-web`. The browser smoke uses the runner image's Google Chrome; `release.yml` calls `ci.yml`, so a broken Chrome on the runner image also blocks a release.
 - Documentation build.
+- The Windows and Linux packages (`package / windows`, `package / linux`): `.github/workflows/package.yml`, the release's packaging workflow, signed with a disposable update key. It builds the NSIS installers, deb, rpm, and update archives for amd64 and arm64 on Linux, verifies the update manifests, and checks each installer's payload against its update archive and the Debian and rpm metadata. Nothing is installed or launched. See [Release workflow](release.md#release-workflow).
 - Windows Go vet and tests for the whole module under `-race` (`windows-go`), with the skip check above. They include `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown) and `internal/app` (pi resolution with the fake pi).
 - macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, `internal/agent`, and `internal/app` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; the `frontend` job runs them.
 
@@ -382,7 +383,7 @@ Recorded measurements:
 
 ## Known gaps
 
-- Windows and Linux lack full runtime QA.
+- Windows and Linux lack full runtime QA. CI builds and statically inspects their installers on every change, but does not install or launch them.
 - The packaged WKWebView has no automated UI test.
 - The update install path needs manual verification.
 
