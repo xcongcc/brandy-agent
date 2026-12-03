@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"time"
 )
 
 // readyAddrEnv carries the loopback address of the leave-descendant fixture's
@@ -20,6 +21,10 @@ func readiness(cmd *exec.Cmd) (wait func() error, err error) {
 	cmd.Env = append(cmd.Env, readyAddrEnv+"="+listener.Addr().String())
 	return func() error {
 		defer listener.Close()
+		// A descendant that died never connects.
+		if err := listener.(*net.TCPListener).SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return err
+		}
 		conn, err := listener.Accept()
 		if err != nil {
 			return err
