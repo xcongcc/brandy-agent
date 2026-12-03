@@ -81,6 +81,24 @@ async function withPalette(
   }
 }
 
+async function waitForInputFocus(input: HTMLInputElement) {
+  if (document.activeElement === input) return;
+  const listener = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      input.addEventListener("focus", () => resolve(), { once: true, signal: listener.signal });
+      deadline = setTimeout(
+        () => reject(new Error("Command palette search did not receive focus")),
+        2_000,
+      );
+    });
+  } finally {
+    clearTimeout(deadline);
+    listener.abort();
+  }
+}
+
 function press(input: HTMLInputElement, key: string) {
   act(() => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
@@ -126,6 +144,7 @@ it("moves through rows in the order they are shown", async () =>
     expect(shown).toEqual(["new", "tree", "clone", "open", "worktrees", "login"]);
     expect(highlighted()).toEqual(["new"]);
     expect(active(input)).toBe("new");
+    await waitForInputFocus(input);
     const seen = [];
     for (let step = 0; step < shown.length - 1; step++) {
       await act(() => userEvent.keyboard("{ArrowDown}"));
@@ -138,7 +157,8 @@ it("moves through rows in the order they are shown", async () =>
   }));
 
 it("runs the highlighted row on Enter", async () =>
-  withPalette(async (_, run) => {
+  withPalette(async (input, run) => {
+    await waitForInputFocus(input);
     await act(() => userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}"));
     expect(highlighted()).toEqual(["open"]);
     await act(() => userEvent.keyboard("{Enter}"));
