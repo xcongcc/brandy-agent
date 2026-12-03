@@ -21,18 +21,26 @@ export function CompanionAvatar({
       )}
     >
       {avatar?.startsWith("data:image/png;base64,") ? (
-        <AvatarImage key={avatar} src={avatar} fallback={initial} />
+        <AvatarImage key={avatar} src={avatar} initial={initial} />
       ) : (
-        initial
+        <Initial initial={initial} />
       )}
     </span>
   );
 }
 
-function AvatarImage({ src, fallback }: { src: string; fallback: string }) {
+/**
+ * The initial is generated content, not page text, so it is not part of the
+ * visible label of a control that shows the avatar (WCAG 2.5.3).
+ */
+function Initial({ initial }: { initial: string }) {
+  return <span data-initial={initial} className="before:content-[attr(data-initial)]" />;
+}
+
+function AvatarImage({ src, initial }: { src: string; initial: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
-    fallback
+    <Initial initial={initial} />
   ) : (
     <img
       src={src}

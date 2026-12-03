@@ -430,9 +430,17 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 **规则。** 把分组本身（带 `items` 数组的对象）作为 `items` 和 `filteredItems` 传入，并用 `Autocomplete.Group` 和 `Autocomplete.Collection` 渲染。这样键盘顺序就是显示顺序，每个分组以它的 `GroupLabel` 命名。
 
 ### P-094：树的项包含子项，焦点环要画在它自己的行上
-**证据。** #29：侧边栏树中，项目 `treeitem` 包含对话的 `role="group"`。所以项上的全局 `:focus-visible` 轮廓会把项目连同其下所有对话一起框住。改成树之前，行内的控件（展开按钮、垃圾桶按钮）是各自独立的 Tab 停靠点，有自己的名称（「展开项目」「删除 …」），每行两个。
-**规则。** 给每一项自己的行加 `data-tree-row`；`styles.css` 把该项的焦点环移到这一行上。用指向标题的 `aria-labelledby` 为每一项命名，项内的控件设为 `tabIndex={-1}` 和 `aria-hidden`，它们的操作改由项上的按键完成（左右键展开收起，Delete 删除）。`Sidebar.test.ts` 检查名称、唯一的 Tab 停靠点和这些按键。
+**证据。** #29：侧边栏树中，项目 `treeitem` 包含对话的 `role="group"`。所以项上的全局 `:focus-visible` 轮廓会把项目连同其下所有对话一起框住。改成树之前，行内的控件（展开按钮、垃圾桶按钮）是各自独立的 Tab 停靠点，有自己的名称（「展开项目」「删除 …」），每行两个。#16：axe 检查随后发现，项目项的可见文本是整组对话，名称不可能包含它（WCAG 2.5.3，见 P-097）。
+**规则。** 项目项就是它自己的行（`treeitem` 上带 `data-tree-row`），用 `aria-owns` 拥有它的对话组；对话组是这一行的兄弟节点，放在 `role="none"` 的列表项里。对话项包含自己的 `data-tree-row`。两种情况下 `styles.css` 都把焦点环画在行上。用 `aria-labelledby` 为每一项命名：项目用标题，对话用标题加其后的元信息。项内的控件设为 `tabIndex={-1}` 和 `aria-hidden`，它们的操作改由项上的按键完成（左右键展开收起，Delete 删除）。`Sidebar.test.ts` 检查名称、被拥有的组、唯一的 Tab 停靠点和这些按键。
 
 ### P-095：持有焦点的虚拟列表行必须保持挂载
 **证据。** #29：会话记录只渲染可见区域附近的行。焦点在某条消息的「复制」或「从这里分叉」按钮上时，用键盘或滚轮滚动列表会让这一行移出窗口，虚拟列表卸载它，焦点落回 `body`。去掉范围提取函数后，`SessionTranscript.test.ts` 中的「keeps a focused message mounted when it scrolls out of the window」就会这样失败。
 **规则。** 会话记录给虚拟列表传入 `rangeExtractor`，把持有焦点的行加入窗口。它在 `focusin` 时把该行的序号和条目 id 记在 ref 中（不按行订阅，也不额外渲染），焦点离开列表时清除。序号只是提示：行发生位移时（独立的结果行并入其调用），提取函数按 id 找到该行。同一测试限定挂载的行数为窗口加这一行。
+
+### P-096：ResizeObserver 循环提示不是界面错误
+**证据。** #16：浏览器冒烟在 mock 回复流式输出时，部分运行记录了 `[ui-error:window] ResizeObserver loop completed with undelivered notifications.`。浏览器把 ResizeObserver 通知推迟到下一帧时，会触发这个 `error` 事件，其 `error === null`，并没有任何代码抛错。`installGlobalErrorHandlers` 把它当作普通错误记录，于是它出现在控制台和「复制详情」的「最近的界面错误」里。流式输出期间跟踪 `data-layout-stage`、`data-topbar-stage` 和 `data-composer-stage`，没有出现阶段来回切换，所以不是布局反馈循环。
+**规则。** 窗口 `error` 处理函数只在 `event.error` 为空、且消息恰好是 `ResizeObserver loop completed with undelivered notifications.` 或 `ResizeObserver loop limit exceeded` 时跳过事件。其他消息，或带有错误对象的同一消息，照常记录。`root.test.ts` 检查这两条提示、一条相近的消息和一个真实错误。如果某个阶段属性真的来回切换，就修那个循环，不要放宽过滤条件。
+
+### P-097：控件的名称必须包含它的可见文本
+**证据。** #16：axe（`label-content-name-mismatch`，WCAG 2.5.3 名称包含标签）在起始页标出六个控件：伙伴按钮（`aria-label="New chat with …"`，而按钮上显示的是名称和描述）、项目和对话树项（按标题命名，显示的却更多）、输入框的上下文按钮（名称是「正在读取用量」，显示的是「0%」）。语音输入用户说出看到的文字，却匹配不到任何名称。axe 还会把相邻元素的文本不加空格地拼在一起，`<span>Code reviewer</span><span>Reviews diffs</span>` 会读成 `Code reviewerReviews diffs`，即使名称包含两部分也会失败；头像的首字母也算可见文本。
+**规则。** 用 `aria-label` 或 `aria-labelledby` 取代控件内容时，名称要包含控件显示的全部内容，并以它的标签开头：上下文按钮的名称以百分比开头，对话项用标题加元信息命名。组成名称的文本元素之间放一个空格（`{" "}`）；flex 和 block 布局会忽略它。头像首字母这类装饰性文字用生成内容显示（`data-initial` 加 `before:content-[attr(data-initial)]`），不作为页面文本。动作放进描述而不是名称（伙伴按钮的「新对话」）。浏览器冒烟会对起始页运行 axe（`bun run test:smoke`）。

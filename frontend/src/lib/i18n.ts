@@ -547,6 +547,8 @@ export const zh = {
   "Category values are estimates.": "分类值为估算。",
   "Context breakdown is not available yet.": "暂时无法读取上下文明细。",
   "Waiting for usage data": "正在读取用量",
+  "{percent}% context used: {used} / {max} tokens": "已用上下文 {percent}%：{used} / {max} token",
+  "{percent}% context used: waiting for usage data": "已用上下文 {percent}%：正在读取用量",
   "Text and input": "文字与输入",
   "Code size covers Markdown code blocks, diffs, tool output, and previews. Interface size scales the whole window.":
     "代码字号作用于 Markdown 代码块、差异、工具输出和预览。界面大小缩放整个窗口。",

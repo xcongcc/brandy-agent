@@ -286,8 +286,10 @@ describe("the docked sidebar", () => {
     );
     const items = () => [...document.querySelectorAll<HTMLElement>('aside [role="treeitem"]')];
     const project = items().find((item) => item.getAttribute("aria-level") === "1")!;
-    await act(async () => project.querySelector<HTMLElement>("[data-tree-row]")!.click());
-    const row = items().find((item) => item.textContent?.includes("alpha"))!;
+    await act(async () => project.click());
+    const row = items().find(
+      (item) => item.getAttribute("aria-level") === "2" && item.textContent?.includes("alpha"),
+    )!;
     row.focus();
     // pi started: the session moves from its temporary key to pi's.
     await act(async () =>

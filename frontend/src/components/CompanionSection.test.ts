@@ -1,3 +1,4 @@
+import { getByRole } from "@testing-library/dom";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,11 +86,22 @@ describe("CompanionSection", () => {
     );
     expect(text()).toContain("Code reviewer");
     expect(text()).toContain("Reviews diffs");
-    const lint = button("New chat with Lint fixer")!;
-    expect(lint.textContent).toContain("Project");
-    expect(button("New chat with Code reviewer")!.textContent).not.toContain("Project");
+    // WCAG 2.5.3: the name is the visible text; the action is the description.
+    const lint = getByRole(host, "button", {
+      name: "Lint fixer Project Reviews diffs",
+      description: "New chat",
+    });
+    getByRole(host, "button", { name: "Code reviewer Reviews diffs", description: "New chat" });
     act(() => lint.click());
     expect(handlers.onStart).toHaveBeenCalledWith(expect.objectContaining({ file: "lint.md" }));
+  });
+
+  it("shows avatar initials as generated content, not as part of a button label", () => {
+    render(list());
+    act(() => getByRole(host, "button", { name: "Companions" }).click());
+    const start = getByRole(host, "button", { name: "New chat with Code reviewer" });
+    expect(start.textContent).toBe("");
+    expect(start.querySelector("[data-initial]")?.getAttribute("data-initial")).toBe("C");
   });
 
   it("says when an untrusted project's companions are hidden", () => {

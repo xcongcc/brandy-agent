@@ -941,11 +941,17 @@ each group is labelled by its `GroupLabel`.
 draws a ring around the project and every chat under it. Before the tree,
 the rows' own controls (the chevron toggle, the trash button) were separate
 tab stops with their own names ("Expand project", "Delete …"), two per row.
-**Rule.** Give each item's own row `data-tree-row`; `styles.css` moves the
-item's ring onto that row. Name each item with `aria-labelledby` pointing to
-its title, and keep controls inside an item `tabIndex={-1}` and `aria-hidden`,
-with a key on the item for their action (Right/Left expand, Delete deletes).
-`Sidebar.test.ts` checks the names, the single tab stop, and the keys.
+#16: the axe check then found that a project item's visible text was the whole
+group of chats, so its name could not contain it (WCAG 2.5.3, see P-097).
+**Rule.** A project item is its own row (`data-tree-row` on the `treeitem`)
+and owns its chats' group with `aria-owns`; the group is the row's sibling
+inside a `role="none"` list item. A chat item contains its `data-tree-row`.
+`styles.css` draws the ring on the row in both cases. Name each item with
+`aria-labelledby`: a project by its title, a chat by its title and then its
+meta. Keep controls inside an item `tabIndex={-1}` and `aria-hidden`, with a
+key on the item for their action (Right/Left expand, Delete deletes).
+`Sidebar.test.ts` checks the names, the owned group, the single tab stop, and
+the keys.
 
 ### P-095 — A virtualized row that holds focus must stay mounted
 **Evidence.** #29: the transcript renders only the rows near the visible area.
@@ -960,3 +966,42 @@ focus to the virtualizer's window. It records the row's index and item id on
 when focus leaves the list. The index is only a hint: when the rows shift (a
 standalone result row folds into its call), the extractor finds the row by id. The same test bounds the mounted rows to the window
 plus that one row.
+
+### P-096 — The ResizeObserver loop notice is not an interface error
+**Evidence.** #16: the browser smoke logged
+`[ui-error:window] ResizeObserver loop completed with undelivered notifications.`
+on some runs while the mock reply streamed. The browser fires this `error`
+event with `error === null` when it defers ResizeObserver notifications to the
+next frame; nothing threw. `installGlobalErrorHandlers` recorded it like any
+error, so it reached the console and the "Recent interface errors" in Copy
+details. A trace of `data-layout-stage`, `data-topbar-stage`, and
+`data-composer-stage` during the stream showed no stage flipping back and
+forth, so it was not a layout feedback loop.
+**Rule.** The window `error` handler skips an event only when `event.error` is
+null and the message is exactly
+`ResizeObserver loop completed with undelivered notifications.` or
+`ResizeObserver loop limit exceeded`. Any other message, or the same message
+with an error object, is still recorded. `root.test.ts` checks both notices, a
+near-miss message, and a real error. If a stage attribute does flip back and
+forth, fix that loop; do not widen the filter.
+
+### P-097 — A control's name must contain its visible text
+**Evidence.** #16: axe (`label-content-name-mismatch`, WCAG 2.5.3 Label in
+Name) flagged six controls on the start page: the companion buttons
+(`aria-label="New chat with …"` while they showed the name and description),
+the project and chat tree items (named by the title while they showed more),
+and the composer's context button (named "Waiting for usage data" while it
+showed "0%"). A speech-input user says what they see, which then matches no
+name. axe also joins the text of adjacent elements without a space, so
+`<span>Code reviewer</span><span>Reviews diffs</span>` reads as
+`Code reviewerReviews diffs` and fails even when the name has both parts, and
+an avatar's initial letter counts as visible text.
+**Rule.** When `aria-label` or `aria-labelledby` replaces a control's content,
+the name contains everything the control shows, starting with its label: the
+context button's name starts with the percentage, a chat item is named by its
+title and meta. Put a space (`{" "}`) between text elements that a name is
+built from; flex and block layout ignore it. Show decorative text such as an
+avatar initial as generated content (`data-initial` with
+`before:content-[attr(data-initial)]`), not as page text. Put the action in a
+description instead of the name (the companion button's "New chat"). The
+browser smoke runs axe on the start page (`bun run test:smoke`).

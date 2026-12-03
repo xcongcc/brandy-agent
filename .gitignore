@@ -10,3 +10,5 @@ update-keys/
 
 docs-user-build/
 .vite-hooks/_/
+test-results/
+playwright-report/

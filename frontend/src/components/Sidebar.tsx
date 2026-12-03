@@ -469,23 +469,24 @@ export function Sidebar({
               const ArrowIcon = isOpen ? ChevronDown : ChevronRight;
               const id = projectId(project.path);
               const titleId = `${treeId}-${id}`;
+              const groupId = `${titleId}-chats`;
               return (
-                <li
-                  key={project.path}
-                  ref={roving.itemRef(id)}
-                  role="treeitem"
-                  aria-level={1}
-                  aria-expanded={isOpen}
-                  aria-labelledby={titleId}
-                  tabIndex={roving.tabStop === id ? 0 : -1}
-                  data-tree-id={id}
-                  className="group/project"
-                >
+                // The item is the row and owns its chats, so its visible text
+                // is the project name alone, as is its name (WCAG 2.5.3).
+                <li key={project.path} role="none">
                   <div
+                    ref={roving.itemRef(id)}
+                    role="treeitem"
+                    aria-level={1}
+                    aria-expanded={isOpen}
+                    aria-labelledby={titleId}
+                    aria-owns={isOpen ? groupId : undefined}
+                    tabIndex={roving.tabStop === id ? 0 : -1}
+                    data-tree-id={id}
                     data-tree-row
                     onClick={() => activate(id)}
                     className={cn(
-                      "flex h-8 min-w-0 cursor-default items-center gap-2 rounded-md px-2 transition-colors hover:bg-surface-2",
+                      "group/project flex h-8 min-w-0 cursor-default items-center gap-2 rounded-md px-2 transition-colors hover:bg-surface-2",
                       active ? "text-fg" : "text-subtle",
                     )}
                   >
@@ -531,11 +532,11 @@ export function Sidebar({
                   </div>
                   {isOpen ? (
                     chats.length === 0 ? (
-                      <p className="px-2 py-1.5 text-micro leading-4 text-faint">
+                      <p id={groupId} className="px-2 py-1.5 text-micro leading-4 text-faint">
                         {t("No chats yet. Start one above.")}
                       </p>
                     ) : (
-                      <ul role="group" className="flex flex-col gap-0.5 py-0.5">
+                      <ul id={groupId} role="group" className="flex flex-col gap-0.5 py-0.5">
                         {chats.map((chat) => {
                           const chatKey = chatId(chat);
                           return (
@@ -639,7 +640,8 @@ function ChatRow({
       ref={itemRef}
       role="treeitem"
       aria-level={2}
-      aria-labelledby={titleId}
+      // The visible title and meta, in display order (WCAG 2.5.3).
+      aria-labelledby={`${titleId} ${titleId}-meta`}
       aria-describedby={companion ? `${titleId}-companion` : undefined}
       aria-current={active ? "true" : undefined}
       aria-checked={checkable ? selected : undefined}
@@ -678,13 +680,17 @@ function ChatRow({
         </span>
         <span id={titleId} className="min-w-0 flex-1 truncate text-body font-normal">
           {title}
-        </span>
+        </span>{" "}
         {companion ? (
           <span id={`${titleId}-companion`} className="sr-only">
             {t("Companion: {name}", { name: companion.name })}
           </span>
         ) : null}
-        <span aria-hidden className="max-w-2/5 shrink-0 truncate text-micro font-normal text-faint">
+        <span
+          id={`${titleId}-meta`}
+          aria-hidden
+          className="max-w-2/5 shrink-0 truncate text-micro font-normal text-faint"
+        >
           {meta}
         </span>
         {checkable ? (

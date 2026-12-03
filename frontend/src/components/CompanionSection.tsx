@@ -221,6 +221,7 @@ function CompanionRow({
   const editLabel = t("Edit companion {name}", { name: companion.name });
   const avatar = <CompanionAvatar name={companion.name} avatar={companion.avatar} />;
   const project = companion.scope === "project";
+  const actionId = useId();
 
   return (
     <li className="min-w-0">
@@ -246,19 +247,24 @@ function CompanionRow({
             <Button
               variant="ghost"
               className="h-auto min-w-0 flex-1 justify-start gap-2 rounded-md px-2 py-1.5 text-left"
-              aria-label={startLabel}
+              // The name is the visible text (WCAG 2.5.3), so the parts are
+              // separated by spaces; the action is the description.
+              aria-describedby={actionId}
               onClick={onStart}
             >
+              <span id={actionId} hidden>
+                {t("New chat")}
+              </span>
               {avatar}
               <span className="min-w-0">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-label font-medium text-fg">{companion.name}</span>
+                  <span className="truncate text-label font-medium text-fg">{companion.name}</span>{" "}
                   {project ? (
                     <span className="shrink-0 rounded-sm border border-border px-1 text-micro font-normal text-subtle">
                       {t("Project")}
                     </span>
                   ) : null}
-                </span>
+                </span>{" "}
                 <span className="block truncate text-micro font-normal text-subtle">
                   {companion.description || companion.prompt}
                 </span>
