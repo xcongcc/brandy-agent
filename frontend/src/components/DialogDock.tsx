@@ -14,13 +14,20 @@ import {
   type ApprovalRequest,
 } from "../lib/approval";
 import { crashCheck } from "../lib/crash-switch";
-import { focusComposer, requestTakesFocus, returnFocusFromDock } from "../lib/focus-return";
+import {
+  focusComposer,
+  focusIsLost,
+  requestTakesFocus,
+  returnFocusFromDock,
+} from "../lib/focus-return";
 import { isImeEnter } from "../lib/ime";
 import { t } from "../lib/i18n";
 import { formatShortcut, matchesShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { FocusReturn } from "./FocusReturn";
+
+const POPUP = '[data-slot="dialog-popup"]';
 
 type DockProps = {
   dialog: ExtensionDialog;
@@ -103,7 +110,9 @@ export function requestAnnouncement(dialog: ExtensionDialog): string {
  * dock slot, or in the composer the dock handed it to (`requestTakesFocus`).
  * Focus goes to the request itself, never to an option, so a pending Enter or
  * Space cannot answer it; a text request focuses its field. Esc moves focus to
- * the composer and leaves the request pending.
+ * the composer and leaves the request pending. A request that arrives while a
+ * modal dialog holds focus takes focus when that dialog closes and leaves
+ * focus nowhere.
  */
 export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTimeout">) {
   crashCheck("approval");
@@ -124,6 +133,30 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
     const el = section.current;
     if (!el || !requestTakesFocus(el.closest("[data-dock-slot]"))) return;
     (field.current ?? el).focus();
+  }, []);
+
+  // A modal dialog (the command palette, for example) that held focus when the
+  // request arrived returns focus to its opener when it closes. When that
+  // opener was nothing, focus would fall to body; it goes to the request.
+  // Watch for the dialog leaving the document rather than for focusout: an
+  // engine may remove the focused field without a blur event.
+  useEffect(() => {
+    let frame = 0;
+    let dialogOpen = document.querySelector(POPUP) !== null;
+    const observer = new MutationObserver(() => {
+      const wasOpen = dialogOpen;
+      dialogOpen = document.querySelector(POPUP) !== null;
+      if (!wasOpen || dialogOpen) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (focusIsLost()) (field.current ?? section.current)?.focus();
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   const submitText = () => {

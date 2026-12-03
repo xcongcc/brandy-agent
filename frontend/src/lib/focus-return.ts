@@ -13,7 +13,8 @@ export function composerField(): HTMLTextAreaElement | null {
   return document.querySelector<HTMLTextAreaElement>(COMPOSER);
 }
 
-function focusIsLost(): boolean {
+/** Whether focus is nowhere: on `body` or no element. */
+export function focusIsLost(): boolean {
   const active = document.activeElement;
   return !active || active === document.body;
 }

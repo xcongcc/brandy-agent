@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { frontendSources } from "../lib/source-files";
+import type { ExtensionDialog } from "../lib/pi-types";
 import { CommandPalette } from "./CommandPalette";
+import { DialogDockBoundary } from "./DialogDock";
 import { ModelPickerDialog } from "./ModelPickerDialog";
 import { RenameDialog } from "./RenameDialog";
 
@@ -74,6 +76,69 @@ describe("a dialog opened from the composer", () => {
     await act(() => userEvent.keyboard("{Escape}"));
     await frames(3);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+});
+
+describe("a request that arrives while a dialog is open", () => {
+  const request = {
+    type: "extension_ui_request",
+    id: "d1",
+    method: "select",
+    title: `brandy-agent:approval\n${JSON.stringify({ tool: "bash", command: "ls", risks: [], floor: [] })}`,
+    options: ["Allow once", "Deny"],
+  } as ExtensionDialog;
+
+  // The dialog and the dock slot side by side, the way App renders them.
+  async function arriveDuringDialog() {
+    const render = (open: boolean, withRequest: boolean) =>
+      act(() =>
+        root.render(
+          createElement(
+            "div",
+            null,
+            createElement(RenameDialog, {
+              open,
+              onOpenChange: (next: boolean) => render(next, withRequest),
+              initial: "",
+              placeholder: "",
+              onSave: async () => {},
+            }),
+            createElement(
+              "div",
+              { "data-dock-slot": "" },
+              withRequest
+                ? createElement(DialogDockBoundary, {
+                    dialog: request,
+                    pending: 1,
+                    onRespond: () => {},
+                  })
+                : null,
+            ),
+          ),
+        ),
+      );
+    render(true, false);
+    await frames(2);
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] input'));
+    render(true, true);
+    // The dialog holds focus, so the request does not take it yet.
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] input'));
+    await act(() => userEvent.keyboard("{Escape}"));
+    await frames(3);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }
+
+  it("takes focus when the dialog closes and its opener was nothing", async () => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    await arriveDuringDialog();
+    expect(document.activeElement).toBe(document.querySelector("[data-dock-request]"));
+  });
+
+  it("leaves focus on the composer that opened the dialog", async () => {
+    composer.focus();
+    await arriveDuringDialog();
     expect(document.activeElement).toBe(composer);
   });
 });
