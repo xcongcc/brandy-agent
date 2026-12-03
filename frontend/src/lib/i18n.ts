@@ -716,6 +716,32 @@ export const zh = {
   Reasoning: "推理",
   "Add model": "添加模型",
   "Remove model": "移除模型",
+  "Thinking levels": "思考级别",
+  "No level is offered": "不提供任何级别",
+  "{level} thinking level": "{level}思考级别",
+  "pi default": "pi 默认",
+  Hidden: "隐藏",
+  "Can't turn off": "不可关闭",
+  "Custom value": "自定义值",
+  Off: "关闭",
+  On: "开启",
+  "Value sent to the provider for {level}": "{level}发送给提供商的值",
+  "e.g. {value}": "例如 {value}",
+  "Enter the provider's value.": "请填写提供商使用的值。",
+  "Use at most 100 bytes.": "最多 100 字节。",
+  "Remove the control characters.": "请删除控制字符。",
+  "Thinking can't be turned off for this model. On the OpenAI Responses APIs, pi then doesn't send the “none” effort.":
+    "此模型无法关闭思考。在 OpenAI Responses API 上，pi 因此不会发送“none”推理强度。",
+  "Every level is hidden, so pi has no thinking level to offer for this model.":
+    "所有级别都已隐藏，pi 无法为此模型提供任何思考级别。",
+  "Thinking levels are ignored while Reasoning is off and stay in models.json.":
+    "推理关闭时思考级别不生效，仍保留在 models.json 中。",
+  "Sampling parameters": "采样参数",
+  "Sampling parameters by thinking level": "按思考级别的采样参数",
+  "Applies only to OpenAI-compatible APIs. Edit models.json to change it.":
+    "仅适用于 OpenAI 兼容的 API。如需修改，请编辑 models.json。",
+  "models.json changed after you opened this provider. Cancel, then edit it again.":
+    "打开此提供商后 models.json 已被修改。请取消后重新编辑。",
   "Fetch models": "获取模型列表",
   "Fetching models…": "正在获取模型列表…",
   "Cancel fetch": "取消获取",

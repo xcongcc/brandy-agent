@@ -17,6 +17,8 @@ export default defineConfig({
       "CHANGELOG.md",
       // Byte-exact fixtures shared by the Go and bridge tests.
       "internal/companions/testdata/**",
+      // Byte-exact models.json fixtures and goldens.
+      "internal/piconf/testdata/**",
     ],
   },
   lint: {

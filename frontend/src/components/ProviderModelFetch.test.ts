@@ -71,6 +71,7 @@ function draft(next: Partial<ProviderInput> = {}): ProviderInput {
     baseUrl: "https://gw.example/v1",
     apiKey: "",
     clearKey: false,
+    entryHash: "",
     models: [],
     ...next,
   };

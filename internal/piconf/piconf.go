@@ -18,9 +18,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"brandy-agent/internal/atomicfile"
 	"brandy-agent/internal/jsonx"
@@ -64,36 +66,64 @@ type Defaults struct {
 // Provider is one entry in models.json. APIKeySet reports a stored key; the
 // key itself is never sent to the page.
 type Provider struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name,omitempty"`
-	API       string          `json:"api,omitempty"`
-	BaseURL   string          `json:"baseUrl,omitempty"`
-	APIKeySet bool            `json:"apiKeySet"`
-	APIKeyEnv bool            `json:"apiKeyEnv,omitempty"`
-	Models    []ProviderModel `json:"models"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name,omitempty"`
+	API       string            `json:"api,omitempty"`
+	BaseURL   string            `json:"baseUrl,omitempty"`
+	APIKeySet bool              `json:"apiKeySet"`
+	APIKeyEnv bool              `json:"apiKeyEnv,omitempty"`
+	Models    []ConfiguredModel `json:"models"`
+	// EntryHash identifies the provider entry this view was read from. An
+	// edit sends it back, and SaveProvider refuses the edit when the entry
+	// has changed since.
+	EntryHash string `json:"entryHash"`
 }
 
-// ProviderModel is one model under a configured provider.
+// ProviderModel is the editable part of one model under a configured
+// provider.
 type ProviderModel struct {
 	ID            string `json:"id"`
 	Name          string `json:"name,omitempty"`
 	ContextWindow int    `json:"contextWindow,omitempty"`
 	MaxTokens     int    `json:"maxTokens,omitempty"`
 	Reasoning     bool   `json:"reasoning"`
+	// ThinkingLevelMap holds pi's thinkingLevelMap for the seven thinking
+	// levels: a string is the value sent to the provider, nil (JSON null)
+	// hides the level (for "off": thinking cannot be turned off), and a
+	// missing level uses pi's default for it. Other keys and values in the
+	// file are not shown and stay as written.
+	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
+	// PrevID is the id the model had when the page loaded it, empty for a
+	// model the page added. A renamed model keeps its other fields through it.
+	PrevID string `json:"prevId,omitempty"`
+}
+
+// ConfiguredModel is a model as models.json holds it: the editable fields
+// plus the sampling parameters, which the page shows but does not edit.
+type ConfiguredModel struct {
+	ProviderModel
+	SamplingParams                json.RawMessage `json:"samplingParams,omitempty"`
+	SamplingParamsByThinkingLevel json.RawMessage `json:"samplingParamsByThinkingLevel,omitempty"`
 }
 
 // ProviderInput is a create or edit request. An empty APIKey keeps the stored
-// key; ClearAPIKey removes it.
+// key; ClearAPIKey removes it. EntryHash is the loaded Provider's EntryHash
+// for an edit.
 type ProviderInput struct {
-	ID       string          `json:"id"`
-	Create   bool            `json:"create"`
-	Name     string          `json:"name"`
-	API      string          `json:"api"`
-	BaseURL  string          `json:"baseUrl"`
-	APIKey   string          `json:"apiKey"`
-	ClearKey bool            `json:"clearKey"`
-	Models   []ProviderModel `json:"models"`
+	ID        string          `json:"id"`
+	Create    bool            `json:"create"`
+	Name      string          `json:"name"`
+	API       string          `json:"api"`
+	BaseURL   string          `json:"baseUrl"`
+	APIKey    string          `json:"apiKey"`
+	ClearKey  bool            `json:"clearKey"`
+	EntryHash string          `json:"entryHash"`
+	Models    []ProviderModel `json:"models"`
 }
+
+// ErrProviderChanged is returned when models.json changed the edited
+// provider after the page loaded it. The page matches its text.
+var ErrProviderChanged = errors.New("models.json changed since this provider was loaded; reload it and try again")
 
 // Resource is a skill or extension pi can load.
 type Resource struct {
@@ -290,7 +320,7 @@ func (s *Service) SaveProvider(in ProviderInput) error {
 		return errors.New("too many models")
 	}
 	models := make([]ProviderModel, 0, len(in.Models))
-	seen := map[string]bool{}
+	seen, prev := map[string]bool{}, map[string]bool{}
 	for _, m := range in.Models {
 		m.ID = strings.TrimSpace(m.ID)
 		m.Name = strings.TrimSpace(m.Name)
@@ -306,6 +336,17 @@ func (s *Service) SaveProvider(in ProviderInput) error {
 		seen[m.ID] = true
 		if m.ContextWindow < 0 || m.MaxTokens < 0 {
 			return fmt.Errorf("model %q has a negative token count", m.ID)
+		}
+		if m.PrevID != "" {
+			if prev[m.PrevID] {
+				return fmt.Errorf("two models were loaded as %q", m.PrevID)
+			}
+			prev[m.PrevID] = true
+		}
+		for level := range m.ThinkingLevelMap {
+			if !slices.Contains(thinkingLevels, level) {
+				return fmt.Errorf("model %q: %q is not a thinking level", m.ID, level)
+			}
 		}
 		models = append(models, m)
 	}
@@ -329,6 +370,9 @@ func withModelsLock(dir string, fn func(path string) error) error {
 	return atomicfile.WithLock(path, func() error { return fn(path) })
 }
 
+// saveProvider changes only what the page changed: a field whose value
+// equals the loaded view is left as written, so an unchanged save writes
+// nothing and odd values pi accepts (128000.5, "reasoning": false) stay.
 func saveProvider(path string, in ProviderInput, models []ProviderModel) error {
 	root, data, err := readModels(path)
 	if err != nil {
@@ -347,72 +391,274 @@ func saveProvider(path string, in ProviderInput, models []ProviderModel) error {
 	if in.Create && entry != nil {
 		return fmt.Errorf("provider %q already exists", in.ID)
 	}
+	if !in.Create && (entry == nil || entryHash(entry) != in.EntryHash) {
+		return ErrProviderChanged
+	}
 	if entry == nil {
 		if in.BaseURL == "" || len(models) == 0 {
 			return errors.New("a new provider needs a base URL and at least one model")
 		}
 		entry = map[string]any{}
 	}
-	setOrDelete(entry, "name", in.Name)
-	setOrDelete(entry, "api", in.API)
-	setOrDelete(entry, "baseUrl", in.BaseURL)
+	setChanged(entry, "name", in.Name)
+	setChanged(entry, "api", in.API)
+	setChanged(entry, "baseUrl", in.BaseURL)
 	if in.APIKey != "" {
 		entry["apiKey"] = in.APIKey
 	}
 	if in.ClearKey {
 		delete(entry, "apiKey")
 	}
-	if len(models) > 0 {
-		old := map[string]map[string]any{}
-		if raw, exists := entry["models"]; exists {
-			list, ok := raw.([]any)
-			if !ok {
-				return errors.New("models.json has an unexpected models shape; edit it by hand")
-			}
-			for _, item := range list {
-				m, ok := item.(map[string]any)
-				if !ok {
-					return errors.New("models.json has an unexpected model entry; edit it by hand")
-				}
-				id, ok := m["id"].(string)
-				if !ok || id == "" {
-					return errors.New("models.json has a model without a string id; edit it by hand")
-				}
-				old[id] = m
-			}
-		}
-		next := make([]any, 0, len(models))
-		for _, m := range models {
-			model := old[m.ID]
-			if model == nil {
-				model = map[string]any{}
-			}
-			model["id"] = m.ID
-			setOrDelete(model, "name", m.Name)
-			if m.ContextWindow > 0 {
-				model["contextWindow"] = m.ContextWindow
-			} else {
-				delete(model, "contextWindow")
-			}
-			if m.MaxTokens > 0 {
-				model["maxTokens"] = m.MaxTokens
-			} else {
-				delete(model, "maxTokens")
-			}
-			if m.Reasoning {
-				model["reasoning"] = true
-			} else {
-				delete(model, "reasoning")
-			}
-			next = append(next, model)
-		}
-		entry["models"] = next
-	} else {
-		delete(entry, "models")
+	if err := applyModels(entry, models); err != nil {
+		return err
 	}
 	providers[in.ID] = entry
 	root["providers"] = providers
 	return writeModels(path, data, root)
+}
+
+// setChanged sets or deletes key unless value equals what the page was shown.
+func setChanged(entry map[string]any, key, value string) {
+	if strings.TrimSpace(stringValue(entry[key])) != value {
+		setOrDelete(entry, key, value)
+	}
+}
+
+// applyModels makes the provider's models list follow models. A model with a
+// PrevID edits the file entry loaded under that id, so a rename keeps its
+// other fields; a model without one takes the entry with its id when no other
+// model claimed it, and otherwise starts empty.
+func applyModels(entry map[string]any, models []ProviderModel) error {
+	var oldList []map[string]any
+	if raw, exists := entry["models"]; exists {
+		list, ok := raw.([]any)
+		if !ok {
+			return errors.New("models.json has an unexpected models shape; edit it by hand")
+		}
+		for _, item := range list {
+			m, ok := item.(map[string]any)
+			if !ok {
+				return errors.New("models.json has an unexpected model entry; edit it by hand")
+			}
+			if id, ok := m["id"].(string); !ok || id == "" {
+				return errors.New("models.json has a model without a string id; edit it by hand")
+			}
+			oldList = append(oldList, m)
+		}
+	}
+	if len(models) == 0 {
+		if len(oldList) > 0 {
+			delete(entry, "models")
+		}
+		return nil
+	}
+	byID := make(map[string]map[string]any, len(oldList))
+	for _, m := range oldList {
+		byID[m["id"].(string)] = m
+	}
+	claimed := map[string]bool{}
+	sources := make([]map[string]any, len(models))
+	for i, m := range models {
+		if m.PrevID == "" {
+			continue
+		}
+		if byID[m.PrevID] == nil {
+			return fmt.Errorf("model %q: %q is not in models.json; reload the provider", m.ID, m.PrevID)
+		}
+		sources[i] = byID[m.PrevID]
+		claimed[m.PrevID] = true
+	}
+	for i, m := range models {
+		if m.PrevID == "" && byID[m.ID] != nil && !claimed[m.ID] {
+			sources[i] = byID[m.ID]
+			claimed[m.ID] = true
+		}
+	}
+	next := make([]any, 0, len(models))
+	for i, m := range models {
+		model := sources[i]
+		if model == nil {
+			model = map[string]any{}
+		}
+		if err := editModel(model, m); err != nil {
+			return err
+		}
+		next = append(next, model)
+	}
+	entry["models"] = next
+	return nil
+}
+
+// editModel writes the fields of m that differ from model's view.
+func editModel(model map[string]any, m ProviderModel) error {
+	view := modelView(model)
+	if view.ID != m.ID {
+		model["id"] = m.ID
+	}
+	if strings.TrimSpace(view.Name) != m.Name {
+		setOrDelete(model, "name", m.Name)
+	}
+	setCount(model, "contextWindow", view.ContextWindow, m.ContextWindow)
+	setCount(model, "maxTokens", view.MaxTokens, m.MaxTokens)
+	if view.Reasoning != m.Reasoning {
+		if m.Reasoning {
+			model["reasoning"] = true
+		} else {
+			delete(model, "reasoning")
+		}
+	}
+	return editLevels(model, m.ID, view.ThinkingLevelMap, m.ThinkingLevelMap)
+}
+
+func setCount(model map[string]any, key string, was, value int) {
+	switch {
+	case was == value:
+	case value > 0:
+		model[key] = value
+	default:
+		delete(model, key)
+	}
+}
+
+// maxEffortBytes bounds a thinking level's provider value. Real values are
+// short words such as "high" or "reasoning_high".
+const maxEffortBytes = 100
+
+// editLevels writes the thinking levels whose value differs from the loaded
+// view. Other levels, unknown keys, and a value the view could not show stay
+// as written. A map left empty is removed. Reasoning being off does not
+// remove it: pi ignores the map then, and the user may turn reasoning back on.
+func editLevels(model map[string]any, id string, was, next map[string]*string) error {
+	var raw map[string]any
+	for _, level := range thinkingLevels {
+		before, had := was[level]
+		after, has := next[level]
+		if had == has && (!has || equalEffort(before, after)) {
+			continue
+		}
+		var value any
+		if has && after != nil {
+			effort := strings.TrimSpace(*after)
+			if err := validEffort(effort); err != nil {
+				return fmt.Errorf("model %q: the effort for %q %v", id, level, err)
+			}
+			value = effort
+		}
+		if raw == nil {
+			current, present := model["thinkingLevelMap"]
+			raw, _ = current.(map[string]any)
+			if present && raw == nil {
+				return fmt.Errorf("model %q: thinkingLevelMap in models.json is not an object; edit it by hand", id)
+			}
+			if raw == nil {
+				raw = map[string]any{}
+			}
+		}
+		if has {
+			raw[level] = value
+		} else {
+			delete(raw, level)
+		}
+	}
+	switch {
+	case raw == nil:
+	case len(raw) == 0:
+		delete(model, "thinkingLevelMap")
+	default:
+		model["thinkingLevelMap"] = raw
+	}
+	return nil
+}
+
+func equalEffort(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func validEffort(effort string) error {
+	switch {
+	case effort == "":
+		return errors.New("is empty")
+	case len(effort) > maxEffortBytes:
+		return fmt.Errorf("is longer than %d bytes", maxEffortBytes)
+	case strings.ContainsFunc(effort, unicode.IsControl):
+		return errors.New("has a control character")
+	}
+	return nil
+}
+
+// modelView reads one models.json model entry the way the page shows it.
+// A negative count reads as unset, as pi refuses it.
+func modelView(m map[string]any) ConfiguredModel {
+	return ConfiguredModel{
+		ProviderModel: ProviderModel{
+			ID:               stringValue(m["id"]),
+			Name:             stringValue(m["name"]),
+			ContextWindow:    max(intValue(m["contextWindow"]), 0),
+			MaxTokens:        max(intValue(m["maxTokens"]), 0),
+			Reasoning:        m["reasoning"] == true,
+			ThinkingLevelMap: levelView(m["thinkingLevelMap"]),
+		},
+		SamplingParams:                rawJSON(m["samplingParams"]),
+		SamplingParamsByThinkingLevel: rawJSON(m["samplingParamsByThinkingLevel"]),
+	}
+}
+
+// levelView keeps the seven thinking levels whose value is a string or null.
+// Another value (a number, say) is shown as the default and left as written.
+func levelView(value any) map[string]*string {
+	raw, _ := value.(map[string]any)
+	var out map[string]*string
+	for _, level := range thinkingLevels {
+		item, ok := raw[level]
+		if !ok {
+			continue
+		}
+		var effort *string
+		switch v := item.(type) {
+		case nil:
+		case string:
+			effort = &v
+		default:
+			continue
+		}
+		if out == nil {
+			out = map[string]*string{}
+		}
+		out[level] = effort
+	}
+	return out
+}
+
+func rawJSON(value any) json.RawMessage {
+	if value == nil {
+		return nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// entryHash identifies a provider entry as read from models.json. The stored
+// API key is left out, so the hash the page holds says nothing about it; a
+// save that types no key keeps whatever key the file has.
+func entryHash(entry map[string]any) string {
+	view := make(map[string]any, len(entry))
+	for k, v := range entry {
+		if k != "apiKey" {
+			view[k] = v
+		}
+	}
+	data, err := json.Marshal(view)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // RemoveProvider deletes a provider from models.json.
@@ -625,6 +871,7 @@ func providersFrom(path string, warnings []string) ([]Provider, []string) {
 			BaseURL:   stringValue(entry["baseUrl"]),
 			APIKeySet: stringValue(entry["apiKey"]) != "",
 			APIKeyEnv: strings.HasPrefix(stringValue(entry["apiKey"]), "$"),
+			EntryHash: entryHash(entry),
 		}
 		if list, ok := entry["models"].([]any); ok {
 			for _, item := range list {
@@ -632,20 +879,14 @@ func providersFrom(path string, warnings []string) ([]Provider, []string) {
 				if m == nil {
 					continue
 				}
-				id := stringValue(m["id"])
-				if id == "" {
+				model := modelView(m)
+				if model.ID == "" {
 					continue
 				}
-				p.Models = append(p.Models, ProviderModel{
-					ID:            id,
-					Name:          stringValue(m["name"]),
-					ContextWindow: intValue(m["contextWindow"]),
-					MaxTokens:     intValue(m["maxTokens"]),
-					Reasoning:     m["reasoning"] == true,
-				})
+				model.PrevID = model.ID
+				p.Models = append(p.Models, model)
 			}
 		}
-		sort.Slice(p.Models, func(i, j int) bool { return p.Models[i].ID < p.Models[j].ID })
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -1239,8 +1480,15 @@ func fingerprint(snap Snapshot) string {
 	fmt.Fprintf(&b, "defaults|%s|%s|%s\n", snap.Defaults.Provider, snap.Defaults.Model, snap.Defaults.Thinking)
 	for _, provider := range snap.Providers {
 		fmt.Fprintf(&b, "provider|%s|%s|%s|%t", provider.ID, provider.API, provider.BaseURL, provider.APIKeySet)
+		// The ids are sorted, so the hash does not depend on the file order
+		// the page shows.
+		ids := make([]string, 0, len(provider.Models))
 		for _, model := range provider.Models {
-			fmt.Fprintf(&b, "|%s", model.ID)
+			ids = append(ids, model.ID)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			fmt.Fprintf(&b, "|%s", id)
 		}
 		b.WriteByte('\n')
 	}
@@ -1265,12 +1513,11 @@ func fingerprint(snap Snapshot) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// thinkingLevels are pi's thinking levels, lowest first.
+var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
 func validThinking(level string) bool {
-	switch level {
-	case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
-		return true
-	}
-	return false
+	return level == "" || slices.Contains(thinkingLevels, level)
 }
 
 func validProviderID(id string) bool {
