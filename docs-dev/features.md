@@ -245,12 +245,14 @@ Tests: `frontend/src/store/chat.test.ts`.
 
 - It matches the title first.
 - It reads at most 2 MB per session for a query. When a session is larger, the read cannot confirm the active leaf, so the session matches by title only.
+- It decodes a session only when its raw bytes can hold the query (`rawFilter`): the lower-cased query must occur in the session's bytes, lower-cased into a separate buffer. The decode reads the original bytes, so snippets keep their case. Lower-casing maps rune by rune, so a match in decoded text is a match in the raw bytes when every matched rune is written literally. The filter is therefore off for a query that holds `"`, `\`, a control character (JSON escapes them), or U+FFFD (invalid bytes and lone surrogate escapes decode to it), and a session with a real escape of any other character (`\/`, a `\uXXXX` escape from U+0020 that is not a surrogate, or an escaped surrogate pair; an escape is real after an odd number of backslashes) is decoded without the filter. For an ASCII query only A–Z are lower-cased, unless the session holds U+212A or U+0130, the only runes outside ASCII that lower-case to ASCII.
+- It takes the call's context and checks it before each session and before each read; a read is at most 64 KB. A cancelled search returns the context's error, and mygo drops the reply.
 - Summary reads cache by path, cwd, mtime, and size.
 - `List` filters sessions in `~/.brandy-agent/sessions/` by the header cwd. It does not scan terminal pi history.
 
-`CommandPalette` debounces queries by 180 ms and merges command actions with session hits.
+`CommandPalette` debounces queries by 180 ms and merges command actions with session hits. Each search gets an `AbortController` (`Sessions.search.with({ signal })`, as `PiConfig.listModels`); a new query, closing the palette, or another workspace aborts it, which stops the Go scan, and a result that arrives after the abort is dropped.
 
-Tests: `internal/sessions/sessions_test.go`.
+Tests: `internal/sessions/sessions_test.go`, `internal/sessions/search_test.go`, `frontend/src/components/CommandPalette.test.ts`.
 
 ## Settings and interface language
 

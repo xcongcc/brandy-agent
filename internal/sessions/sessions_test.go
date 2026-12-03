@@ -341,7 +341,7 @@ func TestSearchFindsActiveBranchText(t *testing.T) {
 		msg("c", "b", "assistant", "abandoned branch mention"),
 	}, cwd)
 
-	hits, err := Search(cwd, "WATCHER", 10)
+	hits, err := Search(t.Context(), cwd, "WATCHER", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestConfiguredHistoryRejectsSessionRootReplacedWithLink(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Fatalf("listed history through a linked root: %+v (%v)", list, err)
 	}
-	hits, err := Search(cwd, "legacy prompt", 10)
+	hits, err := Search(t.Context(), cwd, "legacy prompt", 10)
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("searched history through a linked root: %+v (%v)", hits, err)
 	}
@@ -565,14 +565,14 @@ func TestSearchMatchesOnlyTitleOfTruncatedSession(t *testing.T) {
 	}
 	writeSession(t, dir, "big.jsonl", lines, cwd)
 
-	hits, err := Search(cwd, "zebra", 10)
+	hits, err := Search(t.Context(), cwd, "zebra", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(hits) != 0 {
 		t.Fatalf("body of a truncated session matched: %+v", hits)
 	}
-	hits, err = Search(cwd, "billing", 10)
+	hits, err = Search(t.Context(), cwd, "billing", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -667,7 +667,7 @@ func TestListTitleRefreshesAfterTailAppend(t *testing.T) {
 func TestSearchMatchesRenameBeyondIndexPrefix(t *testing.T) {
 	cwd, _, path := bigSession(t)
 	appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":"quarterly zebra report"}`+"\n")
-	hits, err := Search(cwd, "zebra", 10)
+	hits, err := Search(t.Context(), cwd, "zebra", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

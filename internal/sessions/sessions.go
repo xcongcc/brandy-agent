@@ -6,6 +6,7 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"brandy-agent/internal/jsonx"
@@ -591,7 +593,11 @@ type SearchHit struct {
 // come from the active branch. A session larger than the search budget is
 // matched by title only: its last entry within the budget may sit on an
 // abandoned fork, so the prefix cannot stand in for the active branch.
-func Search(cwd, query string, limit int) ([]SearchHit, error) {
+//
+// Search stops with ctx.Err() once ctx is cancelled: the page aborts a search
+// that a newer query or a closed palette superseded. A session is decoded only
+// when its raw bytes can contain the query (see rawFilter).
+func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, error) {
 	q := strings.TrimSpace(query)
 	if len([]rune(q)) < 2 {
 		return []SearchHit{}, nil
@@ -603,8 +609,13 @@ func Search(cwd, query string, limit int) ([]SearchHit, error) {
 	if err != nil {
 		return nil, err
 	}
+	filter := newRawFilter(q)
+	var buf []byte
 	hits := make([]SearchHit, 0, limit)
 	for _, sum := range summaries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if snippet, ok := searchText(sum.Title, q); ok {
 			hits = append(hits, SearchHit{Summary: sum, Snippet: snippet})
 			if len(hits) >= limit {
@@ -612,8 +623,21 @@ func Search(cwd, query string, limit int) ([]SearchHit, error) {
 			}
 			continue
 		}
-		tr, err := readAt(sum.Path, "", maxSearchBytes)
-		if err != nil || tr.Truncated {
+		if buf == nil {
+			buf = make([]byte, maxSearchBytes+1)
+		}
+		n, err := readSearchFile(ctx, sum.Path, buf)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			continue
+		}
+		if n > maxSearchBytes || !filter.mayContain(buf[:n]) {
+			continue
+		}
+		tr, err := decodeSearchSession(buf[:n])
+		if err != nil {
 			continue
 		}
 		for _, entry := range tr.Entries {
@@ -633,6 +657,202 @@ func Search(cwd, query string, limit int) ([]SearchHit, error) {
 		}
 	}
 	return hits, nil
+}
+
+// searchReadBytes caps one read of a searched session, so a cancelled search
+// stops within one such read.
+const searchReadBytes = 64 << 10
+
+// openSearchFile opens a session for Search. Tests replace it to count reads.
+var openSearchFile = func(path string) (io.ReadCloser, error) { return os.Open(path) }
+
+// decodeSearchSession decodes the active branch of a searched session's
+// bytes. Tests replace it to count decodes.
+var decodeSearchSession = func(data []byte) (Transcript, error) {
+	return readFrom(bytes.NewReader(data), "", maxSearchBytes)
+}
+
+// readSearchFile reads up to len(buf) bytes of path into buf. A result of
+// len(buf) means the file may be longer.
+func readSearchFile(ctx context.Context, path string, buf []byte) (int, error) {
+	f, err := openSearchFile(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	n, err := io.ReadFull(ctxReader{ctx: ctx, r: f}, buf)
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return n, err
+}
+
+// ctxReader fails once ctx is cancelled. Each read is capped at
+// searchReadBytes, so cancellation is checked at least that often.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(p) > searchReadBytes {
+		p = p[:searchReadBytes]
+	}
+	return c.r.Read(p)
+}
+
+// rawFilter rejects a session whose raw bytes cannot contain the query.
+// searchText matches strings.ToLower(text) against strings.ToLower(query),
+// and both map rune by rune, so a match in decoded text is a match in the
+// lower-cased raw line as long as every matched rune is written literally.
+// JSON writes a rune literally unless it is escaped, so the filter is off
+// when the query holds a rune that may come from an escape or from invalid
+// bytes, and a session with an escape that decodes to such a rune is
+// decoded rather than filtered.
+type rawFilter struct {
+	needle  []byte
+	ascii   bool
+	off     bool
+	scratch []byte
+}
+
+func newRawFilter(query string) *rawFilter {
+	f := &rawFilter{}
+	for _, r := range query {
+		// `"`, `\`, and control characters are always escaped, and invalid
+		// bytes or a lone surrogate escape decode to U+FFFD.
+		if r == '"' || r == '\\' || r < 0x20 || r == utf8.RuneError {
+			f.off = true
+			return f
+		}
+	}
+	lower := strings.ToLower(query)
+	f.needle = []byte(lower)
+	f.ascii = isASCII(f.needle)
+	return f
+}
+
+func isASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// kelvinSign (U+212A) and capitalIDot (U+0130) are the runes outside ASCII
+// that lower-case to ASCII ('k' and 'i'), so an ASCII needle can match them.
+var (
+	kelvinSign  = []byte("\u212a")
+	capitalIDot = []byte("\u0130")
+)
+
+// mayContain reports whether data can hold a line whose decoded text
+// contains the query. It writes the lower-cased bytes into a scratch buffer
+// and leaves data as read, so the decode keeps the original case.
+func (f *rawFilter) mayContain(data []byte) bool {
+	if f.off || hasLiteralEscape(data) {
+		return true
+	}
+	scratch := f.scratch[:0]
+	if f.ascii && !bytes.Contains(data, kelvinSign) && !bytes.Contains(data, capitalIDot) {
+		// Bytes of multi-byte runes are all >= 0x80, so ASCII bytes of the
+		// needle can only match ASCII bytes of the data.
+		for _, c := range data {
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			scratch = append(scratch, c)
+		}
+	} else {
+		for i := 0; i < len(data); {
+			c := data[i]
+			if c < utf8.RuneSelf {
+				if 'A' <= c && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				scratch = append(scratch, c)
+				i++
+				continue
+			}
+			r, size := utf8.DecodeRune(data[i:])
+			scratch = utf8.AppendRune(scratch, unicode.ToLower(r))
+			i += size
+		}
+	}
+	f.scratch = scratch
+	return bytes.Contains(scratch, f.needle)
+}
+
+// hasLiteralEscape reports whether data holds a JSON escape that decodes to
+// a rune the query may contain: `\/`, a `\uXXXX` escape of a rune from
+// U+0020 that is not a surrogate, or an escaped surrogate pair. Other
+// escapes decode to `"`, `\`, a control character, or U+FFFD, which an
+// enabled filter's query never holds. An escape is real when an odd number
+// of backslashes precedes its letter.
+func hasLiteralEscape(data []byte) bool {
+	for i := 0; ; {
+		j := bytes.IndexByte(data[i:], '\\')
+		if j < 0 {
+			return false
+		}
+		start := i + j
+		end := start
+		for end < len(data) && data[end] == '\\' {
+			end++
+		}
+		i = end
+		if (end-start)%2 == 0 || end >= len(data) {
+			continue
+		}
+		switch data[end] {
+		case '/':
+			return true
+		case 'u':
+			r, ok := hexRune(data[end+1:])
+			if !ok {
+				continue
+			}
+			switch {
+			case r < 0x20:
+			case r < 0xd800 || r > 0xdfff:
+				return true
+			case r < 0xdc00:
+				// A high surrogate decodes to a real rune only with a low one.
+				if rest := data[end+5:]; len(rest) >= 2 && rest[0] == '\\' && rest[1] == 'u' {
+					if low, ok := hexRune(rest[2:]); ok && low >= 0xdc00 && low <= 0xdfff {
+						return true
+					}
+				}
+			}
+		}
+	}
+}
+
+func hexRune(b []byte) (rune, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var r rune
+	for _, c := range b[:4] {
+		var v byte
+		switch {
+		case '0' <= c && c <= '9':
+			v = c - '0'
+		case 'a' <= c && c <= 'f':
+			v = c - 'a' + 10
+		case 'A' <= c && c <= 'F':
+			v = c - 'A' + 10
+		default:
+			return 0, false
+		}
+		r = r<<4 | rune(v)
+	}
+	return r, true
 }
 
 func searchText(text, query string) (string, bool) {

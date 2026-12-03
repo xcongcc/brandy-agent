@@ -6,7 +6,16 @@ import { setLocale } from "../lib/i18n";
 import type { SearchHit } from "../mygo";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 
-const searchSessions = vi.hoisted(() => vi.fn(async (): Promise<SearchHit[]> => []));
+const searchSessions = vi.hoisted(() =>
+  vi.fn(
+    async (
+      _workspace: string,
+      _query: string,
+      _limit: number,
+      _signal: AbortSignal,
+    ): Promise<SearchHit[]> => [],
+  ),
+);
 vi.mock("../lib/api", () => ({ api: { searchSessions } }));
 
 const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
@@ -25,7 +34,8 @@ afterEach(() => {
   if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
   else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   scrollIntoView.mockReset();
-  searchSessions.mockClear();
+  searchSessions.mockReset();
+  searchSessions.mockResolvedValue([]);
   setLocale("en");
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -209,7 +219,7 @@ it.each([
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(searchSessions).toHaveBeenCalledWith("/work", "match", 8);
+    expect(searchSessions).toHaveBeenCalledWith("/work", "match", 8, expect.any(AbortSignal));
     const shown = rows().map((row) => row.textContent);
     expect(shown).toEqual(["New chat…match…", `${untitled}…match…`]);
 
@@ -238,3 +248,72 @@ it("names its search field and keeps an IME Enter from running a row", async () 
     press(input, "Enter");
     expect(run).toHaveBeenCalledWith("new");
   }));
+
+/** Renders a palette over /work whose session searches stay pending. */
+function withPendingSearches() {
+  const pending: { signal: AbortSignal; resolve: (hits: SearchHit[]) => void }[] = [];
+  searchSessions.mockImplementation(
+    (_workspace, _query, _limit, signal) =>
+      new Promise<SearchHit[]>((resolve) => pending.push({ signal, resolve })),
+  );
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = (open: boolean) =>
+    act(() =>
+      root.render(
+        createElement(CommandPalette, {
+          open,
+          onOpenChange: () => {},
+          actions: [],
+          workspace: "/work",
+          onOpenSession: () => {},
+        }),
+      ),
+    );
+  render(true);
+  const input = document.body.querySelector<HTMLInputElement>("input")!;
+  return { pending, input, render, unmount: () => act(() => root.unmount()) };
+}
+
+async function debounce() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+}
+
+it("aborts a session search that a newer query supersedes and drops its late result", async () => {
+  vi.useFakeTimers();
+  const palette = withPendingSearches();
+  try {
+    type(palette.input, "first");
+    await debounce();
+    expect(palette.pending).toHaveLength(1);
+    type(palette.input, "second");
+    expect(palette.pending[0]!.signal.aborted).toBe(true);
+    await debounce();
+    expect(palette.pending).toHaveLength(2);
+    expect(palette.pending[1]!.signal.aborted).toBe(false);
+
+    await act(async () => palette.pending[0]!.resolve([hit("late", "Late result")]));
+    expect(rows().map((row) => row.textContent)).toEqual([]);
+    await act(async () => palette.pending[1]!.resolve([hit("fresh", "Fresh result")]));
+    expect(rows().map((row) => row.textContent)).toEqual(["Fresh result…match…"]);
+  } finally {
+    palette.unmount();
+  }
+});
+
+it("aborts a pending session search when the palette closes", async () => {
+  vi.useFakeTimers();
+  const palette = withPendingSearches();
+  try {
+    type(palette.input, "pending");
+    await debounce();
+    expect(palette.pending).toHaveLength(1);
+    palette.render(false);
+    expect(palette.pending[0]!.signal.aborted).toBe(true);
+  } finally {
+    palette.unmount();
+  }
+});

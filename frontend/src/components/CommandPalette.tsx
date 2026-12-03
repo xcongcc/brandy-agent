@@ -101,11 +101,15 @@ export function CommandPalette({
       setSearching(false);
       return;
     }
+    // A newer query, a closed palette, or another workspace aborts the
+    // search, which stops the Go scan. alive also drops a result that
+    // arrives after the abort.
     let alive = true;
+    const controller = new AbortController();
     setSearching(true);
     const timer = setTimeout(() => {
       api
-        .searchSessions(workspace, term, 8)
+        .searchSessions(workspace, term, 8, controller.signal)
         .then((next) => {
           if (alive) setHits(next);
         })
@@ -119,6 +123,7 @@ export function CommandPalette({
     return () => {
       alive = false;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [open, query, workspace]);
 

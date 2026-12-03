@@ -1,4 +1,4 @@
-import type { Entry, SessionInfo, StartRequest, Summary, Transcript } from "../mygo";
+import type { Entry, SearchHit, SessionInfo, StartRequest, Summary, Transcript } from "../mygo";
 import type { AgentMessage } from "./pi-types";
 import { oneLineTitle } from "./session-title";
 
@@ -232,6 +232,27 @@ export function mockSummary(): Summary {
     createdAt: new Date(now - 1000 * 60 * 12).toISOString(),
     updatedAt: new Date(now - 1000 * 60 * 9).toISOString(),
   };
+}
+
+/**
+ * Palette search hits. The second is a session without a name or user text
+ * (an image-only prompt), whose list title is empty. An aborted search
+ * rejects, as the Go call does.
+ */
+export function mockSearchSessions(query: string, signal: AbortSignal): Promise<SearchHit[]> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  const hit = mockSummary();
+  return Promise.resolve([
+    { ...hit, snippet: `…${query}…`, role: "assistant" },
+    {
+      ...hit,
+      id: "mock-untitled",
+      path: `${hit.path}.untitled`,
+      title: "",
+      snippet: `…${query}…`,
+      role: "assistant",
+    },
+  ]);
 }
 
 export function mockStart(req: StartRequest): SessionInfo {
