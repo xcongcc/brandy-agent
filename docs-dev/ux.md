@@ -107,6 +107,7 @@ Icons:
 - Dropdowns use the shared Base UI Select or Combobox surface. There are no native `<select>` elements. Combobox fields are searchable: opening selects the current label, and typing filters the list. Free-text fields with suggestions use `Autocomplete`: opening with the trigger or Down shows every suggestion, typing filters them, and Escape closes the list without clearing the field. There are no native `<datalist>` elements.
 - When the default provider is Automatic, the model popup shows a provider list on the left. It filters the model list to one provider; the full model list never appears at once.
 - Appearance and Notifications are separate sections. Provider sign-in lives in Models and providers, not a separate Providers page.
+- A remote helper inside a form stays optional. "Fetch models" sits on the Models heading of the custom provider form: while it runs, the heading shows "Fetching models…" and Cancel fetch; a result opens a searchable multi-select whose checks add or remove model rows in the draft, and a count line ("n models found · m added") is the live status. Every failure, an empty list, or an unsupported API type is a warning-toned note with the reason, the provider's own message when there is one, and "You can still add models by hand"; Add model stays below the rows. Changing the base URL, key, or API type drops the list at once. Nothing is saved until Save provider. When the button cannot run (no base URL, a save in progress), it keeps focus and its tooltip says why (`aria-disabled`, not `disabled`).
 
 ## Transcript
 

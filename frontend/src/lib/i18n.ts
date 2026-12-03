@@ -662,6 +662,47 @@ export const zh = {
   Reasoning: "推理",
   "Add model": "添加模型",
   "Remove model": "移除模型",
+  "Fetch models": "获取模型列表",
+  "Fetching models…": "正在获取模型列表…",
+  "Cancel fetch": "取消获取",
+  "Enter a base URL to fetch models.": "请先填写基础 URL，再获取模型列表。",
+  "Wait until the provider is saved.": "请等待提供商保存完成。",
+  "Fetched models": "获取到的模型",
+  "Search fetched models": "搜索获取到的模型",
+  "No fetched models match.": "没有匹配的模型。",
+  "Showing {shown} of {total} matches. Type to narrow the list.":
+    "显示 {total} 个匹配项中的前 {shown} 个。输入关键词以缩小范围。",
+  "{count} models found · {selected} added": "找到 {count} 个模型 · 已添加 {selected} 个",
+  "Showing the first {count} models.": "仅显示前 {count} 个模型。",
+  "A provider can have at most 500 models.": "一个提供商最多只能有 500 个模型。",
+  "You can still add models by hand.": "你仍可以手动添加模型。",
+  "Couldn't fetch models.": "无法获取模型列表。",
+  "Listing models isn't supported for this API type.": "此 API 类型不支持获取模型列表。",
+  "Enter a base URL that starts with http:// or https:// and has no user name or password.":
+    "请填写以 http:// 或 https:// 开头、且不含用户名或密码的基础 URL。",
+  "The environment variable {name} is not set in brandy's environment.":
+    "brandy 的运行环境中没有设置环境变量 {name}。",
+  "The key or a header runs a command. brandy doesn't run it to list models; type the key instead.":
+    "密钥或某个请求头会运行命令。brandy 获取模型列表时不会运行它；请直接输入密钥。",
+  "Type the API key again to fetch models from a different host.":
+    "要从其他主机获取模型列表，请重新输入 API 密钥。",
+  "The API key contains characters that can't be sent.": "API 密钥包含无法发送的字符。",
+  "A header in models.json is not valid. Fix it in models.json.":
+    "models.json 中有无效的请求头。请在 models.json 中修正。",
+  "The provider didn't answer in time.": "提供商未能及时响应。",
+  "Couldn't reach the provider. Check the base URL and your network or proxy.":
+    "无法连接到提供商。请检查基础 URL、网络或代理。",
+  "The provider's certificate isn't trusted.": "提供商的证书不受信任。",
+  "The provider redirected to another address. Use the final URL as the base URL.":
+    "提供商重定向到了其他地址。请把最终地址填为基础 URL。",
+  "The provider rejected the key (HTTP {status}).": "提供商拒绝了该密钥（HTTP {status}）。",
+  "This provider doesn't offer a model list at this address (HTTP {status}).":
+    "该提供商在此地址没有提供模型列表（HTTP {status}）。",
+  "Anthropic base URLs usually end without /v1.": "Anthropic 的基础 URL 通常不以 /v1 结尾。",
+  "The provider returned HTTP {status}.": "提供商返回了 HTTP {status}。",
+  "The provider's answer isn't a model list.": "提供商的响应不是模型列表。",
+  "The provider's model list is too large to read.": "提供商的模型列表太大，无法读取。",
+  "The provider returned no models.": "提供商没有返回任何模型。",
   "Save provider": "保存提供商",
   "Provider saved": "提供商已保存",
   "Provider removed": "提供商已移除",
