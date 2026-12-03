@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  archiveTree,
   assemble,
   assets,
   builtName,
@@ -163,7 +172,7 @@ test.each([
   {
     name: "different application bytes",
     change: (tree: Tree) => tree.set("opt/brandy-agent/brandy-agent", "other"),
-    problem: "installer has different bytes for brandy-agent",
+    problem: "installer has different bytes or mode for brandy-agent",
   },
   {
     name: "an extra application file",
@@ -182,6 +191,36 @@ test.each([
   },
 ])("rejects a Linux package with $name", ({ change, problem }) => {
   expect(() => checkPayload("app.deb", "linux", archive, linuxPayload(change))).toThrow(problem);
+});
+
+test("rejects a Linux package whose binary lost its executable bit", () => {
+  fixture((root) => {
+    const app = join(root, "app");
+    mkdirSync(app);
+    writeFileSync(join(app, "brandy-agent"), "binary");
+    chmodSync(join(app, "brandy-agent"), 0o755);
+    writeFileSync(join(app, "icon.png"), "icon");
+    const archivePath = join(root, "app.tar.gz");
+    expect(spawnSync("tar", ["-czf", archivePath, "-C", app, "."]).status).toBe(0);
+    const tree = archiveTree(archivePath, true);
+    expect(tree.get("brandy-agent")).toEndWith(":x");
+    expect(tree.get("icon.png")).not.toEndWith(":x");
+    // 7z drops modes, so the Windows comparison reads them from neither side.
+    expect(archiveTree(archivePath, false).get("brandy-agent")).not.toEndWith(":x");
+
+    const linux: Tree = new Map(archive);
+    linux.set("brandy-agent", tree.get("brandy-agent") ?? "");
+    const payload = linuxPayload((files) =>
+      files.set("opt/brandy-agent/brandy-agent", tree.get("brandy-agent") ?? ""),
+    );
+    expect(() => checkPayload("app.deb", "linux", linux, payload)).not.toThrow();
+    const lost = linuxPayload((files) =>
+      files.set("opt/brandy-agent/brandy-agent", (tree.get("brandy-agent") ?? "").slice(0, -2)),
+    );
+    expect(() => checkPayload("app.deb", "linux", linux, lost)).toThrow(
+      "installer has different bytes or mode for brandy-agent",
+    );
+  });
 });
 
 test("rejects a Linux package whose archive has no desktop entry to install", () => {

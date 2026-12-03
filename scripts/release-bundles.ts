@@ -34,17 +34,23 @@ function run(program: string, args: string[], input?: Buffer): Buffer {
   return result.stdout;
 }
 
-/** Relative path (with "/") to SHA-256 of every regular file under a directory. */
+/**
+ * Relative path (with "/") to SHA-256 of every regular file under a
+ * directory, with ":x" appended for an executable file when modes count.
+ */
 export type Tree = Map<string, string>;
 
-function hashTree(root: string): Tree {
+// Modes count for the Linux archive and packages. 7z does not restore file
+// modes from an NSIS installer, so the Windows comparison ignores them.
+function hashTree(root: string, modes: boolean): Tree {
   const tree: Tree = new Map();
   const walk = (dir: string, prefix: string) => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name);
       const stat = lstatSync(path);
       if (stat.isDirectory()) walk(path, `${prefix}${name}/`);
-      else if (stat.isFile()) tree.set(`${prefix}${name}`, digest(path));
+      else if (stat.isFile())
+        tree.set(`${prefix}${name}`, digest(path) + (modes && stat.mode & 0o111 ? ":x" : ""));
       else throw new Error(`${path}: not a regular file or directory`);
     }
   };
@@ -62,10 +68,10 @@ function withTemp<T>(use: (dir: string) => T): T {
 }
 
 /** The files an update archive unpacks to. */
-export function archiveTree(path: string): Tree {
+export function archiveTree(path: string, modes: boolean): Tree {
   return withTemp((dir) => {
     run("tar", ["-xzf", path, "-C", dir]);
-    return hashTree(dir);
+    return hashTree(dir, modes);
   });
 }
 
@@ -83,7 +89,7 @@ function differences(label: string, expected: Tree, actual: Tree): string[] {
   for (const [name, hash] of expected) {
     const found = actual.get(name);
     if (found === undefined) problems.push(`${label} is missing ${name}`);
-    else if (found !== hash) problems.push(`${label} has different bytes for ${name}`);
+    else if (found !== hash) problems.push(`${label} has different bytes or mode for ${name}`);
   }
   for (const name of actual.keys())
     if (!expected.has(name)) problems.push(`${label} has unexpected ${name}`);
@@ -202,7 +208,7 @@ export function checkPackage(path: string, platform: Platform, expected: Expecte
       unpack(dir);
       const app = kind === "exe" ? dir : join(dir, "opt/brandy-agent");
       checkNotices((name) => readFileSync(join(app, name)));
-      checkPayload(path, kind, archive, hashTree(dir));
+      checkPayload(path, kind, archive, hashTree(dir, kind === "linux"));
     });
   }
   if (path.endsWith(".dmg")) {
@@ -354,7 +360,7 @@ function stage(
     const archive =
       platform === "darwin"
         ? undefined
-        : archiveTree(join(dir, `brandy-agent-${version}-${target}.tar.gz`));
+        : archiveTree(join(dir, `brandy-agent-${version}-${target}.tar.gz`), platform === "linux");
     for (const name of required) {
       const file = join(dir, builtName(name, version));
       if (name.startsWith("update-")) {
