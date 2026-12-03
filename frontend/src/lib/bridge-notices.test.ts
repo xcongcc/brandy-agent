@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { companionNotice } from "../../../internal/bridge/bridge";
 import { localizeNotice } from "./bridge-notices";
 import { setLocale } from "./i18n";
 
@@ -20,6 +21,24 @@ describe("localizeNotice", () => {
     setLocale("en");
     expect(localizeNotice("Reopen this chat to apply companion A")).toBe(
       "Reopen this chat to apply companion A",
+    );
+  });
+
+  // The page matches the bridge's exact English. Build the notices with the
+  // bridge's own function, so rewording it fails here instead of silently
+  // showing English.
+  it.each([
+    "Lint fixer",
+    "a.*(b)+[c]? $1 ^x\\",
+    "Deploy changed; it applies again",
+    "Reopen this chat to apply companion X",
+  ])("translates the bridge's own notices for %s", (name) => {
+    setLocale("zh");
+    expect(localizeNotice(companionNotice({ reason: "no-hash", name }))).toBe(
+      `重新打开此对话后才会应用伙伴 ${name}`,
+    );
+    expect(localizeNotice(companionNotice({ reason: "changed", name }))).toBe(
+      `伙伴 ${name} 已变化，项目通过信任审核后才会再次应用`,
     );
   });
 });
