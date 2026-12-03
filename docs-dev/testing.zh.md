@@ -154,7 +154,7 @@ Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
 
 夹具不假定宿主的目录布局。工作区到达 brandy 时已解析符号链接，所以 `trust`、`mcp`、`piconf` 的测试在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`，此后 `t.TempDir` 返回规范路径（macOS 上不是 `/var`，Windows 上不是 `RUNNER~1` 这类 8.3 短名）。`ostest.SetHome` 设置 `HOME`，在 Windows 上还设置 `os.UserHomeDir` 读取的 `USERPROFILE`。`ostest.JSONPath` 给写入 JSON 夹具的路径加引号并转义，因为 Windows 路径含反斜杠。`agent` 中 pi 的工作目录来自 `workDir`，它在删除目录之前先停止管理器的会话：Windows 无法删除正在运行的进程的工作目录。`gitx` 集成测试使用 `isolatedGit`，Git for Windows 系统配置中的 `core.autocrlf` 就不会改写测试文件。
 
-`internal/permtest` 在测试的剩余时间内收回访问权限：`DenyRead` 让文件不可读，`DenyWrite` 禁止在目录中新建条目。在 Unix 上它修改权限位，以 root 运行时跳过；在 Windows 上它在访问控制列表中为当前用户加一条拒绝项，对 CI 运行器这样的管理员同样生效。两种情况下访问仍然可行时都让测试失败，并在清理时恢复原来的权限位或列表。`internal/gittest.OnPath` 为 `files` 和 `gitx` 的信任测试在 `PATH` 最前面放一个假 git：名为 `git` 的测试二进制副本（Windows 上为 `git.exe`，那里名为 `git` 的 shell 脚本永远不会被找到），它记录参数，然后失败或调用真实的 git。brandy 每条命令都在 `PATH` 上查找 git，所以假 git 能看到每次调用。
+`internal/permtest` 在测试的剩余时间内收回访问权限：`DenyRead` 让文件不可读，`DenyWrite` 禁止在目录中新建条目。在 Unix 上它修改权限位，以 root 运行时跳过；在 Windows 上它在访问控制列表中为当前用户加一条拒绝项，对 CI 运行器这样的管理员同样生效，并在此期间关闭进程的备份特权（P-101）。两种情况下访问仍然可行时都让测试失败，并在清理时恢复原来的权限位或列表。`internal/gittest.OnPath` 为 `files` 和 `gitx` 的信任测试在 `PATH` 最前面放一个假 git：名为 `git` 的测试二进制副本（Windows 上为 `git.exe`，那里名为 `git` 的 shell 脚本永远不会被找到），它记录参数，然后失败或调用真实的 git。brandy 每条命令都在 `PATH` 上查找 git，所以假 git 能看到每次调用。
 
 ### Windows 上的跳过
 
