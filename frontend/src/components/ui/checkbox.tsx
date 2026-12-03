@@ -26,7 +26,7 @@ export function Checkbox({
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       aria-label={ariaLabel}
-      tabIndex={tabIndex}
+      {...(tabIndex !== undefined && { tabIndex })}
       className={cn(
         "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-control bg-canvas text-brand-fg transition-colors data-checked:border-brand data-checked:bg-brand disabled:opacity-40",
         className,

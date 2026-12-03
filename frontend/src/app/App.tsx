@@ -1700,7 +1700,8 @@ export function App() {
               onLeave={() => returnFocusTo(panelToggle("changes"))}
               initialFocus={
                 layoutStage !== null && layoutStage >= 1
-                  ? (root) => panelStart(root, '[role="tablist"] [aria-selected="true"]')
+                  ? (root) =>
+                      root.querySelector<HTMLElement>('[role="tablist"] [aria-selected="true"]')
                   : undefined
               }
             >

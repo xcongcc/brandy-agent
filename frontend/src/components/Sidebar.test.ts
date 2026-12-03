@@ -66,7 +66,7 @@ function props(over: Record<string, unknown> = {}) {
     companionProfiles: null,
     projectSessions: { [alpha.path]: [first, second], [beta.path]: [third] },
     openSessions: [live],
-    activeKey: "live-2",
+    activeKey: "live-2" as string | null,
     onOpenSummary: vi.fn(),
     onSelectOpen: vi.fn(),
     onDeleteSession: vi.fn(),
@@ -200,6 +200,30 @@ describe("the project tree", () => {
     act(() => item("alpha").focus());
     await press("{Delete}");
     expect(p.onDeleteSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves focus to a neighbour when the focused chat is deleted", async () => {
+    const p = render();
+    act(() => item("Second chat").focus());
+    await press("{Delete}");
+    expect(p.onDeleteSession).toHaveBeenCalledWith(second.path);
+    // The confirmation returned focus to the item; then the list refreshes without it.
+    render({
+      ...p,
+      openSessions: [],
+      activeKey: null,
+      projectSessions: { ...p.projectSessions, [alpha.path]: [first] },
+    });
+    expect(focused()).toBe("First chat");
+    expect(items().filter((el) => el.tabIndex === 0)).toEqual([item("First chat")]);
+    // The project's last chat: the item now at its place, the next project.
+    render({
+      ...p,
+      openSessions: [],
+      activeKey: null,
+      projectSessions: { ...p.projectSessions, [alpha.path]: [] },
+    });
+    expect(focused()).toBe("beta");
   });
 
   it("toggles the checked state with Space in selection mode", async () => {

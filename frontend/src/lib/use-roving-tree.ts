@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 /**
  * Keyboard navigation for a WAI-ARIA tree with one tab stop (roving tabindex).
@@ -59,6 +59,25 @@ export function treeMove(
 }
 
 /**
+ * The item that takes over when `id` left the tree (a deleted chat): the item
+ * now at its old index, else the one before it, else its parent.
+ */
+export function replacementFor(
+  before: readonly TreeNode[],
+  after: readonly TreeNode[],
+  id: string,
+): string | null {
+  const index = before.findIndex((node) => node.id === id);
+  if (index < 0) return null;
+  const parent = before[index]!.parent;
+  return (
+    after[index]?.id ??
+    after[index - 1]?.id ??
+    (parent && after.some((node) => node.id === parent) ? parent : null)
+  );
+}
+
+/**
  * The roving tab stop of a tree. `tabStop` is the item that takes Tab: the
  * last focused item while it is visible, otherwise `fallback`, otherwise the
  * first item. `itemRef(id)` registers an item element; `onKeyDown` goes on the
@@ -82,6 +101,21 @@ export function useRovingTree({
   const focusItem = useCallback((id: string) => {
     elements.current.get(id)?.focus();
   }, []);
+
+  // When the remembered item leaves the tree with focus on it (Delete, then
+  // the list refresh), focus would fall to `body`; a neighbour takes it.
+  const previous = useRef(nodes);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = nodes;
+    if (!last || nodes.some((node) => node.id === last)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const next = replacementFor(before, nodes, last);
+    if (!next) return;
+    setLast(next);
+    focusItem(next);
+  }, [nodes, last, focusItem]);
 
   const itemRef = useCallback(
     (id: string) => (el: HTMLElement | null) => {
