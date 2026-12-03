@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import loadExtension, {
+  BRIDGE_EVENTS_KEY,
+  BRIDGE_STATUS_KEY,
   type BridgeOptions,
   callModelOnce,
   capUtf8,
@@ -70,7 +72,11 @@ type Entry =
 
 type SentMessage = { message: Record<string, unknown>; options?: Record<string, unknown> };
 
-function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOptions) {
+function loadBridge(
+  overrides: Record<string, string> = {},
+  options?: BridgeOptions,
+  piOverrides: Record<string, unknown> = {},
+) {
   const handlers = new Map<string, Handler>();
   const commands = new Map<string, Handler>();
   const activeTools: string[] = [];
@@ -99,6 +105,7 @@ function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOpti
       entries.push({ type: "session_info", name });
       handlers.get("session_info_changed")?.({ type: "session_info_changed", name }, {});
     },
+    ...piOverrides,
   };
   const env = {
     BRANDY_AGENT_GUARD: "on",
@@ -111,6 +118,7 @@ function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOpti
     BRANDY_AGENT_COMPANION_SESSION_ID: "",
     PI_CODING_AGENT_DIR: "/home/someone/.brandy-agent/agent",
     BRANDY_AGENT_AUTO_TITLE: "off",
+    BRANDY_AGENT_TEST_EVENTS: "",
     ...overrides,
   };
   const original = Object.keys(env).map((key) => [key, process.env[key]] as const);
@@ -3024,5 +3032,113 @@ describe("companion files", () => {
       writeFileSync(file, Buffer.from([...Buffer.from("---\nname: a\n---\n"), 0xff]));
       expect(readCompanionPrompt(env, userId)).toBeUndefined();
     });
+  });
+});
+
+describe("bridge handshake", () => {
+  /** Every setStatus call in order, as [key, text]. */
+  function recordingContext(entries: Entry[] = []) {
+    const ctx = context(() => {}, entries) as ReturnType<typeof context> & { calls: unknown[][] };
+    ctx.calls = [];
+    const setStatus = ctx.ui.setStatus;
+    ctx.ui.setStatus = (key: string, status?: string) => {
+      ctx.calls.push([key, status]);
+      return setStatus(key, status);
+    };
+    return ctx;
+  }
+
+  it("sends the handshake as the last status of session_start", () => {
+    const { handlers } = loadBridge();
+    const ctx = recordingContext();
+    handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    expect(ctx.calls.length).toBeGreaterThan(1);
+    expect(ctx.calls.at(-1)).toEqual([BRIDGE_STATUS_KEY, JSON.stringify({ missing: [] })]);
+    expect(ctx.calls.filter(([key]) => key === BRIDGE_STATUS_KEY)).toHaveLength(1);
+  });
+
+  it("lists a missing pi API and does not start", () => {
+    const { handlers, entries } = loadBridge({}, undefined, { setActiveTools: undefined });
+    const ctx = recordingContext();
+    handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    expect(ctx.calls).toEqual([
+      [BRIDGE_STATUS_KEY, JSON.stringify({ missing: ["pi.setActiveTools"] })],
+    ]);
+    expect(entries).toEqual([]);
+  });
+
+  it("lists missing context APIs", () => {
+    const { handlers } = loadBridge();
+    const ctx = recordingContext() as any;
+    delete ctx.sessionManager.getSessionId;
+    delete ctx.ui.select;
+    handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    expect(ctx.calls).toEqual([
+      [
+        BRIDGE_STATUS_KEY,
+        JSON.stringify({ missing: ["ctx.ui.select", "ctx.sessionManager.getSessionId"] }),
+      ],
+    ]);
+  });
+
+  it("sends no handshake when session_start throws", () => {
+    const { handlers } = loadBridge();
+    const ctx = recordingContext() as any;
+    ctx.sessionManager.getEntries = () => {
+      throw new Error("renamed in a future pi");
+    };
+    expect(() =>
+      handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx),
+    ).toThrow("renamed in a future pi");
+    expect(ctx.calls.some(([key]: unknown[]) => key === BRIDGE_STATUS_KEY)).toBe(false);
+  });
+
+  it("fails to load without pi.on", () => {
+    expect(() => loadBridge({}, undefined, { on: undefined })).toThrow();
+  });
+
+  it("counts events only when BRANDY_AGENT_TEST_EVENTS is 1", () => {
+    for (const [value, counts] of [
+      ["", false],
+      ["1", true],
+    ] as const) {
+      const { handlers, entries } = loadBridge({ BRANDY_AGENT_TEST_EVENTS: value });
+      const ctx = recordingContext();
+      handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+      handlers.get("session_tree")!({}, ctx);
+      handlers.get("session_shutdown")!({}, ctx);
+      const frames = ctx.calls.filter(([key]) => key === BRIDGE_EVENTS_KEY);
+      const saved = entries.filter(
+        (entry) => entry.type === "custom" && entry.customType === BRIDGE_EVENTS_KEY,
+      );
+      if (!counts) {
+        expect(frames).toEqual([]);
+        expect(saved).toEqual([]);
+        continue;
+      }
+      expect(JSON.parse(frames.at(-1)![1] as string)).toEqual({
+        session_start: 1,
+        session_tree: 1,
+        session_shutdown: 1,
+      });
+      expect(saved).toEqual([
+        {
+          type: "custom",
+          customType: BRIDGE_EVENTS_KEY,
+          data: { session_start: 1, session_tree: 1, session_shutdown: 1 },
+        },
+      ]);
+    }
+  });
+
+  it("names a missing ctx.navigateTree", async () => {
+    const { commands } = loadBridge();
+    const notices: [string, string][] = [];
+    const ctx = context(() => {}) as any;
+    ctx.ui.notify = (message: string, type: string) => notices.push([message, type]);
+    await commands.get("brandy-agent-navigate")!("entry-1", ctx);
+    expect(notices).toEqual([
+      ["Tree navigation needs ctx.navigateTree, which this pi does not provide", "error"],
+    ]);
   });
 });

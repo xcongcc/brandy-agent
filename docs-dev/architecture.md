@@ -129,6 +129,19 @@ Calls have timeouts. The deadline covers waiting for the write slot, the write i
 
 When pi exits, Go reaps it, then waits up to 2 seconds for stdout and stderr to reach EOF; a descendant can keep the pipes open. The order is: responses and records pi wrote before exiting, then its stderr diagnostics, then the exit. A waiting call whose response already arrived gets that response; a call with no response gets an exit error that includes the stderr tail. A line cut off by that 2-second limit is dropped, and no record or diagnostic is delivered after the exit.
 
+### Bridge handshake
+
+Every session loads the bundled bridge, and a session is ready only after the bridge says it started (ADR-030):
+
+- `Manager.Start` writes the bridge with `bridge.Ensure` before every launch; it is one content comparison when the file is current. When it fails, Start fails with `brandy's bridge is not available: <error>. Free disk space or fix the permissions of <data>/extensions, then start the chat again`.
+- At the top of `session_start` the bridge checks with `typeof` that pi provides every API it calls (`missingApis` in `internal/bridge/bridge.ts`). If one is missing it sets the status `brandy-agent:bridge` to `{"missing":[...]}` and stops. Otherwise its last statement sets `{"missing":[]}`, so the frame also means that initialization did not throw.
+- pi runs `session_start` before it serves RPC, so the frame arrives before pi's first response, the `get_state` answer that ends Start; Go seals the handshake in the reader when that response arrives (`processOptions.onResponse`). With no frame, Start fails with `brandy's bridge did not start in pi <version> (bridge <n>): <the bridge's first extension_error, matched by the `-e` path, or "no handshake before get_state">`; with a non-empty `missing`, with `pi <version> lacks APIs brandy's bridge needs: <list> (bridge <n>)`. Each message says how to recover, and the page shows it in the interface language (`frontend/src/lib/start-errors.ts`). pi is closed; nothing falls back or retries.
+- The version is the one pi's probe reported (`PiResolver.Resolve`). The bridge does not report pi's version.
+- Go consumes `brandy-agent:bridge` at every point of a session's life (fork, clone, and reload run `session_start` again) and never forwards it. A fork or clone is not checked again.
+- `pi.on` and `pi.registerCommand` run while the extension loads; without them the load fails, pi exits or reports `extension_error`, and Start reports that.
+- Two degradations stay: without `ctx.modelRegistry.streamSimple` there are no generated titles and the Auto check asks; without `ctx.navigateTree` the navigate command reports `Tree navigation needs ctx.navigateTree, which this pi does not provide`.
+- Tests only: with `BRANDY_AGENT_TEST_EVENTS=1` the bridge counts the pi events it receives and reports them in the status `brandy-agent:bridge-events` (and, during `session_shutdown`, in a session entry of the same type). Go sets the variable empty for every session, overriding the user's environment, and sets it to 1 only through an unexported test hook; it drops the status in every case.
+
 ## Delta coalescing
 
 pi sends text output token by token. Forwarding every token causes many React updates.

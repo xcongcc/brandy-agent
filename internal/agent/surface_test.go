@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/bridge"
 	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
@@ -117,9 +118,8 @@ func TestStartDerivesApproveFromStoredTrust(t *testing.T) {
 			}
 			cwd := tc.setup(t, store)
 			argsFile := filepath.Join(t.TempDir(), "args")
-			m := NewManager(store, fakePiProgram(t, argsRecordingPi(argsFile)), func(Event) {})
+			m := newTestManager(t, store, fakePiProgram(t, argsRecordingPi(argsFile)), func(Event) {})
 			t.Cleanup(m.shutdown)
-			m.setBridgePath("bundled-bridge.ts")
 			if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +131,7 @@ func TestStartDerivesApproveFromStoredTrust(t *testing.T) {
 			if got := slices.Contains(args, "--approve"); got != tc.approve {
 				t.Fatalf("--approve = %v, want %v (args %q)", got, tc.approve, args)
 			}
-			if i := slices.Index(args, "-e"); i < 0 || i+1 >= len(args) || args[i+1] != "bundled-bridge.ts" ||
+			if i := slices.Index(args, "-e"); i < 0 || i+1 >= len(args) || filepath.Base(args[i+1]) != "brandy-agent-bridge-"+bridge.Version+".ts" ||
 				slices.Index(args[i+1:], "-e") >= 0 {
 				t.Fatalf("only the bundled bridge may load with -e: %q", args)
 			}

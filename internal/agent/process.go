@@ -41,6 +41,9 @@ type processOptions struct {
 	env        []string
 	onRecord   func(raw []byte)
 	onUI       func(raw []byte)
+	// onResponse runs in the reader for each response, before the waiting
+	// call receives it, so it sees exactly the records that preceded it.
+	onResponse func()
 	onExit     func(error, string)
 	// recordLimit bounds one stdout record; zero means maxRecordBytes. Only
 	// tests set it.
@@ -253,6 +256,9 @@ func (p *process) dispatch(raw []byte) {
 			delete(p.pending, resp.ID)
 		}
 		p.pendingMu.Unlock()
+		if p.opts.onResponse != nil {
+			p.opts.onResponse()
+		}
 		if ch != nil {
 			ch <- resp
 		}
