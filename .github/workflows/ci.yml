@@ -67,19 +67,32 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
 
-  # Windows coverage for the ConPTY sign-in terminal (#29) and pi resolution
-  # (#109); #12 extends it to the rest of the Go tests.
-  windows-auth:
+  # The whole Go module on Windows under -race. scripts/go-test-report.ts
+  # prints failed tests and checks the skipped tests against
+  # scripts/go-skips-windows.txt in both directions.
+  windows-go:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - name: Go sign-in terminal and pi resolution tests on Windows
-        run: go test -count=1 -v -timeout 10m ./internal/auth/... ./internal/app/... ./internal/pitest/...
+      # Bun runs one repository script with built-in modules only; no install.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Go vet and test on Windows (fixtures, race)
+        shell: bash
+        run: |
+          # -race needs cgo; fail here if the image loses its C compiler.
+          gcc --version
+          go vet ./...
+          status=0
+          CGO_ENABLED=1 go test -race -count=1 -timeout 15m -json ./... > "$RUNNER_TEMP/go-test.json" || status=$?
+          bun scripts/go-test-report.ts "$RUNNER_TEMP/go-test.json" scripts/go-skips-windows.txt
+          exit $status
 
   frontend:
     runs-on: ubuntu-latest
@@ -93,7 +106,7 @@ jobs:
       - run: bun run test:bridge
       - run: bun run test
       - name: Release helper and workflow tests
-        run: bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts
+        run: bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts scripts/go-test-report.test.ts
       - run: bun run build:web
       - run: sh scripts/check-crash-probe.sh
       - run: bun run docs:build

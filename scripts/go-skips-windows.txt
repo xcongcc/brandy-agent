@@ -1,0 +1,31 @@
+# Go tests that skip on Windows, checked by scripts/go-test-report.ts in the
+# windows-go CI job. A skip that is not listed fails the job, and so does a
+# listed test that runs. Subtest names may be written with spaces; they are
+# compared as go test prints them, with underscores.
+#
+# Format: package Test[/subtest]  reason (two or more spaces before the reason).
+
+[skipped tests]
+brandy-agent/internal/atomicfile  TestWriteFileSetsExactPerm  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
+brandy-agent/internal/atomicfile  TestPermOf  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
+brandy-agent/internal/mcp  TestPersonalFileIsPrivate  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
+brandy-agent/internal/piconf  TestSettingsWriteKeepsMode  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
+brandy-agent/internal/piconf  TestLinkedSettingsKeepsModeOfTarget  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
+brandy-agent/internal/shellpath  TestLoginReadsFakeShell  login shell PATH resolution is POSIX only; shellpath does nothing on Windows
+brandy-agent/internal/shellpath  TestApplyPrependsLoginPath  login shell PATH resolution is POSIX only; shellpath does nothing on Windows
+brandy-agent/internal/shellpath  TestReadReturnsWhenBackgroundChildHoldsStdout  login shell PATH resolution is POSIX only; shellpath does nothing on Windows
+brandy-agent/internal/workspace  TestFindGitRepo/objects that is a plain file resolves to the outer repository  Windows has no directory search bit; it checks only that objects exists
+brandy-agent/internal/agent  TestStartAndInspectRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
+brandy-agent/internal/agent  TestStartAndInspectRealCompanion  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
+brandy-agent/internal/agent  TestPermissionModeSurvivesRestartWithRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
+brandy-agent/internal/agent  TestAutoTitleRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
+brandy-agent/internal/agent  TestAutoApprovalRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
+brandy-agent/internal/sessions  TestReadRealSession  needs a real pi session in BRANDY_AGENT_SESSION_FILE; skipped on every OS in CI
+brandy-agent/internal/sessions  TestListRealWorkspace  needs a real project in BRANDY_AGENT_WORKSPACE; skipped on every OS in CI
+
+[build-tagged files]
+internal/files/files_fifo_test.go  filesystem FIFOs and /dev/zero do not exist on Windows
+internal/mcp/mcp_fifo_test.go  filesystem FIFOs do not exist on Windows
+internal/piconf/piconf_fifo_test.go  filesystem FIFOs do not exist on Windows
+internal/gitx/read_unix_test.go  filesystem FIFOs and /dev/zero do not exist on Windows
+internal/atomicfile/umask_unix_test.go  umask is POSIX only
