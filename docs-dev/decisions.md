@@ -931,7 +931,31 @@ option of a program that takes abbreviations matches by prefix, and an option
 that allows matches exactly. A quoted bare name re-read from a plain command's
 argument is a search term (`find . -name "node"`). A program named by path
 (`python3 x.py`, `npm test`, `go build`, `make`) still runs. Default, Auto,
-and the floor do not read this table. The policy gives plan mode the host's
+and the floor do not read this table. In PowerShell, plan mode reads
+cmdlets by verb: approved verbs that only read or show run; every other
+approved verb blocks unless the cmdlet runs with an unquoted `-WhatIf`.
+`CMDLETS` lists the cmdlets whose verb misleads (`Set-Location` reads;
+`Out-File`, `Invoke-Item`, and `Invoke-WebRequest -OutFile` write), and
+`CMDLET_ALIASES` lists the aliases of write cmdlets; an alias counts only as
+a bare name (`sc.exe` is the program), and a name that is also a program
+blocks when either reading writes. PowerShell parameters match a unique
+prefix, take `:value`, and a quoted word is never a parameter.
+`[IO.File]`/`[IO.Directory]` members other than reads,
+`[IO.Compression.ZipFile]` members other than `OpenRead`,
+`IO.StreamWriter`/`FileStream`, and `ForEach-Object` with a member name that
+changes files (`Delete`, `MoveTo`, …) block. `cmd` built-ins that change
+files (`del`, `copy`, `move`, `ren`, `md`, `rd`, `mklink`) block. Plan mode
+parses PowerShell script blocks and groups as arguments of their command,
+reads the command after an assignment (`$null = New-Item d`), treats the
+arguments of `Write-Host`/`Write-Output`/`echo`/`Write-*`/`throw` as text
+(message evidence for one literal command with a bare command word, as for
+`echo` in bash), and allows redirections to a null sink (`/dev/null`;
+`$null` unquoted; `NUL` on Windows in PowerShell and `cmd`). All of this is
+plan-only: Default re-reads PowerShell text and asks, and the floor reads
+every output redirection. Windows programs (`reg`, `icacls`, `cipher`,
+`bcdedit`, `schtasks`, `sc`, `fsutil`, `robocopy`, `xcopy`, `attrib`,
+`winget`, `choco`, `scoop`, `msiexec`, `certutil`, …) use read allowlists
+(`WINDOWS_WRITERS`) in every shell. The policy gives plan mode the host's
 platform (`planBlocks`), so Windows names fold there too. So plan mode
 blocks everything Default flags as destructive. Plan mode and the
 outside-path floor read text differently on purpose. Plan mode asks whether
@@ -956,9 +980,12 @@ programs run through configuration or options (`git -c core.fsmonitor=…`,
 `rsync -e`/`--rsh`/`--rsync-path`, `~/.curlrc`, `~/.wgetrc`), transfers and
 side files (`curl -T`, `curl --ssl-sessions`, `curl -w '%output{f}'`,
 `wget -b`, `wget --hsts-file`), scripts and tools named by path (`make`,
-`go build`, `cargo build`, `uv run`, which syncs first), `eslint --cache`, and
-PowerShell cmdlets that write (`Set-Content`, `Remove-Item`), programs not in
-the table (`git pack-objects`), and output redirected by configuration
+`go build`, `cargo build`, `uv run`, which syncs first), `eslint --cache`,
+PowerShell code plan mode does not read (instance methods such as
+`(Get-Item f).Delete()`, `Add-Type` C# code, COM objects,
+`Invoke-CimMethod`/`Invoke-WmiMethod`, `& $cmd`, and strings built at run
+time for `Invoke-Expression`), programs not in the table
+(`git pack-objects`), and output redirected by configuration
 (`RIPGREP_CONFIG_PATH`) all still run.
 
 The check goes through `callModelOnce` with the session's model, 512 output

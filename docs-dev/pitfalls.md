@@ -701,6 +701,9 @@ POSIX name rules compared names exactly, so `rg.exe --pre sh`,
 `walk` also made `NICE.EXE echo "\sudo ls"` text and lost its privilege ask.
 #118: plan mode modelled command words and redirections but not options that
 write (`sed --in-place`, `curl -o`, `git config k v`, `python3 -c`).
+#119: plan mode read POSIX names only; PowerShell cmdlets and their aliases
+(`Set-Content`, `Remove-Item`, `ni`, `del`, `sc`) wrote freely, and
+`$null = New-Item d` hid the command word behind an assignment.
 See P-080 for the earlier word-boundary fix.
 **Rule.** Shell parsing only adds risks; main's regex rules keep running on
 the raw text. A main ask is removed only with parser evidence of a listed
@@ -718,7 +721,15 @@ host's platform reaches the policy, plan mode included. Text arguments keep
 exact names. A write option of a program that takes abbreviations matches by
 prefix; an option that allows matches exactly. An option that runs a program needs its own ask, not
 only a lack of evidence. Read redirections from the parser's operators, not
-a regex. Add each case to the `shell word rules` tests and keep the
+a regex. A PowerShell quoted word is a value, never a parameter; read a
+cmdlet's switches only from unquoted words. Plan-only relaxations (text,
+null sinks) live in the plan analysis (`analyzeShell(…, plan)`), never in
+the data `explain` reads; the floor keeps `Cmd.writes`. The plan analysis
+also has its own PowerShell parser branches: `{…}` and `(…)` are argument
+words whose commands are read like a substitution's, and `walk` starts after
+an assignment (`assignedFrom`); Default parses PowerShell without them, and
+any change to them reruns the 0-change `policy-diff` against main. Add each
+case to the `shell word rules` tests and keep the
 `no regression from main` oracle test green. `internal/bridge/testdata/policy-<sha>.ts`
 is never edited in place. A PR that intentionally removes or narrows an ask
 adds a new oracle copied from its own post-change rules, named after that
