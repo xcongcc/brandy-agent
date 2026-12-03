@@ -1,15 +1,19 @@
+import { getAllByRole, getByRole } from "@testing-library/dom";
+import userEvent from "@testing-library/user-event";
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parseApprovalRequest } from "../lib/approval";
 import { setLocale } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
 import type { ExtensionDialog } from "../lib/pi-types";
-import { DialogDock } from "./DialogDock";
+import { DialogDock, DialogDockBoundary } from "./DialogDock";
 
 afterEach(() => {
   document.body.innerHTML = "";
   setLocale("en");
+  setPlatform("");
 });
 
 async function render(dialog: ExtensionDialog) {
@@ -214,5 +218,227 @@ describe("DialogDock approvals", () => {
     expect(view.container.textContent).toContain("Choose an answer");
     expect(view.container.querySelector("input")).not.toBeNull();
     await view.unmount();
+  });
+});
+
+describe("DialogDock text answers", () => {
+  it.each([
+    ["darwin", { metaKey: true }, { ctrlKey: true }],
+    ["linux", { ctrlKey: true }, { metaKey: true }],
+  ])("sends with the platform Mod+Enter only (%s)", async (platform, modifier, other) => {
+    setPlatform(platform);
+    const view = await render({
+      type: "extension_ui_request",
+      id: "e1",
+      method: "editor",
+      title: "Edit the plan",
+    } as ExtensionDialog);
+    const textarea = view.container.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        textarea,
+        "new plan",
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const press = (init: KeyboardEventInit) =>
+      act(async () => {
+        textarea.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    await press(other);
+    await press({ ...modifier, altKey: true });
+    expect(view.onRespond).not.toHaveBeenCalled();
+    await press(modifier);
+    expect(view.onRespond).toHaveBeenCalledWith({ value: "new plan" });
+    await view.unmount();
+  });
+});
+
+describe("DialogDock keyboard and focus", () => {
+  let slotRoot: Root;
+  let host: HTMLDivElement;
+  let composer: HTMLTextAreaElement;
+  let onRespond: ReturnType<typeof vi.fn<(response: unknown) => void>>;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    host = document.createElement("div");
+    const stage = document.createElement("div");
+    stage.dataset.composerStage = "";
+    composer = document.createElement("textarea");
+    stage.append(composer);
+    document.body.append(host, stage);
+    slotRoot = createRoot(host);
+    onRespond = vi.fn();
+  });
+
+  afterEach(() => {
+    act(() => slotRoot.unmount());
+    vi.unstubAllGlobals();
+  });
+
+  /** Renders the dock slot with `dialog` as the request on screen, the way App does. */
+  function show(dialog: ExtensionDialog | null) {
+    act(() =>
+      slotRoot.render(
+        createElement(
+          "div",
+          { "data-dock-slot": "" },
+          dialog
+            ? createElement(DialogDockBoundary, {
+                key: dialog.id,
+                dialog,
+                pending: 1,
+                onRespond,
+              })
+            : null,
+        ),
+      ),
+    );
+  }
+
+  const request = () => host.querySelector<HTMLElement>("[data-dock-request]");
+  const nextFrame = () =>
+    act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  const keyboard = (keys: string) => act(() => userEvent.keyboard(keys));
+  const withId = (dialog: ExtensionDialog, id: string) => ({ ...dialog, id }) as ExtensionDialog;
+  const bash = approval({ tool: "bash", command: "ls", risks: ["outside_command"], floor: [] });
+
+  it("is a region named by its heading and described by the request", () => {
+    show(bash);
+    const region = getByRole(host, "region", { name: "Approval needed" });
+    expect(region).toBe(request());
+    expect(getByRole(host, "heading", { level: 2 }).textContent).toBe("Approval needed");
+    const details = document.getElementById(region.getAttribute("aria-describedby")!);
+    expect(details?.textContent).toContain("Allow bash?");
+    expect(details?.textContent).toContain("$ ls");
+    expect(details?.textContent).toContain("The command reaches outside the project.");
+  });
+
+  it("puts the options in a group named by the question, without the ordinals", () => {
+    show(bash);
+    const group = getByRole(host, "group", { name: "Allow bash?" });
+    expect(
+      getAllByRole(group, "button").map((button) => button.getAttribute("aria-label") ?? ""),
+    ).toEqual(["", "", ""]);
+    for (const name of OPTIONS) expect(getByRole(group, "button", { name })).toBeTruthy();
+    expect(
+      [...group.querySelectorAll(".tabular-nums")].every(
+        (digit) => digit.getAttribute("aria-hidden") === "true",
+      ),
+    ).toBe(true);
+  });
+
+  it("takes focus on the request, not an option, so a stray Enter or Space answers nothing", async () => {
+    expect(document.activeElement).toBe(document.body);
+    show(bash);
+    expect(document.activeElement).toBe(request());
+    await keyboard("{Enter}");
+    await keyboard(" ");
+    expect(onRespond).not.toHaveBeenCalled();
+  });
+
+  it("leaves focus in the composer while the user types there", async () => {
+    composer.focus();
+    show(bash);
+    expect(document.activeElement).toBe(composer);
+    show(null);
+    show({
+      type: "extension_ui_request",
+      id: "q1",
+      method: "input",
+      title: "Name?",
+    } as ExtensionDialog);
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("focuses the field of a text request that takes focus", () => {
+    show({
+      type: "extension_ui_request",
+      id: "q1",
+      method: "editor",
+      title: "Edit",
+    } as ExtensionDialog);
+    expect(document.activeElement).toBe(host.querySelector("textarea"));
+  });
+
+  it("moves focus to the composer after an answer, and to the next request when it arrives", async () => {
+    show(bash);
+    await act(async () => getByRole(host, "button", { name: "Allow once" }).click());
+    expect(onRespond).toHaveBeenCalledWith({ value: "Allow once" });
+    // The store drops the answered request; a queued one takes its place at once.
+    show(withId(bash, "d2"));
+    await nextFrame();
+    expect(document.activeElement).toBe(request());
+    // No request is queued: focus goes to the composer.
+    show(null);
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+    // The run continues and asks again; the user has not typed or moved since.
+    show(withId(bash, "d3"));
+    expect(document.activeElement).toBe(request());
+  });
+
+  it("keeps focus in the composer when the user typed after the answer", async () => {
+    show(bash);
+    await act(async () => getByRole(host, "button", { name: "Deny" }).click());
+    show(null);
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+    await act(() => userEvent.type(composer, "also check"));
+    show(withId(bash, "d2"));
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("also check");
+  });
+
+  it("keeps focus where the user moved it after the answer", async () => {
+    const other = document.createElement("button");
+    document.body.append(other);
+    show(bash);
+    await act(async () => getByRole(host, "button", { name: "Deny" }).click());
+    show(null);
+    await nextFrame();
+    other.focus();
+    show(withId(bash, "d2"));
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it("moves focus to the composer on Esc and leaves the request pending", async () => {
+    show(bash);
+    const seen: boolean[] = [];
+    const onWindowKey = (e: KeyboardEvent) => seen.push(e.defaultPrevented);
+    window.addEventListener("keydown", onWindowKey);
+    await keyboard("{Escape}");
+    window.removeEventListener("keydown", onWindowKey);
+    // The window handler skips an Escape whose default is prevented, so the run is not stopped.
+    expect(seen).toEqual([true]);
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+    expect(onRespond).not.toHaveBeenCalled();
+    expect(request()).not.toBeNull();
+  });
+
+  it("ignores an Escape that belongs to an input method composition", async () => {
+    show({
+      type: "extension_ui_request",
+      id: "q1",
+      method: "input",
+      title: "Name?",
+    } as ExtensionDialog);
+    const field = host.querySelector("textarea")!;
+    expect(document.activeElement).toBe(field);
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => field.dispatchEvent(event));
+    await nextFrame();
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(field);
   });
 });

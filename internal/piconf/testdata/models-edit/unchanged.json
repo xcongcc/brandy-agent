@@ -1,0 +1,50 @@
+{
+  // every field pi accepts, as a user might write it
+  "providers": {
+    "lab": {
+      "name": "",
+      "api": "openai-responses",
+      "baseUrl": "https://lab.example/v1", // endpoint
+      "apiKey": "$LAB_KEY",
+      "headers": {"X-Team": "a"},
+      "authHeader": true,
+      "compat": {"supportsStore": false},
+      "modelOverrides": {"gpt-x": {"name": "GPT X"}},
+      "models": [
+        // listed last alphabetically, first in the file
+        {
+          "id": "zeta",
+          "name": "Zeta",
+          "reasoning": true,
+          "contextWindow": 1.5e5,
+          "maxTokens": 32000,
+          "thinkingLevelMap": {
+            "off": null,
+            "high": "reasoning_high", // provider spelling
+            "xhigh": "",
+            "ultra": "custom",
+            "medium": 3,
+          },
+          "samplingParams": {"temperature": 0.6, "top_p": 0.95},
+          "samplingParamsByThinkingLevel": {"high": {"temperature": 1}},
+          "cost": {"input": 1, "output": 2, "cacheRead": 0, "cacheWrite": 0},
+          "compat": {"supportsReasoningEffort": true},
+          "inputLimits": {"image": 4},
+          "promptCache": {"retention": "long"},
+          "input": ["text", "image"],
+          "headers": {"X-Model": "zeta"},
+          "api": "openai-completions",
+          "baseUrl": "https://zeta.example/v1",
+        },
+        {"id": "alpha", "reasoning": false, "contextWindow": 128000.5, "maxTokens": "16k"},
+        {"id": "beta", "name": "  Beta  ", "contextWindow": -5},
+        {"id": " spaced ", "name": 5},
+      ],
+    },
+    "odd": {
+      "name": 7,
+      "baseUrl": "https://odd.example/v1",
+      "models": [],
+    },
+  },
+}

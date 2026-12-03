@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import { relativeTime } from "../lib/format";
@@ -19,6 +19,7 @@ import { pathName, workspaceAt } from "../lib/paths";
 import { pruneSelection } from "../lib/session-selection";
 import { t } from "../lib/i18n";
 import { sessionTitle, summaryTitle } from "../lib/session-title";
+import { useRovingTree, type TreeNode } from "../lib/use-roving-tree";
 import type { Known, Summary } from "../mygo";
 import type { ChatSession } from "../store/chat";
 import type { Bootstrap, Workspace } from "../lib/types";
@@ -29,6 +30,15 @@ import { TextInput } from "./ui/field";
 import { Checkbox } from "./ui/checkbox";
 import { SectionLabel } from "./ui/section-label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+
+const projectId = (path: string) => `project:${path}`;
+// The row key: opening a summary keeps the chat's path, so the item and its
+// focus survive the change to a live session.
+const chatId = (chat: SidebarChat) => `chat:${chat.path ?? chat.key}`;
+
+function treeItemId(target: EventTarget): string | undefined {
+  return (target as Element).closest<HTMLElement>("[data-tree-id]")?.dataset.treeId;
+}
 
 type SidebarChat = {
   key: string;
@@ -223,8 +233,78 @@ export function Sidebar({
   };
   const pi = boot.pi;
 
+  // The tree in display order, with the action of each item.
+  const tree = (() => {
+    const items: TreeNode[] = [];
+    const actions = new Map<string, { activate: () => void; remove?: () => void }>();
+    let current: string | undefined;
+    for (const { project, chats } of visibleNodes) {
+      const id = projectId(project.path);
+      const isOpen = term ? true : expanded.has(project.path);
+      items.push({ id, expandable: true, expanded: isOpen });
+      actions.set(id, {
+        activate: () => {
+          onSelect(project);
+          if (!isOpen) toggleExpanded(project.path);
+        },
+      });
+      if (selected?.path === project.path) current ??= id;
+      if (!isOpen) continue;
+      for (const chat of chats) {
+        const key = chatId(chat);
+        items.push({ id: key, parent: id, expandable: false, expanded: false });
+        if (chat.active) current = key;
+        const path = chat.path;
+        actions.set(key, {
+          activate: selecting
+            ? () => toggleSelected(path)
+            : chat.liveKey
+              ? () => onSelectOpen(chat.liveKey!)
+              : chat.summary
+                ? () => onOpenSummary(chat.summary!)
+                : () => {},
+          remove: !selecting && path ? () => onDeleteSession(path) : undefined,
+        });
+      }
+    }
+    return { items, actions, current };
+  })();
+
+  const roving = useRovingTree({
+    nodes: tree.items,
+    fallback: tree.current,
+    onExpand: (id, open) => {
+      const path = id.slice("project:".length);
+      if (term || expanded.has(path) === open) return;
+      toggleExpanded(path);
+    },
+  });
+  const treeId = useId();
+  const activate = (id: string) => tree.actions.get(id)?.activate();
+
+  const onTreeKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Only keys on an item itself; the controls inside items are not focusable.
+    const id = (event.target as HTMLElement).dataset.treeId;
+    if (!id) return;
+    const plain = !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
+    if (plain && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      activate(id);
+    } else if (plain && (event.key === "Delete" || event.key === "Backspace")) {
+      const remove = tree.actions.get(id)?.remove;
+      if (!remove) return;
+      event.preventDefault();
+      remove();
+    } else {
+      roving.onKeyDown(event, id);
+    }
+  };
+
   return (
-    <aside className="drag flex w-[var(--sidebar-width)] shrink-0 flex-col border-r border-border bg-surface/60">
+    <aside
+      aria-label={t("Sidebar")}
+      className="drag flex w-[var(--sidebar-width)] shrink-0 flex-col border-r border-border bg-surface/60"
+    >
       <div className="sidebar-head select-none px-3 pb-2">
         <div className="flex items-center gap-2.5 px-1">
           <BrandMark size={26} />
@@ -270,6 +350,13 @@ export function Sidebar({
           <TextInput
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Down from the search field enters the tree at its first item.
+              const first = tree.items[0];
+              if (event.key !== "ArrowDown" || !first || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              roving.focusItem(first.id);
+            }}
             placeholder={t("Search projects and chats…")}
             aria-label={t("Search projects and chats…")}
             className="pl-7 pr-7 text-label"
@@ -360,21 +447,45 @@ export function Sidebar({
             {t("Open a project folder")}
           </button>
         ) : visibleNodes.length === 0 ? (
-          <div className="rounded-lg px-2 py-2 text-label leading-4 text-faint">
+          <div role="status" className="rounded-lg px-2 py-2 text-label leading-4 text-faint">
             {t("No projects or chats match.")}
           </div>
         ) : (
-          <ul className="flex flex-col gap-0.5">
+          <ul
+            role="tree"
+            aria-label={t("Projects and chats")}
+            aria-multiselectable={selecting || undefined}
+            onKeyDown={onTreeKeyDown}
+            onFocus={(event) => {
+              const id = treeItemId(event.target);
+              if (id) roving.remember(id);
+            }}
+            className="flex flex-col gap-0.5"
+          >
             {visibleNodes.map(({ project, chats }) => {
               const active = selected?.path === project.path;
               const isOpen = term ? true : expanded.has(project.path);
               const FolderIcon = isOpen ? FolderOpen : Folder;
               const ArrowIcon = isOpen ? ChevronDown : ChevronRight;
+              const id = projectId(project.path);
+              const titleId = `${treeId}-${id}`;
               return (
-                <li key={project.path}>
+                <li
+                  key={project.path}
+                  ref={roving.itemRef(id)}
+                  role="treeitem"
+                  aria-level={1}
+                  aria-expanded={isOpen}
+                  aria-labelledby={titleId}
+                  tabIndex={roving.tabStop === id ? 0 : -1}
+                  data-tree-id={id}
+                  className="group/project"
+                >
                   <div
+                    data-tree-row
+                    onClick={() => activate(id)}
                     className={cn(
-                      "group/project flex min-w-0 items-center gap-2 rounded-md px-2 transition-colors hover:bg-surface-2",
+                      "flex h-8 min-w-0 cursor-default items-center gap-2 rounded-md px-2 transition-colors hover:bg-surface-2",
                       active ? "text-fg" : "text-subtle",
                     )}
                   >
@@ -387,13 +498,18 @@ export function Sidebar({
                         <ArrowIcon size={14} className="hidden group-hover/project:block" />
                       </span>
                     ) : (
+                      // The tree item carries the expanded state and the arrow keys
+                      // expand it; the chevron is for the pointer only.
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        onClick={() => toggleExpanded(project.path)}
-                        aria-expanded={isOpen}
-                        aria-label={isOpen ? t("Collapse project") : t("Expand project")}
+                        tabIndex={-1}
+                        aria-hidden
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleExpanded(project.path);
+                        }}
                         className={cn(
                           "group/toggle size-4 border-0 hover:bg-transparent",
                           active ? "text-brand-ink" : "text-faint",
@@ -401,42 +517,36 @@ export function Sidebar({
                       >
                         <FolderIcon
                           size={15}
-                          aria-hidden
-                          className="group-hover/project:hidden group-focus-visible/toggle:hidden"
+                          className="group-hover/project:hidden group-focus-visible/project:hidden"
                         />
                         <ArrowIcon
                           size={14}
-                          aria-hidden
-                          className="hidden group-hover/project:block group-focus-visible/toggle:block"
+                          className="hidden group-hover/project:block group-focus-visible/project:block"
                         />
                       </Button>
                     )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="md"
-                      onClick={() => {
-                        onSelect(project);
-                        if (!isOpen) toggleExpanded(project.path);
-                      }}
-                      className="min-w-0 flex-1 justify-start gap-2 border-0 bg-transparent px-0 pr-2 text-left text-inherit hover:bg-transparent hover:text-inherit"
-                    >
-                      <span className="min-w-0 truncate text-body font-medium">
-                        {pathName(project.path)}
-                      </span>
-                    </Button>
+                    <span id={titleId} className="min-w-0 truncate text-body font-medium">
+                      {pathName(project.path)}
+                    </span>
                   </div>
                   {isOpen ? (
-                    <>
-                      {chats.length === 0 ? (
-                        <p className="px-2 py-1.5 text-micro leading-4 text-faint">
-                          {t("No chats yet. Start one above.")}
-                        </p>
-                      ) : (
-                        <ul className="flex flex-col gap-0.5 py-0.5">
-                          {chats.map((chat) => (
+                    chats.length === 0 ? (
+                      <p className="px-2 py-1.5 text-micro leading-4 text-faint">
+                        {t("No chats yet. Start one above.")}
+                      </p>
+                    ) : (
+                      <ul role="group" className="flex flex-col gap-0.5 py-0.5">
+                        {chats.map((chat) => {
+                          const chatKey = chatId(chat);
+                          return (
                             <ChatRow
-                              key={chat.key}
+                              // A chat keeps its row (and focus) when opening turns
+                              // its summary into a live session with a new key.
+                              key={chat.path ?? chat.key}
+                              treeId={chatKey}
+                              titleId={`${treeId}-${chatKey}`}
+                              itemRef={roving.itemRef(chatKey)}
+                              tabStop={roving.tabStop === chatKey}
                               id={chat.path}
                               title={chat.title}
                               meta={chat.meta}
@@ -445,20 +555,13 @@ export function Sidebar({
                               active={chat.active}
                               selecting={selecting}
                               selected={Boolean(chat.path && selectedChats.has(chat.path))}
-                              onOpen={() =>
-                                chat.liveKey
-                                  ? onSelectOpen(chat.liveKey)
-                                  : chat.summary
-                                    ? onOpenSummary(chat.summary)
-                                    : undefined
-                              }
-                              onToggle={() => toggleSelected(chat.path)}
+                              onActivate={() => activate(chatKey)}
                               onDelete={() => chat.path && onDeleteSession(chat.path)}
                             />
-                          ))}
-                        </ul>
-                      )}
-                    </>
+                          );
+                        })}
+                      </ul>
+                    )
                   ) : null}
                 </li>
               );
@@ -499,6 +602,10 @@ export function Sidebar({
 }
 
 function ChatRow({
+  treeId,
+  titleId,
+  itemRef,
+  tabStop,
   id,
   title,
   meta,
@@ -507,10 +614,13 @@ function ChatRow({
   active,
   selecting,
   selected,
-  onOpen,
-  onToggle,
+  onActivate,
   onDelete,
 }: {
+  treeId: string;
+  titleId: string;
+  itemRef: (el: HTMLElement | null) => void;
+  tabStop: boolean;
   id?: string;
   title: string;
   meta: string;
@@ -519,39 +629,38 @@ function ChatRow({
   active: boolean;
   selecting: boolean;
   selected: boolean;
-  onOpen: () => void;
-  onToggle: () => void;
+  onActivate: () => void;
   onDelete: () => void;
 }) {
   const deletable = !selecting && Boolean(id);
+  const checkable = selecting && Boolean(id);
   return (
     <li
-      className={cn(
-        "group/chat relative flex min-w-0 items-center gap-1 rounded-md transition-colors",
-        active
-          ? "bg-surface-3/80 text-fg"
-          : selected
-            ? "bg-brand-soft/30 text-fg"
-            : "text-subtle hover:bg-surface-2 hover:text-fg",
-      )}
+      ref={itemRef}
+      role="treeitem"
+      aria-level={2}
+      aria-labelledby={titleId}
+      aria-describedby={companion ? `${titleId}-companion` : undefined}
+      aria-current={active ? "true" : undefined}
+      aria-checked={checkable ? selected : undefined}
+      aria-disabled={selecting && !id ? true : undefined}
+      aria-keyshortcuts={deletable ? "Delete Backspace" : undefined}
+      tabIndex={tabStop ? 0 : -1}
+      data-tree-id={treeId}
+      className="group/chat"
     >
-      {selecting && id ? (
-        <Checkbox
-          checked={selected}
-          onCheckedChange={onToggle}
-          className="absolute right-2 z-10"
-          ariaLabel={t("Select {name}", { name: title })}
-        />
-      ) : null}
-      <Button
-        type="button"
-        variant="ghost"
-        onClick={selecting ? onToggle : onOpen}
-        aria-current={active ? "true" : undefined}
-        disabled={selecting && !id}
+      <div
+        data-tree-row
+        onClick={onActivate}
         className={cn(
-          "min-w-0 flex-1 justify-start gap-2 border-0 px-2 text-left text-inherit hover:bg-transparent hover:text-inherit",
-          selecting && id && "pr-8",
+          "relative flex h-8 min-w-0 cursor-default items-center gap-2 rounded-md px-2 text-left transition-colors",
+          active
+            ? "bg-surface-3/80 text-fg"
+            : selected
+              ? "bg-brand-soft/30 text-fg"
+              : "text-subtle hover:bg-surface-2 hover:text-fg",
+          selecting && !id && "opacity-50",
+          checkable && "pr-8",
           deletable &&
             "pr-8 pointer-fine:pr-2 pointer-fine:group-hover/chat:pr-8 pointer-fine:group-focus-within/chat:pr-8",
         )}
@@ -567,27 +676,46 @@ function ChatRow({
             (leading ?? <MessageSquare size={12} aria-hidden className="text-faint" />)
           )}
         </span>
-        <span className="min-w-0 flex-1 truncate text-body font-normal">{title}</span>
+        <span id={titleId} className="min-w-0 flex-1 truncate text-body font-normal">
+          {title}
+        </span>
         {companion ? (
-          <span className="sr-only">{t("Companion: {name}", { name: companion.name })}</span>
+          <span id={`${titleId}-companion`} className="sr-only">
+            {t("Companion: {name}", { name: companion.name })}
+          </span>
         ) : null}
-        <span className="max-w-2/5 shrink-0 truncate text-micro font-normal text-faint">
+        <span aria-hidden className="max-w-2/5 shrink-0 truncate text-micro font-normal text-faint">
           {meta}
         </span>
-      </Button>
-      {deletable ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={<Button variant="ghost" size="icon-sm" />}
-            onClick={onDelete}
-            className="absolute right-1 text-faint transition-opacity hover:bg-danger/10 hover:text-danger pointer-fine:pointer-events-none pointer-fine:opacity-0 pointer-fine:group-hover/chat:pointer-events-auto pointer-fine:group-hover/chat:opacity-100 pointer-fine:group-focus-within/chat:pointer-events-auto pointer-fine:group-focus-within/chat:opacity-100"
-            aria-label={t("Delete {name}", { name: title })}
-          >
-            <Trash2 size={11} />
-          </TooltipTrigger>
-          <TooltipContent>{t("Delete chat")}</TooltipContent>
-        </Tooltip>
-      ) : null}
+        {checkable ? (
+          // The tree item carries the checked state; a click on the box reaches the row.
+          <span aria-hidden className="pointer-events-none absolute right-2 z-10 flex">
+            <Checkbox
+              checked={selected}
+              onCheckedChange={() => {}}
+              tabIndex={-1}
+              ariaLabel={t("Select {name}", { name: title })}
+            />
+          </span>
+        ) : null}
+        {deletable ? (
+          // Delete or Backspace on the focused item deletes it from the keyboard.
+          <Tooltip>
+            <TooltipTrigger
+              render={<Button variant="ghost" size="icon-sm" tabIndex={-1} aria-hidden />}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete();
+              }}
+              className="absolute right-1 text-faint transition-opacity hover:bg-danger/10 hover:text-danger pointer-fine:pointer-events-none pointer-fine:opacity-0 pointer-fine:group-hover/chat:pointer-events-auto pointer-fine:group-hover/chat:opacity-100 pointer-fine:group-focus-within/chat:pointer-events-auto pointer-fine:group-focus-within/chat:opacity-100"
+              aria-label={t("Delete {name}", { name: title })}
+            >
+              <Trash2 size={11} />
+            </TooltipTrigger>
+            <TooltipContent>{t("Delete chat")}</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </div>
     </li>
   );
 }

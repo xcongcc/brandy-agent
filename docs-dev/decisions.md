@@ -1103,7 +1103,13 @@ the comment block directly above a value (no blank line in between) and a
 comment on the same line after it travel with the value. brandy never
 calls hujson's `Format`, `Standardize`, or `Minimize`. The patched bytes
 must decode to the new value with the same reader, or nothing is written.
-No ops means no write. A missing, empty, or whitespace-only file starts as
+No ops means no write. A save changes only what the page changed (#131):
+each field the page shows is compared with the file's value as the page
+read it, an equal field keeps its raw value, and in `thinkingLevelMap` only
+the levels whose value changed are written, so an unchanged save makes no
+ops. The page sends the id each model was loaded with (`prevId`), so a
+renamed model keeps its other fields, and a hash of the provider entry it
+loaded; the save is refused when that entry changed since. A missing, empty, or whitespace-only file starts as
 `{}`. `settings.json` keeps the plain-JSON writer: pi writes it as plain
 JSON.
 
@@ -1111,8 +1117,11 @@ JSON.
 untouched number text survive add, edit, and remove. Removing a provider or
 model removes its own comments; a section comment directly above the first
 provider is removed with it unless a blank line separates them. Renaming a
-model drops the old model's comments, as it already dropped its unknown
-fields. A file the reader rejects, or an edit hujson cannot apply, is left
+model keeps its fields but drops the comments attached to the old id,
+because the patch matches models by id; until #131 a rename dropped the
+model's unknown fields too. Values brandy cannot show (`"reasoning": false`,
+`128000.5`, `"16k"`, a numeric thinking level) stay until the user edits that
+field. A file the reader rejects, or an edit hujson cannot apply, is left
 alone and the raw error is shown (`parse models.json: …`, `edit models.json:
 …; edit it by hand`). An empty `models.json` is no longer a read error. The
 app links one more Go module (BSD-3-Clause, listed in
@@ -1187,6 +1196,29 @@ and a chat with the same provider then fail through the proxy. Adding
 `localhost` (and `127.0.0.1`) to `NO_PROXY` makes both direct. Gateways
 with another list format (Ollama's `/api/tags`) show `not_found` or
 `bad_response`; the user adds models by hand, as before.
+
+**Amendment (#130): declared parameters.** A listed model also carries the
+context window, output limit, and reasoning flag its item declares
+(`internal/piconf/listparams.go`), so a model added from the list is prefilled.
+Known names are read in a fixed precedence (context: `context_length`,
+`context_window`, `max_context_length`, `max_model_len`, `max_input_tokens`,
+`top_provider.context_length`; output: `max_output_tokens`,
+`max_completion_tokens`, `top_provider.max_completion_tokens`, `max_tokens`);
+the first name present and not `null` is the declaration, and `null` means not
+declared. Reasoning is set only by an explicit declaration: `reasoning`,
+`capabilities.reasoning`/`thinking` (`true` or `{"supported": true}`), a
+capabilities list naming `reasoning` or `thinking`, or `supported_parameters`
+with `reasoning`, `reasoning_effort`, or `include_reasoning`. An invalid value
+(not a number, not positive, not a whole number, above 100,000,000, a
+non-boolean flag, an unexpected nesting) is never replaced by another name or a
+default: the field stays empty and the model carries an issue (field, key
+path, code); an output limit above the declared context window is not
+prefilled either. A value that cannot be read drops only that parameter, never
+the model. The credential boundary is unchanged: the parameters are integers
+and a flag, an issue's key path comes from brandy's own table, and its value is
+only the JSON number text of at most 32 characters (a longer text is dropped,
+not cut, so a cut copy of an echoed key cannot slip past the check) and is
+dropped when it contains a resolved secret, so no provider string reaches the page through them.
 
 **Alternatives.** A `fetch` in the webview (CORS, the key in the devtools
 network log, and the stored key would have to reach the page); the bridge

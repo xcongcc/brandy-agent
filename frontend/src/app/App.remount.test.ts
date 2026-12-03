@@ -107,7 +107,7 @@ describe("App after the root fallback's Try again", () => {
 });
 
 describe("find in chat", () => {
-  it("opens with Ctrl+F, and its Esc closes it without stopping the run", async () => {
+  it("opens with Mod+F, and its Esc closes it without stopping the run", async () => {
     const container = document.createElement("div");
     document.body.append(container);
     await act(async () => {
@@ -159,7 +159,8 @@ describe("find in chat", () => {
       return event;
     };
 
-    const open = await press({ key: "f", ctrlKey: true });
+    // mockBootstrap reports macOS, so Mod is Command.
+    const open = await press({ key: "f", metaKey: true });
     expect(open.defaultPrevented).toBe(true);
     const input = document.querySelector('input[aria-label="Find in chat"]');
     expect(input).not.toBeNull();
@@ -168,5 +169,51 @@ describe("find in chat", () => {
     await press({ key: "Escape" });
     expect(document.querySelector('input[aria-label="Find in chat"]')).toBeNull();
     expect(stop).not.toHaveBeenCalled();
+  });
+});
+
+describe("window shortcuts", () => {
+  const palette = () =>
+    document.querySelector('input[aria-label="Search commands, sessions, and settings…"]');
+
+  async function pressInComposer(platform: string, init: KeyboardEventInit) {
+    overrides.bootstrap = async () => ({ ...mockBootstrap(), platform });
+    const container = document.createElement("div");
+    document.body.append(container);
+    await act(async () => {
+      root = renderRoot(container);
+    });
+    const composer = container.querySelector("textarea")!;
+    composer.focus();
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    await act(async () => composer.dispatchEvent(event));
+    return event;
+  }
+
+  it("leaves Ctrl+K in the composer to macOS text editing", async () => {
+    const event = await pressInComposer("darwin", { key: "k", ctrlKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(palette()).toBeNull();
+  });
+
+  it("opens the palette with Command+K on macOS", async () => {
+    const event = await pressInComposer("darwin", { key: "k", metaKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(palette()).not.toBeNull();
+  });
+
+  it("opens the palette with Ctrl+K on Linux but not with AltGr+K", async () => {
+    const altGr = await pressInComposer("linux", { key: "k", ctrlKey: true, altKey: true });
+    expect(altGr.defaultPrevented).toBe(false);
+    expect(palette()).toBeNull();
+    const event = new KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => document.activeElement!.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(palette()).not.toBeNull();
   });
 });

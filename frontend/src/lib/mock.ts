@@ -271,13 +271,25 @@ export function mockPiConfig(): PiConfigSnapshot {
         baseUrl: "http://127.0.0.1:3425/v1",
         apiKeySet: true,
         apiKeyEnv: false,
+        entryHash: "mock-magpie",
         models: [
           {
             id: "group/deepseek-flash",
+            prevId: "group/deepseek-flash",
             name: "DeepSeek Flash · routing group",
             contextWindow: 1000000,
             maxTokens: 393216,
             reasoning: true,
+            thinkingLevelMap: { off: null, high: "reasoning_high", xhigh: "max" },
+            samplingParams: { temperature: 0.6, top_p: 0.95 },
+            samplingParamsByThinkingLevel: { high: { temperature: 1 } },
+          },
+          {
+            id: "group/qwen-coder",
+            prevId: "group/qwen-coder",
+            name: "Qwen Coder",
+            contextWindow: 262144,
+            reasoning: false,
           },
         ],
       },
@@ -348,6 +360,23 @@ export function mockPiConfig(): PiConfigSnapshot {
     fingerprint: "mock-pi-config",
   };
 }
+
+// Declared parameters of a few mock models: valid, invalid, and partly declared.
+const MOCK_DECLARED: Record<string, Omit<ListedModel, "id">> = {
+  "gpt-5": { contextWindow: 400000, maxTokens: 128000, reasoning: true },
+  "gpt-4.1": { contextWindow: 1047576, maxTokens: 32768 },
+  "deepseek-reasoner": {
+    contextWindow: 131072,
+    reasoning: true,
+    issues: [{ field: "maxTokens", source: "max_tokens", code: "not_positive", value: "0" }],
+  },
+  "qwen3-coder": {
+    issues: [
+      { field: "contextWindow", source: "context_length", code: "not_number" },
+      { field: "reasoning", source: "capabilities", code: "bad_shape" },
+    ],
+  },
+};
 
 const MOCK_OPENAI_MODELS = [
   "gpt-5",
@@ -428,13 +457,25 @@ export function mockPiListModels(
   if (api === "anthropic-messages") {
     return result({
       models: [
-        { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
-        { id: "claude-opus-4-1", name: "Claude Opus 4.1" },
-        { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" },
+        {
+          id: "claude-haiku-4-5",
+          name: "Claude Haiku 4.5",
+          contextWindow: 200000,
+          maxTokens: 64000,
+          reasoning: true,
+        },
+        {
+          id: "claude-opus-4-1",
+          name: "Claude Opus 4.1",
+          contextWindow: 200000,
+          maxTokens: 32000,
+          reasoning: true,
+        },
+        { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", contextWindow: 1000000 },
       ],
     });
   }
-  return result({ models: MOCK_OPENAI_MODELS.map((id) => ({ id })) });
+  return result({ models: MOCK_OPENAI_MODELS.map((id) => ({ id, ...MOCK_DECLARED[id] })) });
 }
 
 export function mockPiModels(): AvailableModel[] {

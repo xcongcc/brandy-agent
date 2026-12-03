@@ -88,6 +88,33 @@ export interface Companion {
   hasTools: boolean;
 }
 
+/**
+ * ConfiguredModel is a model as models.json holds it: the editable fields
+ * plus the sampling parameters, which the page shows but does not edit.
+ */
+export interface ConfiguredModel {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning: boolean;
+  /**
+   * ThinkingLevelMap holds pi's thinkingLevelMap for the seven thinking
+   * levels: a string is the value sent to the provider, nil (JSON null)
+   * hides the level (for "off": thinking cannot be turned off), and a
+   * missing level uses pi's default for it. Other keys and values in the
+   * file are not shown and stay as written.
+   */
+  thinkingLevelMap?: Record<string, string | null>;
+  /**
+   * PrevID is the id the model had when the page loaded it, empty for a
+   * model the page added. A renamed model keeps its other fields through it.
+   */
+  prevId?: string;
+  samplingParams?: unknown;
+  samplingParamsByThinkingLevel?: unknown;
+}
+
 export interface ContextBreakdown {
   system: number;
   tools: number;
@@ -278,11 +305,17 @@ export interface ListModelsResult {
 
 /**
  * ListedModel is one model the endpoint reported. Name is set when the
- * endpoint gives one (Anthropic display_name).
+ * endpoint gives one (Anthropic display_name). ContextWindow, MaxTokens, and
+ * Reasoning are the parameters the endpoint declares (listparams.go); zero or
+ * false means not declared or invalid, and Issues says which were invalid.
  */
 export interface ListedModel {
   id: string;
   name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  issues?: ParamIssue[];
 }
 
 /** Listing is the MCP dialog's view of one workspace. */
@@ -329,6 +362,19 @@ export interface Package {
 }
 
 export type Palette = string;
+
+/**
+ * ParamIssue says why a declared parameter was not used. Source is a key path
+ * from the fixed tables in this file, never a key the provider chose; Value is the
+ * JSON number text of a numeric value and empty otherwise, so no provider text
+ * reaches the page through it.
+ */
+export interface ParamIssue {
+  field: string;
+  source: string;
+  code: string;
+  value?: string;
+}
 
 export type PermissionPolicy = string;
 
@@ -398,12 +444,19 @@ export interface Provider {
   baseUrl?: string;
   apiKeySet: boolean;
   apiKeyEnv?: boolean;
-  models: ProviderModel[];
+  models: ConfiguredModel[];
+  /**
+   * EntryHash identifies the provider entry this view was read from. An
+   * edit sends it back, and SaveProvider refuses the edit when the entry
+   * has changed since.
+   */
+  entryHash: string;
 }
 
 /**
  * ProviderInput is a create or edit request. An empty APIKey keeps the stored
- * key; ClearAPIKey removes it.
+ * key; ClearAPIKey removes it. EntryHash is the loaded Provider's EntryHash
+ * for an edit.
  */
 export interface ProviderInput {
   id: string;
@@ -413,16 +466,33 @@ export interface ProviderInput {
   baseUrl: string;
   apiKey: string;
   clearKey: boolean;
+  entryHash: string;
   models: ProviderModel[];
 }
 
-/** ProviderModel is one model under a configured provider. */
+/**
+ * ProviderModel is the editable part of one model under a configured
+ * provider.
+ */
 export interface ProviderModel {
   id: string;
   name?: string;
   contextWindow?: number;
   maxTokens?: number;
   reasoning: boolean;
+  /**
+   * ThinkingLevelMap holds pi's thinkingLevelMap for the seven thinking
+   * levels: a string is the value sent to the provider, nil (JSON null)
+   * hides the level (for "off": thinking cannot be turned off), and a
+   * missing level uses pi's default for it. Other keys and values in the
+   * file are not shown and stay as written.
+   */
+  thinkingLevelMap?: Record<string, string | null>;
+  /**
+   * PrevID is the id the model had when the page loaded it, empty for a
+   * model the page added. A renamed model keeps its other fields through it.
+   */
+  prevId?: string;
 }
 
 /**

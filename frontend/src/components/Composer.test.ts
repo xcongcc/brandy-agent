@@ -176,16 +176,24 @@ it("does not intercept Shift+Enter", () =>
     expect(onSubmit).not.toHaveBeenCalled();
   }));
 
-it.each([{ metaKey: true }, { ctrlKey: true }])(
-  "with Send on Enter off, only sends with the modifier (%j)",
-  (modifier) =>
-    withComposer({ sendOnEnter: false }, (input, onSubmit) => {
+it.each([
+  ["darwin", { metaKey: true }, { ctrlKey: true }],
+  ["linux", { ctrlKey: true }, { metaKey: true }],
+  ["windows", { ctrlKey: true }, { metaKey: true }],
+])(
+  "with Send on Enter off, only sends with the platform modifier (%s)",
+  (platform, modifier, other) => {
+    setPlatform(platform);
+    return withComposer({ sendOnEnter: false }, (input, onSubmit) => {
       expect(pressEnter(input)).toBe(false);
       expect(pressEnter(input, { ...modifier, isComposing: true })).toBe(false);
+      expect(pressEnter(input, other)).toBe(false);
+      expect(pressEnter(input, { ...modifier, altKey: true })).toBe(false);
       expect(onSubmit).not.toHaveBeenCalled();
       expect(pressEnter(input, modifier)).toBe(true);
       expect(onSubmit).toHaveBeenCalledTimes(1);
-    }),
+    });
+  },
 );
 
 describe("Composer while disabled", () => {

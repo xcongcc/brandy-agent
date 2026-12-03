@@ -52,18 +52,23 @@ bun run check:web
 
 - `store/chat.test.ts`：发送失败恢复草稿、关闭启动中的会话、关闭后事件丢弃、对话框取消，新对话的草稿和权限模式保存在 store 中。流式的文本和思考增量以及 `tool_execution_start`/`update`/`end` 在 2,000 轮历史上读取的已结束条目数与 50 轮历史相同。
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
-- `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。
-- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。
+- `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。消息是一个 article，由写明「pi」和时间的二级标题命名（中英文），「复制」显示为「Copy」，名称为「Copy reply」。
+- `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。语义（用 user-event）：用户消息是由标题命名为「You, <时间>」的 article，其操作名为「Copy message」和「Fork from here」（以及中文）；列表是名为「Messages」的区域，Tab 先到达它，再到第一条已渲染的消息；列表滚离其所在行后，获得焦点的「复制」按钮仍保持挂载和焦点，挂载行数至多比上限多一行，焦点离开后该行被释放；前面的行被移除时，按 id 找到持有焦点的行并保持焦点。隐藏的标题带 `select-none`。
+- `components/Markdown.test.ts`：streamdown 代码块按钮的名称取自 `t()`（「Copy code」「Download file」），并随语言切换。
 - `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
-- `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭。
+- `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭，回退界面的「取消请求」把焦点还给输入框。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
 - `app/root.test.ts`：根兜底界面显示期间 pi 事件仍进入 store，重试会重新挂载，事件只订阅一次。`app/App.remount.test.ts` 挂载真实的 App：根的重试之后，设置提示不重复，新对话草稿保留。
 - `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。
 - `lib/transcript-folder.test.ts`：在 2,000 条目的历史上测试增量折叠。对每种事件（文本和思考增量、用户和助手的 `message_end`、`tool_execution_start`/`update`/`end`、toolResult 的 `message_end`、授权、扩展消息、`compaction_end`）统计条目和工具运行的读取次数，检查只有允许的行得到新对象，且结果等于 `foldEntries`。另外：切换到 id 相同的分支时所有行重新折叠，reset，相同输入返回同一结果（StrictMode），以及与完整折叠的带种子比较，覆盖 200 个各 60 个事件的随机序列（重复的调用 id、孤立结果、未知调用的运行、随机重新读取）。`store/session-reducer.test.ts` 检查折叠依赖的约定：追加事件保留之前的条目对象，工具事件保留其他工具运行。
 - `lib/use-transcript-items.test.ts`：在 StrictMode 下，实时行和工具运行不变时 hook 仍显示每个新条目；没有会话后再次传入相同条目时，所有行重新折叠。
-- `lib/plan-approval.test.ts`：只有计划模式开启、已发布计划回复且会话空闲（没有运行、提交、压缩、重试、对话框或排队消息）时才显示计划卡片。`components/PlanApprovalDock.test.ts`：区域名称、按钮顺序、中英文标签、不自动聚焦、只批准一次且等待期间所有按钮禁用、失败时显示错误提示并重新启用按钮、「继续规划」和「退出计划模式」；`PlanAnnouncer` 始终保留一个空的状态区，提供计划时填入「计划已就绪」。`store/chat.test.ts` 检查 `approvePlan` 发送 `/brandy-agent-plan approve <entryId>`；`lib/transcript.test.ts` 和 `lib/transcript-search.test.ts` 检查已加载和实时的「计划已批准」标记，以及在两种语言下都能查找到它。
-- `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
-- `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
+- `lib/plan-approval.test.ts`：只有计划模式开启、已发布计划回复且会话空闲（没有运行、提交、压缩、重试、对话框或排队消息）时才显示计划卡片。`components/PlanApprovalDock.test.ts`：区域名称、按钮顺序、中英文标签、不自动聚焦、只批准一次且等待期间所有按钮禁用、失败时显示错误提示并重新启用按钮、「继续规划」和「退出计划模式」；「批准并开始」或「退出计划模式」后卡片离开时焦点移到输入框，批准失败时焦点留在按钮上，焦点原本在别处时不移动。`components/SessionAnnouncer.test.ts`：打开对话或切换对话时不播报；新请求以标题和问题播报一次，重新渲染时不重复；「计划已就绪」「回复已完成」和「运行失败」只在状态转换时播报，从不按流式增量播报；每次播报先清空同一个区域，所以重复的消息会再次朗读；同一帧内的消息合并；中文文本。`store/chat.test.ts` 检查 `approvePlan` 发送 `/brandy-agent-plan approve <entryId>`；`lib/transcript.test.ts` 和 `lib/transcript-search.test.ts` 检查已加载和实时的「计划已批准」标记，以及在两种语言下都能查找到它。
+- `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。键盘和焦点（使用 `@testing-library/user-event`）：请求是以标题命名、以请求内容描述的区域；选项是以问题命名的组，序号为 `aria-hidden`；焦点在 `body` 上时到达的请求聚焦自身而不是选项，随后的 Enter 或空格不作回答；输入框有焦点时到达的请求不移动焦点（输入请求也是如此），需要获得焦点的文本请求聚焦其输入框；回答后焦点移到下一个请求或输入框，之后的请求会再次获得焦点，除非用户在输入框中输入过或移动了焦点；Esc 把焦点移到输入框，请求保持等待，窗口处理函数收到的事件已阻止默认行为；输入法组合中的 Esc 不起作用。
+- `components/dialog-focus-return.test.ts`：从有焦点的输入框打开的命令面板、模型选择器和重命名对话框聚焦其输入框，按 Esc 后把焦点还给输入框；对话框打开时到达的请求，若之前焦点在 `body` 上，则在 Esc 关闭对话框后获得焦点，若对话框由输入框打开则焦点留在输入框；源码守卫拒绝在渲染 `DialogSurface` 的文件中使用 `autoFocus`（P-092）。
+- `app/App.focus.test.ts` 挂载真实 App：交互坞中的 Esc 让请求保持等待、运行继续，并把焦点移到输入框；打开或切换对话不播报，当前对话中结束的运行会播报；「从这里分叉」把焦点移到输入框；覆盖式侧边栏打开时聚焦树的 Tab 停靠点，用 `⌘B` 关闭时焦点回到其开关按钮，在其中作出选择后焦点移到输入框；停靠的侧边栏中，打开的对话的会话换了新键时，其行保持焦点；右侧面板 sheet 打开时聚焦选中的标签。
+- `components/Sidebar.test.ts`（用 `user-event` 模拟键盘）：树和每一项通过 `aria-labelledby` 以标题命名，层级、`aria-expanded`、`aria-current`，展开箭头、垃圾桶、复选框和附注文字为 `aria-hidden` 且不在 Tab 顺序中；只有一个 Tab 停靠点，从打开的对话开始并记住上次的项；上、下、Home 和 End；左右键展开、收起，并在项目和其对话之间移动；Enter 和空格打开对话或选中项目；Delete 和 Backspace 删除对话，在项目上不起作用，删除的对话离开树后焦点移到相邻项；选择模式下有 `aria-multiselectable`，空格切换 `aria-checked`，Delete 不起作用；从搜索框按下键进入树；无匹配时的状态文字；打开的对话的会话换了新键时仍保持焦点。`lib/use-roving-tree.test.ts` 是按键到移动的对照表。
+- `components/dialog-focus-return.test.ts` 还检查：输入了查询、有高亮行时，按一次 Esc 即关闭命令面板，并把焦点还给输入框。
+- `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。用 user-event：Tab 到达标题，Enter 和空格切换 `aria-expanded`，`aria-controls` 指向显示出来的内容；隐藏的状态文字读作运行中、失败或已完成（以及中文）；没有可展开内容的卡片没有按钮，也不是 Tab 停靠点；「展开全部」和「收起」为输出提供 `aria-expanded`。状态文字带 `select-none`；已停止的消息中仍无结果的调用读作「已停止」，没有加载动画。`AssistantMessage.test.ts` 检查已中止和出错的消息把 `stopped` 传给工具卡片。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
 - `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮、按钮形式的 BubbleContent、附件条及其移除按钮）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`，也没有半透明焦点阴影（`ring-*/NN`）。
 - `components/ui/autocomplete.test.ts`：在 jsdom 中测试自由文本 Autocomplete：组合框 ARIA 且焦点留在输入框，打开时显示全部建议，输入即过滤、无匹配时不显示列表，Enter 和 Tab 保留自定义值，Enter 和点击提交建议，Escape 关闭列表时不清空、不传到外层对话框，列表关闭时保留文本并关闭对话框，输入法确认用的 Enter 不提交。`components/ui/combobox.test.ts` 对 `Combobox` 做同样的输入法 Enter 检查。
@@ -83,9 +88,9 @@ bun run check:web
 - 测试失败路径和数据丢失路径。
 - 新测试必须在行为破坏时失败。
 
-`components/RightPanel.test.ts` 在模拟的 IPC 边界上挂载右侧面板，验证切换项目会关闭待确认的还原且不执行还原，下一个项目加载中或加载失败时不显示上一个项目的行，迟到的响应被忽略，当前标签保持不变。还验证「文件」标签列出前 300 个文件并给出提示，能通过搜索找到并打开第 300 个之后的文件，忽略旧查询的结果，并能显示搜索失败、无结果和结果被截断的提示。「显示」相关测试验证按钮文字、预览和 diff 对话框拼接出的路径，以及失败时的错误提示。
+`components/RightPanel.test.ts` 在模拟的 IPC 边界上挂载右侧面板，验证切换项目会关闭待确认的还原且不执行还原，下一个项目加载中或加载失败时不显示上一个项目的行，迟到的响应被忽略，当前标签保持不变。标签是只有一个 Tab 停靠点的标签列表，面板以选中的标签命名；方向键移动焦点并循环但不选中，Enter 和空格选中，Home 到第一个标签。还验证「文件」标签列出前 300 个文件并给出提示，能通过搜索找到并打开第 300 个之后的文件，忽略旧查询的结果，并能显示搜索失败、无结果和结果被截断的提示。「显示」相关测试验证按钮文字、预览和 diff 对话框拼接出的路径，以及失败时的错误提示。
 
-`components/Composer.test.ts` 在 jsdom 中挂载聊天输入框，验证输入法确认用的 Enter 不发送消息、不选中建议。`CommandPalette.test.ts` 和 `PiConfigDialog.test.ts`（路径输入）对对话框字段做同样的检查，`lib/ime.test.ts` 覆盖两种输入法信号。测试派发的是合成事件；原生输入法行为须在桌面窗口验证。
+`components/Composer.test.ts` 在 jsdom 中挂载聊天输入框，验证输入法确认用的 Enter 不发送消息、不选中建议。`CommandPalette.test.ts` 和 `PiConfigDialog.test.ts`（路径输入）对对话框字段做同样的检查（命令面板还检查组合框、带标题的分组、不是 Tab 停靠点的选项、`aria-activedescendant` 按显示顺序跟随方向键、点击某行，以及停止输入片刻后播报结果数），`lib/ime.test.ts` 覆盖两种输入法信号。测试派发的是合成事件；原生输入法行为须在桌面窗口验证。
 
 ## bridge 测试
 
@@ -122,7 +127,7 @@ go test ./internal/...
 - `gitx`：状态解析（含工作区重命名）、重命名统计、diff、绑定单个字面文件的还原及对未跟踪/新增/重命名路径的拒绝、子目录工作区、未跟踪文件的有界读取（指向仓库外的链接、`/dev/zero`、FIFO）、工作树生命周期、脏工作树移除、不受信仓库和非仓库中不运行 git、每条命令的加固参数和环境、参数记录器，以及唯一的 git 入口。
 - `atomicfile`：替换和创建、失败时保留原文件且不留临时文件、任意 umask 下权限准确、符号链接策略、锁互斥、接管过期锁、锁等待超时，以及 Windows 上仍在删除中的锁（等待它释放；整个等待期后仍被拒绝时返回访问错误，而不是 `ErrLocked`）。
 - `mcp`：合并、覆盖、添加、启用、删除、未知字段保留、重名拒绝、并发修改、项目锁位于检查过的目标、个人文件私有。
-- `piconf`：pi 设置和提供商读取、密钥脱敏、原子写入、未知字段保留、技能发现、损坏文件的写入拒绝、用解析出的 pi 列出模型、保留 `settings.json` 的权限（包括经链接）、并发保存提供商。`ListModels` 只针对 `httptest` 服务器运行：两种 API 格式、Anthropic 翻页及其页数、大小和 ID 上限、pi 的 `$NAME` 规则（`configvalue_test.go`）、不得运行的 `!command`、已保存的密钥和请求头只用于已保存的源（其他主机、端口、协议、子域名、末尾点号）、用户信息、同源重定向和被拒绝的重定向、pi 的代理选择（大小写混合的表和记录请求的代理）、通过 `NODE_EXTRA_CA_CERTS` 的 TLS、超时、取消以及每种 HTTP 问题。`TestListModelsNeverRevealsSecrets` 让一个在响应体、`WWW-Authenticate` 和重定向 `Location` 中回显密钥和请求头的服务器跑遍所有结果，确认密钥、其转义形式、用户信息和查询串都不会出现在结果、错误或日志中。
+- `piconf`：pi 设置和提供商读取、密钥脱敏、原子写入、未知字段保留、技能发现、损坏文件的写入拒绝、用解析出的 pi 列出模型、保留 `settings.json` 的权限（包括经链接）、并发保存提供商。`models_edit_test.go` 用 `testdata/models-edit` 中的样例覆盖编辑规则：对含有 pi 接受的所有字段的文件未修改就保存，结果逐字节相同且文件未被替换（inode 和 mtime 不变）；思考级别的原地修改黄金文件（包括 CRLF）；重命名（保留字段、用旧 id 新建模型、互换、重命名并修改）；条目已变化时拒绝保存；以及校验表。`go test ./internal/piconf -update` 重写黄金文件。`ListModels` 只针对 `httptest` 服务器运行：两种 API 格式、Anthropic 翻页及其页数、大小和 ID 上限、pi 的 `$NAME` 规则（`configvalue_test.go`）、不得运行的 `!command`、已保存的密钥和请求头只用于已保存的源（其他主机、端口、协议、子域名、末尾点号）、用户信息、同源重定向和被拒绝的重定向、pi 的代理选择（大小写混合的表和记录请求的代理）、通过 `NODE_EXTRA_CA_CERTS` 的 TLS、超时、取消以及每种 HTTP 问题。`listparams_test.go` 覆盖声明参数表（OpenAI、带 `top_provider` 和 `null` 输出的 OpenRouter、Groq、vLLM、Anthropic `capabilities`、capabilities 列表、字符串、布尔值、负数、小数、指数、过大和过长的数字、优先级、结构不符），以及回显密钥的问题值会被丢弃。`TestListModelsNeverRevealsSecrets` 让一个在响应体、`WWW-Authenticate` 和重定向 `Location` 中回显密钥和请求头的服务器跑遍所有结果，确认密钥、其转义形式、用户信息和查询串都不会出现在结果、错误或日志中。
 - `piinfo`：版本解析、支持范围、路径发现，以及后台子进程占用输出时版本探测仍能返回。
 - `sessions`：活动分支、嵌套子代理排除、搜索、摘要缓存刷新。
 - `settings`：版本 6 之前的文件把 `autoTitle` 读为开启，版本 6 保留已保存的值，保存的 `ask` 策略按 `smart` 读取、默认值、损坏文件备份（启动时和运行中；修改被拒绝或写入失败时损坏文件留在原处）、拒绝覆盖无法读取的文件及其恢复、同一文件上的两个存储、并发保存、迁移、校验、快照隔离。
@@ -200,13 +205,27 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
 - 流式文本、思考块、代码块、Mermaid、数学公式和图片。
 - 工具卡片：shell、read、edit、write、grep、find、ls、todo、子代理。
 - 审批：允许一次、会话内允许、拒绝。
+- 键盘和读屏软件（`bun run dev`，macOS 上用 VoiceOver；有条件时 Windows 上用 NVDA、Linux 上用 Orca）。只用键盘：
+  - 空闲、焦点不在任何元素上：审批请求到达，播报「需要审批：允许 bash？」，焦点在请求上而不是选项上。单按 Enter 或空格不作回答；Tab 可到达选项。
+  - 在输入框中输入时：审批请求到达，会播报，输入框保持焦点，按键不丢失。
+  - 连续审批：回答一个后，焦点移到下一个排队的请求或输入框。不输入任何内容，等运行再次请求：焦点移到新请求。先在输入框中输入，焦点则留在输入框。
+  - 交互坞中的 Esc：焦点移到输入框，请求保留，运行继续。
+  - 计划卡片：「批准并开始」和「退出计划模式」把焦点移到输入框；「计划已就绪」只播报一次。
+  - 运行结束：当前对话中每次运行播报一次「回复已完成」；打开或切换对话不播报。
+  - 从输入框按 ⌘K、⌘⇧M 和重命名：Esc 把焦点还给输入框。「从这里分叉」把焦点移到输入框。
+  - 覆盖式侧边栏（窄窗口）：打开时聚焦打开的对话；⌘B 或点击遮罩时焦点回到侧边栏按钮；选择对话后焦点移到输入框。右侧面板 sheet 及其选中的标签页同理。
+  - 侧边栏树：屏幕阅读器读出名为「项目和对话」的树，每一项读出标题、层级、展开状态，打开的对话读作当前项。方向键、Home、End、Enter 和 Delete 按快捷键指南工作；按一次 Tab 离开树。
+  - 右侧面板：标签读作标签并带选中状态；方向键移动，Enter 显示该标签，面板以标签名称朗读。
+  - ⌘K：输入框读作组合框，每按一次方向键读出高亮的选项，停止输入片刻后读出结果数，按一次 Esc 关闭命令面板。
+  - 会话记录：按标题导航（VO+⌘H、NVDA 的 H）在消息间移动，读出「你，<时间>」或「pi，<时间>」。Tab 到达「消息」区域，区域显示焦点环；方向键、Page Up、Page Down、Home 和 End 滚动它。「复制」读作「复制消息」或「复制回复」。工具卡片读出状态（失败的调用读作「失败」）和展开或收起，Enter 切换；没有可展开内容的卡片不是 Tab 停靠点。Tab 到某个「复制」按钮，用滚轮把列表滚走，再按 Tab：焦点从那条消息继续，而不是从页面顶部开始。
 - 自动授权（真实提供方）：在权限按钮菜单（无需确认）和设置中选择自动授权。请求运行 `bun install` 这类符合请求的被标记命令：命令直接执行，卡片上有「已自动授权」标记，提示框显示理由和模型；重新加载会话后标记仍在。请求运行 `sudo ls`：对话框说明自动授权对提升权限始终询问，且没有发出模型请求。请求一个与对话无关的被标记命令（例如删除项目外的文件夹）：对话框显示 AI 判断的风险和理由。判断进行中停止运行：不弹出对话框。退出登录或使用错误的 API key：被标记的调用附「AI 判断不可用」询问。在英文和中文界面下检查对话框和标记。
 - 权限模式：把会话切换到完全权限（需要确认，取消则保持默认权限），运行 `rm -rf build` 这类会被标记的命令，不弹出对话框；再开启计划模式，编辑仍被拦截。重启 brandy 并重新打开该会话，仍是完全权限。分叉和克隆该会话，都保持完全权限。在设置中修改默认值（选择完全权限需要确认）：新会话使用新的默认值，旧会话保持自己的模式。审批对话框打开时切换到完全权限：已打开的对话框仍决定那一次调用，下一次调用不再询问。取消勾选「使用 brandy 审批」后打开会话：按钮为划线盾牌，提示框显示「审批已关闭」，不能打开。以完全权限开启新对话：会话启动期间按钮显示完全权限。
 - 计划模式：只读工具和修改拦截。
 - 项目信任：拒绝、允许、重启会话。
 - 更改面板：diff、复制 patch、还原、文件预览。打开还原确认后从菜单切换项目：确认框关闭，没有文件被还原，面板只显示新项目的行，且仍停在原来的标签。在超过 300 个文件的项目中，搜索一个「文件」列表未显示的文件并打开它。在 diff 对话框和文件预览中点击「显示」：系统文件管理器打开并选中该文件。
 - pi 配置标签：显示当前默认值、提供商、技能、扩展、包、MCP 和 pi 文件路径。编辑直接写入 pi 的文件；已保存密钥保持隐藏。启动对话框仍会确认变化后的配置。
-- 获取模型列表：在 `bun run dev:web` 中，基础 URL 含 `slow`、`fail`、`empty`，`anthropic-messages` API 以及不支持的 API 可以用模拟数据走到每种状态。在 `bun run dev` 中，把提供商指向 `/var/tmp` 下的本地模拟服务器，以两种格式提供 `/v1/models`（不要用真实密钥）：勾选、搜索、取消勾选 ID，在获取过程中修改基础 URL，编辑带已保存密钥的提供商并改主机，然后保存，检查 `models.json`，并确认默认模型未变。检查浅色和深色、中文以及纯键盘操作。
+- 获取模型列表：在 `bun run dev:web` 中，基础 URL 含 `slow`、`fail`、`empty`，`anthropic-messages` API 以及不支持的 API 可以用模拟数据走到每种状态。在 `bun run dev` 中，把提供商指向 `/var/tmp` 下的本地模拟服务器，以两种格式提供 `/v1/models`（不要用真实密钥）：勾选、搜索、取消勾选 ID，在获取过程中修改基础 URL，编辑带已保存密钥的提供商并改主机，让部分模型声明 `context_length`、`max_completion_tokens` 和 `supported_parameters`、一个模型带无效值，使用「全部添加」，然后保存，检查 `models.json`（写入声明的值，未声明的字段不出现），并确认默认模型未变。检查浅色和深色、中文以及纯键盘操作。
+- 思考级别：在 `bun run dev:web` 中，Magpie 提供商的第一个模型带有映射：off 已隐藏、high 有自定义值、xhigh 已开启，并有采样参数；第二个模型的「推理」关闭。在 `bun run dev` 中，用 `/var/tmp` 下临时的 `PI_CODING_AGENT_DIR` 运行真实 pi：保存一个映射，确认 pi 的模型选择器提供的级别与摘要完全一致；打开提供商后不做修改直接保存，确认 `models.json` 未变；表单打开时手动修改 `models.json` 中的该提供商，确认保存被拒绝。检查浅色和深色、中文以及纯键盘操作。
 - 对话：行内删除单个对话，多选批量删除；两者都把文件移到废纸篓。
 - MCP：添加、启用、删除、重载会话。
 - 工作树：创建、打开、移除、脏工作树二次确认。
@@ -280,7 +299,7 @@ bun run dev:web
 | 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。 |
 | 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
 | 在对话中查找 | 每行文本只折叠一次（`lib/transcript-search.test.ts`，「findInTranscript cache」）。在 2,000 行上每次按键调用一次 `findInTranscript`（`components/SessionTranscript.test.ts`）。 |
-| 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）。 |
+| 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）；持有焦点的行至多多挂载一行（「transcript semantics」）。 |
 | 切换已缓存的会话 | 无。切换时对目标会话的条目折叠一次。 |
 
 手工测量时记录：

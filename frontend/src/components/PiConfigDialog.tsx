@@ -25,13 +25,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
+import { noteOf, withoutField, type FetchNote, type ParamField } from "../lib/fetched-params";
 import { t, type MessageKey } from "../lib/i18n";
 import { isImeEnter } from "../lib/ime";
-import { thinkingLevelLabel } from "../lib/thinking-levels";
+import { thinkingLevelLabel, validateLevels } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 import { useWidthStage } from "../lib/use-width-stage";
 import type {
   AvailableModel,
+  ConfiguredModel,
+  ListedModel,
   Provider,
   ProviderInput,
   ProviderModel,
@@ -40,7 +43,8 @@ import type {
 } from "../mygo";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoginUnsupportedNote } from "./LoginUnsupported";
-import { ProviderModelFetch } from "./ProviderModelFetch";
+import { ProviderModelFetch, requestKeyOf } from "./ProviderModelFetch";
+import { ProviderModelRow } from "./ProviderModelRow";
 
 const THINKING_LEVELS = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -86,11 +90,17 @@ function emptyProvider(): ProviderInput {
     baseUrl: "",
     apiKey: "",
     clearKey: false,
+    entryHash: "",
     models: [],
   };
 }
 
-function editProvider(provider: Provider): ProviderInput {
+/**
+ * The edit draft of a loaded provider. Each model row carries only the
+ * editable fields and `prevId`; the read-only sampling parameters stay in the
+ * loaded provider.
+ */
+export function editProvider(provider: Provider): ProviderInput {
   return {
     id: provider.id,
     create: false,
@@ -99,8 +109,43 @@ function editProvider(provider: Provider): ProviderInput {
     baseUrl: provider.baseUrl ?? "",
     apiKey: "",
     clearKey: false,
-    models: provider.models.map((model) => ({ ...model })),
+    entryHash: provider.entryHash,
+    models: provider.models.map((model): ProviderModel => ({
+      id: model.id,
+      name: model.name,
+      contextWindow: model.contextWindow,
+      maxTokens: model.maxTokens,
+      reasoning: model.reasoning,
+      thinkingLevelMap: model.thinkingLevelMap ? { ...model.thinkingLevelMap } : undefined,
+      prevId: model.prevId,
+    })),
   };
+}
+
+/** `SaveProvider` errors the page explains in its own words. */
+const SAVE_ERRORS: Record<string, MessageKey> = {
+  "models.json changed since this provider was loaded; reload it and try again":
+    "models.json changed after you opened this provider. Cancel, then edit it again.",
+};
+
+function saveError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  const key = SAVE_ERRORS[message];
+  return key ? t(key) : message;
+}
+
+/** True when any model row has a thinking-level value `SaveProvider` would refuse. */
+export function hasLevelErrors(input: ProviderInput, loaded: ConfiguredModel[]): boolean {
+  return input.models.some(
+    (model) =>
+      Object.keys(
+        validateLevels(model.thinkingLevelMap, loadedModel(loaded, model)?.thinkingLevelMap),
+      ).length > 0,
+  );
+}
+
+function loadedModel(loaded: ConfiguredModel[], model: ProviderModel): ConfiguredModel | undefined {
+  return model.prevId ? loaded.find((m) => m.prevId === model.prevId) : undefined;
 }
 
 export function PiConfigPanel({
@@ -139,7 +184,11 @@ export function PiConfigPanel({
   const [modelProvider, setModelProvider] = useState("");
   const [thinking, setThinking] = useState("");
   const [editing, setEditing] = useState<ProviderInput | null>(null);
-  const [editingMeta, setEditingMeta] = useState({ baseUrl: "", keySet: false });
+  const [editingMeta, setEditingMeta] = useState<{
+    baseUrl: string;
+    keySet: boolean;
+    models: ConfiguredModel[];
+  }>({ baseUrl: "", keySet: false, models: [] });
   const [newProvider, setNewProvider] = useState(false);
   const [removingProvider, setRemovingProvider] = useState<string | null>(null);
   const [removingPackage, setRemovingPackage] = useState<string | null>(null);
@@ -241,7 +290,7 @@ export function PiConfigPanel({
       await reloadAndConfirm();
       toast.success(t("Provider saved"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(saveError(err));
     } finally {
       setBusy(false);
     }
@@ -669,7 +718,7 @@ export function PiConfigPanel({
                       variant="outline"
                       onClick={() => {
                         setEditing(emptyProvider());
-                        setEditingMeta({ baseUrl: "", keySet: false });
+                        setEditingMeta({ baseUrl: "", keySet: false, models: [] });
                         setNewProvider(true);
                       }}
                     >
@@ -686,6 +735,7 @@ export function PiConfigPanel({
                     isNew={newProvider}
                     storedKey={editingMeta.keySet}
                     originalBaseUrl={editingMeta.baseUrl}
+                    loaded={editingMeta.models}
                     busy={busy}
                     onChange={setEditing}
                     onCancel={() => {
@@ -734,7 +784,11 @@ export function PiConfigPanel({
                             variant="ghost"
                             onClick={() => {
                               setEditing(editProvider(p));
-                              setEditingMeta({ baseUrl: p.baseUrl ?? "", keySet: p.apiKeySet });
+                              setEditingMeta({
+                                baseUrl: p.baseUrl ?? "",
+                                keySet: p.apiKeySet,
+                                models: p.models,
+                              });
                               setNewProvider(false);
                             }}
                           >
@@ -1058,6 +1112,7 @@ export function ProviderForm({
   isNew,
   storedKey,
   originalBaseUrl,
+  loaded = [],
   busy,
   onChange,
   onCancel,
@@ -1067,6 +1122,8 @@ export function ProviderForm({
   isNew: boolean;
   storedKey: boolean;
   originalBaseUrl: string;
+  /** The provider's models as loaded, for read-only fields and validation. */
+  loaded?: ConfiguredModel[];
   busy: boolean;
   onChange: (next: ProviderInput) => void;
   onCancel: () => void;
@@ -1075,8 +1132,44 @@ export function ProviderForm({
   // The grid's width comes from the dialog, not from its columns.
   const [grid, columns] = useWidthStage<HTMLDivElement, 1 | 2>(providerColumns, 2);
   const patch = (next: Partial<ProviderInput>) => onChange({ ...input, ...next });
+  // Notes on rows added from a fetched list, by model id. They belong to that
+  // list: a change of the inputs it was fetched with drops them.
+  const requestKey = requestKeyOf(input);
+  const [fetchNotes, setFetchNotes] = useState<{ key: string; byId: Map<string, FetchNote> }>();
+  const notes = fetchNotes?.key === requestKey ? fetchNotes.byId : undefined;
   const patchModel = (index: number, next: Partial<ProviderModel>) => {
     const models = input.models.map((m, i) => (i === index ? { ...m, ...next } : m));
+    const id = input.models[index]?.id.trim() ?? "";
+    let note = notes?.get(id);
+    for (const field of ["contextWindow", "maxTokens", "reasoning"] as ParamField[]) {
+      if (note && field in next) note = withoutField(note, field);
+    }
+    if (notes && note !== notes.get(id)) {
+      const byId = new Map(notes);
+      if (note) byId.set(id, note);
+      else byId.delete(id);
+      setFetchNotes({ key: requestKey, byId });
+    }
+    patch({ models });
+  };
+  // A removed row takes its note along, so the same id typed again has none.
+  const removeModel = (index: number) => {
+    const id = input.models[index]?.id.trim() ?? "";
+    if (notes?.has(id)) {
+      const byId = new Map(notes);
+      byId.delete(id);
+      setFetchNotes({ key: requestKey, byId });
+    }
+    patch({ models: input.models.filter((_, i) => i !== index) });
+  };
+  const addFetchedModels = (models: ProviderModel[], added: ListedModel[]) => {
+    const byId = new Map(notes);
+    for (const model of added) {
+      const note = noteOf(model);
+      if (note) byId.set(model.id, note);
+      else byId.delete(model.id);
+    }
+    setFetchNotes({ key: requestKey, byId });
     patch({ models });
   };
   return (
@@ -1167,83 +1260,20 @@ export function ProviderForm({
         <ProviderModelFetch
           input={input}
           busy={busy}
-          onModelsChange={(models) => patch({ models })}
+          undeclared={input.models.filter((m) => notes?.get(m.id.trim())?.undeclared.length).length}
+          onModelsChange={addFetchedModels}
         />
         <div className="mt-1.5 space-y-1.5">
           {input.models.map((model, index) => (
-            <div
+            <ProviderModelRow
               key={index}
-              className="space-y-1.5 rounded-md border border-border bg-surface px-2 py-1.5"
-            >
-              <div className="flex gap-1.5">
-                <TextInput
-                  value={model.id}
-                  onChange={(e) => patchModel(index, { id: e.target.value })}
-                  aria-label={t("Model id")}
-                  placeholder="qwen3-coder"
-                  className="min-w-0 flex-1 font-mono text-label"
-                  spellCheck={false}
-                />
-                <TextInput
-                  value={model.name ?? ""}
-                  onChange={(e) => patchModel(index, { name: e.target.value })}
-                  aria-label={t("Model name")}
-                  placeholder="Qwen3 Coder"
-                  className="min-w-0 flex-1 text-label"
-                />
-                <Tooltip>
-                  <TooltipTrigger
-                    onClick={() => patch({ models: input.models.filter((_, i) => i !== index) })}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-md text-faint hover:bg-danger/10 hover:text-danger"
-                    aria-label={t("Remove model")}
-                  >
-                    <Trash2 size={11} />
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Remove model")}</TooltipContent>
-                </Tooltip>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-micro text-subtle">
-                <label className="flex items-center gap-1">
-                  {t("Context")}
-                  <TextInput
-                    type="number"
-                    min={0}
-                    value={model.contextWindow ?? ""}
-                    onChange={(e) =>
-                      patchModel(index, {
-                        contextWindow: e.target.value ? Number(e.target.value) : 0,
-                      })
-                    }
-                    placeholder="128000"
-                    className="w-24 text-label"
-                  />
-                </label>
-                <label className="flex items-center gap-1">
-                  {t("Max output")}
-                  <TextInput
-                    type="number"
-                    min={0}
-                    value={model.maxTokens ?? ""}
-                    onChange={(e) =>
-                      patchModel(index, {
-                        maxTokens: e.target.value ? Number(e.target.value) : 0,
-                      })
-                    }
-                    placeholder="16384"
-                    className="w-24 text-label"
-                  />
-                </label>
-                <CheckboxField
-                  checked={model.reasoning}
-                  onCheckedChange={(checked) => patchModel(index, { reasoning: checked })}
-                  disabled={busy}
-                  className="flex items-center gap-1"
-                  ariaLabel={t("Reasoning")}
-                >
-                  {t("Reasoning")}
-                </CheckboxField>
-              </div>
-            </div>
+              model={model}
+              loaded={loadedModel(loaded, model)}
+              note={notes?.get(model.id.trim())}
+              busy={busy}
+              onChange={(next) => patchModel(index, next)}
+              onRemove={() => removeModel(index)}
+            />
           ))}
         </div>
         <Button
@@ -1263,7 +1293,12 @@ export function ProviderForm({
         <Button size="sm" variant="outline" disabled={busy} onClick={onCancel}>
           {t("Cancel")}
         </Button>
-        <Button size="sm" variant="primary" disabled={busy || !input.id.trim()} onClick={onSave}>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy || !input.id.trim() || hasLevelErrors(input, loaded)}
+          onClick={onSave}
+        >
           {t("Save provider")}
         </Button>
       </div>

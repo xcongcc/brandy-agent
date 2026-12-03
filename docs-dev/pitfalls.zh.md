@@ -417,10 +417,30 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 **证据。** #115，CI 运行 46969528345：`cancel through pi.cmd` 在 15.06 秒后报告退出码 0xC000013A（`STATUS_CONTROL_C_EXIT`），而不是约 10 秒时的 32767；它那个忽略关闭事件的控制台子进程仍在运行。40 次通过的运行中，160 个取消或关闭应用用例里有 7 个在约 5 秒而不是约 10 秒时结束了根进程，就像 conhost 要关闭的列表里少了一个进程。brandy 过去只依赖 conhost：它只向控制台进程列表上的进程发送 `CTRL_CLOSE_EVENT`，并结束忽略该事件的进程。没有控制台启动的控制台进程（`DETACHED_PROCESS`、node 的 `detached: true`）或有自己隐藏控制台的进程从不进入该列表，取消后总会残留。控制台客户端在自身启动期间、父进程的 `CreateProcess` 返回之后才连接控制台。#127 表明在 conhost 开始关闭之后才连接的子进程会残留：以挂起状态创建、由夹具自己的关闭事件恢复的子进程在 78 个用例中全部运行并残留，每次都在约 15 秒后报告 0xC000013A，与运行 46969528345 的特征相同。运行 46969528345 中的子进程是否因负载而迟到连接，仍是假设。其他解释：子进程启动期间关闭事件没有送达或被跳过；或关闭事件早于子进程的 `signal.Notify` 到达，Go 的默认处理让它立即退出，这能解释约 5 秒的运行，但解释不了残留。修复不依赖哪种解释成立。
 **规则。** 登录进程在创建时就加入作业（brandy 自己调用 `CreateProcess`，在伪控制台属性旁加上 `PROC_THREAD_ATTRIBUTE_JOB_LIST`）；加入失败则登录不启动。作业允许脱离（`JOB_OBJECT_LIMIT_BREAKAWAY_OK`），不设关闭即结束，关闭作业句柄不会结束任何进程。取消或关闭应用后、排空结束时，`finish(true)` 结束作业中仍在运行的所有控制台子系统进程：列出作业中的进程，确认每个进程仍在作业中（`IsProcessInJob`），跳过 PE 子系统为 GUI 的映像，以 `killedExitCode` 结束其余进程，在 `endTreeLimit` 内等待它们的句柄。它按进程 ID 加创建时间（ID 可能被复用）记住处理过的每个进程，只要列表中出现尚未处理的进程就再查一轮：进程可能先启动子进程，再在被结束之前自行退出（`cmd /c start`）。至多 8 轮，超过则报告错误。已退出的进程和作为 GUI 跳过的进程都算已处理，不占轮次。读不到映像的进程也会被结束：作业里只有登录启动的进程。无法打开的进程，只有之后仍在作业中才报告；它的 ID 可能已被无关进程复用。正常退出不结束任何进程。后果：登录打开的浏览器之后启动的控制台进程也在作业中，取消时会被结束；brandy 自身崩溃时作业句柄随之关闭，进程照旧继续运行，与引入作业之前相同。测试用 `DETACHED_PROCESS` 辅助进程，以及以 `CREATE_SUSPENDED` 创建、在夹具自己收到关闭事件时才恢复的子进程重现这些情形，不用 sleep；迟到用例接受两种结果（子进程运行，或启动失败），它强制迟到连接，不能确定地重现运行 46969528345 中的调度竞争。
 
-### P-091：Go 测试夹具假定了 Unix 宿主的目录布局
+### P-091：在 macOS 上，Ctrl+字母是文本编辑键，不是应用快捷键
+**证据。** #29：窗口按键处理把 `metaKey || ctrlKey` 当作 Mod。在 macOS 的输入框里按 Ctrl+B 会切换侧边栏，Ctrl+F 和 Ctrl+K 也被占用，而 WebKit 输入框用 Ctrl+B、F、K、N、O、T 做 Cocoa 文本编辑。处理函数也不检查 Alt，所以 AltGr（Windows 上的 Ctrl+Alt）可能触发快捷键。
+**规则。** 所有应用快捷键都用 `frontend/src/lib/platform.ts` 的 `matchesShortcut(e, spec)` 匹配，spec 与 `formatShortcut` 显示的相同。Mod 在 macOS 上是 Command，在 Windows 和 Linux 上是 Ctrl，与原生菜单的 `CmdOrCtrl` 一致；每个修饰键都必须完全匹配。窗口快捷键是 `frontend/src/app/shortcuts.ts` 中按菜单命令索引的表；命令面板的提示读取这张表，`shortcuts.test.ts` 把它与 `menu.go` 核对。
+
+### P-092：Base UI 对话框中的 `autoFocus` 会破坏焦点返回
+**证据。** #29：从输入框打开的命令面板（用 ⌘K 打开）和模型选择器，按 Esc 后焦点落到 `body`，而会话树和设置会把焦点还给打开它们的控件。React 在 `autoFocus` 输入框挂载时就聚焦它，早于 Base UI 焦点管理器记录要返回的元素，于是管理器记录的是这个输入框，而它随对话框一起卸载了。
+**规则。** 用 `DialogSurface` 的 `initialFocus={ref}` 聚焦对话框的第一个输入框（先例：`CompanionDialog`），不要用 `autoFocus`。`components/dialog-focus-return.test.ts` 拒绝在渲染 `DialogSurface` 的文件中使用 `autoFocus`，并检查从输入框打开的每个对话框在按 Esc 后把焦点还给输入框。
+
+### P-093：自动补全的扁平项目列表与分组后的行顺序不一致
+**证据。** #29：命令面板按分组首次出现的顺序分组显示各行，而操作是交错传入的（会话、工作区、会话……）。把这个扁平列表作为 `items` 传给 Base UI Autocomplete 时，高亮按源顺序移动，于是下键会在分组之间来回跳，Enter 可能执行用户没有停在上面的行；把分组换成扁平列表后，`CommandPalette.test.ts` 正是这样失败的。
+**规则。** 把分组本身（带 `items` 数组的对象）作为 `items` 和 `filteredItems` 传入，并用 `Autocomplete.Group` 和 `Autocomplete.Collection` 渲染。这样键盘顺序就是显示顺序，每个分组以它的 `GroupLabel` 命名。
+
+### P-094：树的项包含子项，焦点环要画在它自己的行上
+**证据。** #29：侧边栏树中，项目 `treeitem` 包含对话的 `role="group"`。所以项上的全局 `:focus-visible` 轮廓会把项目连同其下所有对话一起框住。改成树之前，行内的控件（展开按钮、垃圾桶按钮）是各自独立的 Tab 停靠点，有自己的名称（「展开项目」「删除 …」），每行两个。
+**规则。** 给每一项自己的行加 `data-tree-row`；`styles.css` 把该项的焦点环移到这一行上。用指向标题的 `aria-labelledby` 为每一项命名，项内的控件设为 `tabIndex={-1}` 和 `aria-hidden`，它们的操作改由项上的按键完成（左右键展开收起，Delete 删除）。`Sidebar.test.ts` 检查名称、唯一的 Tab 停靠点和这些按键。
+
+### P-095：持有焦点的虚拟列表行必须保持挂载
+**证据。** #29：会话记录只渲染可见区域附近的行。焦点在某条消息的「复制」或「从这里分叉」按钮上时，用键盘或滚轮滚动列表会让这一行移出窗口，虚拟列表卸载它，焦点落回 `body`。去掉范围提取函数后，`SessionTranscript.test.ts` 中的「keeps a focused message mounted when it scrolls out of the window」就会这样失败。
+**规则。** 会话记录给虚拟列表传入 `rangeExtractor`，把持有焦点的行加入窗口。它在 `focusin` 时把该行的序号和条目 id 记在 ref 中（不按行订阅，也不额外渲染），焦点离开列表时清除。序号只是提示：行发生位移时（独立的结果行并入其调用），提取函数按 id 找到该行。同一测试限定挂载的行数为窗口加这一行。
+
+### P-096：Go 测试夹具假定了 Unix 宿主的目录布局
 **证据。** 第一次 `windows-go` 运行（#12，CI 运行 47030108248）有 60 个测试失败，而它们测的功能在 Windows 上可用。JSON 夹具直接拼接路径，路径中的反斜杠成了非法转义，会话文件因此没有 `cwd`。信任、MCP 和 pi 配置的夹具把 `t.TempDir` 路径存为决定的键，而 brandy 会把工作区规范化，runner 的临时目录又是 8.3 短名（`RUNNER~1`）；同样的测试在 macOS 上（`/var` 链接到 `/private/var`）和 `TMPDIR` 为符号链接的 Linux 上也会失败。在 Windows 上设置 `HOME` 不会改变 `os.UserHomeDir`。agent 测试在管理器之后才创建 pi 的工作目录，目录的清理先于停止 pi 运行，而 Windows 拒绝删除正在运行的进程的工作目录。Git 集成测试读到 Git for Windows 系统配置中的 `core.autocrlf`，得到 `one\r\n`。Git 输出的路径使用正斜杠。
 **规则。** 写入 JSON 的路径用 `ostest.JSONPath`。夹具会存储或比较工作区路径的包在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`。用 `ostest.SetHome` 设置主目录。子进程的工作目录要在停止该进程的清理之前创建，或通过 `agent` 的 `workDir` 这类辅助函数创建。Git 夹具使用隔离的配置。比较路径前先 `filepath.FromSlash` 或 `ToSlash`。
 
-### P-092：Windows 上正在删除的锁目录会让 Mkdir 失败
+### P-097：Windows 上正在删除的锁目录会让 Mkdir 失败
 **证据。** CI 运行 47030108248：`TestWithLockExcludes` 失败，报 `mkdir …\settings.json.lock: Access is denied.`。八个写入者轮流取锁；Windows 在最后一个句柄关闭之前保留已删除的目录，在此期间创建同名目录的 `Mkdir` 失败，错误是 `ERROR_ACCESS_DENIED` 而不是 `ERROR_ALREADY_EXISTS`。`WithLock` 直接返回该错误而不等待，所以 brandy 或 pi 的写入碰上另一方释放锁时会失败。
 **规则。** 在 Windows 上，`WithLock` 把 `Mkdir` 返回的 `ERROR_ACCESS_DENIED` 当作可能正在释放的锁，像对待被占用的锁一样等待。等待结束时仍被拒绝，就返回该错误，真正的权限问题不会被报告成锁被占用。

@@ -56,6 +56,36 @@ describe("DialogDockBoundary", () => {
     await act(async () => root.unmount());
   });
 
+  it("returns focus to the composer when the fallback's Cancel request answers", async () => {
+    const stage = document.createElement("div");
+    stage.dataset.composerStage = "";
+    const composer = document.createElement("textarea");
+    stage.append(composer);
+    const container = document.createElement("div");
+    document.body.append(container, stage);
+    const root = createRoot(container, rootErrorOptions);
+    const dialog = {
+      type: "extension_ui_request",
+      id: "d3",
+      method: "select",
+      title: "brandy-agent:approval\n{}",
+      options: ["Allow once", "Deny"],
+    } as ExtensionDialog;
+    await act(async () =>
+      root.render(createElement(DialogDockBoundary, { dialog, pending: 1, onRespond: vi.fn() })),
+    );
+    const cancel = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Cancel request",
+    )!;
+    cancel.focus();
+    await act(async () => cancel.click());
+    // pi accepted the answer, so the request leaves.
+    await act(async () => root.render(null));
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(composer);
+    await act(async () => root.unmount());
+  });
+
   it("still times out the request while the fallback is shown", async () => {
     vi.useFakeTimers();
     try {

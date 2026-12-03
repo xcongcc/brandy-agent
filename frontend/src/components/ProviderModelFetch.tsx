@@ -6,8 +6,9 @@ import { ListPlus, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../lib/api";
+import { addFetched, declaredSummary, listedToRow } from "../lib/fetched-params";
 import { t, localeTag, type MessageKey } from "../lib/i18n";
-import type { ListModelsResult, ProviderInput, ProviderModel } from "../mygo";
+import type { ListedModel, ListModelsResult, ProviderInput, ProviderModel } from "../mygo";
 
 /** `SaveProvider` refuses more models than this. */
 export const MAX_PROVIDER_MODELS = 500;
@@ -45,7 +46,7 @@ type FetchState =
  * The inputs a fetched list belongs to. While creating, the provider id is
  * left out: typing it after a fetch keeps the list.
  */
-function requestKeyOf(input: ProviderInput): string {
+export function requestKeyOf(input: ProviderInput): string {
   return JSON.stringify([
     input.create ? "" : input.id,
     input.create,
@@ -59,23 +60,30 @@ function requestKeyOf(input: ProviderInput): string {
 /**
  * The Models heading of the provider form with "Fetch models": it lists the
  * draft provider's models through Go and lets the user pick IDs into the
- * draft. Nothing is saved. A change of the inputs a list belongs to aborts
- * the call and drops the list.
+ * draft, one by one or all at once. A new row gets the parameters the
+ * provider declares; rows already in the draft are never changed. Nothing is
+ * saved. A change of the inputs a list belongs to aborts the call and drops
+ * the list. `onModelsChange` receives the fetched models it added, so the
+ * form can note what they lack.
  */
 export function ProviderModelFetch({
   input,
   busy,
+  undeclared = 0,
   onModelsChange,
 }: {
   input: ProviderInput;
   busy: boolean;
-  onModelsChange: (models: ProviderModel[]) => void;
+  /** How many rows added from the list lack a declared context or max output. */
+  undeclared?: number;
+  onModelsChange: (models: ProviderModel[], added: ListedModel[]) => void;
 }) {
   const requestKey = requestKeyOf(input);
   const [state, setState] = useState<FetchState | null>(null);
   const [open, setOpen] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const [capHit, setCapHit] = useState(false);
+  const [bulk, setBulk] = useState<{ added: number; skipped: number } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const current = state?.key === requestKey ? state : null;
@@ -92,11 +100,24 @@ export function ProviderModelFetch({
   const result = current?.phase === "done" ? current.result : null;
   const fetched = result && !result.problem ? result.models : null;
   const options = useMemo<ComboboxOption[]>(
-    () => (fetched ?? []).map((m) => ({ value: m.id, label: m.id, detail: m.name || undefined })),
+    () =>
+      (fetched ?? []).map((m) => ({
+        value: m.id,
+        label: m.id,
+        detail: declaredSummary(m) || undefined,
+      })),
     [fetched],
   );
   const fetchedIds = useMemo(() => new Set(options.map((o) => o.value)), [options]);
   const values = input.models.map((m) => m.id.trim()).filter((id) => fetchedIds.has(id));
+  // What "Add all" would add now: the count is after the 500-model cap.
+  const addAll = fetched ? addFetched(input.models, fetched, MAX_PROVIDER_MODELS) : null;
+  // At the cap, Add all has nothing to add; say so instead of hiding it.
+  const bulkNote =
+    bulk ??
+    (addAll && addAll.added.length === 0 && addAll.skipped > 0
+      ? { added: 0, skipped: addAll.skipped }
+      : null);
 
   // A new list focuses its search field and then opens, so the user can type
   // at once. Base UI closes a list whose field does not have focus.
@@ -115,6 +136,7 @@ export function ProviderModelFetch({
     setState({ key, phase: "loading" });
     setOpen(false);
     setCapHit(false);
+    setBulk(null);
     try {
       const next = await api.piConfigListModels(
         {
@@ -147,21 +169,27 @@ export function ProviderModelFetch({
   function pick(next: string[]) {
     const chosen = new Set(next);
     const had = new Set(values);
-    const names = new Map((fetched ?? []).map((m) => [m.id, m.name ?? ""]));
+    const listed = new Map((fetched ?? []).map((m) => [m.id, m]));
     const kept = input.models.filter((m) => {
       const id = m.id.trim();
       return !fetchedIds.has(id) || chosen.has(id);
     });
-    const added = next
-      .filter((id) => !had.has(id))
-      .map((id): ProviderModel => ({ id, name: names.get(id) ?? "", reasoning: false }));
-    const models = [...kept, ...added];
+    const added = next.filter((id) => !had.has(id)).map((id) => listed.get(id) ?? { id });
+    const models = [...kept, ...added.map(listedToRow)];
+    setBulk(null);
     if (added.length > 0 && models.length > MAX_PROVIDER_MODELS) {
       setCapHit(true);
       return;
     }
     setCapHit(false);
-    onModelsChange(models);
+    onModelsChange(models, added);
+  }
+
+  function addAllFetched() {
+    if (!addAll) return;
+    setCapHit(false);
+    setBulk(addAll.skipped > 0 ? { added: addAll.added.length, skipped: addAll.skipped } : null);
+    onModelsChange(addAll.models, addAll.added);
   }
 
   const noBaseUrl = !input.baseUrl.trim();
@@ -237,12 +265,34 @@ export function ProviderModelFetch({
             ) : null}
           </p>
         ) : null}
+        {fetched && undeclared > 0 ? (
+          <p className="mt-1 text-micro text-faint">
+            {t(
+              "{count} added models don't declare context or max output; fields marked Not declared stay empty and pi uses its default.",
+              { count: undeclared.toLocaleString(localeTag()) },
+            )}
+          </p>
+        ) : null}
+        {bulkNote ? (
+          <p className="mt-1 text-micro text-warning">
+            {t("Added {added} models. Skipped {skipped}: a provider can have at most 500 models.", {
+              added: bulkNote.added.toLocaleString(localeTag()),
+              skipped: bulkNote.skipped.toLocaleString(localeTag()),
+            })}
+          </p>
+        ) : null}
         {capHit ? (
           <p className="mt-1 text-micro text-warning">
             {t("A provider can have at most 500 models.")}
           </p>
         ) : null}
       </div>
+      {addAll && addAll.added.length > 0 ? (
+        <Button size="xs" variant="outline" className="mt-1.5" onClick={addAllFetched}>
+          <ListPlus size={11} aria-hidden="true" />
+          {t("Add all ({count})", { count: addAll.added.length.toLocaleString(localeTag()) })}
+        </Button>
+      ) : null}
       {fetched ? (
         <MultiCombobox
           className="mt-1.5"

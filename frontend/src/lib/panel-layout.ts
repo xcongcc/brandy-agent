@@ -76,10 +76,14 @@ export function usePanelLayout(uiFontSize: number | undefined) {
     if (stageRef.current === 2) setRightOpenState(false);
   }, []);
   const toggleRight = useCallback(() => setRightOpenState((open) => !open), []);
-  /** Closes the sidebar after a choice in it, but only when it covers the transcript. */
+  /**
+   * Closes the sidebar after a choice in it, but only when it covers the
+   * transcript. Returns whether it did, so the caller can move focus.
+   */
   const closeSidebarIfOverlay = useCallback(() => {
-    if (stageRef.current !== 2) return;
+    if (stageRef.current !== 2) return false;
     setSidebar((state) => (state === "open" ? "auto-hidden" : state));
+    return true;
   }, []);
 
   return {

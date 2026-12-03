@@ -1,7 +1,9 @@
+import { getByRole } from "@testing-library/dom";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { messageTime } from "../lib/format";
 import { setLocale } from "../lib/i18n";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { clearUiErrors, uiErrors } from "../lib/ui-errors";
@@ -13,9 +15,9 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("../lib/toast", () => ({ toast }));
 
 vi.mock("./ToolCard", () => ({
-  ToolCard: ({ tool }: { tool: ToolBlock }) => {
+  ToolCard: ({ tool, stopped }: { tool: ToolBlock; stopped?: boolean }) => {
     if (tool.id === control.failTool) throw new Error("tool card failed");
-    return `card ${tool.name}`;
+    return `card ${tool.name}${stopped ? " stopped" : ""}`;
   },
 }));
 vi.mock("./Markdown", () => ({
@@ -234,5 +236,52 @@ describe("AssistantMessage copy", () => {
     expect(button).toBeDefined();
     await act(async () => button!.click());
     expect(toast.success).toHaveBeenCalledWith("消息已复制");
+  });
+});
+
+describe("AssistantMessage semantics", () => {
+  it("is an article named by a heading for pi and its time, with a named Copy", async () => {
+    const timestamp = "2026-12-02T09:30:00Z";
+    const time = messageTime(timestamp);
+    const container = await render(answer({ timestamp }));
+    const article = getByRole(container, "article", { name: `pi, ${time}` });
+    const heading = getByRole(article, "heading", { level: 2, name: `pi, ${time}` });
+    // Hidden but selectable text would end up in copied chat text.
+    expect(heading.className.split(" ")).toEqual(
+      expect.arrayContaining(["sr-only", "select-none"]),
+    );
+    // The name keeps the visible label, so speech input can say "Copy".
+    expect(getByRole(article, "button", { name: "Copy reply" }).textContent).toBe("Copy");
+  });
+
+  it("names the author without a time, and in Chinese", async () => {
+    const plain = await render(answer());
+    expect(getByRole(plain, "article", { name: "pi" })).toBeDefined();
+    await act(async () => root!.unmount());
+    root = null;
+    plain.remove();
+    setLocale("zh");
+    const timestamp = "2026-12-02T09:30:00Z";
+    const zh = await render(answer({ timestamp }));
+    expect(getByRole(zh, "article", { name: `pi，${messageTime(timestamp)}` })).toBeDefined();
+    expect(getByRole(zh, "button", { name: "复制回复" })).toBeDefined();
+  });
+});
+
+describe("AssistantMessage stopped tool calls", () => {
+  it("marks its tool calls stopped when the message was stopped or failed", async () => {
+    for (const [stopReason, stopped] of [
+      ["aborted", true],
+      ["error", true],
+      ["length", false],
+      [undefined, false],
+    ] as const) {
+      const container = await render({ ...message(), stopReason });
+      const text = container.textContent ?? "";
+      expect(text.includes("card bash stopped"), String(stopReason)).toBe(stopped);
+      await act(async () => root!.unmount());
+      root = null;
+      container.remove();
+    }
   });
 });

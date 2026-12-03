@@ -159,7 +159,7 @@ Options:
 | Allow for this session | Do not ask again for the same operation in this session |
 | Deny | Block the call and return the result to the model |
 
-brandy does not auto-deny. The request waits until you choose.
+brandy does not auto-deny. The request waits until you choose. Screen readers announce the request ("Approval needed: Allow bash?"); focus moves to it unless you are typing elsewhere, and never to an option, so a stray Enter does not approve. Esc moves focus back to the composer and leaves the request waiting.
 
 ### Other guard extensions
 
@@ -222,6 +222,8 @@ When the model has finished a plan, a Plan ready card appears above the composer
 - **Approve and start** turns plan mode off and asks the model to carry out the plan in the same chat. The chat shows "Plan approved. Starting." where the run begins. From then on the session's permission mode (Default, Auto, or Full access) applies as usual.
 - **Keep planning** moves the cursor to the composer. Type what to change; the model's next reply is the new plan, and the card offers that one.
 - **Exit plan mode** turns plan mode off without starting anything. The card does not come back for that plan.
+
+Screen readers announce "Plan ready" when the card appears; the card does not take focus. After Approve and start or Exit plan mode, focus moves to the composer.
 
 The card waits while the model is still working, a request is open, or messages are queued. If the plan changed after the card appeared, brandy says so and keeps plan mode on; look at the latest plan and approve again.
 

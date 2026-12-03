@@ -897,7 +897,71 @@ not with sleeps; the late case accepts both outcomes (the child runs, or
 its start fails). It forces the late connect; it does not reproduce the
 scheduler race of run 46969528345 deterministically.
 
-### P-091 — Go test fixtures assumed a Unix host layout
+### P-091 — On macOS, Ctrl+letter is text editing, not an app shortcut
+**Evidence.** #29: the window handler took `metaKey || ctrlKey` as Mod. On
+macOS, Ctrl+B in the composer toggled the sidebar, and Ctrl+F and Ctrl+K
+were taken too, although WebKit fields use Ctrl+B, F, K, N, O, and T for
+Cocoa text editing. The handler did not check Alt either, so AltGr (Ctrl+Alt
+on Windows) could fire a shortcut.
+**Rule.** Match every app shortcut with `matchesShortcut(e, spec)` from
+`frontend/src/lib/platform.ts`, using the spec that `formatShortcut` displays.
+Mod is Command on macOS and Ctrl on Windows and Linux, like the native menu's
+`CmdOrCtrl`; every modifier must match exactly. The window shortcuts are the
+table in `frontend/src/app/shortcuts.ts`, keyed by menu command; the palette
+hints read it, and `shortcuts.test.ts` checks it against `menu.go`.
+
+### P-092 — `autoFocus` inside a Base UI dialog breaks focus return
+**Evidence.** #29: the command palette (opened with ⌘K) and the model picker,
+opened from the composer, returned focus to `body` after Esc, while the
+session tree and Settings returned it to their opener. React focuses an
+`autoFocus` field when it mounts, before the Base UI focus manager records the
+element to return to, so the manager recorded the field, which then unmounted
+with the dialog.
+**Rule.** Focus a dialog's first field with `initialFocus={ref}` on
+`DialogSurface` (precedent: `CompanionDialog`), never `autoFocus`.
+`components/dialog-focus-return.test.ts` rejects `autoFocus` in a file that
+renders `DialogSurface` and checks that each dialog opened from the composer
+returns focus to it on Esc.
+
+### P-093 — An autocomplete's flat item list drifts from its grouped rows
+**Evidence.** #29: the command palette renders its rows grouped by first-seen
+group, while the actions arrive interleaved (Session, Workspace, Session, …).
+Given that flat list as `items`, Base UI Autocomplete moves the highlight in
+source order, so Down jumps between groups and Enter can run a row other than
+the one the user reached; `CommandPalette.test.ts` fails that way when the
+sections are replaced by the flat list.
+**Rule.** Pass the groups themselves (objects with an `items` array) as
+`items` and `filteredItems`, and render them with `Autocomplete.Group` and
+`Autocomplete.Collection`. The keyboard order is then the rendered order, and
+each group is labelled by its `GroupLabel`.
+
+### P-094 — A tree item contains its children, so its focus ring needs its row
+**Evidence.** #29: in the sidebar tree, a project `treeitem` holds its
+`role="group"` of chats, so the global `:focus-visible` outline on the item
+draws a ring around the project and every chat under it. Before the tree,
+the rows' own controls (the chevron toggle, the trash button) were separate
+tab stops with their own names ("Expand project", "Delete …"), two per row.
+**Rule.** Give each item's own row `data-tree-row`; `styles.css` moves the
+item's ring onto that row. Name each item with `aria-labelledby` pointing to
+its title, and keep controls inside an item `tabIndex={-1}` and `aria-hidden`,
+with a key on the item for their action (Right/Left expand, Delete deletes).
+`Sidebar.test.ts` checks the names, the single tab stop, and the keys.
+
+### P-095 — A virtualized row that holds focus must stay mounted
+**Evidence.** #29: the transcript renders only the rows near the visible area.
+With focus on a message's Copy or Fork button, scrolling the list with the
+keyboard or the wheel moved that row out of the window, the virtualizer
+unmounted it, and focus fell to `body`. In `SessionTranscript.test.ts`,
+"keeps a focused message mounted when it scrolls out of the window" fails that
+way without the range extractor.
+**Rule.** The transcript passes a `rangeExtractor` that adds the row holding
+focus to the virtualizer's window. It records the row's index and item id on
+`focusin` in a ref (no per-row subscription and no extra render) and clears it
+when focus leaves the list. The index is only a hint: when the rows shift (a
+standalone result row folds into its call), the extractor finds the row by id. The same test bounds the mounted rows to the window
+plus that one row.
+
+### P-096 — Go test fixtures assumed a Unix host layout
 **Evidence.** The first `windows-go` run (#12, CI run 47030108248) failed 60
 tests whose features work on Windows. JSON fixtures concatenated a path, and
 its backslashes made invalid escapes, so a session file had no `cwd`. Trust,
@@ -917,7 +981,7 @@ child process runs in is created before whatever stops that process, or
 through a helper such as `agent`'s `workDir`. Git fixtures use an isolated
 configuration. Compare paths after `filepath.FromSlash` or `ToSlash`.
 
-### P-092 — A lock directory being removed refuses Mkdir on Windows
+### P-097 — A lock directory being removed refuses Mkdir on Windows
 **Evidence.** CI run 47030108248: `TestWithLockExcludes` failed with
 `mkdir …\settings.json.lock: Access is denied.` Eight writers took the lock
 in turn; Windows keeps a removed directory until its last handle closes, and

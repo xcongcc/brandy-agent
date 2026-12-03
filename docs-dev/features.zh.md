@@ -22,7 +22,7 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 ## 对话树与删除
 
-`Sidebar` 以可展开的树节点显示项目。每个节点以紧凑的单行列表显示该项目的活动会话和最近会话，有关联伙伴的行会显示伙伴头像。对话行有垃圾桶图标，用于删除单个对话。「选择对话」把行变为复选框，并显示批量删除操作。
+`Sidebar` 以可展开的树节点显示项目。每个节点以紧凑的单行列表显示该项目的活动会话和最近会话，有关联伙伴的行会显示伙伴头像。对话行有垃圾桶图标，用于删除单个对话；用键盘时，在聚焦的对话上按 Delete 或 Backspace 效果相同。「选择对话」把行变为复选框，并显示批量删除操作。
 
 侧边栏搜索匹配项目名、项目路径和对话标题。项目名匹配时显示该项目全部对话；只有对话匹配时显示该项目和匹配的对话。`App.tsx` 并行读取每个最近项目最多 20 个会话，并在项目列表或打开会话的路径变化时刷新。
 
@@ -197,12 +197,13 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - `SetDefaults`、`SaveProvider`、`RemoveProvider`、`AddPath`、`RemovePath`、`AddPackage` 和 `RemovePackage` 原子写入 pi 的 `settings.json` 或 `models.json`。每次修改持有该文件的锁（pi 也使用的 `settings.json.lock`，或 `models.json.lock`），两次保存不会丢失其中一次的修改；未知字段、旧版 `skills` 对象字段和模型字段会保留。顶层对象后还有多余数据的文件不会被重写。
 - `settings.json` 重写为纯 JSON：brandy 不编辑的数字保持原文；键顺序和格式会被重写。
 - `models.json` 在原文件上修改（ADR-027）。持锁期间，brandy 只读取一次字节，用自己的 pi 兼容读取器（`jsonx.StripJSONC` + `parseObject`：接受 `//` 注释和尾随逗号，不接受块注释）解码。`jsonx.Patch` 比较解码结果和修改后的值（模型按 `id` 匹配），`jsonx.ApplyPatch` 通过 `github.com/tailscale/hujson` 把这些操作应用到文件上，只重写插入、移动或删除的值周围的空白。改动的值之外，注释、尾随逗号、键顺序和数字原文都保持不变。结果必须用同一个读取器解码回修改后的值，否则不写入；没有改动就不写入。读取器拒绝的文件不会被写入（`parse models.json: …`），hujson 无法应用的修改返回 `edit models.json: …; edit it by hand`。缺失、为空或只含空白的 `models.json` 按 `{}` 读取。
+- `Inspect` 按文件顺序列出提供商的模型，每个模型带可编辑字段（`id`、`name`、`contextWindow`、`maxTokens`、`reasoning`，以及 `thinkingLevelMap` 中值为字符串或 `null` 的七个级别）、`prevId`（载入时的 id），以及仅供显示的原始 JSON `samplingParams`/`samplingParamsByThinkingLevel`；每个提供商带 `entryHash`，即其条目（不含 API 密钥）的哈希。`entryHash` 与文件不再一致时，`SaveProvider` 拒绝修改（`models.json changed since this provider was loaded; reload it and try again`，页面用自己的文案显示）；它只写入与显示值不同的字段：未修改就保存不写任何内容，无法显示的值（`"reasoning": false`、`128000.5`、`1.5e5`、`"16k"`、数字形式的级别、空的或非字符串的提供商名称）保持原样。`thinkingLevelMap` 只写入有变化的级别；其他键保留，变空的映射会被删除。模型按 `prevId` 对应到文件条目；没有 `prevId` 的行只有在没有其他行认领时才使用与其 id 相同的条目，因此重命名的模型保留所有其他字段，用旧 id 新建的模型从空白开始。修改过的级别必须是七个级别之一，修改过的值去掉首尾空白后不能为空、不超过 100 字节且不含控制字符；文件中已有的值不再校验（ADR-027）。
 - 用户 `settings.json` 中的路径若正好指向一行已列出的资源（`SKILL.md` 指向其技能文件夹），会以 `userRef` 挂到该行上，移除按钮据此删除声明，资源仍会列出。精确声明会接管该行从已声明文件夹继承的 `userRef`。没有自己行的声明文件夹会得到一行文件夹行；若 pi 已列出其中的资源，该行与它们一样为已加载。`stillDiscovered` 表示移除该 `userRef` 后资源仍会加载，确认框也会这样说明。项目声明不设置 `userRef`。
 - `Inspect` 只返回 `apiKeySet` 和 `apiKeyEnv`；已保存的密钥不会发送到页面。保存的密钥写入 `models.json`，下次编辑时输入框为空。
 - 只写入包声明，不安装包。pi 在会话启动时安装。
-- `ListModels` 为提供商表单的「获取模型列表」列出提供商草稿的模型（[提供商模型列表](architecture.zh.md#提供商模型列表)，ADR-028）。它从不写入：勾选的 ID 只修改草稿，仍由 `SaveProvider` 照常保存。默认模型不受影响。`ProviderModelFetch.tsx` 以草稿的 API、基础 URL、密钥、移除密钥标记，以及已有提供商的 ID 作为列表的归属；任何一项变化都会通过 mygo 信号中止调用并丢弃列表。选择器是 `MultiCombobox`，与 `Combobox` 共用列表行和过滤，最多显示 200 个匹配项。
+- `ListModels` 为提供商表单的「获取模型列表」列出提供商草稿的模型（[提供商模型列表](architecture.zh.md#提供商模型列表)，ADR-028）。它从不写入：勾选的 ID 只修改草稿，仍由 `SaveProvider` 照常保存。默认模型不受影响。`ProviderModelFetch.tsx` 以草稿的 API、基础 URL、密钥、移除密钥标记，以及已有提供商的 ID 作为列表的归属；任何一项变化都会通过 mygo 信号中止调用并丢弃列表。选择器是 `MultiCombobox`，与 `Combobox` 共用列表行和过滤，最多显示 200 个匹配项。勾选或批量添加的模型会带上提供商声明的参数（`lib/fetched-params.ts` 的 `listedToRow`）；草稿中已有的行从不改动。「全部添加（N 个）」按列表顺序添加草稿中还没有的模型，最多到 `MAX_PROVIDER_MODELS`；N 是实际会添加的数量，列表被截断时说明跳过了多少。`ProviderForm` 为每个添加的行保存一条提示（无效的声明值、提供商未声明的 token 字段），归属与列表相同的请求键，丢弃列表的变化也会丢弃提示；编辑某个字段会去掉提示中关于它的内容。提示从不发给 Go，也不保存。
 
-测试：`internal/piconf/piconf_test.go`、`internal/piconf/listmodels_test.go`、`internal/piconf/configvalue_test.go`、`frontend/src/components/ProviderModelFetch.test.ts`、`frontend/src/components/ui/combobox.test.ts`。
+测试：`internal/piconf/piconf_test.go`、`internal/piconf/listmodels_test.go`、`internal/piconf/listparams_test.go`、`frontend/src/lib/fetched-params.test.ts`、`internal/piconf/configvalue_test.go`、`frontend/src/components/ProviderModelFetch.test.ts`、`frontend/src/components/ui/combobox.test.ts`。
 
 ## MCP
 

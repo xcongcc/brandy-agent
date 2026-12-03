@@ -108,8 +108,37 @@ Models and providers:
 - The dialog lists the providers in pi's `models.json`.
 - Add provider creates a provider with a base URL, API type, key, and models.
 - Each model has an ID, optional name, context window, maximum output, and a
-  reasoning flag.
+  reasoning flag. Models are listed in the order of `models.json`.
 - The model picker switches one session. The default affects new sessions.
+
+### Thinking levels of a custom model {#thinking-levels}
+
+When Reasoning is checked, a model row has **Thinking levels**. Its summary
+lists the levels pi will offer for the model in the thinking menu. Open it to
+change pi's `thinkingLevelMap`:
+
+- **off** to **high**: **pi default** keeps pi's own value for the level,
+  **Hidden** removes the level from the menu, and **Custom value** sends the
+  value you type (for example `reasoning_high`) to the provider. For **off**,
+  Hidden reads **Can't turn off**: thinking can't be turned off for this
+  model, and on the OpenAI Responses APIs pi then doesn't send the "none"
+  effort.
+- **xhigh** and **max** are offered only when turned **On** with a value.
+- A value can't be empty or longer than 100 bytes. A value that is already in
+  `models.json` is kept as it is, even if brandy would not accept it.
+- When every level is hidden, a warning says pi has no level to offer.
+- When Reasoning is off, pi ignores the levels; brandy keeps them in
+  `models.json`.
+
+Sampling parameters (`samplingParams`, `samplingParamsByThinkingLevel`) are
+shown read-only. They apply only to OpenAI-compatible APIs; edit
+`models.json` to change them.
+
+brandy writes only what you change. Saving without a change leaves
+`models.json` as it is, and renaming a model keeps its other fields, such as
+`cost` and `compat`; comments written about the old ID are removed. If
+`models.json` changed after you opened the provider, Save is refused: cancel,
+then edit the provider again.
 
 ### Fetch a provider's models {#fetch-models}
 
@@ -118,12 +147,24 @@ Instead of typing each model ID, you can ask the provider which models it has:
 1. In Add provider or Edit, fill in the API type, base URL, and key.
 2. Click **Fetch models** next to Models. While it runs, **Cancel fetch**
    stops it.
-3. Search the list and check the models you want. Each check adds a model row
-   to the form; unchecking removes that row. Model IDs you typed yourself
-   stay.
-4. Set context, maximum output, and reasoning on the rows if you need them,
-   then click **Save provider**. Nothing is saved before that, and the default
-   model does not change.
+3. Search the list and check the models you want, or click **Add all (N)** to
+   add every listed model that is not in the form yet. Each check adds a model
+   row to the form; unchecking removes that row. Model IDs you typed yourself
+   stay, and rows already in the form are not changed. A provider can have at
+   most 500 models; when Add all reaches that limit, or the form is already
+   full, a note says how many it added and how many it skipped.
+4. Check context, maximum output, and reasoning on the new rows, then click
+   **Save provider**. Nothing is saved before that, and the default model does
+   not change.
+
+A new row is filled with what the provider declares about the model: its
+context window, its maximum output, and reasoning when the provider says the
+model supports it. Fields the provider does not declare stay empty and show
+**Not declared**; pi then uses its default. A line under the list says how
+many added models have such fields. When the provider declares a value
+brandy cannot use, such as a negative number, text, or a maximum output larger
+than the context window, the field stays empty and the row shows **Needs
+manual check** with the reason. Fill it in yourself.
 
 Fetching works for these API types:
 

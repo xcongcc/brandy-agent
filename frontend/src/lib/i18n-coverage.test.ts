@@ -46,8 +46,8 @@ const ALLOWED_ATTRIBUTES = new Set([
   // Example values in the pi configuration and MCP forms (ids, commands, URLs), not copy.
   "../components/PiConfigDialog.tsx my-provider",
   "../components/PiConfigDialog.tsx https://api.example.com/v1",
-  "../components/PiConfigDialog.tsx qwen3-coder",
-  "../components/PiConfigDialog.tsx Qwen3 Coder",
+  "../components/ProviderModelRow.tsx qwen3-coder",
+  "../components/ProviderModelRow.tsx Qwen3 Coder",
   "../components/PiConfigDialog.tsx npm:pi-web-access",
   "../components/MCPDialog.tsx filesystem",
   "../components/MCPDialog.tsx npx",

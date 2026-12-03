@@ -4,7 +4,7 @@ import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dial
 import { TextInput } from "@/components/ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Check, RefreshCw, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
@@ -31,6 +31,7 @@ export function ModelPickerDialog({
   onRefresh: () => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
+  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -65,7 +66,7 @@ export function ModelPickerDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <DialogOverlay />
-        <DialogSurface width="md">
+        <DialogSurface width="md" initialFocus={input}>
           <DialogHeader
             title={t("Model & thinking")}
             description={t("Models come from your pi credentials and configuration.")}
@@ -75,7 +76,7 @@ export function ModelPickerDialog({
           <div className="flex items-center gap-2 border-b border-border px-3">
             <Search size={13} className="text-faint" />
             <TextInput
-              autoFocus
+              ref={input}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("Search models…")}

@@ -1,5 +1,5 @@
 import { cn } from "../../lib/cn";
-import type { ComponentProps, ReactNode, TextareaHTMLAttributes } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 const controlClass =
   "w-full rounded-md border border-control bg-canvas px-2.5 text-body text-fg transition-colors placeholder:text-faint focus:border-brand focus-visible:outline-offset-1 disabled:opacity-60";
@@ -32,7 +32,7 @@ export function TextInput({ className, ...props }: ComponentProps<"input">) {
   return <input data-slot="text-input" className={cn(controlClass, "h-8", className)} {...props} />;
 }
 
-export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return (
     <textarea
       data-slot="textarea"

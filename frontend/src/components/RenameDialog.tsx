@@ -2,7 +2,7 @@ import * as Dialog from "@/components/ui/dialog-compat";
 import { Button } from "@/components/ui/button";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
 import { Field, TextInput } from "@/components/ui/field";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { t } from "../lib/i18n";
 import { isImeEnter } from "../lib/ime";
@@ -25,6 +25,7 @@ export function RenameDialog({
   const [name, setName] = useState(initial);
   const [busy, setBusy] = useState(false);
   const inputId = useId();
+  const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) setName(initial);
@@ -45,7 +46,7 @@ export function RenameDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <DialogOverlay />
-        <DialogSurface width="sm">
+        <DialogSurface width="sm" initialFocus={input}>
           <DialogHeader
             title={t("Rename session")}
             description={t("The name appears in pi's session selector and brandy.")}
@@ -55,7 +56,7 @@ export function RenameDialog({
             <Field label={t("Session name")} htmlFor={inputId}>
               <TextInput
                 id={inputId}
-                autoFocus
+                ref={input}
                 value={name}
                 placeholder={placeholder}
                 onChange={(e) => setName(e.target.value)}
