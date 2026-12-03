@@ -1,8 +1,8 @@
 #!/bin/sh
 # Known-vulnerability scan for Go and npm dependencies (CI: security.yml).
-# Needs network access, Go, bun, and jq. bun audit reads bun.lock, so
-# node_modules is not needed. Acknowledged advisories are listed in
-# scripts/audit-allow.txt.
+# Needs network access, Go, bun, and jq. bun audit reads the root bun.lock and
+# those in scripts/pi-contract, so node_modules is not needed. Acknowledged
+# advisories are listed in scripts/audit-allow.txt.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -25,17 +25,21 @@ for goos in linux darwin windows; do
     "$tmp/go-$goos.json" >>"$tmp/found"
 done
 
-echo "== bun audit"
-status=0
-bun audit --json >"$tmp/bun.json" || status=$?
-if ! jq -e 'type == "object"' "$tmp/bun.json" >/dev/null 2>&1; then
-  cat "$tmp/bun.json"
-  echo "bun audit failed (exit $status)"
-  exit 1
-fi
-jq -r 'to_entries[] | .key as $pkg | .value[]
-  | "\(.url | sub(".*/"; ""))\t\($pkg) \(.vulnerable_versions) \(.severity) \(.url)"' \
-  "$tmp/bun.json" >>"$tmp/found"
+# The root lockfile and the pi versions the real pi contract tests install.
+for dir in . scripts/pi-contract/min scripts/pi-contract/latest; do
+  echo "== bun audit $dir"
+  out="$tmp/bun-$(echo "$dir" | tr ./ __).json"
+  status=0
+  (cd "$dir" && bun audit --json) >"$out" || status=$?
+  if ! jq -e 'type == "object"' "$out" >/dev/null 2>&1; then
+    cat "$out"
+    echo "bun audit failed in $dir (exit $status)"
+    exit 1
+  fi
+  jq -r --arg dir "$dir" 'to_entries[] | .key as $pkg | .value[]
+    | "\(.url | sub(".*/"; ""))\t\($pkg) \(.vulnerable_versions) \(.severity) \(.url) (\($dir)/bun.lock)"' \
+    "$out" >>"$tmp/found"
+done
 
 # Compare with the acknowledgements.
 sed -e 's/#.*//' "$allowfile" | awk 'NF' >"$tmp/allow"

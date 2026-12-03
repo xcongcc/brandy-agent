@@ -17,11 +17,11 @@ brandy-agent/internal/shellpath  TestApplyPrependsLoginPath  login shell PATH re
 brandy-agent/internal/shellpath  TestReadReturnsWhenBackgroundChildHoldsStdout  login shell PATH resolution is POSIX only; shellpath does nothing on Windows
 brandy-agent/internal/workspace  TestFindGitRepo/objects that is a plain file resolves to the outer repository  Windows has no directory search bit; it checks only that objects exists
 brandy-agent/internal/workspace  TestFindGitRepoMatchesGit/gitdir with trailing space and tab  Windows file names cannot hold a tab or end with a space
-brandy-agent/internal/agent  TestStartAndInspectRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
-brandy-agent/internal/agent  TestStartAndInspectRealCompanion  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
-brandy-agent/internal/agent  TestPermissionModeSurvivesRestartWithRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
-brandy-agent/internal/agent  TestAutoTitleRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
-brandy-agent/internal/agent  TestAutoApprovalRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
+brandy-agent/internal/agent  TestStartAndInspectRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
+brandy-agent/internal/agent  TestStartAndInspectRealCompanion  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
+brandy-agent/internal/agent  TestPermissionModeSurvivesRestartWithRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
+brandy-agent/internal/agent  TestAutoTitleRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
+brandy-agent/internal/agent  TestAutoApprovalRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/sessions  TestReadRealSession  needs a real pi session in BRANDY_AGENT_SESSION_FILE; skipped on every OS in CI
 brandy-agent/internal/sessions  TestListRealWorkspace  needs a real project in BRANDY_AGENT_WORKSPACE; skipped on every OS in CI
 

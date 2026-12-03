@@ -20,8 +20,9 @@ import (
 	"brandy-agent/internal/settings"
 )
 
-// This test starts the installed pi. It never sends a prompt, so it does not
-// spend model tokens. Run with BRANDY_AGENT_INTEGRATION=1.
+// This test starts the installed pi and sends every command that needs no
+// model run, so it spends no model tokens. Each must succeed or fail with a
+// pi error other than "Unknown command". Run with BRANDY_AGENT_INTEGRATION=1.
 func TestStartAndInspectRealPi(t *testing.T) {
 	if os.Getenv("BRANDY_AGENT_INTEGRATION") != "1" {
 		t.Skip("set BRANDY_AGENT_INTEGRATION=1 to run against the installed pi")
@@ -30,9 +31,11 @@ func TestStartAndInspectRealPi(t *testing.T) {
 	if !st.Found || !st.Compatible {
 		t.Fatalf("pi is not usable: %+v", st)
 	}
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	c := newContract(t)
 
 	events := make(chan Event, 256)
 	m := NewManager(nil, fixedExecutable(st.Path), func(ev Event) {
@@ -54,19 +57,35 @@ func TestStartAndInspectRealPi(t *testing.T) {
 		t.Log("no model selected; that is valid for a fresh unauthenticated state")
 	}
 	state, err := m.fetchState(ctx, info.ID, 15*time.Second)
-	if err != nil {
-		t.Fatalf("get_state: %v", err)
-	}
+	c.check(t, "get_state", err)
 	if state.SessionID == "" {
 		t.Fatalf("empty session id: %+v", state)
 	}
 	commands, err := m.GetCommands(ctx, info.ID)
-	if err != nil {
-		t.Fatalf("GetCommands: %v", err)
-	}
+	c.check(t, "get_commands", err)
 	if len(commands) == 0 {
 		t.Fatal("empty commands payload")
 	}
+	_, err = m.GetStats(ctx, info.ID)
+	c.check(t, "get_session_stats", err)
+	_, err = m.GetTree(ctx, info.ID)
+	c.check(t, "get_tree", err)
+	_, err = m.GetEntries(ctx, info.ID)
+	c.check(t, "get_entries", err)
+	_, err = m.GetModels(ctx, info.ID)
+	c.check(t, "get_available_models", err)
+	levels, err := m.GetThinkingLevels(ctx, info.ID)
+	c.check(t, "get_available_thinking_levels", err)
+	if len(levels) == 0 {
+		t.Fatal("pi offers no thinking level")
+	}
+	c.check(t, "set_thinking_level", m.SetThinking(ctx, info.ID, levels[len(levels)-1]))
+	c.check(t, "set_auto_compaction", m.SetAutoCompaction(ctx, info.ID, false))
+	c.check(t, "set_session_name", m.SetName(ctx, info.ID, "Contract"))
+	_, err = m.ClearQueue(ctx, info.ID)
+	c.check(t, "clear_queue", err)
+	c.check(t, "abort", m.Abort(ctx, info.ID))
+	c.check(t, "abort_retry", m.AbortRetry(ctx, info.ID))
 	m.Close(info.ID)
 }
 
@@ -156,6 +175,7 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", sessionDir)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
+	c := newContract(t)
 	st := piinfo.Discover(ctx, os.Getenv("BRANDY_AGENT_PI"))
 	if !st.Found || !st.Compatible {
 		t.Fatalf("pi is not usable: %+v", st)
@@ -242,6 +262,7 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 	// Clone and fork replace the session inside the same pi process; both
 	// continue in Full access although the default is Default.
 	cloned, err := m.Clone(ctx, again.ID)
+	c.check(t, "clone", err)
 	if err != nil || cloned.Rejected != "" || cloned.Cancelled {
 		t.Fatalf("Clone = %+v, %v", cloned, err)
 	}
@@ -250,6 +271,7 @@ func TestPermissionModeSurvivesRestartWithRealPi(t *testing.T) {
 		t.Fatalf("clone kept the source file: %+v", cloned)
 	}
 	forked, err := m.Fork(ctx, again.ID, "a1b2c3d4")
+	c.check(t, "fork", err)
 	if err != nil || forked.Rejected != "" || forked.Cancelled {
 		t.Fatalf("Fork = %+v, %v", forked, err)
 	}
@@ -305,6 +327,7 @@ func TestAutoTitleRealPi(t *testing.T) {
 	t.Setenv("PI_OFFLINE", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	c := newContract(t)
 	st := piinfo.Discover(ctx, os.Getenv("BRANDY_AGENT_PI"))
 	if !st.Found || !st.Compatible {
 		t.Fatalf("pi is not usable: %+v", st)
@@ -328,24 +351,32 @@ func TestAutoTitleRealPi(t *testing.T) {
 		t.Fatal(err)
 	}
 	type piEvent struct {
-		Type string `json:"type"`
-		Name string `json:"name"`
+		Type string          `json:"type"`
+		Name string          `json:"name"`
+		Raw  json.RawMessage `json:"-"`
 	}
 	events := make(chan piEvent, 256)
 	m := NewManager(store, fixedExecutable(st.Path), func(ev Event) {
+		// The coalescer turns each decoded text_delta into a "text" event.
+		if ev.Kind == "text" && ev.Delta != "" {
+			events <- piEvent{Type: "text"}
+		}
 		var raw piEvent
 		if ev.Kind == "event" && json.Unmarshal(ev.Raw, &raw) == nil {
+			raw.Raw = json.RawMessage(ev.Raw)
 			events <- raw
 		}
 	})
 	t.Cleanup(m.shutdown)
 	m.setBridgePath(bridgePath)
+	// waitEvent returns the next event of kind, or the next event at all
+	// when kind is empty.
 	waitEvent := func(kind string) piEvent {
 		t.Helper()
 		for {
 			select {
 			case ev := <-events:
-				if ev.Type == kind {
+				if kind == "" || ev.Type == kind {
 					return ev
 				}
 			case <-ctx.Done():
@@ -364,12 +395,54 @@ func TestAutoTitleRealPi(t *testing.T) {
 			}
 		}
 	}
-	prompt := func(id, text string) {
+	// prompt sends text, waits for the run to settle, and checks the event
+	// fields the page reads (frontend/src/lib/pi-types.ts).
+	prompt := func(t *testing.T, id, text string) {
 		t.Helper()
-		if _, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: text}); err != nil {
-			t.Fatalf("prompt: %v", err)
+		res, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: text})
+		c.check(t, "prompt", err)
+		if res.Disposition != "started" {
+			t.Fatalf("prompt disposition = %q, want started", res.Disposition)
 		}
-		waitEvent("agent_settled")
+		deltas, ends := 0, 0
+		for {
+			ev := waitEvent("")
+			var fields struct {
+				AssistantMessageEvent *struct {
+					Type string `json:"type"`
+				} `json:"assistantMessageEvent"`
+				Message json.RawMessage `json:"message"`
+				Aborted any             `json:"aborted"`
+			}
+			if ev.Raw != nil {
+				if err := json.Unmarshal(ev.Raw, &fields); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch ev.Type {
+			case "text":
+				deltas++
+			case "message_update":
+				// The coalescer passes a text_delta through only when it
+				// cannot decode it.
+				if e := fields.AssistantMessageEvent; e != nil && e.Type == "text_delta" {
+					t.Fatalf("text_delta the page cannot read: %s", ev.Raw)
+				}
+			case "message_end":
+				if len(fields.Message) == 0 || string(fields.Message) == "null" {
+					t.Fatalf("message_end without a message: %s", ev.Raw)
+				}
+				ends++
+			case "agent_settled":
+				if _, ok := fields.Aborted.(bool); !ok {
+					t.Fatalf("agent_settled without a boolean aborted: %s", ev.Raw)
+				}
+				if deltas == 0 || ends == 0 {
+					t.Fatalf("run settled after %d text deltas and %d message ends", deltas, ends)
+				}
+				return
+			}
+		}
 	}
 
 	t.Run("titles a new session and keeps the name after a restart", func(t *testing.T) {
@@ -377,7 +450,7 @@ func TestAutoTitleRealPi(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		prompt(info.ID, "hi")
+		prompt(t, info.ID, "hi")
 		if got := waitEvent("session_info_changed").Name; got != "Greeting test" {
 			t.Fatalf("generated name = %q", got)
 		}
@@ -398,8 +471,8 @@ func TestAutoTitleRealPi(t *testing.T) {
 		if again.Name != "Greeting test" {
 			t.Fatalf("restarted name = %q", again.Name)
 		}
-		prompt(again.ID, "more")
-		prompt(again.ID, "again")
+		prompt(t, again.ID, "more")
+		prompt(t, again.ID, "again")
 		for _, body := range drain() {
 			if strings.Contains(body, "You name chat sessions") {
 				t.Fatal("a resumed session asked for a title")
@@ -416,10 +489,12 @@ func TestAutoTitleRealPi(t *testing.T) {
 		if err := m.SetName(ctx, info.ID, "Mine"); err != nil {
 			t.Fatal(err)
 		}
-		prompt(info.ID, "hi")
+		_, err = m.SetModel(ctx, info.ID, "fake", "fake-model")
+		c.check(t, "set_model", err)
+		prompt(t, info.ID, "hi")
 		// A title request would start right after the first run settles,
 		// before the second run's request.
-		prompt(info.ID, "again")
+		prompt(t, info.ID, "again")
 		sent := drain()
 		if len(sent) != 2 {
 			t.Fatalf("requests = %q", sent)
@@ -433,6 +508,23 @@ func TestAutoTitleRealPi(t *testing.T) {
 		if err != nil || state.SessionName != "Mine" {
 			t.Fatalf("state = %+v, %v", state, err)
 		}
+		// With a name and a model set, get_state has every field SessionState reads.
+		resp, err := m.call(ctx, info.ID, map[string]any{"type": "get_state"}, 15*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkStateKeys(t, resp.Data)
+		exported, err := m.exportHtml(ctx, m.info(info.ID).File)
+		c.check(t, "export_html", err)
+		// pi returns the file name relative to its working directory.
+		if !filepath.IsAbs(exported) {
+			exported = filepath.Join(info.Cwd, exported)
+		}
+		if html, err := os.ReadFile(exported); err != nil || !strings.Contains(string(html), "<html") {
+			t.Fatalf("export_html wrote %q: %v", exported, err)
+		}
+		_, err = m.Compact(ctx, info.ID)
+		c.check(t, "compact", err)
 		m.Close(info.ID)
 	})
 }
@@ -451,6 +543,7 @@ func TestAutoApprovalRealPi(t *testing.T) {
 	t.Setenv("PI_OFFLINE", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	c := newContract(t)
 	st := piinfo.Discover(ctx, os.Getenv("BRANDY_AGENT_PI"))
 	if !st.Found || !st.Compatible {
 		t.Fatalf("pi is not usable: %+v", st)
@@ -610,9 +703,7 @@ func TestAutoApprovalRealPi(t *testing.T) {
 			t.Fatalf("approval title = %q", req.Title)
 		}
 		deny := "Deny"
-		if err := m.RespondUI(ctx, info.ID, UIResponse{ID: req.ID, Value: &deny}); err != nil {
-			t.Fatal(err)
-		}
+		c.check(t, "extension_ui_response", m.RespondUI(ctx, info.ID, UIResponse{ID: req.ID, Value: &deny}))
 		waitSettled()
 		if len(judged) != 0 {
 			t.Fatalf("a floor call reached the AI check: %d requests", len(judged))

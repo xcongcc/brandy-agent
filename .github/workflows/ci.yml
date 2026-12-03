@@ -102,9 +102,22 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+      # Go and Node for the real pi contract tests. The go job owns the Go cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # pi needs Node >= 22.19.0.
+          node-version: "22.23.5"
       - run: bun install --frozen-lockfile
       - run: bun run check:web
       - run: bun run test:bridge
+      # pi from scripts/pi-contract (frozen lockfiles, no install scripts),
+      # with a temporary HOME and pi profile; no keys, a local fake model.
+      - name: Real pi contract tests (supported floor and latest tested pi)
+        run: sh scripts/test-real-pi.sh
       - run: bun run test
       # The runner image's Google Chrome; the version ties a failure to an image update.
       - name: Browser smoke (mock page, system Chrome)

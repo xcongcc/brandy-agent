@@ -48,6 +48,7 @@ Open `http://localhost:5173`. Browser mode uses mock data and a mock chat stream
 | `bun run audit` | Known-vulnerability scan of Go and npm dependencies (needs network) |
 | `bun run test` | Frontend Vitest |
 | `bun run test:bridge` | bridge Bun tests |
+| `bun run test:real-pi` | Real pi contract tests against the pinned floor and latest pi (needs Node 22.19+ and network; see [Testing](testing.md#real-pi-tests)) |
 | `bun run test:smoke` | Browser smoke of the mock page in Google Chrome (see [Testing](testing.md#browser-smoke)) |
 | `bun run build` | Build the local app |
 | `bun run build:web` | Build the frontend only |
@@ -121,18 +122,31 @@ Dependabot does not cover these:
 - **Bun**: `packageManager` in `package.json`. The workflows read it through `bun-version-file`; `scripts/check-bun-version.sh` checks that the workflows and the Bun version in the README, the install guide, and this page follow it. `@types/bun` is a type dependency that Dependabot updates separately.
 - **mygo**: the Go module `github.com/egoist/mygo` and the npm packages `mygo-cli` and `mygo-runtime` are released together, and Dependabot ignores all three. Upgrade them in one change, run `bun run generate`, and check the desktop window. Then run `scripts/release.sh package` in a checkout with an empty `node_modules`, as the release `build` job does ([Release workflow](release.md#release-workflow)), to confirm the release build still needs no npm package.
 - **govulncheck**: the scanner version in `scripts/audit.sh`. The vulnerability database is fetched on every run.
+- **The supported pi floor**: `piinfo.Min` and `scripts/pi-contract/min/package.json` change together; `TestPinnedContractVersions` fails when they differ. Regenerate `scripts/pi-contract/min/bun.lock` as below.
+
+### Tested pi versions
+
+`scripts/pi-contract/latest` pins the newest pi the real pi tests run against ([Testing](testing.md#real-pi-tests)). Dependabot opens a PR for each new pi 1.x there (the pi package only, majors ignored, seven-day cooldown); CI runs the real pi tests on it, and merging it records the new tested version. If its `bun.lock` is wrong, or it brings transitive packages younger than seven days, regenerate the lockfile on the PR branch with the pinned Bun and push the result before merging:
+
+```sh
+cd scripts/pi-contract/latest
+rm bun.lock
+bun install --minimum-release-age=604800 --ignore-scripts
+```
+
+To add a tested version by hand, change the pin and regenerate the lockfile the same way. Bun skips the lifecycle scripts of pi's dependencies; pi does not need them.
 
 `overrides.katex` in `package.json` is `$katex`, so it follows the direct `katex` dependency and the lockfile keeps one KaTeX version.
 
 ### Security scan
 
-`bun run audit` (`scripts/audit.sh`) needs network access, Go, bun, and `jq`; it does not need `node_modules`. It runs govulncheck for GOOS `linux`, `darwin`, and `windows`, and `bun audit` on all dependencies. It fails on:
+`bun run audit` (`scripts/audit.sh`) needs network access, Go, bun, and `jq`; it does not need `node_modules`. It runs govulncheck for GOOS `linux`, `darwin`, and `windows`, and `bun audit` on all dependencies: the root `bun.lock` and the two in `scripts/pi-contract`, which CI installs for the real pi tests. It fails on:
 
 - a govulncheck finding at symbol level (the code calls the vulnerable function) on any of the three GOOS. Module- and package-level findings are not reported; Dependabot proposes those updates;
 - any `bun audit` advisory;
 - an entry in `scripts/audit-allow.txt` that has no tracking issue URL, or whose advisory is no longer reported.
 
-The scan is not part of `scripts/check.sh` or the pre-commit hook, because it depends on the network and on a live database. `.github/workflows/security.yml` runs it on PRs that change `go.mod`, `go.sum`, `package.json`, `bun.lock`, or the scan itself, on every push to `main`, weekly on Monday at 01:23 UTC, and on demand. When the `Security` workflow runs on a PR, wait for it to pass before merging. This is a project rule, not a required GitHub status check. A new advisory shows up on `main` and in the weekly run; fix it (usually a Dependabot security PR or `bun audit fix`) or acknowledge it. GitHub sends scheduled-run failure notifications to the user who last changed the cron line. A network error fails the run; re-run it.
+The scan is not part of `scripts/check.sh` or the pre-commit hook, because it depends on the network and on a live database. `.github/workflows/security.yml` runs it on PRs that change `go.mod`, `go.sum`, `package.json`, `bun.lock`, `scripts/pi-contract/`, or the scan itself, on every push to `main`, weekly on Monday at 01:23 UTC, and on demand. When the `Security` workflow runs on a PR, wait for it to pass before merging. This is a project rule, not a required GitHub status check. A new advisory shows up on `main` and in the weekly run; fix it (usually a Dependabot security PR or `bun audit fix`) or acknowledge it. GitHub sends scheduled-run failure notifications to the user who last changed the cron line. A network error fails the run; re-run it.
 
 Acknowledge an advisory only when it cannot be fixed yet. Add one line to `scripts/audit-allow.txt`:
 
@@ -153,7 +167,7 @@ These variables are for development and debugging:
 | `BRANDY_AGENT_OPEN_SESSION` | Open a session file at startup in development mode |
 | `BRANDY_AGENT_DEV_PROMPT` | Send a prompt after the deep-linked session opens |
 | `BRANDY_AGENT_GUARD_OVERRIDE` | Force the approval gate for new sessions: `on` or `off` |
-| `BRANDY_AGENT_INTEGRATION` | Set to `1` to run the real pi integration test |
+| `BRANDY_AGENT_INTEGRATION` | Set to `1` to run the real pi tests |
 
 Except for `BRANDY_AGENT_PI` and the test variable, these variables work only in development mode. Do not put them in the user guide.
 
@@ -254,13 +268,19 @@ Mock data does not send real model requests.
 - Tool calls execute for real.
 - Test projects must not contain important data.
 
-### Real pi integration test
+### Real pi tests
+
+```sh
+bun run test:real-pi
+```
+
+The script runs the real pi tests against the pinned floor and latest pi, each under a temporary `HOME` and pi profile; it never uses your pi. CI runs it in the `frontend` job. To run one test against your own pi instead:
 
 ```sh
 BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectRealPi
 ```
 
-The test starts pi, reads state and commands, then closes the session. It sends no prompt. See [Testing](testing.md).
+See [Testing](testing.md#real-pi-tests).
 
 ### Logs and errors
 
@@ -294,7 +314,7 @@ Use the [PR template](../.github/pull_request_template.md) to record documentati
   - `windows-go`
   - `package-macos`
   - `cross-build (linux/amd64)`, `cross-build (linux/arm64)`, `cross-build (windows/amd64)`, `cross-build (windows/arm64)`, `cross-build (darwin/arm64)`, `cross-build (darwin/amd64)`
-- `audit` (`.github/workflows/security.yml`) runs on a PR only when it changes `go.mod`, `go.sum`, `package.json`, `bun.lock`, `scripts/audit.sh`, `scripts/audit-allow.txt`, or `security.yml` itself. When it runs, it must be green as well. It cannot be a required status check in GitHub: a required check that never runs leaves every other PR waiting.
+- `audit` (`.github/workflows/security.yml`) runs on a PR only when it changes `go.mod`, `go.sum`, `package.json`, `bun.lock`, `scripts/pi-contract/`, `scripts/audit.sh`, `scripts/audit-allow.txt`, or `security.yml` itself. When it runs, it must be green as well. It cannot be a required status check in GitHub: a required check that never runs leaves every other PR waiting.
 - CI tests the PR merged with `main` as it was when the run started. When `main` has moved since the last green run, update the branch and wait for the new run before merging.
 - The head branch is deleted after the merge.
 

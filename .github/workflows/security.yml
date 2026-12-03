@@ -11,6 +11,7 @@ on:
       - go.sum
       - package.json
       - bun.lock
+      - scripts/pi-contract/**
       - scripts/audit.sh
       - scripts/audit-allow.txt
       - .github/workflows/security.yml

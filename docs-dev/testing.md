@@ -34,7 +34,7 @@ bun run test:smoke
 | Go test report | `bun test scripts/go-test-report.test.ts` | The Windows skip check: failed test output, unlisted and stale skips, package-level skips ignored, no comparison when a package has no result, subtest names with spaces, the build-tagged file list |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
 | Browser smoke | `bun run test:smoke` | On the mock page in Google Chrome: loads without console errors, switches a chat, sends a message and waits for the streamed reply, runs a palette command by keyboard, an approval takes focus and is answered by keyboard, Settings by shortcut, English to Chinese, and axe on the start page |
-| Real pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC start, state, commands, real session |
+| Real pi | `bun run test:real-pi` | The protocol contract against the pinned floor and latest pi: every RPC command Go sends, the `get_state` fields, the event fields the page reads, the bridge in a real session |
 | Manual QA | `bun run dev` | Interface, tools, approvals, layout, and cross-platform behavior |
 
 `bun run check` also runs:
@@ -144,7 +144,7 @@ Go tests that start processes fall into three classes, kept apart:
 
 - Cross-compile: the `cross-build` CI job builds six targets with `CGO_ENABLED=0` and runs nothing.
 - Fixture execution: Go tests in which the test binary plays pi or the login shell. They run under `-race` on Linux (gate and CI) and macOS (CI). On Windows, CI runs the whole module under `-race` (see [Windows skips](#windows-skips)).
-- Real pi: the integration tests below. They need `BRANDY_AGENT_INTEGRATION=1` and never run in CI.
+- Real pi: the integration tests below. They need `BRANDY_AGENT_INTEGRATION=1`. CI runs them in the `frontend` job through `scripts/test-real-pi.sh`.
 
 The `agent` and `app` tests share one fake pi, `internal/pitest` (imported only by tests). `pitest.RunChild` in `TestMain` re-runs the test binary as pi, and a JSON script in `BRANDY_AGENT_TEST_PI_SCRIPT` says, per session, start, or executable path, what to answer, emit, write to stderr, or record, which version to print for `--version`, and when to exit. The `app` tests copy the test binary to one path per fake installation (`pi.exe` on Windows) and give each path its own version and launch log. No Go test uses a shell script as pi, so both packages build and run on Windows. The child inherits `GORACE=halt_on_error=1`, so a race in it makes the child exit with code 66.
 
@@ -164,7 +164,7 @@ The `windows-go` CI job runs `go vet` and `go test -race` over the whole module 
 - Filesystem FIFOs and `/dev/zero`; these tests are in build-tagged files that Windows never compiles, listed in a separate section whose files must exist.
 - Login shell `PATH` resolution, which does nothing on Windows.
 - The directory search bit, which Windows does not have.
-- Real pi and real session tests, skipped on every OS in CI.
+- Real pi tests, which CI runs only in the Linux `frontend` job (`scripts/test-real-pi.sh`), and real session tests.
 
 Add a skip on Windows only with an entry and a reason; remove the entry when the test runs.
 
@@ -172,17 +172,31 @@ The Git trust and hardening tests set `HOME` to a temporary directory, `GIT_CONF
 
 ## Real pi tests
 
+The real pi tests are brandy's contract with pi's RPC protocol and extension API. `bun run test:real-pi` (`scripts/test-real-pi.sh`) runs them against two pinned pi versions:
+
+- `scripts/pi-contract/min` pins `piinfo.Min`, the oldest supported pi. `TestPinnedContractVersions` (`internal/piinfo`) fails when the two differ, so the supported floor is always a tested version.
+- `scripts/pi-contract/latest` pins the newest tested pi 1.x.
+
+Each directory has its own `bun.lock` and is outside the root lockfile. The script installs it with `bun install --frozen-lockfile --ignore-scripts`, gives pi a temporary `HOME` and `PI_CODING_AGENT_DIR` (the user's pi, settings, and sign-ins are never touched), and runs `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent` with `BRANDY_AGENT_INTEGRATION=1` and `BRANDY_AGENT_PI` set to the installed `cli.js`. Every test that `go test -list` selects must show `--- PASS`; a `--- SKIP`, an empty list, or a test that did not pass fails the script. The tests need Node 22.19 or later and no keys: model calls go to a local fake server. The run takes about 28 seconds in CI.
+
+The pinned pi versions bring pi's own exact dependency pins. `cross-spawn` 7.0.6 and `minimatch` 11.0.3 have advisories (GHSA-ghv9-86vm-4v8m, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75). They are acknowledged in `scripts/audit-allow.txt` with tracking issue [#145](https://github.com/xcongcc/brandy-agent/issues/145) rather than overridden, so the tests run pi exactly as users install it; the packages run only in Linux CI and are not shipped. The allowlist matches by advisory ID across all three lockfiles, so the same advisory in a shipped dependency would also pass: #145 tracks removing the entries.
+
+Static guards keep the tables in step with the code. They are ordinary Go tests and run in the gate:
+
+- `rpcCommands` (`internal/agent/contract_test.go`) lists every RPC command type Go sends and the real pi test that sends it. `TestRPCCommandsAreContractTested` parses the package's non-test Go files and fails on a `map[string]any` literal with a key or a `"type"` value that is not a string literal, on `"type"` set by index (`command["type"] = x`), on a type without a row, and on a row the code no longer sends. `TestRPCCommandRowsNameContractTests` fails when a row names a function that does not exist or that the script does not run. At the end of each real pi test, every row that names it must have been sent, and every command must succeed. The only exception is listed with its exact text in `refusals`: `compact` may answer `Nothing to compact (session too small)`.
+- `bridgeEvents` (`internal/bridge/events_test.go`) lists the nine events the bridge subscribes to with `pi.on`. `TestBridgeEventsMatchSource` fails on an event in `bridge.ts` without a row, a row the bridge no longer uses, and a `pi.on` whose event name is not a string literal. pi accepts an unknown event name silently, so a renamed event shows up only as a missing effect in a real pi test. The real pi tests prove that `session_start`, `before_agent_start`, `context_with_system`, `tool_call`, `agent_end`, and `agent_settled` fire; `session_tree`, `session_info_changed`, and `session_shutdown` are not yet proven to fire (#21 adds a per-event delivery count for them).
+
 Start and inspect real pi:
 
 ```sh
 BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectRealPi
 ```
 
-The test starts a real pi process, reads state and commands, then closes the session. It sends no prompt and uses no model call.
+The test starts a real pi process under a temporary pi profile and sends every command that needs no model run: state, commands, stats, tree, entries, models, thinking levels, setting the thinking level, auto compaction, and the name, clearing the queue, abort, and abort retry. It sends no prompt and uses no model call.
 
 `TestPermissionModeSurvivesRestartWithRealPi` loads the bundled bridge into a session file that already holds a user message, switches it to Full access with the bridge command, restarts it, and clones and forks it; each step must report `allow` although the default is Default. Commands need no model call.
 
-`TestAutoTitleRealPi` points a temporary pi profile at a local fake OpenAI-compatible server (`models.json` and `settings.json` defaults), so it spends no tokens. A new session gets the server's title after its first reply and keeps it after a restart, which asks for no further title; a session renamed before its first message sends no title request. Point `BRANDY_AGENT_PI` at the pi to test.
+`TestAutoTitleRealPi` points a temporary pi profile at a local fake OpenAI-compatible server (`models.json` and `settings.json` defaults), so it spends no tokens. A new session gets the server's title after its first reply and keeps it after a restart, which asks for no further title; a session renamed before its first message sends no title request. Every prompt must answer with the `started` disposition, stream text deltas that the coalescer decodes, end its messages with `message_end.message`, and settle with a boolean `agent_settled.aborted`. The renamed session also switches the model with `set_model`, checks that the raw `get_state` data has every field `SessionState` reads, exports the chat to HTML (which must contain `<html`), and asks for a compaction. Point `BRANDY_AGENT_PI` at the pi to test.
 
 `TestAutoApprovalRealPi` uses the same kind of fake server, which also answers with a tool call and with the AI check's reply. In an Auto session, `ls /etc` is flagged, judged once, runs without a dialog, and leaves a `brandy-agent-approval` entry for `call_1`; `sudo ls` asks with the floor code `privilege` and no AI check request, and Deny records no approval.
 
@@ -357,12 +371,12 @@ Recorded measurements:
 
 - Go format, module tidiness, build, vet, and tests under `-race`.
 - Six cross-compile targets (build only).
-- Frontend format, lint, type checks, bridge tests, Vitest, the browser smoke (after `google-chrome --version`), release helper and workflow tests, and build. The browser smoke uses the runner image's Google Chrome; `release.yml` calls `ci.yml`, so a broken Chrome on the runner image also blocks a release.
+- Frontend format, lint, type checks, bridge tests, the real pi tests (`scripts/test-real-pi.sh`, with Go from `go.mod` without the Go cache and Node 22.23.5), Vitest, the browser smoke (after `google-chrome --version`), release helper and workflow tests, and build. The browser smoke uses the runner image's Google Chrome; `release.yml` calls `ci.yml`, so a broken Chrome on the runner image also blocks a release.
 - Documentation build.
 - Windows Go vet and tests for the whole module under `-race` (`windows-go`), with the skip check above. They include `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown) and `internal/app` (pi resolution with the fake pi).
-- macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, `internal/agent`, and `internal/app` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
+- macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, `internal/agent`, and `internal/app` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; the `frontend` job runs them.
 
-`.github/workflows/security.yml` runs govulncheck (symbol level, GOOS linux, darwin, and windows) and `bun audit` on PRs that change dependencies, on `main`, and weekly. It blocks; acknowledgements are in `scripts/audit-allow.txt`. See [Dependencies](development.md#dependencies).
+`.github/workflows/security.yml` runs govulncheck (symbol level, GOOS linux, darwin, and windows) and `bun audit` (the root lockfile and the two in `scripts/pi-contract`) on PRs that change dependencies, on `main`, and weekly. It blocks; acknowledgements are in `scripts/audit-allow.txt`. See [Dependencies](development.md#dependencies).
 
 `.github/workflows/release.yml` runs the release flow. It first runs all of `ci.yml` on the tagged commit, race detector included, and builds nothing until that passes; see [Release workflow](release.md#release-workflow). It does not publish a draft.
 

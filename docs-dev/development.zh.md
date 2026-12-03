@@ -48,6 +48,7 @@ bun run dev:web
 | `bun run audit` | 扫描 Go 和 npm 依赖的已知漏洞（需要联网） |
 | `bun run test` | 前端 Vitest |
 | `bun run test:bridge` | bridge Bun 测试 |
+| `bun run test:real-pi` | 在固定的最低版本和最新已测 pi 上运行真实 pi 契约测试（需要 Node 22.19+ 和联网；见[测试](testing.zh.md#真实-pi-测试)） |
 | `bun run test:smoke` | 在 Google Chrome 里对 mock 页面做浏览器冒烟（见[测试](testing.zh.md#浏览器冒烟)） |
 | `bun run build` | 构建本机应用 |
 | `bun run build:web` | 只构建前端 |
@@ -121,18 +122,31 @@ Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致
 - **Bun**：`package.json` 的 `packageManager`。工作流通过 `bun-version-file` 读取它；`scripts/check-bun-version.sh` 检查工作流以及 README、安装指南和本页写明的 Bun 版本与它一致。`@types/bun` 是类型依赖，由 Dependabot 单独更新。
 - **mygo**：Go 模块 `github.com/egoist/mygo` 与 npm 包 `mygo-cli`、`mygo-runtime` 同步发布，Dependabot 忽略这三个依赖。在同一个变更中升级它们，运行 `bun run generate`，并检查桌面窗口。然后像发布的 `build` 任务那样，在 `node_modules` 为空的检出中运行 `scripts/release.sh package`（见[发布工作流](release.zh.md#发布工作流)），确认发布构建仍不需要任何 npm 包。
 - **govulncheck**：`scripts/audit.sh` 中的扫描器版本。漏洞数据库每次运行时在线获取。
+- **支持的最低 pi**：`piinfo.Min` 与 `scripts/pi-contract/min/package.json` 一起修改；两者不一致时 `TestPinnedContractVersions` 失败。按下文方法重新生成 `scripts/pi-contract/min/bun.lock`。
+
+### 已测 pi 版本
+
+`scripts/pi-contract/latest` 固定真实 pi 测试使用的最新 pi（见[测试](testing.zh.md#真实-pi-测试)）。每个新的 pi 1.x 发布后，Dependabot 在这里开一个 PR（只更新 pi 包，忽略大版本，冷却期七天）；CI 在 PR 上运行真实 pi 测试，合并即记录新的已测版本。如果 PR 的 `bun.lock` 有误，或带入了发布不足七天的传递依赖，用固定版本的 Bun 在 PR 分支上重新生成 lockfile 并推送后再合并：
+
+```sh
+cd scripts/pi-contract/latest
+rm bun.lock
+bun install --minimum-release-age=604800 --ignore-scripts
+```
+
+手动增加已测版本时，修改固定版本，并用同样方法重新生成 lockfile。Bun 跳过 pi 依赖的生命周期脚本，pi 不需要它们。
 
 `package.json` 的 `overrides.katex` 是 `$katex`，跟随直接依赖 `katex`，lockfile 中只保留一个 KaTeX 版本。
 
 ### 安全扫描
 
-`bun run audit`（`scripts/audit.sh`）需要联网、Go、bun 和 `jq`，不需要 `node_modules`。它对 GOOS `linux`、`darwin`、`windows` 分别运行 govulncheck，并对全部依赖运行 `bun audit`。以下情况失败：
+`bun run audit`（`scripts/audit.sh`）需要联网、Go、bun 和 `jq`，不需要 `node_modules`。它对 GOOS `linux`、`darwin`、`windows` 分别运行 govulncheck，并对全部依赖运行 `bun audit`：根 `bun.lock` 以及 `scripts/pi-contract` 中的两个（CI 为真实 pi 测试安装它们）。以下情况失败：
 
 - 任一 GOOS 上有符号级 govulncheck 发现（代码调用了有漏洞的函数）。模块级和包级发现不报告，由 Dependabot 提出更新；
 - 任何 `bun audit` 公告；
 - `scripts/audit-allow.txt` 中的条目没有跟踪 issue 链接，或对应的公告已不再报告。
 
-扫描依赖网络和在线数据库，所以不在 `scripts/check.sh` 和提交 hook 中。`.github/workflows/security.yml` 在修改 `go.mod`、`go.sum`、`package.json`、`bun.lock` 或扫描本身的 PR 上运行，在每次推送 `main` 时运行，每周一 01:23 UTC 运行，也可手动运行。PR 触发 `Security` 工作流时，须等它通过再合并。这是项目规则，不是 GitHub 的必需状态检查。新公告会在 `main` 和每周运行中出现，修复它（通常是 Dependabot 安全 PR 或 `bun audit fix`），或登记确认。定时运行失败的通知发给最后修改 cron 行的用户。网络错误会让运行失败，重新运行即可。
+扫描依赖网络和在线数据库，所以不在 `scripts/check.sh` 和提交 hook 中。`.github/workflows/security.yml` 在修改 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/` 或扫描本身的 PR 上运行，在每次推送 `main` 时运行，每周一 01:23 UTC 运行，也可手动运行。PR 触发 `Security` 工作流时，须等它通过再合并。这是项目规则，不是 GitHub 的必需状态检查。新公告会在 `main` 和每周运行中出现，修复它（通常是 Dependabot 安全 PR 或 `bun audit fix`），或登记确认。定时运行失败的通知发给最后修改 cron 行的用户。网络错误会让运行失败，重新运行即可。
 
 只有暂时无法修复的公告才登记确认。在 `scripts/audit-allow.txt` 中加一行：
 
@@ -153,7 +167,7 @@ Dependabot 生成 `bun.lock` 时使用的 Bun 版本可能与 CI 不同，导致
 | `BRANDY_AGENT_OPEN_SESSION` | 开发模式下打开指定会话文件 |
 | `BRANDY_AGENT_DEV_PROMPT` | 开发模式下会话打开后自动发送一条 prompt |
 | `BRANDY_AGENT_GUARD_OVERRIDE` | 开发模式强制新会话的审批开关：`on` 或 `off` |
-| `BRANDY_AGENT_INTEGRATION` | 设为 `1` 时运行真实 pi 集成测试 |
+| `BRANDY_AGENT_INTEGRATION` | 设为 `1` 时运行真实 pi 测试 |
 
 除 `BRANDY_AGENT_PI` 和测试变量外，其余变量只在开发模式生效。不得把这些变量写进用户指南。
 
@@ -253,13 +267,19 @@ mock 数据不会发送真实模型请求。
 - 工具调用会真实执行。
 - 测试项目不得包含重要数据。
 
-### 真实 pi 集成测试
+### 真实 pi 测试
+
+```sh
+bun run test:real-pi
+```
+
+脚本在固定的最低版本和最新已测 pi 上运行真实 pi 测试，每个版本使用临时的 `HOME` 和 pi 档案，从不使用你的 pi。CI 在 `frontend` 任务中运行它。若要用你自己的 pi 运行单个测试：
 
 ```sh
 BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectRealPi
 ```
 
-这个测试会启动 pi，读取状态和命令列表。它不发送 prompt。详见[测试](./testing.zh.md)。
+详见[测试](./testing.zh.md#真实-pi-测试)。
 
 ### 日志和错误
 
@@ -293,7 +313,7 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
   - `windows-go`
   - `package-macos`
   - `cross-build (linux/amd64)`、`cross-build (linux/arm64)`、`cross-build (windows/amd64)`、`cross-build (windows/arm64)`、`cross-build (darwin/arm64)`、`cross-build (darwin/amd64)`
-- `audit`（`.github/workflows/security.yml`）只在 PR 修改了 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/audit.sh`、`scripts/audit-allow.txt` 或 `security.yml` 本身时运行。运行时它也必须通过。它不能设为 GitHub 的必需状态检查：从不运行的必需检查会让其他 PR 一直等待。
+- `audit`（`.github/workflows/security.yml`）只在 PR 修改了 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/`、`scripts/audit.sh`、`scripts/audit-allow.txt` 或 `security.yml` 本身时运行。运行时它也必须通过。它不能设为 GitHub 的必需状态检查：从不运行的必需检查会让其他 PR 一直等待。
 - CI 测试的是 PR 与运行开始时的 `main` 合并后的结果。上次通过之后 `main` 有新提交时，先更新分支，等新一轮检查通过再合并。
 - 合并后删除源分支。
 

@@ -19,6 +19,7 @@
     "test": "vitest run --config frontend/vitest.config.ts",
     "test:smoke": "playwright test --config frontend/e2e/playwright.config.ts",
     "test:bridge": "bun test internal/bridge/bridge.test.ts",
+    "test:real-pi": "sh scripts/test-real-pi.sh",
     "cn:build": "cn build --css frontend/src/styles.css --out frontend/src/lib/cn-tables.ts --full && vp fmt frontend/src/lib/cn-tables.ts"
   },
   "dependencies": {

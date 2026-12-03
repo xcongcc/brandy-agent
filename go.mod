@@ -25,4 +25,8 @@ require (
 
 tool github.com/egoist/mygo/cmd/mygo
 
-ignore ./node_modules
+ignore (
+	./node_modules
+	// npm packages installed for the real pi contract tests.
+	./scripts/pi-contract
+)
