@@ -17,7 +17,6 @@ import (
 	"brandy-agent/internal/agent"
 	"brandy-agent/internal/app"
 	"brandy-agent/internal/auth"
-	"brandy-agent/internal/bridge"
 	"brandy-agent/internal/companions"
 	"brandy-agent/internal/files"
 	"brandy-agent/internal/gitx"
@@ -87,12 +86,8 @@ func main() {
 	// One resolver decides which pi every launcher runs: sessions, sign-in,
 	// and the model list. None of them fall back to another installation.
 	pi := app.NewPiResolver(store)
-	mgr := agent.NewManager(store, pi.Executable, func(ev agent.Event) { AgentEvent.Broadcast(ev) })
-	if bridgePath, err := bridge.Ensure(dataDir); err == nil {
-		agent.SetBridgePath(mgr, bridgePath)
-	} else {
-		log.Printf("brandy-agent: bridge extension: %v", err)
-	}
+	mgr := agent.NewManager(store, pi.Resolve, func(ev agent.Event) { AgentEvent.Broadcast(ev) })
+	agent.SetDataDir(mgr, dataDir)
 	guardGate := app.GuardGate(store.Snapshot(), guard.Detected(sessions.AgentDir()))
 	if mygo.IsDev() {
 		if override := os.Getenv("BRANDY_AGENT_GUARD_OVERRIDE"); override != "" {

@@ -100,9 +100,18 @@ surface.
 
 ### P-015 — Extension API drift
 **Evidence.** pi 1.x adds/changes extension fields; the bridge must work on the
-supported range.
-**Rule.** Pin a tested minor range, feature-detect optional APIs, catch bridge
-errors, and surface `extension_error` instead of failing the session.
+supported range. On pi 1.6.0 and 1.6.1 a bridge whose `session_start` throws
+only produces `extension_error`, pi still answers `get_state`, and the
+session used to report ready with approvals half set up; `pi.on` with an
+unknown event name is accepted silently, so a renamed `tool_call` would stop
+approvals without any signal.
+**Rule.** The bridge checks the APIs it calls and Go requires its handshake
+before a session is ready; a missing API or a failed start refuses the
+session (ADR-030). Only the title and the Auto check (`streamSimple`) and
+tree navigation (`navigateTree`) degrade. Event names cannot be checked at
+runtime: CI proves that all nine `pi.on` events fire on the pinned floor and
+latest pi (`bridgeEvents`, `scripts/test-real-pi.sh`). For a pi release CI
+has not tested, the gap remains until its Dependabot PR runs the tests.
 
 ## Frontend and performance
 

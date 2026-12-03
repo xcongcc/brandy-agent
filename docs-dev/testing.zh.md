@@ -184,7 +184,7 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 
 - `rpcCommands`（`internal/agent/contract_test.go`）列出 Go 发送的每种 RPC 命令及发送它的真实 pi 测试。`TestRPCCommandsAreContractTested` 解析本包的非测试 Go 文件，以下情况失败：`map[string]any` 字面量的键或 `"type"` 值不是字符串字面量、用索引设置 `"type"`（`command["type"] = x`）、某个类型没有对应行、某行对应的命令代码已不再发送。`TestRPCCommandRowsNameContractTests` 在某行指向不存在的函数或脚本不运行的函数时失败。每个真实 pi 测试结束时，指向它的每一行都必须已发送，且每个命令都必须成功。唯一的例外以原文列在 `refusals` 中：`compact` 可以返回 `Nothing to compact (session too small)`。
-- `bridgeEvents`（`internal/bridge/events_test.go`）列出 bridge 用 `pi.on` 订阅的九个事件。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。真实 pi 测试证明 `session_start`、`before_agent_start`、`context_with_system`、`tool_call`、`agent_end` 和 `agent_settled` 会触发；`session_tree`、`session_info_changed` 和 `session_shutdown` 尚未证明会触发（#21 会为它们加上按事件计数的投递统计）。
+- `bridgeEvents`（`internal/bridge/events_test.go`）把 bridge 用 `pi.on` 订阅的九个事件分别对应到证明 pi 会投递它的真实 pi 测试。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。`TestBridgeEventRowsAreProved` 在以下情况失败：某行指向的测试不在 `internal/agent` 中、不由 `scripts/test-real-pi.sh` 运行，或从未以该事件名调用 `eventFired`。pi 对未知事件名不报错，所以证据是计数：`BRANDY_AGENT_TEST_EVENTS=1` 时（Go 只通过未导出的 `Manager.eventCounts` 钩子设置它），bridge 在状态 `brandy-agent:bridge-events` 中上报每个处理函数运行的次数，`watchBridgeEvents` / `eventFired`（`internal/agent/contract_test.go`）等待计数出现。`session_shutdown` 在 Go 停止读取 pi 输出之后才运行，所以 bridge 还把计数追加为 `brandy-agent:bridge-events` 会话条目，测试在 Close 后从会话文件读取（在 pi 1.6.0 和 1.6.1 上该条目会写入文件）。
 
 启动并检查真实 pi：
 

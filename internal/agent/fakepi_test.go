@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"brandy-agent/internal/piinfo"
 	"brandy-agent/internal/pitest"
+	"brandy-agent/internal/settings"
 )
 
 // The agent tests re-run this test binary as a synthetic pi child; no real
@@ -30,20 +32,41 @@ func TestMain(m *testing.M) {
 // fakePi makes every pi start in this test run the scripted fake pi. It uses
 // t.Setenv, so the test cannot run in parallel; Manager.Start passes the
 // environment on to the child.
-func fakePi(t *testing.T, script pitest.Script) func(context.Context) (string, error) {
+func fakePi(t *testing.T, script pitest.Script) func(context.Context) (piinfo.Executable, error) {
 	t.Helper()
 	return fixedExecutable(pitest.Use(t, script))
 }
 
 // fakePiProgram runs one program for every pi started in the test.
-func fakePiProgram(t *testing.T, prog pitest.Program) func(context.Context) (string, error) {
+func fakePiProgram(t *testing.T, prog pitest.Program) func(context.Context) (piinfo.Executable, error) {
 	t.Helper()
 	return fakePi(t, pitest.Script{Sequence: []pitest.Program{prog}})
 }
 
+// fakeVersion is the version the fake executables report to the manager.
+const fakeVersion = "1.6.0"
+
 // fixedExecutable resolves every start to path.
-func fixedExecutable(path string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) { return path, nil }
+func fixedExecutable(path string) func(context.Context) (piinfo.Executable, error) {
+	return func(context.Context) (piinfo.Executable, error) {
+		return piinfo.Executable{Path: path, Version: fakeVersion}, nil
+	}
+}
+
+// discovered resolves every start to the pi that discovery found.
+func discovered(st piinfo.Status) func(context.Context) (piinfo.Executable, error) {
+	return func(context.Context) (piinfo.Executable, error) {
+		return piinfo.Executable{Path: st.Path, Version: st.Version}, nil
+	}
+}
+
+// newTestManager is NewManager with a temporary app data directory, where
+// Start writes the bridge that every session loads.
+func newTestManager(t *testing.T, store *settings.Store, resolve func(context.Context) (piinfo.Executable, error), emit func(Event)) *Manager {
+	t.Helper()
+	m := NewManager(store, resolve, emit)
+	m.setDataDir(t.TempDir())
+	return m
 }
 
 // eventLog records every event a manager emits. Waits block on its notify
@@ -141,7 +164,7 @@ func isRecord(id, raw string) func(Event) bool {
 func newFakeManager(t *testing.T, script pitest.Script) (*Manager, *eventLog) {
 	t.Helper()
 	log := newEventLog()
-	m := NewManager(nil, fakePi(t, script), log.emit)
+	m := newTestManager(t, nil, fakePi(t, script), log.emit)
 	t.Cleanup(m.shutdown)
 	return m, log
 }

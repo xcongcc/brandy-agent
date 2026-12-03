@@ -54,6 +54,12 @@ export const zh = {
   "{from} was renamed {to} because another companion uses that name.":
     "{from} 已改名为 {to}，因为另一个伙伴已使用该名称。",
   "Reopen this chat to apply companion {name}": "重新打开此对话后才会应用伙伴 {name}",
+  "brandy's bridge is not available: {reason}. Free disk space or fix the permissions of {path}, then start the chat again.":
+    "brandy 的 bridge 不可用：{reason}。请释放磁盘空间或修复 {path} 的权限，然后重新开始对话。",
+  "brandy's bridge did not start in pi {version} (bridge {bridge}): {reason}. Update pi to a supported version or start the chat again; Settings → Diagnostics shows the pi in use.":
+    "brandy 的 bridge 未能在 pi {version} 中启动（bridge {bridge}）：{reason}。请把 pi 更新到支持的版本，或重新开始对话；可在“设置 → 诊断”中查看正在使用的 pi。",
+  "pi {version} lacks APIs brandy's bridge needs: {apis} (bridge {bridge}). Install a pi version brandy supports ({range}) and check it again in Settings.":
+    "pi {version} 缺少 brandy 的 bridge 所需的 API：{apis}（bridge {bridge}）。请安装 brandy 支持的 pi 版本（{range}），然后在设置中重新检查。",
   "Companion {name} changed; it applies again after the project's trust review":
     "伙伴 {name} 已变化，项目通过信任审核后才会再次应用",
   "1 companion file could not be loaded": "1 个伙伴文件无法加载",
