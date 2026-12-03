@@ -2,6 +2,8 @@
 
 brandy uses native menus and shows `⌘` on macOS and `Ctrl` on Windows and Linux.
 
+On macOS the shortcuts use `⌘` only. `Ctrl` shortcuts such as `Ctrl+B`, `Ctrl+F`, and `Ctrl+K` keep their macOS text-editing meaning in text fields (for example, move back a character), so they do not toggle the sidebar or open find or the command palette. A shortcut fires only with exactly the keys listed: with an extra key such as `Alt` or `AltGr` held, it does not.
+
 ## Global
 
 | Action | macOS | Windows / Linux |

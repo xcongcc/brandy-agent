@@ -896,3 +896,16 @@ cases with a `DETACHED_PROCESS` helper and a child created with
 not with sleeps; the late case accepts both outcomes (the child runs, or
 its start fails). It forces the late connect; it does not reproduce the
 scheduler race of run 46969528345 deterministically.
+
+### P-093 — On macOS, Ctrl+letter is text editing, not an app shortcut
+**Evidence.** #29: the window handler took `metaKey || ctrlKey` as Mod. On
+macOS, Ctrl+B in the composer toggled the sidebar, and Ctrl+F and Ctrl+K
+were taken too, although WebKit fields use Ctrl+B, F, K, N, O, and T for
+Cocoa text editing. The handler did not check Alt either, so AltGr (Ctrl+Alt
+on Windows) could fire a shortcut.
+**Rule.** Match every app shortcut with `matchesShortcut(e, spec)` from
+`frontend/src/lib/platform.ts`, using the spec that `formatShortcut` displays.
+Mod is Command on macOS and Ctrl on Windows and Linux, like the native menu's
+`CmdOrCtrl`; every modifier must match exactly. The window shortcuts are the
+table in `frontend/src/app/shortcuts.ts`, keyed by menu command; the palette
+hints read it, and `shortcuts.test.ts` checks it against `menu.go`.

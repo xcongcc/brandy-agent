@@ -2,6 +2,8 @@
 
 brandy 使用原生菜单，在 macOS 上显示 `⌘`，在 Windows 和 Linux 上显示 `Ctrl`。
 
+在 macOS 上快捷键只用 `⌘`。`Ctrl+B`、`Ctrl+F`、`Ctrl+K` 等 `Ctrl` 组合在文本框中保留 macOS 的文本编辑含义（例如左移一个字符），不会切换侧边栏，也不会打开查找或命令面板。只有按下的键与表中完全一致时快捷键才生效：同时按住 `Alt` 或 `AltGr` 等多余的键则不会触发。
+
 ## 全局
 
 | 操作 | macOS | Windows / Linux |
