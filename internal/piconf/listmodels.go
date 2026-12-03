@@ -272,8 +272,11 @@ func planList(req ListModelsRequest, agentDir string, lookup func(string) (strin
 				if problem := valueProblem(value); problem != nil {
 					return nil, problem, nil
 				}
-				plan.secrets = append(plan.secrets, value.Value)
-				resolved = append(resolved, value.Value)
+				// A value such as "Bearer <token>" also hides its parts, so a
+				// provider cannot echo the bare token.
+				parts := append([]string{value.Value}, strings.Fields(value.Value)...)
+				plan.secrets = append(plan.secrets, parts...)
+				resolved = append(resolved, parts...)
 				if !httpguts.ValidHeaderFieldValue(value.Value) {
 					return nil, problemOf(ProblemBadConfig), nil
 				}

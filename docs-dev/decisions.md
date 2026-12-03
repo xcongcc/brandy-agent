@@ -1108,7 +1108,8 @@ translates; a provider's own error message is redacted (the key, header
 values, and their URL-escaped forms, Bearer tokens, `sk-` keys) and cut to 300
 characters. Raw Go errors, which name the URL, are never returned, and
 nothing on this path is logged. An ID or name that contains the resolved key
-or a resolved header value of at least 16 bytes is dropped (shorter values such
+or a resolved header value, or a space-separated part of one such as the
+token after `Bearer`, of at least 16 bytes is dropped (shorter values such
 as `anthropic` in a gateway header would hide real IDs), so an echoing provider cannot hand a stored key to
 the page. The page cancels the call through mygo's abort signal when the
 draft changes or the form closes. Picked IDs only change the draft; saving

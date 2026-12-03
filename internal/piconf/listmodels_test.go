@@ -726,6 +726,36 @@ func TestListModelsKeepsIDsWithShortHeaderValues(t *testing.T) {
 	}
 }
 
+func TestListModelsHidesTheTokenOfAStoredAuthorizationHeader(t *testing.T) {
+	agent := setupList(t)
+	token := "atk-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-token"
+	t.Setenv("ATK_TOK", token)
+	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		bare := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if strings.HasPrefix(r.URL.Path, "/fail") {
+			jsonReply(w, 401, `{"error":{"message":"token `+bare+` rejected"}}`)
+			return
+		}
+		jsonReply(w, 200, `{"data":[{"id":"`+bare+`"},{"id":"m-`+bare+`"},{"id":"ok"}]}`)
+	})
+	storeProvider(t, agent, "gw", map[string]any{
+		"api": "openai-completions", "baseUrl": srv.URL,
+		"headers": map[string]any{"Authorization": "Bearer $ATK_TOK"},
+	})
+	got := listNow(t, ListModelsRequest{ProviderID: "gw", API: "openai-completions", BaseURL: srv.URL})
+	if srv.got()[0].Header.Get("Authorization") != "Bearer "+token {
+		t.Fatalf("Authorization = %q", srv.got()[0].Header.Get("Authorization"))
+	}
+	if got.Problem != "" || ids(got.Models) != "ok" {
+		t.Fatalf("result = %+v", got)
+	}
+	got = listNow(t, ListModelsRequest{ProviderID: "gw", API: "openai-completions", BaseURL: srv.URL + "/fail"})
+	data, _ := json.Marshal(got)
+	if got.Problem != ProblemUnauthorized || strings.Contains(string(data), token) || got.Detail != "token ••• rejected" {
+		t.Fatalf("error result = %s", data)
+	}
+}
+
 // TestListModelsNeverRevealsSecrets runs every outcome against a provider that
 // echoes the key and headers in its body, WWW-Authenticate, and a redirect
 // Location, and checks that no secret reaches the result, the error, or the log.
