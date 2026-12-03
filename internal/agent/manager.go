@@ -342,7 +342,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		return SessionInfo{}, errors.New("session id is already in use")
 	}
 	var companionReady atomic.Bool
-	hs := &handshake{}
+	hs := &handshake{bridgePath: bridgePath}
 	proc, err := startProcess(processOptions{
 		executable: pi.Path,
 		cwd:        cwd,

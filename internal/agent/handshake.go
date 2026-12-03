@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -18,16 +20,21 @@ const (
 )
 
 // handshake collects what a starting pi says about the bridge before its
-// first response: the handshake status and the first extension_error, which
-// explains a missing handshake. pi runs session_start before it serves RPC,
-// so a handshake that arrives later does not count.
+// first response: the handshake status and the bridge's first
+// extension_error, which explains a missing handshake. pi runs
+// session_start before it serves RPC, so a handshake that arrives later does
+// not count. Errors from the user's other extensions are not the bridge's
+// and never explain its failure.
 type handshake struct {
-	mu        sync.Mutex
-	sealed    bool
-	received  bool
-	missing   []string
-	malformed string
-	extError  string
+	// bridgePath is the path Start passes with -e; pi reports it as the
+	// extensionPath of the bridge's errors.
+	bridgePath string
+	mu         sync.Mutex
+	sealed     bool
+	received   bool
+	missing    []string
+	malformed  string
+	extError   string
 }
 
 func (h *handshake) receive(text string) {
@@ -49,11 +56,12 @@ func (h *handshake) receive(text string) {
 
 func (h *handshake) observe(raw []byte) {
 	var rec struct {
-		Type  string `json:"type"`
-		Event string `json:"event"`
-		Error string `json:"error"`
+		Type          string `json:"type"`
+		ExtensionPath string `json:"extensionPath"`
+		Event         string `json:"event"`
+		Error         string `json:"error"`
 	}
-	if json.Unmarshal(raw, &rec) != nil || rec.Type != "extension_error" {
+	if json.Unmarshal(raw, &rec) != nil || rec.Type != "extension_error" || !samePath(rec.ExtensionPath, h.bridgePath) {
 		return
 	}
 	h.mu.Lock()
@@ -94,6 +102,20 @@ func (h *handshake) check(piVersion string) error {
 		return fmt.Errorf("pi %s lacks APIs brandy's bridge needs: %s (bridge %s). Install a pi version brandy supports (>=%s, <%d.0.0) and check it again in Settings", piVersion, strings.Join(h.missing, ", "), bridge.Version, piinfo.Min, piinfo.MaxMajor)
 	}
 	return nil
+}
+
+// samePath compares pi's extensionPath with the path Go passed: pi resolves
+// it with Node's path.resolve, which only cleans an absolute path, and
+// Windows paths ignore case.
+func samePath(reported, passed string) bool {
+	if reported == "" || passed == "" {
+		return false
+	}
+	a, b := filepath.Clean(reported), filepath.Clean(passed)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // statusFrame returns the key and text of an extension setStatus request.

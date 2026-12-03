@@ -47,7 +47,10 @@ type Program struct {
 	// extension with -e: "" sends a complete handshake before Startup, as
 	// the bridge does in session_start; "none" sends nothing; "missing"
 	// reports pi.setActiveTools as missing; "after-state" sends a complete
-	// handshake only after answering the first get_state.
+	// handshake only after answering the first get_state; "bridge-error"
+	// sends no handshake and, after Startup, the extension_error pi reports
+	// when the extension passed with -e throws BridgeErrorText in
+	// session_start.
 	Handshake string `json:"handshake,omitempty"`
 	// Startup runs before any input is read.
 	Startup []Step `json:"startup,omitempty"`
@@ -199,6 +202,18 @@ func Copy(t *testing.T, path string) string {
 	return path
 }
 
+// BridgeErrorText is the error the "bridge-error" handshake reports.
+const BridgeErrorText = "ctx.sessionManager.getEntries is not a function"
+
+// ExtensionError is pi's extension_error record for the extension at path.
+func ExtensionError(path, event, message string) string {
+	raw, err := json.Marshal(map[string]string{"type": "extension_error", "extensionPath": path, "event": event, "error": message})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
 // HandshakeFrame is the bridge's handshake status request with the given
 // missing APIs.
 func HandshakeFrame(missing ...string) string {
@@ -234,8 +249,8 @@ func RunChild() {
 		os.Exit(0)
 	}
 	f := &run{counts: map[string]int{}}
-	afterState := false
-	if slices.Contains(os.Args[1:], "-e") {
+	afterState, bridgeError := false, false
+	if i := slices.Index(os.Args[1:], "-e"); i >= 0 {
 		switch prog.Handshake {
 		case "":
 			writeLine(os.Stdout, HandshakeFrame())
@@ -243,13 +258,20 @@ func RunChild() {
 			writeLine(os.Stdout, HandshakeFrame("pi.setActiveTools"))
 		case "after-state":
 			afterState = true
+		case "bridge-error":
+			bridgeError = i+2 < len(os.Args)
 		case "none":
 		default:
 			fmt.Fprintln(os.Stderr, "fake pi: unknown handshake", prog.Handshake)
 			os.Exit(92)
 		}
+		f.steps(prog.Startup, command{})
+		if bridgeError {
+			writeLine(os.Stdout, ExtensionError(os.Args[i+2], "session_start", BridgeErrorText))
+		}
+	} else {
+		f.steps(prog.Startup, command{})
 	}
-	f.steps(prog.Startup, command{})
 	in := bufio.NewReader(os.Stdin)
 	for {
 		line, err := in.ReadBytes('\n')

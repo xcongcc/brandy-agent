@@ -134,7 +134,7 @@ pi 退出时，Go 先回收进程，再最多等待 2 秒，让 stdout 和 stder
 
 - `Manager.Start` 每次启动前都用 `bridge.Ensure` 写出 bridge；文件已是最新时只是一次内容比较。失败时 Start 报 `brandy's bridge is not available: <错误>. Free disk space or fix the permissions of <data>/extensions, then start the chat again`。
 - bridge 在 `session_start` 开头用 `typeof` 检查 pi 是否提供它调用的每个 API（`internal/bridge/bridge.ts` 的 `missingApis`）。缺少时把状态 `brandy-agent:bridge` 设为 `{"missing":[...]}` 并停止；否则在最后一条语句设置 `{"missing":[]}`，所以这一帧也说明初始化没有抛错。
-- pi 先运行 `session_start` 再响应 RPC，所以这一帧先于结束 Start 的 `get_state` 响应到达。没有这一帧时 Start 报 `brandy's bridge did not start in pi <版本> (bridge <n>): <第一条 extension_error，或 "no handshake before get_state">`；`missing` 非空时报 `pi <版本> lacks APIs brandy's bridge needs: <列表> (bridge <n>)`。每条信息都说明如何恢复，页面按界面语言显示（`frontend/src/lib/start-errors.ts`）。pi 随即关闭，不回退、不重试。
+- pi 先运行 `session_start` 再响应 RPC，所以这一帧先于 pi 的第一个响应（即结束 Start 的 `get_state` 响应）到达；该响应到达时 Go 在读取协程中封存握手（`processOptions.onResponse`）。没有这一帧时 Start 报 `brandy's bridge did not start in pi <版本> (bridge <n>): <bridge 自己的第一条 extension_error（按 `-e` 路径匹配），或 "no handshake before get_state">`；`missing` 非空时报 `pi <版本> lacks APIs brandy's bridge needs: <列表> (bridge <n>)`。每条信息都说明如何恢复，页面按界面语言显示（`frontend/src/lib/start-errors.ts`）。pi 随即关闭，不回退、不重试。
 - 版本取自 pi 探测报告的版本（`PiResolver.Resolve`），bridge 不上报 pi 版本。
 - Go 在会话的整个生命周期内（分叉、克隆和重新加载都会再次运行 `session_start`）消费 `brandy-agent:bridge`，从不转发。分叉和克隆不再检查。
 - `pi.on` 和 `pi.registerCommand` 在扩展加载时运行；缺少它们时加载失败，pi 退出或报告 `extension_error`，Start 报告该错误。

@@ -10,6 +10,10 @@ import (
 	"brandy-agent/internal/pitest"
 )
 
+// userExtension is an extension of the user's that pi loads beside the
+// bridge.
+const userExtension = "/home/user/.brandy-agent/agent/extensions/mine.ts"
+
 // stateReply answers get_state like pi does for a fresh session.
 var stateReply = pitest.On("get_state", pitest.Reply(`{"sessionId":"s"}`))
 
@@ -19,9 +23,10 @@ var stateReply = pitest.On("get_state", pitest.Reply(`{"sessionId":"s"}`))
 // never report the session ready.
 func TestStartRequiresTheBridgeHandshake(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		prog pitest.Program
-		want []string
+		name    string
+		prog    pitest.Program
+		want    []string
+		notWant []string
 	}{
 		{
 			name: "no handshake",
@@ -30,12 +35,28 @@ func TestStartRequiresTheBridgeHandshake(t *testing.T) {
 		},
 		{
 			name: "session_start threw",
+			prog: pitest.Program{Handshake: "bridge-error", Rules: []pitest.Rule{stateReply}},
+			want: []string{"did not start in pi " + fakeVersion, "(bridge " + bridge.Version + ")", pitest.BridgeErrorText + " (in session_start)"},
+		},
+		{
+			name: "another extension failed before the bridge",
 			prog: pitest.Program{
-				Handshake: "none",
-				Startup:   []pitest.Step{pitest.Emit(`{"type":"extension_error","extensionPath":"bridge.ts","event":"session_start","error":"ctx.sessionManager.getEntries is not a function"}`)},
+				Handshake: "bridge-error",
+				Startup:   []pitest.Step{pitest.Emit(pitest.ExtensionError(userExtension, "session_start", "the user's extension broke"))},
 				Rules:     []pitest.Rule{stateReply},
 			},
-			want: []string{"did not start in pi " + fakeVersion, "(bridge " + bridge.Version + ")", "ctx.sessionManager.getEntries is not a function (in session_start)"},
+			want:    []string{"did not start in pi " + fakeVersion, pitest.BridgeErrorText + " (in session_start)"},
+			notWant: []string{"the user's extension broke"},
+		},
+		{
+			name: "only another extension failed",
+			prog: pitest.Program{
+				Handshake: "none",
+				Startup:   []pitest.Step{pitest.Emit(pitest.ExtensionError(userExtension, "session_start", "the user's extension broke"))},
+				Rules:     []pitest.Rule{stateReply},
+			},
+			want:    []string{"did not start in pi " + fakeVersion, "no handshake before get_state"},
+			notWant: []string{"the user's extension broke"},
 		},
 		{
 			name: "a missing API",
@@ -67,6 +88,11 @@ func TestStartRequiresTheBridgeHandshake(t *testing.T) {
 			for _, want := range tc.want {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			for _, notWant := range tc.notWant {
+				if strings.Contains(err.Error(), notWant) {
+					t.Errorf("error %q blames another extension: %q", err, notWant)
 				}
 			}
 			m.mu.Lock()
@@ -172,5 +198,34 @@ func TestStartWritesTheBridgeEveryTime(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(blocker, "brandy-agent-bridge-"+bridge.Version+".ts")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The handshake ends at pi's first response: a frame or an error that comes
+// later does not count, whatever the scheduling.
+func TestHandshakeIgnoresWhatComesAfterTheFirstResponse(t *testing.T) {
+	bridgePath := filepath.Join(t.TempDir(), "brandy-agent-bridge-"+bridge.Version+".ts")
+	h := &handshake{bridgePath: bridgePath}
+	h.seal()
+	h.receive(`{"missing":[]}`)
+	h.observe([]byte(pitest.ExtensionError(bridgePath, "session_start", "late")))
+	err := h.check(fakeVersion)
+	if err == nil || !strings.Contains(err.Error(), "no handshake before get_state") {
+		t.Fatalf("check after a late handshake = %v", err)
+	}
+}
+
+// Only the bridge's own extension_error explains a missing handshake; pi
+// reports the path Start passed with -e.
+func TestHandshakeKeepsOnlyTheBridgesErrors(t *testing.T) {
+	bridgePath := filepath.Join(t.TempDir(), "extensions", "brandy-agent-bridge-"+bridge.Version+".ts")
+	h := &handshake{bridgePath: bridgePath}
+	h.observe([]byte(pitest.ExtensionError(userExtension, "session_start", "the user's extension broke")))
+	h.observe([]byte(pitest.ExtensionError("", "session_start", "no path")))
+	h.observe([]byte(pitest.ExtensionError(bridgePath, "session_start", "the bridge broke")))
+	h.seal()
+	err := h.check(fakeVersion)
+	if err == nil || !strings.Contains(err.Error(), "the bridge broke (in session_start)") || strings.Contains(err.Error(), "user's") || strings.Contains(err.Error(), "no path") {
+		t.Fatalf("check = %v", err)
 	}
 }

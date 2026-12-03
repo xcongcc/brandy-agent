@@ -422,7 +422,7 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **背景。** 每个 brandy 会话都在 pi 中运行内置 bridge，审批、计划模式、伙伴和标题都靠它。在 pi 1.6.0 和 1.6.1 上，`session_start` 抛错的 bridge 只产生 `extension_error`；pi 仍响应 `get_state`，于是会话在审批只初始化一半时报告就绪。应用启动时 `bridge.Ensure` 失败，`main.go` 只记日志，此后所有会话都不带 bridge 运行。两种情况窗口里都没有任何提示（#21）。
 
-**决策。** bridge 在 `session_start` 开头检查 pi 是否提供它调用的每个 API；最后一条语句把状态 `brandy-agent:bridge` 设为 `{"missing":[]}`，缺少 API 时设为缺少的列表。`Manager.Start` 每次启动都写出 bridge，并要求在 `get_state` 响应之前收到列表为空的这一帧。否则关闭 pi，返回包含 pi 版本、bridge 版本、原因（Ensure 错误、第一条 `extension_error` 或缺少的 API）以及恢复方法的错误。不回退、不重试，也不启动其他 pi。Go 消费这一帧，从不转发。不设协议版本号：Go 与 bridge 同在一个二进制中发布，pi 的版本来自探测。pi 的事件名无法在运行时检查，所以 CI 在固定的最低版本（`piinfo.Min`）和最新已测 pi 上运行真实 pi 测试，并在那里证明 bridge 的每个 `pi.on` 事件都会触发。
+**决策。** bridge 在 `session_start` 开头检查 pi 是否提供它调用的每个 API；最后一条语句把状态 `brandy-agent:bridge` 设为 `{"missing":[]}`，缺少 API 时设为缺少的列表。`Manager.Start` 每次启动都写出 bridge，并要求在 `get_state` 响应之前收到列表为空的这一帧。否则关闭 pi，返回包含 pi 版本、bridge 版本、原因（Ensure 错误、bridge 自己的第一条 `extension_error` 或缺少的 API）以及恢复方法的错误。不回退、不重试，也不启动其他 pi。Go 消费这一帧，从不转发。不设协议版本号：Go 与 bridge 同在一个二进制中发布，pi 的版本来自探测。pi 的事件名无法在运行时检查，所以 CI 在固定的最低版本（`piinfo.Min`）和最新已测 pi 上运行真实 pi 测试，并在那里证明 bridge 的每个 `pi.on` 事件都会触发。
 
 **后果。** 缺少 API 或让 bridge 启动失败的 pi 会以一条信息拒绝每个会话，而不是不带审批地运行。只有标题与自动授权的 AI 判断（缺少 `streamSimple` 时）和树导航（缺少 `navigateTree` 时）降级。数据目录磁盘已满或权限错误时会话被拒绝，修复后下一次启动即可成功，无需重启应用。CI 尚未测过的 pi 版本中事件改名，要等对应的 Dependabot PR 运行后才会发现（P-015）。
 

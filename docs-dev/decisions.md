@@ -1298,7 +1298,7 @@ provides every API it calls; its last statement sets the status
 absent. `Manager.Start` writes the bridge on every start and requires that
 frame, with an empty list, before the `get_state` answer. Otherwise it
 closes pi and returns an error with pi's version, the bridge version, the
-cause (the Ensure error, the first `extension_error`, or the missing APIs),
+cause (the Ensure error, the bridge's first `extension_error`, or the missing APIs),
 and how to recover. Nothing falls back, retries, or starts another pi. Go
 consumes the frame and never forwards it. There is no protocol version:
 Go and the bridge ship in one binary, and pi's version comes from the
