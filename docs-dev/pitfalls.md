@@ -897,7 +897,7 @@ not with sleeps; the late case accepts both outcomes (the child runs, or
 its start fails). It forces the late connect; it does not reproduce the
 scheduler race of run 46969528345 deterministically.
 
-### P-093 — On macOS, Ctrl+letter is text editing, not an app shortcut
+### P-091 — On macOS, Ctrl+letter is text editing, not an app shortcut
 **Evidence.** #29: the window handler took `metaKey || ctrlKey` as Mod. On
 macOS, Ctrl+B in the composer toggled the sidebar, and Ctrl+F and Ctrl+K
 were taken too, although WebKit fields use Ctrl+B, F, K, N, O, and T for
