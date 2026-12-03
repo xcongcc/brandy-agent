@@ -100,6 +100,7 @@ if (Test-Path -LiteralPath $shortcut) { Fail "$shortcut is left after uninstall"
 # The running uninstaller cannot delete itself; everything else must be gone.
 $left = @(Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object Name)
 if ($left.Count -ne 1 -or $left[0] -ne 'Uninstall.exe') { Fail "left after uninstall: $($left -join ', ')" }
-Remove-Item -LiteralPath $dir -Recurse -Force
+# The folder stays: on windows-11-arm, Uninstall.exe is still locked for a
+# moment after its process exits, and the runner is discarded anyway.
 Remove-Item -LiteralPath $work -Recurse -Force
 Write-Host "install-check: windows $Arch installed, checked, and uninstalled"

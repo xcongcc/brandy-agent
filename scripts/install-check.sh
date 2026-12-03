@@ -61,7 +61,7 @@ case "$kind" in
     package="$packages/brandy-agent-$version-1.$rpm_arch.rpm"
     [ -f "$package" ] || fail "missing $package"
     dnf install -y -q --setopt=install_weak_deps=False \
-      "$package" desktop-file-utils findutils tar gzip
+      "$package" desktop-file-utils findutils tar gzip diffutils
     ;;
   *) fail "unknown package kind $kind" ;;
 esac
