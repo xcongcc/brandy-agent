@@ -42,6 +42,14 @@ it("leaves the permission mode to the composer chip", () => {
   expect(host.textContent).toBe("");
 });
 
+it("leaves plan mode to the Plan button and the plan reply to the plan card", () => {
+  render({
+    statuses: { "brandy-agent:plan": "plan", "brandy-agent:plan-candidate": "a1b2c3" },
+    widgets: {},
+  });
+  expect(host.textContent).toBe("");
+});
+
 it("exposes each status by its source and full value without a native title", () => {
   render({ statuses: { "pi-lens": LONG }, widgets: {} });
   expect(host.querySelectorAll("[title]")).toHaveLength(0);

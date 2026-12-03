@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { AssistantBlock, ChatItem } from "./transcript";
 
 /**
@@ -31,6 +32,8 @@ export function searchableText(item: ChatItem): string {
       return item.summary;
     case "note":
       return item.text;
+    case "plan-approved":
+      return t("Plan approved. Starting.");
     default:
       return "";
   }
@@ -64,6 +67,8 @@ export function findQuery(query: string): string {
 const folded = new WeakMap<ChatItem, string>();
 
 function foldedText(item: ChatItem): string {
+  // The label follows the interface language, so it is not cached by row.
+  if (item.kind === "plan-approved") return foldCase(searchableText(item));
   let text = folded.get(item);
   if (text === undefined) {
     text = foldCase(searchableText(item));

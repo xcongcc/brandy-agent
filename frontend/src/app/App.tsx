@@ -48,6 +48,7 @@ import {
 } from "../components/ErrorBoundary";
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
+import { PlanAnnouncer, PlanApprovalDock } from "../components/PlanApprovalDock";
 import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
@@ -79,6 +80,7 @@ import { useTranscriptItems } from "../lib/use-transcript-items";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
+import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
 import { discardDraft, useChat } from "../store/chat";
 import {
   paletteOf,
@@ -107,8 +109,9 @@ function applyDisplaySettings(settings: Settings) {
 const newSettingsNotices = settingsNotices();
 let piConfigChecked = false;
 
-// Moves focus to the composer with the caret at the end, after queued
-// messages return to it and the queue row disappears.
+// Moves focus to the composer with the caret at the end, on the next frame:
+// after queued messages return to it and the queue row disappears, or from
+// the plan card's Keep planning.
 function focusComposer() {
   requestAnimationFrame(() => {
     const el = document.querySelector<HTMLTextAreaElement>("[data-composer-stage] textarea");
@@ -1246,6 +1249,7 @@ export function App() {
             ? "error"
             : "idle";
   const running = Boolean(active?.streaming);
+  const planReply = planCandidate(active);
   const permission = composerPermission({
     session: active ?? undefined,
     guard: boot.guard,
@@ -1574,6 +1578,34 @@ export function App() {
                 }
               />
             ) : null}
+            <PlanAnnouncer candidate={planReply} />
+            {active && planReply ? (
+              <ErrorBoundary
+                region="plan-approval"
+                resetKeys={[planReply]}
+                fallback={({ reset, repeated }) => (
+                  <div className="mx-auto w-full max-w-chat px-5 pb-1">
+                    <InlineErrorFallback
+                      message={t("Could not show the plan approval")}
+                      reset={reset}
+                      repeated={repeated}
+                    />
+                  </div>
+                )}
+              >
+                <PlanApprovalDock
+                  key={planReply}
+                  onApprove={() => useChat.getState().approvePlan(active.key, planReply)}
+                  onKeepPlanning={focusComposer}
+                  onExit={() =>
+                    void useChat
+                      .getState()
+                      .togglePlan(active.key)
+                      .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
+                  }
+                />
+              </ErrorBoundary>
+            ) : null}
             <ErrorBoundary
               region="composer"
               fallback={({ reset, repeated }) => (
@@ -1630,7 +1662,7 @@ export function App() {
                       attachments: current.attachments.filter((item) => item.id !== id),
                     }));
                 }}
-                planMode={active?.statuses["brandy-agent:plan"] === "plan"}
+                planMode={active?.statuses[PLAN_STATUS] === "plan"}
                 permissionMode={permission.mode}
                 permissionOff={permission.off}
                 onPermissionMode={onPermissionMode}

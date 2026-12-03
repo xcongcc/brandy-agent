@@ -145,6 +145,8 @@ brandy 自己的命令也以 `brandy-agent-` 开头，例如 `/brandy-agent-plan
 
 再次点击按钮可以关闭计划模式。
 
+计划就绪后，输入框上方的卡片可以批准并开始、继续规划或退出计划模式。见[批准计划](/guide/approvals#approve-a-plan)。
+
 如果项目已经安装了其他 plan 命令，按钮会插入那个命令，而不是控制 brandy 的内置计划模式。
 
 计划模式不是安全沙箱。详细说明见[信任、审批与计划模式](/guide/approvals)。

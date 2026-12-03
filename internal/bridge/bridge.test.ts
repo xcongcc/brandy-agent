@@ -17,6 +17,7 @@ import loadExtension, {
   REASONING_HEADROOM,
   readCompanionPrompt,
   companionNotice,
+  planReply,
   type SuppressKind,
   titleInput,
 } from "./bridge";
@@ -58,9 +59,16 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 type Handler = (event: any, ctx: any) => any;
 
 type Entry =
-  | { type: "custom"; customType: string; data: unknown }
+  | { id?: string; type: "custom"; customType: string; data: unknown }
+  | { id?: string; type: "custom_message"; customType: string; content: unknown }
   | { type: "session_info"; name: string }
-  | { type: "message"; message: { role: string; content: unknown } };
+  | {
+      id?: string;
+      type: "message";
+      message: { role: string; content: unknown; stopReason?: string };
+    };
+
+type SentMessage = { message: Record<string, unknown>; options?: Record<string, unknown> };
 
 function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOptions) {
   const handlers = new Map<string, Handler>();
@@ -68,6 +76,7 @@ function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOpti
   const activeTools: string[] = [];
   const entries: Entry[] = [];
   const names: string[] = [];
+  const sent: SentMessage[] = [];
   const pi = {
     registerCommand(name: string, spec: { handler: Handler }) {
       commands.set(name, spec.handler);
@@ -79,6 +88,10 @@ function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOpti
     setActiveTools: (tools: string[]) => activeTools.splice(0, activeTools.length, ...tools),
     appendEntry(customType: string, data: unknown) {
       entries.push({ type: "custom", customType, data });
+    },
+    // Records the call; pi saves the message and starts the run in the background.
+    sendMessage(message: Record<string, unknown>, options?: Record<string, unknown>) {
+      sent.push({ message, options });
     },
     // Like pi: append a session_info entry, then tell extensions.
     setSessionName(name: string) {
@@ -111,7 +124,7 @@ function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOpti
       else process.env[key] = value;
     }
   }
-  return { handlers, commands, activeTools, entries, names };
+  return { handlers, commands, activeTools, entries, names, sent };
 }
 
 /** The structured request in an approval select title. */
@@ -154,7 +167,7 @@ function context(
     statuses,
     ui: {
       setStatus: (key: string, status?: string) => statuses.set(key, status),
-      notify() {},
+      notify(_message?: string, _type?: string) {},
       select: async (title: string) => {
         prompt(title);
         return "Deny";
@@ -194,6 +207,270 @@ describe("bridge guard", () => {
     );
     expect(result.block).toBe(true);
     expect(result.reason).toContain("Plan mode");
+  });
+});
+
+describe("bridge plan approval", () => {
+  const PLAN = "brandy-agent:plan";
+  const CANDIDATE = "brandy-agent:plan-candidate";
+  const reply = (id: string, stopReason = "stop", text = "1. Change a.ts\n2. Test it"): Entry => ({
+    id,
+    type: "message",
+    message: { role: "assistant", content: [{ type: "text", text }], stopReason },
+  });
+  const user = (id: string, text = "Plan the change"): Entry => ({
+    id,
+    type: "message",
+    message: { role: "user", content: text },
+  });
+  const planEntry = (on: boolean): Entry => ({
+    type: "custom",
+    customType: "brandy-agent-plan",
+    data: { plan: on },
+  });
+
+  /** A bridge whose session branch is the bridge's own entry list. */
+  const planSession = (history: Entry[] = []) => {
+    const bridge = loadBridge();
+    bridge.entries.push(...history);
+    const notices: { message: string; type: string }[] = [];
+    const ctx = context(() => {}, bridge.entries);
+    ctx.ui.notify = (message?: string, type?: string) => {
+      notices.push({ message: message ?? "", type: type ?? "" });
+    };
+    const plan = (args: string) => bridge.commands.get("brandy-agent-plan")!(args, ctx);
+    const edit = () =>
+      bridge.handlers.get("tool_call")!({ toolName: "edit", input: { path: "a.ts" } }, ctx);
+    return { ...bridge, ctx, notices, plan, edit };
+  };
+
+  /** Plan mode on, one plan reply, and the run ended. */
+  const planned = async () => {
+    const session = planSession();
+    await session.plan("on");
+    session.entries.push(user("u1"), reply("a1"));
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    session.notices.length = 0;
+    return session;
+  };
+
+  it("publishes the plan reply when a planning run ends", async () => {
+    const session = await planned();
+    expect(session.ctx.statuses.get(PLAN)).toBe("plan");
+    expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+    session.handlers.get("before_agent_start")!({ systemPrompt: "" }, session.ctx);
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+  });
+
+  it("approves the plan: plan mode off, tools back, one execute message", async () => {
+    const session = await planned();
+    expect(session.activeTools).not.toContain("edit");
+    const before = session.entries.length;
+    await session.plan("approve a1");
+    expect(session.ctx.statuses.get(PLAN)).toBeUndefined();
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    expect(session.activeTools).toEqual(["bash", "read"]);
+    expect(session.entries.slice(before)).toEqual([planEntry(false)]);
+    expect(session.sent).toEqual([
+      {
+        message: {
+          customType: "brandy-agent-plan-execute",
+          content: expect.stringContaining("The user approved the plan above."),
+          display: true,
+          details: { planEntryId: "a1" },
+        },
+        options: { triggerTurn: true },
+      },
+    ]);
+    expect(await session.edit()).toBeUndefined();
+    expect(session.notices).toEqual([]);
+  });
+
+  it("ignores a repeated approval once plan mode is off", async () => {
+    const session = await planned();
+    await session.plan("approve a1");
+    const before = session.entries.length;
+    await session.plan("approve a1");
+    expect(session.sent).toHaveLength(1);
+    expect(session.entries).toHaveLength(before);
+    expect(session.notices).toEqual([]);
+  });
+
+  it("does nothing but warn when the plan changed", async () => {
+    for (const change of [
+      // A newer reply replaced the plan.
+      (entries: Entry[]) => entries.push(user("u2"), reply("a2")),
+      // The user sent feedback that has no reply yet.
+      (entries: Entry[]) => entries.push(user("u2")),
+      // A `!bash` message was added without a recompute.
+      (entries: Entry[]) =>
+        entries.push({
+          id: "b1",
+          type: "message",
+          message: { role: "bashExecution", content: "ls" },
+        }),
+    ]) {
+      const session = await planned();
+      expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+      change(session.entries);
+      const before = session.entries.length;
+      await session.plan("approve a1");
+      expect(session.notices).toEqual([
+        { message: "The plan changed. Review the latest plan.", type: "warning" },
+      ]);
+      expect(session.ctx.statuses.get(PLAN)).toBe("plan");
+      expect(session.entries).toHaveLength(before);
+      expect(session.sent).toEqual([]);
+      expect((await session.edit())?.block).toBe(true);
+    }
+  });
+
+  it("keeps offering the plan after another extension's custom message", async () => {
+    const session = await planned();
+    session.entries.push({
+      id: "c1",
+      type: "custom_message",
+      customType: "other-extension",
+      content: "note",
+    });
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+    await session.plan("approve a1");
+    expect(session.notices).toEqual([]);
+    expect(session.sent).toHaveLength(1);
+  });
+
+  it("stays out of plan mode when the approved run fails with a model error", async () => {
+    const session = await planned();
+    await session.plan("approve a1");
+    // pi saved the approval record, then the model call failed.
+    session.entries.push(
+      {
+        id: "x1",
+        type: "custom_message",
+        customType: "brandy-agent-plan-execute",
+        content: "The user approved the plan above.",
+      },
+      reply("a2", "error", "401 Unauthorized"),
+    );
+    session.handlers.get("before_agent_start")!({ systemPrompt: "" }, session.ctx);
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    expect(session.ctx.statuses.get(PLAN)).toBeUndefined();
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    expect(session.activeTools).toEqual(["bash", "read"]);
+    expect(await session.edit()).toBeUndefined();
+  });
+
+  it("reopens without plan mode when the approved run never started", async () => {
+    const first = await planned();
+    await first.plan("approve a1");
+    // pi failed while preparing the run: no execute message was saved.
+    const saved = [...first.entries];
+    expect(saved.at(-1)).toEqual(planEntry(false));
+    const reopened = planSession(saved);
+    reopened.handlers.get("session_start")!({ reason: "resume" }, reopened.ctx);
+    expect(reopened.entries).toEqual(saved);
+    expect(reopened.ctx.statuses.get(PLAN)).toBeUndefined();
+    expect(reopened.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    expect(reopened.sent).toEqual([]);
+    expect(await reopened.edit()).toBeUndefined();
+  });
+
+  it("warns when the approve request names no reply", async () => {
+    const session = await planned();
+    await session.plan("approve");
+    expect(session.notices.map((notice) => notice.type)).toEqual(["warning"]);
+    expect(session.sent).toEqual([]);
+  });
+
+  it("offers no plan for unfinished, empty, or normal-mode replies", () => {
+    const branch = (...entries: Entry[]) => [planEntry(true), user("u1"), ...entries];
+    expect(planReply(branch(reply("a1")))).toBe("a1");
+    expect(planReply(branch(reply("a1", "error")))).toBeUndefined();
+    expect(planReply(branch(reply("a1", "aborted")))).toBeUndefined();
+    expect(planReply(branch(reply("a1", "length")))).toBeUndefined();
+    expect(planReply(branch(reply("a1", "toolUse")))).toBeUndefined();
+    expect(planReply(branch(reply("a1", "stop", "  ")))).toBeUndefined();
+    expect(planReply(branch())).toBeUndefined();
+    // Exit plan mode, or turning it on again, after the reply.
+    expect(planReply(branch(reply("a1"), planEntry(false)))).toBeUndefined();
+    expect(planReply(branch(reply("a1"), planEntry(true)))).toBeUndefined();
+    // Plan mode turned on after a normal reply.
+    expect(planReply([user("u1"), reply("a1"), planEntry(true)])).toBeUndefined();
+    expect(planReply([planEntry(false), user("u1"), reply("a1")])).toBeUndefined();
+    expect(planReply([user("u1"), reply("a1")])).toBeUndefined();
+    // An approval record follows the reply.
+    expect(
+      planReply(
+        branch(reply("a1"), planEntry(false), {
+          id: "x1",
+          type: "custom_message",
+          customType: "brandy-agent-plan-execute",
+          content: "go",
+        }),
+      ),
+    ).toBeUndefined();
+    // Another extension's custom message after the reply does not matter.
+    expect(
+      planReply(
+        branch(reply("a1"), {
+          id: "c1",
+          type: "custom_message",
+          customType: "other-extension",
+          content: "note",
+        }),
+      ),
+    ).toBe("a1");
+    // A mode change after the reply does not matter.
+    expect(
+      planReply(
+        branch(reply("a1"), {
+          type: "custom",
+          customType: "brandy-agent-permissions",
+          data: { mode: "auto" },
+        }),
+      ),
+    ).toBe("a1");
+  });
+
+  it("restores a planning session without writing to it and offers its plan", async () => {
+    const session = planSession([planEntry(true), user("u1"), reply("a1")]);
+    const before = session.entries.length;
+    session.handlers.get("session_start")!({ reason: "resume" }, session.ctx);
+    expect(session.entries).toHaveLength(before);
+    expect(session.ctx.statuses.get(PLAN)).toBe("plan");
+    expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+    expect((await session.edit())?.block).toBe(true);
+  });
+
+  it("clears the plan on a toggle and does not offer it again", async () => {
+    const session = await planned();
+    await session.plan("off");
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    await session.plan("on");
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    await session.plan("approve a1");
+    expect(session.sent).toEqual([]);
+    expect(session.notices.at(-1)?.type).toBe("warning");
+  });
+
+  it("offers no plan after moving to a branch whose reply came from normal mode", async () => {
+    const session = await planned();
+    expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+    // The tree moved to a branch that never turned plan mode on.
+    session.entries.splice(0, session.entries.length, user("u0"), reply("b1"));
+    session.handlers.get("session_tree")!({ newLeafId: "b1", oldLeafId: "a1" }, session.ctx);
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+  });
+
+  it("offers no plan while plan mode is off", async () => {
+    const session = planSession([planEntry(true), user("u1"), reply("a1")]);
+    session.handlers.get("agent_end")!({ messages: [] }, session.ctx);
+    expect(session.ctx.statuses.get(CANDIDATE)).toBeUndefined();
+    await session.plan("approve a1");
+    expect(session.sent).toEqual([]);
+    expect(session.notices).toEqual([]);
   });
 });
 

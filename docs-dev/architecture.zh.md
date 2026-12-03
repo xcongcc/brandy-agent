@@ -351,7 +351,9 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 - 开启时把活动工具限制为只读集合。
 - `tool_call` 再检查修改类工具和 shell 命令。
 - 通过 `before_agent_start` 注入计划指令。
-- 状态保存在 `brandy-agent-plan` 自定义条目中。
+- 状态保存在 `brandy-agent-plan` 自定义条目中。`session_start` 恢复时只设置工具和状态，不追加条目。
+- 把可批准的计划回复发布为 `brandy-agent:plan-candidate`（条目 id），在 `agent_end`、`session_start`、`session_tree` 和计划命令时重新计算，运行开始时清除。只有回复之后的计划条目或批准记录会使它失效，其他扩展的自定义消息不会。未触发重新计算就追加的条目（`!bash` 消息）可能留下过期的 id；批准它只会得到警告。
+- `/brandy-agent-plan approve <entryId>` 关闭计划模式，并以 `triggerTurn` 发送 `brandy-agent-plan-execute` 自定义消息，记录批准并在同一会话中开始执行（ADR-009）。
 
 计划模式是规则保护。解释器命令和未知扩展工具可能绕过检查。ADR-009 和 ADR-010 记录了这个边界。
 

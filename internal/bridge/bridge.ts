@@ -27,6 +27,15 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const PLAN_STATUS = "brandy-agent:plan";
+/** Custom entry recording each plan mode change: `{ plan: boolean }`. */
+const PLAN_KEY = "brandy-agent-plan";
+/**
+ * Custom message that records an approved plan and starts its run. Its
+ * `details.planEntryId` names the approved reply.
+ */
+const PLAN_EXECUTE_KEY = "brandy-agent-plan-execute";
+/** Status holding the entry id of the plan reply the user can approve, if any. */
+const PLAN_CANDIDATE_STATUS = "brandy-agent:plan-candidate";
 const GUARD_STATUS = "brandy-agent:guard";
 /** Custom entry holding the session's permission mode. */
 const MODE_KEY = "brandy-agent-permissions";
@@ -67,6 +76,55 @@ const PLAN_INSTRUCTIONS = `Plan mode is active.
 - Inspect the code with read/grep/find/ls and read-only shell commands.
 - Produce a concrete implementation plan: files to change, the approach, risks, and verification steps.
 - Stop after presenting the plan. The user will approve it before execution.`;
+
+/** Notice for an approval of a reply that is no longer the plan; the page translates it. */
+export const PLAN_CHANGED = "The plan changed. Review the latest plan.";
+
+/** The model input of an approved plan's run (`PLAN_EXECUTE_KEY`). */
+const EXECUTE_PROMPT =
+  "The user approved the plan above. Plan mode is off. Carry out the plan now, step by step. If part of the plan turns out to be wrong, say so before deviating from it.";
+
+function hasText(content: unknown): boolean {
+  if (typeof content === "string") return content.trim() !== "";
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (block: any) => block?.type === "text" && typeof block.text === "string" && block.text.trim(),
+    )
+  );
+}
+
+/**
+ * The entry id of the plan reply on a branch: the last message is a finished
+ * assistant reply with text, the last plan entry before it turned plan mode
+ * on, and neither a plan entry nor an approval record (`PLAN_EXECUTE_KEY`)
+ * follows it. Other entries after the reply, such as a mode change, a
+ * compaction, or another extension's custom message, do not matter.
+ */
+export function planReply(branch: readonly any[]): string | undefined {
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (entry?.type === "custom_message") {
+      if (entry.customType === PLAN_EXECUTE_KEY) return undefined;
+      continue;
+    }
+    if (entry?.type === "custom" && entry.customType === PLAN_KEY) return undefined;
+    if (entry?.type !== "message") continue;
+    const msg = entry.message;
+    if (msg?.role !== "assistant" || msg.stopReason !== "stop" || !hasText(msg.content)) {
+      return undefined;
+    }
+    if (typeof entry.id !== "string") return undefined;
+    for (let j = i - 1; j >= 0; j--) {
+      const item = branch[j];
+      if (item?.type === "custom" && item.customType === PLAN_KEY) {
+        return item.data?.plan === true ? entry.id : undefined;
+      }
+    }
+    return undefined;
+  }
+  return undefined;
+}
 
 /** Where a shell word can start: after a separator, a subshell, or a substitution. */
 const WORD_START = String.raw`(?:^|[\s;&|(\x60]|\$\()`;
@@ -4655,26 +4713,49 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     });
   };
 
+  // Switches the tools and the status only. Restoring a session uses it
+  // directly, so opening a session does not write to its file.
+  const applyPlan = (on: boolean, ctx: any) => {
+    if (on !== plan) {
+      if (on) {
+        savedTools = pi.getActiveTools() ?? [];
+        pi.setActiveTools(savedTools.filter((name) => READ_ONLY_TOOLS.has(name)));
+      } else {
+        if (savedTools) pi.setActiveTools(savedTools);
+        savedTools = null;
+      }
+      plan = on;
+    }
+    ctx.ui.setStatus(PLAN_STATUS, on ? "plan" : undefined);
+  };
+
   const setPlan = (on: boolean, ctx: any, notify = true) => {
     if (on === plan) {
-      ctx.ui.setStatus(PLAN_STATUS, on ? "plan" : undefined);
+      applyPlan(on, ctx);
       return;
     }
-    if (on) {
-      savedTools = pi.getActiveTools() ?? [];
-      const next = savedTools.filter((name) => READ_ONLY_TOOLS.has(name));
-      pi.setActiveTools(next);
-      plan = true;
-      ctx.ui.setStatus(PLAN_STATUS, "plan");
-      if (notify) ctx.ui.notify("Plan mode on. Mutating tools are blocked.", "info");
-    } else {
-      if (savedTools) pi.setActiveTools(savedTools);
-      savedTools = null;
-      plan = false;
-      ctx.ui.setStatus(PLAN_STATUS, undefined);
-      if (notify) ctx.ui.notify("Plan mode off.", "info");
+    applyPlan(on, ctx);
+    if (notify) {
+      ctx.ui.notify(on ? "Plan mode on. Mutating tools are blocked." : "Plan mode off.", "info");
     }
-    pi.appendEntry("brandy-agent-plan", { plan });
+    pi.appendEntry(PLAN_KEY, { plan });
+  };
+
+  // The plan reply the user can approve: only while plan mode is on. The
+  // approve command checks the same function, so the card and the command
+  // agree on which reply is the plan.
+  const planCandidate = (ctx: any) =>
+    plan ? planReply(ctx.sessionManager?.getBranch?.() ?? []) : undefined;
+
+  // Recomputed on agent_end, session_start, session_tree, and the plan
+  // command, and cleared when a run starts. An entry added without one of
+  // these (a `!bash` message) can leave a stale id published; approving it
+  // then reports that the plan changed.
+  let publishedCandidate: string | undefined;
+  const publishCandidate = (ctx: any, id: string | undefined, force = false) => {
+    if (!force && id === publishedCandidate) return;
+    publishedCandidate = id;
+    ctx.ui.setStatus(PLAN_CANDIDATE_STATUS, id);
   };
 
   const carry = globalThis as { [CARRY]?: { file?: string; mode: string } };
@@ -4698,14 +4779,47 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     },
   });
 
-  pi.registerCommand("brandy-agent-plan", {
-    description: "Turn read-only plan mode on or off (used by brandy)",
+  // `approve <entryId>` turns plan mode off and starts the plan's run with a
+  // custom message that records the approval. It does nothing when plan mode
+  // is already off (a repeated request) and only warns when the reply is no
+  // longer the plan reply.
+  pi.registerCommand(PLAN_KEY, {
+    description: "Turn read-only plan mode on or off, or approve the plan (used by brandy)",
     handler: async (args: string, ctx: any) => {
-      const next = args.trim().toLowerCase();
+      const [verb = "", id = ""] = args.trim().split(/\s+/);
+      const next = verb.toLowerCase();
       await ctx.waitForIdle?.();
-      if (next === "on") setPlan(true, ctx);
-      else if (next === "off") setPlan(false, ctx);
-      else ctx.ui.notify("Usage: /brandy-agent-plan on|off", "error");
+      if (next === "on" || next === "off") {
+        setPlan(next === "on", ctx);
+        publishCandidate(ctx, undefined);
+        return;
+      }
+      if (next !== "approve") {
+        ctx.ui.notify("Usage: /brandy-agent-plan on|off|approve <entry-id>", "error");
+        return;
+      }
+      if (!plan) {
+        publishCandidate(ctx, undefined);
+        return;
+      }
+      const current = planCandidate(ctx);
+      if (!id || id !== current) {
+        ctx.ui.notify(PLAN_CHANGED, "warning");
+        publishCandidate(ctx, current);
+        return;
+      }
+      setPlan(false, ctx, false);
+      publishCandidate(ctx, undefined);
+      // pi saves the message and starts the run; it reports a failure itself.
+      pi.sendMessage(
+        {
+          customType: PLAN_EXECUTE_KEY,
+          content: EXECUTE_PROMPT,
+          display: true,
+          details: { planEntryId: id },
+        },
+        { triggerTurn: true },
+      );
     },
   });
 
@@ -4787,17 +4901,24 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     ctx.ui.setStatus(COMPANION_KEY, reportedCompanion);
     if ("block" in opened) noticeCompanion(ctx, opened.block);
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
-    const last = [...entries]
-      .reverse()
-      .find((entry: any) => entry?.type === "custom" && entry?.customType === "brandy-agent-plan");
-    if (last?.data?.plan) setPlan(true, ctx, false);
+    const last = entries.findLast(
+      (entry: any) => entry?.type === "custom" && entry?.customType === PLAN_KEY,
+    );
+    if (last?.data?.plan) applyPlan(true, ctx);
+    publishCandidate(ctx, planCandidate(ctx), true);
   });
 
   pi.on("session_tree", (_event: any, ctx: any) => {
     publishMode(ctx);
+    publishCandidate(ctx, planCandidate(ctx));
+  });
+
+  pi.on("agent_end", (_event: any, ctx: any) => {
+    publishCandidate(ctx, planCandidate(ctx));
   });
 
   pi.on("before_agent_start", (event: any, ctx: any) => {
+    publishCandidate(ctx, undefined);
     // Saved with the first prompt rather than on open, so opening a session
     // does not touch its file.
     if (!modeSaved) {

@@ -195,6 +195,29 @@ mutating tools. The model writes the plan in chat. "Approve plan" exits plan
 mode and sends an execution instruction. Mode persists in a custom session entry
 and is reflected in the UI.
 
+**Approval flow (#35).** The bridge decides which reply is the plan: the last
+message on the branch is a finished assistant reply with text, the last
+`brandy-agent-plan` entry before it is `{plan:true}`, neither a plan entry nor
+a `brandy-agent-plan-execute` message follows it (another extension's custom
+message does not count), and plan mode is on. It publishes that entry id as the
+`brandy-agent:plan-candidate` status on `agent_end`, `session_start`,
+`session_tree`, and the plan command, and clears it when a run starts. The page
+shows the approval card from that status while the session is idle.
+`/brandy-agent-plan approve <entryId>` runs the same check: when plan mode is
+already off it does nothing (a repeated request); when the id is not the
+current plan it only warns; otherwise it turns plan mode off (`{plan:false}`)
+and calls `pi.sendMessage` with a `brandy-agent-plan-execute` custom message
+(`details.planEntryId`, `triggerTurn: true`). That message records the approval
+in the session and starts the run in the same session, so the plan, the
+explored context, and the cache carry over. The permission mode is not changed:
+it applies to the run as it would to any other. pi saves the message and starts
+the run in the background and reports a failure itself, so nothing is rolled
+back: a model or sign-in error shows as the reply with the approval recorded;
+a failure while pi prepares the run (compaction or a `before_agent_start`
+handler) leaves plan mode off, saves no message, and runs nothing. Restoring
+plan mode on `session_start` no longer appends an entry, so opening a session
+does not write to it and does not hide its plan.
+
 **Consequences.** Safe exploration and explicit approval. Bash is still powerful;
 in Plan mode mutating bash commands are denied/asked. Plan mode is not a security
 boundary; approvals and the OS remain the boundary.

@@ -1,6 +1,7 @@
 import type { Entry } from "../mygo";
 import { t } from "./i18n";
 import { APPROVAL_ENTRY, approvalBadgeOf, type ApprovalBadge } from "./approval";
+import { PLAN_EXECUTE_ENTRY } from "./plan-approval";
 import {
   normalizeUsage,
   type AgentMessage,
@@ -98,6 +99,11 @@ export type ChatItem =
       kind: "note";
       id: string;
       text: string;
+    }
+  | {
+      /** The user approved a plan and its run started; the model input is not shown. */
+      kind: "plan-approved";
+      id: string;
     };
 
 export type LiveAssistant = {
@@ -283,6 +289,10 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
           },
         };
       }
+      // A custom message of the current run, before the file is read again.
+      if (msg.role === "custom" && msg.customType === PLAN_EXECUTE_ENTRY) {
+        return { kind: "plan-approved", id: entry.id };
+      }
       return null;
     }
     case "compaction":
@@ -300,6 +310,7 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
         fromId: entry.fromId,
       };
     case "custom_message": {
+      if (entry.customType === PLAN_EXECUTE_ENTRY) return { kind: "plan-approved", id: entry.id };
       // pi writes {customType, content, display} with no role wrapper. Older
       // files may carry a full message object instead.
       const raw = entry.message;

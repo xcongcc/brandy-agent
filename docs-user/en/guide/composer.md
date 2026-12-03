@@ -145,6 +145,8 @@ In plan mode:
 
 Click the button again to turn plan mode off.
 
+When a plan is ready, a card above the composer lets you approve it and start, keep planning, or exit plan mode. See [Approve a plan](/guide/approvals#approve-a-plan).
+
 If the project already has another plan command, the button inserts that command instead of controlling the built-in plan mode.
 
 Plan mode is not a sandbox. See [Trust, approvals, and plan mode](/guide/approvals).

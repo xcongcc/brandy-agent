@@ -269,6 +269,17 @@ const TranscriptRow = memo(function TranscriptRow({
           </MarkerContent>
         </Marker>
       );
+    case "plan-approved":
+      return (
+        <Marker variant="separator" className="my-5">
+          <MarkerIcon className="text-success">
+            <Check size={13} />
+          </MarkerIcon>
+          <MarkerContent data-find-text className="text-label leading-5">
+            {t("Plan approved. Starting.")}
+          </MarkerContent>
+        </Marker>
+      );
     case "notification": {
       const failed = item.status === "failed" || item.status === "killed";
       return (

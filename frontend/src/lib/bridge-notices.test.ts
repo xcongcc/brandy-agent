@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { companionNotice } from "../../../internal/bridge/bridge";
+import { companionNotice, PLAN_CHANGED } from "../../../internal/bridge/bridge";
 import { localizeNotice } from "./bridge-notices";
 import { setLocale } from "./i18n";
 
@@ -22,6 +22,13 @@ describe("localizeNotice", () => {
     expect(localizeNotice("Reopen this chat to apply companion A")).toBe(
       "Reopen this chat to apply companion A",
     );
+  });
+
+  it("translates the plan command's notice", () => {
+    setLocale("zh");
+    expect(localizeNotice(PLAN_CHANGED)).toBe("计划已变更，请查看最新的计划。");
+    setLocale("en");
+    expect(localizeNotice(PLAN_CHANGED)).toBe("The plan changed. Review the latest plan.");
   });
 
   // The page matches the bridge's exact English. Build the notices with the
