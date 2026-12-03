@@ -394,7 +394,7 @@ export function SettingsDialog({
                             <Button
                               variant="ghost"
                               onClick={() => setSection(entry.id)}
-                              aria-pressed={entry.id === section}
+                              aria-current={entry.id === section ? "true" : undefined}
                               className={cn(
                                 "h-auto w-full justify-start px-2 py-1.5 text-left font-normal",
                                 entry.id === section && "bg-surface-2 font-medium text-fg",

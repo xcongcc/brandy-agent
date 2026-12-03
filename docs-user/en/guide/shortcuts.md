@@ -56,6 +56,30 @@ While pi runs, Enter adds the message to the current run. The composer hint show
 
 An Enter that confirms an input method candidate does not move to a result. See [Find in chat](./interface.md#find-in-chat).
 
+## Sidebar
+
+The projects and chats in the sidebar are one stop for Tab. Tab enters at the item you last used, or at the open chat.
+
+| Action | Key |
+|---|---|
+| Next or previous item | `↓` / `↑` |
+| First or last item | Home / End |
+| Expand a project, or go to its first chat | `→` |
+| Collapse a project, or go from a chat to its project | `←` |
+| Open the chat, or select the project | Enter or Space |
+| Delete the chat (asks first) | Delete or Backspace |
+| From the search field into the list | `↓` |
+
+After Select chats, Space or Enter checks or unchecks a chat.
+
+## Changes panel
+
+| Action | Key |
+|---|---|
+| Move between the Changes, Files, Plan, and Agents tabs | `←` / `→` |
+| First or last tab | Home / End |
+| Show the focused tab | Enter or Space |
+
 ## Command palette
 
 | Action | Key |
@@ -64,6 +88,8 @@ An Enter that confirms an input method candidate does not move to a result. See 
 | Previous item | `↑` |
 | Run | Enter |
 | Close | Esc |
+
+The arrows follow the rows in the order they are shown, group by group. One Esc closes the palette, even with text in the field. An Enter that confirms an input method candidate does not run a row.
 
 ## Inline dialogs
 

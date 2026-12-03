@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -205,11 +206,11 @@ it("keeps the selected tab when the project changes", async () => {
   render("/projects/a");
   await flush();
   click(buttonByText("Files"));
-  expect(buttonByText("Files")?.getAttribute("aria-pressed")).toBe("true");
+  expect(buttonByText("Files")?.getAttribute("aria-selected")).toBe("true");
 
   render("/projects/b");
   await flush();
-  expect(buttonByText("Files")?.getAttribute("aria-pressed")).toBe("true");
+  expect(buttonByText("Files")?.getAttribute("aria-selected")).toBe("true");
 });
 
 it("shows a loading line, not an empty list, while the next project's files load", async () => {
@@ -295,7 +296,7 @@ describe("header", () => {
       ),
     );
     await flush();
-    return [...container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")];
+    return [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   }
 
   it("keeps Refresh and Close from shrinking", async () => {
@@ -340,7 +341,7 @@ describe("header", () => {
   it("collapses inactive labels only when the full row does not fit", async () => {
     const tabs = await renderHeader();
     const label = (tab: HTMLElement) => tab.querySelector(":scope > span")!;
-    expect(tabs[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
     // Labels truncate on one line instead of wrapping, including Chinese.
     for (const tab of tabs) {
       expect(label(tab).firstElementChild?.classList.contains("truncate")).toBe(true);
@@ -352,6 +353,60 @@ describe("header", () => {
 
     resize(280, 280);
     for (const tab of tabs) expect(label(tab).classList.contains("sr-only")).toBe(false);
+  });
+});
+
+describe("tabs", () => {
+  async function renderTabs() {
+    api.gitStatus.mockResolvedValue(status("a.ts"));
+    render("/projects/a");
+    await flush();
+    return [...container.querySelectorAll<HTMLElement>('[role="tab"]')];
+  }
+  const selected = () =>
+    [...container.querySelectorAll('[role="tab"][aria-selected="true"]')].map((tab) =>
+      tab.textContent?.trim(),
+    );
+
+  it("is a named tablist whose panel is labelled by the selected tab", async () => {
+    const tabs = await renderTabs();
+    expect(container.querySelector("aside")?.getAttribute("aria-label")).toBe("Changes panel");
+    expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "Changes1",
+      "Files",
+      "Plan",
+      "Agents",
+    ]);
+    expect(selected()).toEqual(["Changes1"]);
+    // One tab stop: the selected tab.
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+    const panel = container.querySelector('[role="tabpanel"]')!;
+    expect(panel.getAttribute("aria-labelledby")).toBe(tabs[0]!.id);
+    expect(panel.textContent).toContain("a.ts");
+  });
+
+  it("moves focus with the arrow keys and selects with Enter or Space", async () => {
+    const tabs = await renderTabs();
+    await act(() => userEvent.tab());
+    expect(document.activeElement).toBe(tabs[0]);
+    await act(() => userEvent.keyboard("{ArrowRight}"));
+    expect(document.activeElement).toBe(tabs[1]);
+    // Focus alone does not select.
+    expect(selected()).toEqual(["Changes1"]);
+    await act(() => userEvent.keyboard("{Enter}"));
+    expect(selected()).toEqual(["Files"]);
+    expect(container.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe(
+      tabs[1]!.id,
+    );
+    expect(byLabel("Filter files…")).not.toBeNull();
+    // Focus loops from the first tab to the last.
+    await act(() => userEvent.keyboard("{ArrowLeft}{ArrowLeft}"));
+    expect(document.activeElement).toBe(tabs[3]);
+    await act(() => userEvent.keyboard(" "));
+    expect(selected()).toEqual(["Agents"]);
+    await act(() => userEvent.keyboard("{Home}"));
+    expect(document.activeElement).toBe(tabs[0]);
   });
 });
 

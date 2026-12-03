@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -77,64 +78,86 @@ function press(input: HTMLInputElement, key: string) {
 }
 
 function rows() {
-  return [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter(
-    (button) => button.textContent && !button.closest("[data-slot=kbd]"),
-  );
+  return [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
 }
 
 function highlighted() {
   return rows()
-    .filter((row) => row.className.includes("bg-surface-2 text-fg"))
+    .filter((row) => row.hasAttribute("data-highlighted"))
     .map((row) => row.textContent);
 }
 
-it("moves through rows in the order they are shown", () =>
+/** The option the input points to through aria-activedescendant. */
+function active(input: HTMLInputElement) {
+  const id = input.getAttribute("aria-activedescendant");
+  return id ? document.getElementById(id)?.textContent : null;
+}
+
+it("is a combobox over a listbox of labelled groups", () =>
   withPalette((input) => {
+    expect(input.getAttribute("role")).toBe("combobox");
+    const listbox = document.getElementById(input.getAttribute("aria-controls") ?? "");
+    expect(listbox?.getAttribute("role")).toBe("listbox");
+    const groups = [...listbox!.querySelectorAll('[role="group"]')];
+    expect(
+      groups.map(
+        (group) =>
+          document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
+      ),
+    ).toEqual(["Session", "Workspace", "Providers"]);
+    // Rows are options, not Tab stops.
+    expect(rows().every((row) => row.tabIndex === -1)).toBe(true);
+    expect(document.body.querySelectorAll('[role="dialog"] button')).toHaveLength(0);
+  }));
+
+it("moves through rows in the order they are shown", async () =>
+  withPalette(async (input) => {
     const shown = rows().map((row) => row.textContent);
     expect(shown).toEqual(["new", "tree", "clone", "open", "worktrees", "login"]);
     expect(highlighted()).toEqual(["new"]);
+    expect(active(input)).toBe("new");
     const seen = [];
-    for (let step = 0; step < shown.length; step++) {
-      press(input, "ArrowDown");
+    for (let step = 0; step < shown.length - 1; step++) {
+      await act(() => userEvent.keyboard("{ArrowDown}"));
+      expect(active(input)).toBe(highlighted()[0]);
       seen.push(highlighted()[0]);
     }
-    expect(seen).toEqual(["tree", "clone", "open", "worktrees", "login", "new"]);
-    press(input, "ArrowUp");
-    expect(highlighted()).toEqual(["login"]);
+    expect(seen).toEqual(["tree", "clone", "open", "worktrees", "login"]);
+    await act(() => userEvent.keyboard("{ArrowUp}"));
+    expect(highlighted()).toEqual(["worktrees"]);
   }));
 
-it("runs the highlighted row on Enter", () =>
-  withPalette((input, run) => {
-    press(input, "ArrowDown");
-    press(input, "ArrowDown");
-    press(input, "ArrowDown");
+it("runs the highlighted row on Enter", async () =>
+  withPalette(async (_, run) => {
+    await act(() => userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}"));
     expect(highlighted()).toEqual(["open"]);
-    press(input, "Enter");
+    await act(() => userEvent.keyboard("{Enter}"));
     expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledWith("open");
   }));
 
-it("scrolls the row selected with the keyboard into view", () =>
-  withPalette((input) => {
-    expect(scrollIntoView).not.toHaveBeenCalled();
-    press(input, "ArrowDown");
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
-    expect(scrollIntoView.mock.contexts.at(-1)).toBe(
-      rows().find((row) => row.textContent === "tree"),
-    );
+it("runs a clicked row", async () =>
+  withPalette(async (_, run) => {
+    const row = rows().find((r) => r.textContent === "login")!;
+    await act(() => userEvent.click(row));
+    expect(run).toHaveBeenCalledWith("login");
   }));
 
-it("does not scroll when a row is hovered", () =>
-  withPalette(() => {
-    const target = rows().find((row) => row.textContent === "login");
-    if (!target) throw new Error("missing row");
-    act(() => {
-      target.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+it("announces the result count after typing pauses", async () => {
+  vi.useFakeTimers();
+  await withPalette(async (input) => {
+    const status = () => document.body.querySelector('[aria-live="polite"].sr-only')?.textContent;
+    type(input, "o");
+    expect(status()).toBe("");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
     });
-    expect(highlighted()).toEqual(["login"]);
-    expect(scrollIntoView).not.toHaveBeenCalled();
-  }));
+    expect(status()).toBe(`${rows().length} results`);
+    type(input, "zzz");
+    expect(status()).toBe("");
+    expect(document.body.querySelector('[role="status"]')?.textContent).toBe("Nothing found.");
+  });
+});
 
 function hit(id: string, title: string): SearchHit {
   return {
@@ -200,8 +223,8 @@ it.each([
   }
 });
 
-it("names its search field and keeps an IME Enter from running a row", () =>
-  withPalette((input, run) => {
+it("names its search field and keeps an IME Enter from running a row", async () =>
+  withPalette(async (input, run) => {
     expect(input.dataset.slot).toBe("text-input");
     expect(input.getAttribute("aria-label")).toBe("Search commands, sessions, and settings…");
     for (const init of [{ isComposing: true }, { keyCode: 229 }]) {

@@ -22,7 +22,7 @@ Tests: `internal/agent/manager_integration_test.go` (opt-in real pi), `internal/
 
 ## Chat tree and deletion
 
-`Sidebar` shows projects as expandable tree nodes. Each node lists its live and recent sessions in compact single-line rows, with companion avatars where applicable. A chat row has a trash icon for single deletion. Select chats turns rows into checkboxes and shows a bulk delete action.
+`Sidebar` shows projects as expandable tree nodes. Each node lists its live and recent sessions in compact single-line rows, with companion avatars where applicable. A chat row has a trash icon for single deletion; from the keyboard, Delete or Backspace on the focused chat does the same. Select chats turns rows into checkboxes and shows a bulk delete action.
 
 The sidebar search matches project names, project paths, and chat titles. A project match shows all its chats; a chat-only match shows the project with the matching chats. `App.tsx` loads up to 20 sessions per recent project in parallel and refreshes them when the project list or open session paths change.
 

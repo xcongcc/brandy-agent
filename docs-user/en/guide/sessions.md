@@ -169,12 +169,12 @@ Single session:
 1. Move the mouse over the chat row in the sidebar.
 2. Click the trash icon.
 
-You can also select Delete session… from the session actions menu.
+With the keyboard, move to the chat in the sidebar and press Delete or Backspace. You can also select Delete session… from the session actions menu.
 
 Several sessions:
 
 1. Click Select chats in the Projects header.
-2. Check the sessions to delete.
+2. Check the sessions to delete. With the keyboard, move to a chat and press Space.
 3. Click Delete.
 4. Confirm the deletion.
 

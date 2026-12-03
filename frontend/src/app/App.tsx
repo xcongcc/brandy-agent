@@ -1271,7 +1271,7 @@ export function App() {
           onLeave={leaveSidebar}
           initialFocus={
             layoutStage === 2
-              ? (root) => panelStart(root, 'aside [aria-current="true"]')
+              ? (root) => panelStart(root, 'aside [role="tree"] [tabindex="0"]')
               : undefined
           }
         >
@@ -1700,7 +1700,8 @@ export function App() {
               onLeave={() => returnFocusTo(panelToggle("changes"))}
               initialFocus={
                 layoutStage !== null && layoutStage >= 1
-                  ? (root) => panelStart(root, '[data-slot="header-tabs"] [aria-pressed="true"]')
+                  ? (root) =>
+                      root.querySelector<HTMLElement>('[role="tablist"] [aria-selected="true"]')
                   : undefined
               }
             >
