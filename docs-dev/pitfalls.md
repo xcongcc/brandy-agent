@@ -1009,3 +1009,23 @@ avatar initial as generated content (`data-initial` with
 `before:content-[attr(data-initial)]`), not as page text. Put the action in a
 description instead of the name (the companion button's "New chat"). The
 browser smoke runs axe on the start page (`bun run test:smoke`).
+
+### P-100 — An inline Streamdown option re-highlights every code block
+**Evidence.** #140: `Markdown.tsx` passed `shikiTheme={["github-light", "github-dark"]}`,
+a new array on every render. Streamdown puts its options in a context value
+whose `useMemo` deps include each of them, and each highlighted code block
+(`HighlightedCodeBlockBody`) has `shikiTheme` in its effect deps. So every
+update of a streamed reply highlighted every settled code block again and
+re-committed all of its token spans, defeating Streamdown's own block memo.
+In a production build the cost per update grew with the number of settled
+blocks: 9.4 ms at 10k characters and 19.4 ms at 40k (above a 16 ms frame);
+with a stable theme, 4.7 ms and 8.5 ms (`testing.md`, "Recorded
+measurements"). `translations` was not a cause: Streamdown compares it with
+`JSON.stringify`, not by identity.
+**Rule.** Pass `Streamdown` only module-level or memoized values; never build
+an array, object, or function for it during render. `components/Markdown.test.ts`
+checks that every prop keeps its identity between updates and that settled
+code blocks are not highlighted again. The 5–10 s the dev-server smoke run
+spends on the mock reply is development React and the surrounding app, not
+Markdown (the same reply takes 2.5 s in a production build): measure a
+production build before you call a streaming cost real (P-030).

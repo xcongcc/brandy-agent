@@ -444,3 +444,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-097：控件的名称必须包含它的可见文本
 **证据。** #16：axe（`label-content-name-mismatch`，WCAG 2.5.3 名称包含标签）在起始页标出六个控件：伙伴按钮（`aria-label="New chat with …"`，而按钮上显示的是名称和描述）、项目和对话树项（按标题命名，显示的却更多）、输入框的上下文按钮（名称是「正在读取用量」，显示的是「0%」）。语音输入用户说出看到的文字，却匹配不到任何名称。axe 还会把相邻元素的文本不加空格地拼在一起，`<span>Code reviewer</span><span>Reviews diffs</span>` 会读成 `Code reviewerReviews diffs`，即使名称包含两部分也会失败；头像的首字母也算可见文本。
 **规则。** 用 `aria-label` 或 `aria-labelledby` 取代控件内容时，名称要包含控件显示的全部内容，并以它的标签开头：上下文按钮的名称以百分比开头，对话项用标题加元信息命名。组成名称的文本元素之间放一个空格（`{" "}`）；flex 和 block 布局会忽略它。头像首字母这类装饰性文字用生成内容显示（`data-initial` 加 `before:content-[attr(data-initial)]`），不作为页面文本。动作放进描述而不是名称（伙伴按钮的「新对话」）。浏览器冒烟会对起始页运行 axe（`bun run test:smoke`）。
+
+### P-100：内联的 Streamdown 选项会让每个代码块重新高亮
+**证据。** #140：`Markdown.tsx` 传入 `shikiTheme={["github-light", "github-dark"]}`，每次渲染都是一个新数组。Streamdown 把选项放进一个 context 值，其 `useMemo` 依赖包含每个选项；每个高亮代码块（`HighlightedCodeBlockBody`）的 effect 依赖也包含 `shikiTheme`。所以流式回复每更新一次，所有已结束的代码块都重新高亮，并重新提交全部 token span，Streamdown 自己的分块缓存因此失效。在生产构建中，每次更新的耗时随已结束代码块的数量增长：1 万字符时 9.4 ms，4 万字符时 19.4 ms（超过一帧的 16 ms）；主题稳定后分别是 4.7 ms 和 8.5 ms（`testing.zh.md`「已记录的测量」）。`translations` 不是原因：Streamdown 用 `JSON.stringify` 比较它，而不是比较对象是否相同。
+**规则。** 传给 `Streamdown` 的只能是模块级或经过 memo 的值；不要在渲染时为它创建数组、对象或函数。`components/Markdown.test.ts` 检查每个 prop 在相邻两次更新间是同一对象，并检查已结束的代码块不再重新高亮。开发服务器上的冒烟测试在 mock 回复上花的 5–10 s 来自开发版 React 和外围应用，不是 Markdown（同一回复在生产构建中只需 2.5 s）：先测生产构建，再断定流式输出的开销是真实的（P-030）。

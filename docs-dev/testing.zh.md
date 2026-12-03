@@ -57,7 +57,7 @@ bun run test:smoke
 - `components/ErrorBoundary.test.ts`：子组件出错时显示兜底界面、同级内容照常渲染，重试和新数据可以恢复，第二次失败改用重新启动文案，每次捕获只记录一次，「复制详情」已脱敏，中文文案，以及 `DialogBoundary`（配置文案、复制的详情包含设置路径、Esc 关闭、重新打开时重试）。
 - `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。消息是一个 article，由写明「pi」和时间的二级标题命名（中英文），「复制」显示为「Copy」，名称为「Copy reply」。
 - `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。语义（用 user-event）：用户消息是由标题命名为「You, <时间>」的 article，其操作名为「Copy message」和「Fork from here」（以及中文）；列表是名为「Messages」的区域，Tab 先到达它，再到第一条已渲染的消息；列表滚离其所在行后，获得焦点的「复制」按钮仍保持挂载和焦点，挂载行数至多比上限多一行，焦点离开后该行被释放；前面的行被移除时，按 id 找到持有焦点的行并保持焦点。隐藏的标题带 `select-none`。
-- `components/Markdown.test.ts`：streamdown 代码块按钮的名称取自 `t()`（「Copy code」「Download file」），并随语言切换。
+- `components/Markdown.test.ts`：streamdown 代码块按钮的名称取自 `t()`（「Copy code」「Download file」），并随语言切换。回复流式输出期间，已结束的代码块不再重新高亮，传给 `Streamdown` 的每个选项在相邻两次更新间保持同一对象（P-100）。
 - `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭，回退界面的「取消请求」把焦点还给输入框。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
@@ -303,7 +303,7 @@ bun run test:smoke
 | 会话首屏读取 | 显示读取最多读 `maxBytes + 1` 字节（`internal/sessions` 中的 `TestReadBudgetBoundsOversizedLineAndFork`、`TestReadBudgetExactSize`）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
 | 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。 |
 | 命令面板搜索 | `Search` 通过 `readAt(…, maxSearchBytes)` 读取每个会话（`internal/sessions/sessions.go`），因此上面的读取预算测试限定了每个会话读取的字节数。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配，它不统计字节。 |
-| 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。 |
+| 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。已结束的代码块不再重新高亮，Streamdown 的选项保持同一对象（`components/Markdown.test.ts`）。 |
 | 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
 | 在对话中查找 | 每行文本只折叠一次（`lib/transcript-search.test.ts`，「findInTranscript cache」）。在 2,000 行上每次按键调用一次 `findInTranscript`（`components/SessionTranscript.test.ts`）。 |
 | 长时间会话的内存和滚动 | 200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan（`components/SessionTranscript.test.ts`，「long transcript」）；持有焦点的行至多多挂载一行（「transcript semantics」）。 |
@@ -325,6 +325,14 @@ bun run test:smoke
   - 缓存：页缓存已热。
   - 命令：`TMPDIR=<临时目录> go test ./internal/sessions -run '^$' -bench ScanFileLarge -benchtime 50x -count 5`。
   - 结果：尾部无重命名时 `scanFile` 用时 24.6–27.3 ms（中位数 26.3 ms）；尾部有重命名时 12.6–20.3 ms（中位数 14.2 ms）。#51 之前只读前缀的扫描在同一文件上用时 12.2–16.4 ms（中位数 13.7 ms）。去掉 `_info"` 块过滤后，尾部无重命名的扫描用时 59–71 ms。在 50 ms 预算之内。该主机上读取 4 MB 前缀和其余 60 MB 本身就约需 25 ms，扫描开销已接近读文件的开销。会话列表只为返回的行扫描尾部，缓存保留结果直到文件变化。交付机器尚未测量。
+- 流式回复渲染（ADR-013「流式文本更新」一行，#140），2026-12-03。
+  - 数据：合成的助手回复，流式送入真实的 `Markdown` 组件。固定步长：重复的小节，每节包含标题、段落、嵌套列表、5 行代码块、表格和引用，共 2k、1 万和 4 万字符，每 16 ms 更新一次。token 回放：一条 12,433 字符的回复，含 14 个代码块（TypeScript、Go、Bash、Python、JSON）、14 张表格、列表和引用，拆成 4,580 个 pi 风格的 token 增量（单词、数字、标点、连续空白），每 16 ms 发送一个，与 Go 合并器的节奏相同。
+  - 机器：Linux x86_64，Intel Xeon Platinum 8259CL，2 vCPU，共享开发主机；通过 Playwright 驱动 Google Chrome，视口 1280×900，内容栏宽 760 px，使用应用的 `styles.css`。不是交付机器。
+  - 缓存：热缓存（语法、字体、Mermaid 和 KaTeX 由一次预热运行加载）。
+  - 命令：一个临时页面，用 `vite build` 构建（生产版 React），由 `vite preview` 提供；主线程任务时间取 CDP `Performance.getMetrics` 中 `TaskDuration` 在整个流式过程中的增量，除以更新次数。「修复前」内联传入 `shikiTheme={["github-light", "github-dark"]}`，「修复后」不传。该页面没有提交。
+  - 结果，固定步长：1 万字符时每次更新 9.4 → 4.7 ms；4 万字符时 19.4 → 8.5 ms，流式输出在修复前用时 10.7 s，修复后 8.4 s，理想值 8.0 s。
+  - 结果，token 回放（各 3 次）：每次更新 7.2–10.5 → 2.8–3.0 ms；主线程工作合计 33.0–48.3 → 13.0–13.5 s；流式输出在修复前用时 84.9–91.0 s，修复后 74.9–75.0 s，理想值 73.3 s。每次更新的紧急渲染（`useDeferredValue` 追上之前）在修复前中位数 2.3–2.7 ms（p95 4.1–8.7 ms），修复后 0.1 ms（p95 0.2 ms），因为 Streamdown 根组件的 memo 现在生效了。
+  - 浏览器冒烟的 mock 回复（502 字符，84 次更新，理想值 2.0 s）在整个应用的生产构建中约 2.5 s，修复与否都一样；在开发服务器上是 5–7 s：开发服务器上的时间来自开发版 React 和会话记录外围的应用（#25），不是 Markdown。交付机器尚未测量，WebKit 也没有测量。
 
 ## CI
 

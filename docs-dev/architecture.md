@@ -415,6 +415,7 @@ Main techniques:
 - Virtualized transcript.
 - Incremental transcript fold: settled rows keep their objects across streaming and tool events.
 - Lazy Markdown, code grammars, Mermaid, and KaTeX.
+- Streamdown block memo: settled Markdown blocks do not render again while the reply streams; every option passed to `Streamdown` keeps its identity across renders.
 - First paint from JSONL without a full context rebuild.
 - Session summary cache.
 - Bounded search reads.
