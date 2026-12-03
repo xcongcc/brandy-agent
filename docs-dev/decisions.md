@@ -144,9 +144,10 @@ while pi starts. Divergence is corrected by pi's authoritative messages.
 **Context.** Sending cumulative assistant snapshots per token is O(n²) in bytes
 and CPU (PI-Desktop ADR 0242). Token rates can exceed display frame rates.
 
-**Decision.** In Go, coalesce `message_update` text/thinking deltas per message
-and content block, flush at most every 16 ms, and flush immediately before tool
-events, message end, abort, and error. Send only deltas plus authoritative
+**Decision.** In Go, coalesce `message_update` text, thinking, and tool-call
+argument deltas per message and content block, flush at most every 16 ms, and
+flush immediately before tool events, message end, abort, and error. A merged
+tool-call delta keeps pi's `message_update` shape (#23). Send only deltas plus authoritative
 `message_end`. The UI appends to the live message and replaces it at end.
 
 **Consequences.** Linear wire cost, smooth rendering, order preserved. The

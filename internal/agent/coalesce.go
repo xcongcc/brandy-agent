@@ -15,14 +15,30 @@ type pendingDelta struct {
 	kind      string
 	index     int
 	text      string
-	order     uint64
+	// usage is the latest usage a tool-call delta carried; empty when none did.
+	usage json.RawMessage
+	order uint64
+}
+
+// toolcallUpdate is pi's message_update record for a tool-call argument
+// delta. A merged delta keeps this shape so the page reads it like pi's own.
+type toolcallUpdate struct {
+	Type                  string          `json:"type"`
+	Usage                 json.RawMessage `json:"usage,omitempty"`
+	AssistantMessageEvent toolcallDelta   `json:"assistantMessageEvent"`
+}
+
+type toolcallDelta struct {
+	Type         string `json:"type"`
+	ContentIndex int    `json:"contentIndex"`
+	Delta        string `json:"delta"`
 }
 
 // coalescer is the single ordered delivery path for a manager's UI events. It
-// turns pi's token-level message updates into at most one text and one
-// thinking event per 16 ms window. Everything else, including status and
-// extension UI events, passes through in order, with pending text flushed
-// before it.
+// turns pi's token-level message updates into at most one text, one
+// thinking, and one tool-call argument event per content block and 16 ms
+// window. Everything else, including status and extension UI events, passes
+// through in order, with pending deltas flushed before it.
 type coalescer struct {
 	emit      func(Event)
 	in        chan Event
@@ -55,7 +71,9 @@ func newCoalescerTicks(emit func(Event), ticks <-chan time.Time, stopTicks func(
 	return c
 }
 
-// Push queues one event. Events pushed after Close are dropped.
+// Push queues one event. It blocks while the queue is full, which holds up
+// every session's reader, not only the sender's. Events pushed after Close
+// are dropped.
 func (c *coalescer) Push(ev Event) {
 	select {
 	case c.in <- ev:
@@ -63,6 +81,8 @@ func (c *coalescer) Push(ev Event) {
 	}
 }
 
+// Close flushes the pending deltas and stops. Events still queued in the
+// channel are dropped.
 func (c *coalescer) Close() {
 	c.once.Do(func() {
 		close(c.stop)
@@ -86,6 +106,10 @@ func (c *coalescer) run() {
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].order < items[j].order })
 		for _, item := range items {
+			if item.kind == "toolcall" {
+				c.emitToolcall(item)
+				continue
+			}
 			c.emit(Event{
 				SessionID: item.sessionID,
 				Kind:      item.kind,
@@ -105,7 +129,8 @@ func (c *coalescer) run() {
 				continue
 			}
 			var env struct {
-				Type                  string `json:"type"`
+				Type                  string          `json:"type"`
+				Usage                 json.RawMessage `json:"usage"`
 				AssistantMessageEvent struct {
 					Type         string `json:"type"`
 					ContentIndex int    `json:"contentIndex"`
@@ -123,10 +148,13 @@ func (c *coalescer) run() {
 			}
 			ev := env.AssistantMessageEvent
 			switch ev.Type {
-			case "text_delta", "thinking_delta":
+			case "text_delta", "thinking_delta", "toolcall_delta":
 				kind := "text"
-				if ev.Type == "thinking_delta" {
+				switch ev.Type {
+				case "thinking_delta":
 					kind = "thinking"
+				case "toolcall_delta":
+					kind = "toolcall"
 				}
 				key := in.SessionID + "\x00" + kind + "\x00" + strconv.Itoa(ev.ContentIndex)
 				item, ok := pending[key]
@@ -136,6 +164,9 @@ func (c *coalescer) run() {
 					pending[key] = item
 				}
 				item.text += ev.Delta
+				if len(env.Usage) > 0 && string(env.Usage) != "null" {
+					item.usage = env.Usage
+				}
 			case "text_end", "thinking_end":
 				flushAll()
 				c.emit(in)
@@ -153,4 +184,23 @@ func (c *coalescer) run() {
 			return
 		}
 	}
+}
+
+// emitToolcall sends a merged tool-call argument delta in pi's own
+// message_update shape, with the latest usage, or none when no delta had one.
+func (c *coalescer) emitToolcall(item *pendingDelta) {
+	raw, err := json.Marshal(toolcallUpdate{
+		Type:  "message_update",
+		Usage: item.usage,
+		AssistantMessageEvent: toolcallDelta{
+			Type:         "toolcall_delta",
+			ContentIndex: item.index,
+			Delta:        item.text,
+		},
+	})
+	if err != nil {
+		// item.usage came from a decoded record, so it is valid JSON.
+		panic(err)
+	}
+	c.emit(Event{SessionID: item.sessionID, Kind: "event", Raw: RawJSON(raw)})
 }

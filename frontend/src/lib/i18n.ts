@@ -616,6 +616,8 @@ export const zh = {
   "Scroll to latest": "滚动到最新",
   "History is too long to read in full. Showing the beginning.":
     "历史过长，无法全部读取，仅显示开头部分。",
+  "Some updates from pi were lost while this chat started, so what is shown may be incomplete.":
+    "此对话启动时丢失了部分来自 pi 的更新，显示的内容可能不完整。",
   "Redacted thinking": "已隐藏的思考",
   Shell: "终端",
   Read: "读取",

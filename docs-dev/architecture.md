@@ -144,16 +144,26 @@ Every session loads the bundled bridge, and a session is ready only after the br
 
 ## Delta coalescing
 
-pi sends text output token by token. Forwarding every token causes many React updates.
+pi sends text and tool-call arguments token by token. Forwarding every token causes many React updates.
 
 The coalescer merges every 16 ms:
 
-- `text_delta` and `thinking_delta` merge by session, type, and content index.
-- A non-delta event flushes pending text first, then forwards in order.
+- `text_delta`, `thinking_delta`, and `toolcall_delta` merge by session, type, and content index.
+- A merged tool-call argument delta keeps pi's own `message_update` shape, with the last top-level `usage` pi sent; the field is left out when pi sent none, never `null`.
+- A non-delta event flushes pending deltas first, then forwards in order.
 - Every session event goes through the coalescer: records, extension UI requests, and status events (`starting`, `ready`, `exited`). A non-record event is a flush point, so it never overtakes the records and text before it.
 - Session end, tool call start, and tool call end force a flush.
 
-The frontend receives `text` and `thinking` events with deltas only. The full message arrives in `message_end`.
+The frontend receives `text` and `thinking` events with deltas only. Tool-call argument deltas arrive as pi's `message_update` records; the page does not show the arguments while they stream and skips a store update when such a record brings no new usage. The full message arrives in `message_end`.
+
+### Delivery guarantees
+
+- **Order.** Each session's events reach the page in the order pi wrote them, through one path: the process reader, `coalescer.Push`, the coalescer's single goroutine, then `AgentEvent.Broadcast`. Text written before an approval request arrives before it, and `exited` comes last. Merging reorders only across content blocks, which the page keys by index.
+- **No loss while running.** `Push` blocks while the 2048-event queue is full instead of dropping. The queue and its backpressure are shared by all sessions: while it is full, every session's reader waits, not only the busy one. A session that waits on an approval, or a pi that stops writing, sends nothing and holds up nothing.
+- **Shutdown.** `coalescer.Close` flushes pending deltas. Events still queued in the channel when the manager shuts down are dropped.
+- **Go to page.** `Broadcast` never blocks. While the page is loaded, events queue without a bound in mygo's outbox and then in the webview's script queue. Text, thinking, and tool-call argument deltas are capped at one event per content block per 16 ms; other events, such as `tool_execution_update` (pi throttles bash updates), have no cap.
+- **Bounds that drop.** While the page loads or reloads, mygo holds at most 1024 events and drops the oldest. While a start is in flight, the page keeps at most 256 events per unknown session id (see Frontend state); it counts the events dropped past that, and the adopted session shows a notice and logs a `console.warn`. Neither loss is recovered: pi has no command to read extension statuses or widgets back, and the page does not reattach to sessions from before a reload.
+- **No sequence numbers or resync.** The Go-to-page path has no gap to detect while the page is loaded. Reattaching to running sessions after a reload (#20) brings a snapshot tagged with a sequence number.
 
 ## Frontend state
 
@@ -167,7 +177,7 @@ The frontend receives `text` and `thinking` events with deltas only. The full me
 Event flow:
 
 1. Find the session by `sessionId`.
-2. If the session is missing and a start is in flight, put the event in `orphan` (at most 256 per session id) and replay it after the session id is known. With no start in flight, drop it.
+2. If the session is missing and a start is in flight, put the event in `orphan` (at most 256 per session id) and replay it after the session id is known. Events past the cap are counted; the adopted session keeps the count in `droppedEarlyEvents`, its transcript shows a notice, and the page logs a `console.warn`. With no start in flight, drop it.
 3. Record closed session ids in `closedSessions`. Drop late events.
 4. Text deltas update the live block.
 5. Message end appends an entry.

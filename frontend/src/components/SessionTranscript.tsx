@@ -148,6 +148,14 @@ export function SessionTranscript({
       {t("History is too long to read in full. Showing the beginning.")}
     </span>
   );
+  const droppedNote = session.droppedEarlyEvents ? (
+    <span className="flex items-center gap-1.5 text-label text-subtle">
+      <CircleAlert size={13} className="shrink-0" />
+      {t(
+        "Some updates from pi were lost while this chat started, so what is shown may be incomplete.",
+      )}
+    </span>
+  ) : null;
 
   if (!hasItems) {
     return (
@@ -170,6 +178,7 @@ export function SessionTranscript({
               <span>{t("Ask pi to inspect, change, or explain this project.")}</span>
             </>
           )}
+          {droppedNote}
         </div>
       </div>
     );
@@ -177,8 +186,11 @@ export function SessionTranscript({
 
   return (
     <div className="relative flex h-full flex-col">
-      {session.truncated ? (
-        <div className="mx-auto w-full max-w-chat shrink-0 px-7 pt-3">{truncatedNote}</div>
+      {session.truncated || droppedNote ? (
+        <div className="mx-auto flex w-full max-w-chat shrink-0 flex-col gap-1 px-7 pt-3">
+          {session.truncated ? truncatedNote : null}
+          {droppedNote}
+        </div>
       ) : null}
       {find.open ? (
         <div className="pointer-events-none absolute inset-x-0 top-2 z-10">

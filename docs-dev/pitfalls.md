@@ -1124,3 +1124,20 @@ caller's error and the exit report both name the stall; a frame written in
 full stays a success. `TestCommandDeadlineStartsAfterEncoding`,
 `TestManagerCommandDeadlineStartsAfterEncoding`, and
 `TestStallKillReportsStallToWriter` pin it.
+
+### P-104 — Tool-call argument deltas bypassed the coalescer
+**Evidence.** #23: the coalescer merged only `text_delta` and
+`thinking_delta`; `toolcall_delta` went down the pass-through branch, so 1000
+argument tokens became 1000 IPC events, each one flushing pending text. On the
+page, `reduceEvent` built a new live message for every one of them, although
+it does not show the arguments, so a `write` or `edit` call streaming a whole
+file re-rendered the chat per token. Nothing read `toolcall_delta`.
+**Rule.** Every per-token `message_update` sub-type is merged in the
+coalescer or not forwarded at all. A merged tool-call delta keeps pi's
+`message_update` shape with the last top-level `usage` (left out when pi sent
+none, never `null`); pi sends `usage` as an object on every update. The page
+skips a store update when an event changes nothing, and compares usage by its
+fields, since `normalizeUsage` returns a new object each time.
+`TestCoalescerMergesToolcallDeltas`, `TestCoalescerToolcallUsageNeverNull`,
+the usage check in `TestAutoTitleRealPi`, and the chat store test "does not
+notify for a tool-call delta that changes nothing it shows" pin it.
