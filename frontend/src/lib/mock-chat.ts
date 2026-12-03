@@ -12,6 +12,57 @@ import type { AgentMessage } from "./pi-types";
 import { oneLineTitle } from "./session-title";
 
 const now = Date.now();
+const atlas = "/Users/you/Projects/atlas";
+const sessionDir = "/Users/you/.pi/agent/sessions/--Users-you-Projects-atlas--";
+const firstSession: Summary = {
+  path: `${sessionDir}/mock.jsonl`,
+  id: "mock-session",
+  title: "Fix cache invalidation on rename",
+  cwd: atlas,
+  createdAt: new Date(now - 1000 * 60 * 12).toISOString(),
+  updatedAt: new Date(now - 1000 * 60 * 9).toISOString(),
+};
+const untitled: Summary = {
+  ...firstSession,
+  id: "mock-untitled",
+  path: `${firstSession.path}.untitled`,
+  title: "",
+};
+
+type MockSession = { summary: Summary; visibility: "history" | "search" | "live" };
+const mockSessions = new Map<string, MockSession>([
+  [firstSession.path, { summary: firstSession, visibility: "history" }],
+  [untitled.path, { summary: untitled, visibility: "search" }],
+]);
+const mockPaths = new Map<string, string>();
+let nextSession = 0;
+
+function sessionAt(path: string): MockSession {
+  const session = mockSessions.get(path);
+  if (!session) throw new Error(`Mock session not found: ${path}`);
+  return session;
+}
+
+export function mockSessionPath(id: string): string | undefined {
+  return mockPaths.get(id);
+}
+
+export function mockRenameSession(id: string, title: string): void {
+  const path = mockSessionPath(id);
+  if (!path) return;
+  const session = sessionAt(path);
+  session.summary = { ...session.summary, title, updatedAt: new Date().toISOString() };
+}
+
+export function mockDeleteSession(path: string): void {
+  mockSessions.delete(path);
+}
+
+export function mockCloseSession(id: string): void {
+  const path = mockSessionPath(id);
+  if (path && mockSessions.get(path)?.visibility === "live") mockSessions.delete(path);
+  mockPaths.delete(id);
+}
 
 const FIRST_PROMPT =
   "The cache invalidation is wrong when a file is renamed. Can you find the cause and fix it?";
@@ -30,6 +81,18 @@ const INSTALL_LOG = [
 ].join("\n");
 
 function mockTranscript(path: string): Transcript {
+  const { summary, visibility } = sessionAt(path);
+  if (visibility === "search") {
+    return {
+      path,
+      id: summary.id,
+      cwd: summary.cwd,
+      name: summary.title,
+      firstMessage: "",
+      leafId: "",
+      entries: [],
+    };
+  }
   const entries: Entry[] = [
     {
       id: "u1",
@@ -221,19 +284,18 @@ function mockTranscript(path: string): Transcript {
   ];
   return {
     path,
-    id: "mock-session",
-    cwd: "/Users/you/Projects/atlas",
-    name: "Fix cache invalidation on rename",
+    id: summary.id,
+    cwd: summary.cwd,
+    name: summary.title,
     firstMessage: oneLineTitle(FIRST_PROMPT),
     leafId: "a3",
     entries,
     // The mock session has earlier pages; the offset counts them down.
-    earlier: { before: "u1", offset: EARLIER_PAGES, header: MOCK_HEADER },
+    earlier: { before: "u1", offset: EARLIER_PAGES, header: summary.id },
     context: { system: 1800, tools: 7400, skills: 900, project: 2200 },
   };
 }
 
-const MOCK_HEADER = "mock-session";
 const EARLIER_PAGES = 3;
 const EARLIER_TURNS = 8;
 
@@ -241,9 +303,9 @@ const EARLIER_TURNS = 8;
  * Reads the mock session like `Sessions.read` and `readAt`: an aborted read
  * rejects with the signal's reason.
  */
-export function mockRead(path: string, signal: AbortSignal): Promise<Transcript> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return Promise.resolve(mockTranscript(path));
+export async function mockRead(path: string, signal: AbortSignal): Promise<Transcript> {
+  if (signal.aborted) throw signal.reason;
+  return mockTranscript(path);
 }
 
 /**
@@ -251,9 +313,15 @@ export function mockRead(path: string, signal: AbortSignal): Promise<Transcript>
  * the shown history. An aborted read rejects, and a cursor from another
  * header fails like a rewritten file, as the Go call does.
  */
-export function mockReadEarlier(cursor: Cursor, signal: AbortSignal): Promise<Page> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  if (cursor.header !== MOCK_HEADER) return Promise.reject(new Error("session history changed"));
+export async function mockReadEarlier(
+  path: string,
+  cursor: Cursor,
+  signal: AbortSignal,
+): Promise<Page> {
+  if (signal.aborted) throw signal.reason;
+  const { summary, visibility } = sessionAt(path);
+  if (visibility === "search" || cursor.header !== summary.id)
+    throw new Error("session history changed");
   const page = cursor.offset;
   const entries: Entry[] = [];
   for (let i = 0; i < EARLIER_TURNS; i++) {
@@ -284,19 +352,19 @@ export function mockReadEarlier(cursor: Cursor, signal: AbortSignal): Promise<Pa
     );
   }
   const earlier =
-    page > 1 ? { before: `p${page}-u0`, offset: page - 1, header: MOCK_HEADER } : undefined;
-  return Promise.resolve({ entries, earlier });
+    page > 1 ? { before: `p${page}-u0`, offset: page - 1, header: cursor.header } : undefined;
+  return { entries, earlier };
 }
 
-export function mockSummary(): Summary {
-  return {
-    path: "/Users/you/.pi/agent/sessions/--Users-you-Projects-atlas--/mock.jsonl",
-    id: "mock-session",
-    title: "Fix cache invalidation on rename",
-    cwd: "/Users/you/Projects/atlas",
-    createdAt: new Date(now - 1000 * 60 * 12).toISOString(),
-    updatedAt: new Date(now - 1000 * 60 * 9).toISOString(),
-  };
+export function mockSummary(path: string): Summary {
+  return { ...sessionAt(path).summary };
+}
+
+export function mockListSessions(workspace: string, limit: number): Summary[] {
+  return [...mockSessions.values()]
+    .filter(({ summary, visibility }) => summary.cwd === workspace && visibility === "history")
+    .slice(0, limit)
+    .map(({ summary }) => ({ ...summary }));
 }
 
 /**
@@ -304,32 +372,51 @@ export function mockSummary(): Summary {
  * (an image-only prompt), whose list title is empty. An aborted search
  * rejects, as the Go call does.
  */
-export function mockSearchSessions(query: string, signal: AbortSignal): Promise<SearchHit[]> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  const hit = mockSummary();
-  return Promise.resolve([
-    { ...hit, snippet: `…${query}…`, role: "assistant" },
-    {
-      ...hit,
-      id: "mock-untitled",
-      path: `${hit.path}.untitled`,
-      title: "",
-      snippet: `…${query}…`,
-      role: "assistant",
-    },
-  ]);
+export async function mockSearchSessions(
+  workspace: string,
+  query: string,
+  limit: number,
+  signal: AbortSignal,
+): Promise<SearchHit[]> {
+  if (signal.aborted) throw signal.reason;
+  return [...mockSessions.values()]
+    .filter(({ summary, visibility }) => summary.cwd === workspace && visibility !== "live")
+    .slice(0, limit)
+    .map(({ summary }) => ({ ...summary, snippet: `…${query}…`, role: "assistant" }));
 }
 
-export function mockStart(req: StartRequest): SessionInfo {
-  const existing = Boolean(req.path);
+export function mockReplaceSession(id: string): SessionInfo {
+  const path = mockSessionPath(id);
+  if (!path) throw new Error(`Mock session is not open: ${id}`);
+  const { cwd } = sessionAt(path).summary;
+  mockCloseSession(id);
+  return mockStart({ cwd }, id);
+}
+
+export function mockStart(req: StartRequest, appId?: string): SessionInfo {
+  const serial = ++nextSession;
+  const id = appId ?? `mock-run-${serial}`;
+  const startedAt = new Date().toISOString();
+  const file = req.path || `${sessionDir}/new-${serial}.jsonl`;
+  if (!req.path) {
+    const summary = {
+      path: file,
+      id: `mock-session-${nextSession}`,
+      title: req.name ?? "",
+      cwd: req.cwd ?? atlas,
+      createdAt: startedAt,
+      updatedAt: startedAt,
+    };
+    mockSessions.set(file, { summary, visibility: "live" });
+  }
+  const { summary, visibility } = sessionAt(file);
+  mockPaths.set(id, file);
   return {
-    id: existing ? "mock-session" : `mock-${Date.now()}`,
-    piSessionId: "01MOCK",
-    file: existing
-      ? "/Users/you/.pi/agent/sessions/--Users-you-Projects-atlas--/mock.jsonl"
-      : `/Users/you/.pi/agent/sessions/--Users-you-Projects-atlas--/new-${Date.now()}.jsonl`,
-    cwd: req.cwd ?? "/Users/you/Projects/atlas",
-    name: existing ? "Fix cache invalidation on rename" : "",
+    id,
+    piSessionId: summary.id,
+    file,
+    cwd: summary.cwd,
+    name: summary.title,
     model: {
       id: "claude-sonnet-4-5",
       name: "Claude Sonnet 4.5",
@@ -344,8 +431,8 @@ export function mockStart(req: StartRequest): SessionInfo {
     streaming: false,
     compacting: false,
     autoCompaction: true,
-    messageCount: 6,
-    startedAt: new Date().toISOString(),
+    messageCount: visibility === "search" ? 0 : 6,
+    startedAt,
   };
 }
 

@@ -80,6 +80,50 @@ test("switches a chat, streams a reply, answers an approval, and opens Settings 
   await expect(page.getByRole("textbox", { name: "让 pi 检查、修改或解释…" })).toBeVisible();
 });
 
+test("renames and deletes a chat in mock history", async ({ page }) => {
+  const original = "Fix cache invalidation on rename";
+  const renamed = "Review cache history";
+  const chat = (name: string) => page.getByRole("treeitem", { name });
+  const actions = page.getByRole("button", { name: "Session actions" });
+  await page.goto(start);
+  await chat(original).click();
+  await expect(page.getByRole("main").getByText("Ready", { exact: true })).toBeVisible();
+
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Rename session…" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename session" });
+  await rename.getByRole("textbox", { name: "Session name" }).fill(renamed);
+  await rename.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rename).toBeHidden();
+  await expect(chat(renamed)).toBeVisible();
+
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Close session" }).click();
+  // The live sidebar row can hide stale history until the chat is closed.
+  await expect(actions).toBeHidden();
+  await expect(chat(original)).toHaveCount(0);
+  await chat(renamed).click();
+  await expect(page.getByRole("main").getByText("Ready", { exact: true })).toBeVisible();
+  await expect(chat(renamed)).toBeVisible();
+
+  await page.keyboard.press("Control+K");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+  await page.keyboard.type("Preview approval");
+  await page.keyboard.press("Enter");
+  const approval = page.getByRole("region", { name: "Approval needed" });
+  await expect(approval).toBeVisible();
+  await approval.getByRole("button", { name: "Deny" }).click();
+  await expect(approval).toBeHidden();
+
+  await chat(renamed).press("Delete");
+  const trash = page.getByRole("button", { name: "Move to Trash" });
+  await trash.click();
+  await expect(trash).toBeHidden();
+  await expect(chat(renamed)).toHaveCount(0);
+  await expect(chat(original)).toHaveCount(0);
+});
+
 test("the start page has no WCAG 2.2 A or AA violations", async ({ page }) => {
   await page.goto(start);
   await expect(composer(page)).toBeVisible();
