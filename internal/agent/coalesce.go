@@ -35,10 +35,11 @@ type toolcallDelta struct {
 }
 
 // coalescer is the single ordered delivery path for a manager's UI events. It
-// turns pi's token-level message updates into at most one text, one
-// thinking, and one tool-call argument event per content block and 16 ms
-// window. Everything else, including status and extension UI events, passes
-// through in order, with pending deltas flushed before it.
+// merges pi's token-level text, thinking, and tool-call argument deltas per
+// content block between flush points: the 16 ms tick, or any other event from
+// any session. Everything else, including status and extension UI events,
+// passes through in order, with pending deltas flushed before it, so a burst
+// of other events also raises the delta rate.
 type coalescer struct {
 	emit      func(Event)
 	in        chan Event
