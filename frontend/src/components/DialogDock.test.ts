@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseApprovalRequest } from "../lib/approval";
 import { setLocale } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
 import type { ExtensionDialog } from "../lib/pi-types";
 import { DialogDock } from "./DialogDock";
 
 afterEach(() => {
   document.body.innerHTML = "";
   setLocale("en");
+  setPlatform("");
 });
 
 async function render(dialog: ExtensionDialog) {
@@ -213,6 +215,41 @@ describe("DialogDock approvals", () => {
     } as ExtensionDialog);
     expect(view.container.textContent).toContain("Choose an answer");
     expect(view.container.querySelector("input")).not.toBeNull();
+    await view.unmount();
+  });
+});
+
+describe("DialogDock text answers", () => {
+  it.each([
+    ["darwin", { metaKey: true }, { ctrlKey: true }],
+    ["linux", { ctrlKey: true }, { metaKey: true }],
+  ])("sends with the platform Mod+Enter only (%s)", async (platform, modifier, other) => {
+    setPlatform(platform);
+    const view = await render({
+      type: "extension_ui_request",
+      id: "e1",
+      method: "editor",
+      title: "Edit the plan",
+    } as ExtensionDialog);
+    const textarea = view.container.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        textarea,
+        "new plan",
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const press = (init: KeyboardEventInit) =>
+      act(async () => {
+        textarea.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    await press(other);
+    await press({ ...modifier, altKey: true });
+    expect(view.onRespond).not.toHaveBeenCalled();
+    await press(modifier);
+    expect(view.onRespond).toHaveBeenCalledWith({ value: "new plan" });
     await view.unmount();
   });
 });

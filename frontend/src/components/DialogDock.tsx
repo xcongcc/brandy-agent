@@ -16,7 +16,7 @@ import {
 import { crashCheck } from "../lib/crash-switch";
 import { isImeEnter } from "../lib/ime";
 import { t } from "../lib/i18n";
-import { formatShortcut } from "../lib/platform";
+import { formatShortcut, matchesShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 
@@ -201,7 +201,7 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeEnter(e)) {
+                  if (matchesShortcut(e.nativeEvent, "Mod+Enter") && !isImeEnter(e)) {
                     e.preventDefault();
                     submitText();
                   }

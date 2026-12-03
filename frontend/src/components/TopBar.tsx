@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { t, type MessageKey } from "../lib/i18n";
 import { pathName } from "../lib/paths";
+import { shortcuts } from "../app/shortcuts";
 import { formatShortcut } from "../lib/platform";
 import type { RunState, Workspace } from "../lib/types";
 import { useWidthStage } from "../lib/use-width-stage";
@@ -142,11 +143,13 @@ export function TopBar({
           >
             <Search size={12} aria-hidden />
             <span className={tight ? "sr-only" : "whitespace-nowrap"}>{t("Commands")}</span>
-            {tight ? null : <Kbd className="ml-0.5">{formatShortcut("Mod+K")}</Kbd>}
+            {tight ? null : (
+              <Kbd className="ml-0.5">{formatShortcut(shortcuts.commandPalette)}</Kbd>
+            )}
           </TooltipTrigger>
           <TooltipContent side="bottom" className="flex items-center gap-1.5">
             {t("Command palette")}
-            <Kbd>{formatShortcut("Mod+K")}</Kbd>
+            <Kbd>{formatShortcut(shortcuts.commandPalette)}</Kbd>
           </TooltipContent>
         </Tooltip>
 

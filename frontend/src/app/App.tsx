@@ -92,6 +92,7 @@ import {
   type Theme,
   type Workspace,
 } from "../lib/types";
+import { shortcutCommand, shortcuts } from "./shortcuts";
 
 const LoginDialog = lazy(() =>
   import("../components/LoginDialog").then((m) => ({ default: m.LoginDialog })),
@@ -891,44 +892,14 @@ export function App() {
         }
         return;
       }
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      const key = e.key.toLowerCase();
-      if (key === "k") {
-        e.preventDefault();
-        setPaletteOpen(true);
-      } else if (key === "b") {
-        e.preventDefault();
-        toggleSidebar();
-      } else if (key === "g" && e.shiftKey) {
-        e.preventDefault();
-        toggleRight();
-      } else if (key === "t" && e.shiftKey) {
-        e.preventDefault();
-        setTreeOpen(true);
-      } else if (key === "c" && e.shiftKey) {
-        e.preventDefault();
-        void handleCompact();
-      } else if (key === "m" && e.shiftKey) {
-        e.preventDefault();
-        setModelPickerOpen(true);
-      } else if (e.key === ",") {
-        e.preventDefault();
-        setSettingsOpen(true);
-      } else if (key === "n") {
-        e.preventDefault();
-        void handleNewChat();
-      } else if (key === "o") {
-        e.preventDefault();
-        void handleOpenProject();
-      } else if (key === "f" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        requestFind();
-      }
+      const command = shortcutCommand(e);
+      if (!command) return;
+      e.preventDefault();
+      runMenu(command);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleNewChat, handleOpenProject, handleCompact, requestFind, stop]);
+  }, [runMenu, stop]);
 
   const chooseTheme = useCallback(
     (next: Theme) =>
@@ -960,7 +931,7 @@ export function App() {
         label: "New chat",
         group: "Session",
         icon: Plus,
-        shortcut: formatShortcut("Mod+N"),
+        shortcut: formatShortcut(shortcuts.newChat),
         run: () => void handleNewChat(),
       },
       {
@@ -968,7 +939,7 @@ export function App() {
         label: "Open project…",
         group: "Workspace",
         icon: FolderOpen,
-        shortcut: formatShortcut("Mod+O"),
+        shortcut: formatShortcut(shortcuts.openProject),
         run: () => void handleOpenProject(),
       },
       {
@@ -983,7 +954,7 @@ export function App() {
         label: "Session tree…",
         group: "Session",
         icon: GitBranch,
-        shortcut: formatShortcut("Mod+Shift+T"),
+        shortcut: formatShortcut(shortcuts.sessionTree),
         run: () => setTreeOpen(true),
       },
       {
@@ -991,7 +962,7 @@ export function App() {
         label: "Find in chat…",
         group: "Session",
         icon: Search,
-        shortcut: formatShortcut("Mod+F"),
+        shortcut: formatShortcut(shortcuts.find),
         run: requestFind,
       },
       {
@@ -1006,7 +977,7 @@ export function App() {
         label: "Compact context",
         group: "Session",
         icon: Minimize2,
-        shortcut: formatShortcut("Mod+Shift+C"),
+        shortcut: formatShortcut(shortcuts.compact),
         run: () => void handleCompact(),
       },
       {
@@ -1044,7 +1015,7 @@ export function App() {
         label: "Model & thinking…",
         group: "Preferences",
         icon: Sparkles,
-        shortcut: formatShortcut("Mod+Shift+M"),
+        shortcut: formatShortcut(shortcuts.modelPicker),
         run: () => setModelPickerOpen(true),
       },
       {
@@ -1080,7 +1051,7 @@ export function App() {
         label: "Open settings",
         group: "Preferences",
         icon: Settings2,
-        shortcut: formatShortcut("Mod+,"),
+        shortcut: formatShortcut(shortcuts.settings),
         run: () => setSettingsOpen(true),
       },
       {
@@ -1088,7 +1059,7 @@ export function App() {
         label: "Toggle sidebar",
         group: "View",
         icon: PanelLeft,
-        shortcut: formatShortcut("Mod+B"),
+        shortcut: formatShortcut(shortcuts.toggleSidebar),
         run: toggleSidebar,
       },
       {
@@ -1096,7 +1067,7 @@ export function App() {
         label: "Toggle changes panel",
         group: "View",
         icon: PanelRight,
-        shortcut: formatShortcut("Mod+Shift+G"),
+        shortcut: formatShortcut(shortcuts.toggleChanges),
         run: toggleRight,
       },
       {

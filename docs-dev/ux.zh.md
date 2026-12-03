@@ -165,7 +165,7 @@ brandy 是安静、快速、原生感的 Coding Agent。它不是 IDE，也不�
 
 ## 键盘
 
-在 Windows 和 Linux 上，应用把 `⌘` 显示为 `Ctrl`，把 `⇧` 显示为 `Shift`（`lib/platform.ts`）。
+在 Windows 和 Linux 上，应用把 `⌘` 显示为 `Ctrl`，把 `⇧` 显示为 `Shift`（`lib/platform.ts`）。匹配按键也是如此：只有 macOS 上 `⌘` 是 Command，Ctrl+B、Ctrl+F、Ctrl+K 等 Ctrl+字母键在输入框中仍用于文本编辑；AltGr 等多余的修饰键不会触发快捷键（`matchesShortcut`，P-091）。
 
 - `⌘K` 命令面板。
 - `⌘N`、`⌘O`、`⌘W`、`⌘,`。

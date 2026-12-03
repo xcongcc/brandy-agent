@@ -165,7 +165,7 @@ Icons:
 
 ## Keyboard
 
-On Windows and Linux the app shows `Ctrl` for `⌘` and `Shift` for `⇧` (`lib/platform.ts`).
+On Windows and Linux the app shows `Ctrl` for `⌘` and `Shift` for `⇧` (`lib/platform.ts`). It matches the same way: `⌘` is Command only on macOS, where Ctrl+B, Ctrl+F, Ctrl+K, and the other Ctrl+letter keys stay text editing in fields, and extra modifiers such as AltGr do not fire a shortcut (`matchesShortcut`, P-091).
 
 - `⌘K` command palette.
 - `⌘N`, `⌘O`, `⌘W`, `⌘,`.

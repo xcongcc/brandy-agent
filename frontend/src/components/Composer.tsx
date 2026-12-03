@@ -30,7 +30,7 @@ import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import type { ContextBreakdown } from "../mygo";
 import type { Attachment, CommandInfo } from "../lib/pi-types";
-import { formatShortcut } from "../lib/platform";
+import { formatShortcut, matchesShortcut } from "../lib/platform";
 import { useWidthStage } from "../lib/use-width-stage";
 import type { PermissionPolicy } from "../lib/types";
 import type { PermissionOff } from "../lib/permission-mode";
@@ -413,7 +413,7 @@ export function Composer({
                 }
               }
               if (e.key === "Enter" && !e.shiftKey) {
-                if (!sendOnEnter && !(e.metaKey || e.ctrlKey)) return;
+                if (!sendOnEnter && !matchesShortcut(e.nativeEvent, "Mod+Enter")) return;
                 e.preventDefault();
                 if (canSend) onSubmit();
               }
