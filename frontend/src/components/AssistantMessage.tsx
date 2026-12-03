@@ -19,7 +19,7 @@ import { crashCheck } from "../lib/crash-switch";
 import { messageTime } from "../lib/format";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { foldsSteps as foldsToolSteps } from "../lib/transcript-search";
-import { t } from "../lib/i18n";
+import { getLocale, t } from "../lib/i18n";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { ToolCard } from "./ToolCard";
 
@@ -28,7 +28,7 @@ const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markd
 type AssistantItem = Extract<ChatItem, { kind: "assistant" }>;
 
 /** A tool card behind its own error boundary; the rest of the message keeps rendering. */
-export function ToolCardBoundary({ tool }: { tool: ToolBlock }) {
+export function ToolCardBoundary({ tool, stopped }: { tool: ToolBlock; stopped?: boolean }) {
   return (
     <ErrorBoundary
       region="tool-card"
@@ -41,7 +41,7 @@ export function ToolCardBoundary({ tool }: { tool: ToolBlock }) {
         />
       )}
     >
-      <ToolCard tool={tool} />
+      <ToolCard tool={tool} stopped={stopped} />
     </ErrorBoundary>
   );
 }
@@ -64,6 +64,8 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
   // answer, and a live one is still changing, so neither offers it.
   const markdown = item.live || foldsSteps ? "" : text;
   const canCopy = markdown.trim() !== "";
+  // A call still without a result in a stopped or failed message never runs again.
+  const stopped = item.stopReason === "aborted" || item.stopReason === "error";
   const thinkingIndex = item.blocks.findIndex((block) => block.kind === "thinking" && block.text);
   const time = messageTime(item.timestamp);
   const stopLabel =
@@ -98,6 +100,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
                     <Markdown
                       text={block.text}
                       streaming={item.live && i === item.blocks.length - 1}
+                      locale={getLocale()}
                     />
                   </Suspense>
                 </ErrorBoundary>
@@ -125,7 +128,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
               />
             );
           }
-          return <ToolCardBoundary key={block.id || i} tool={block} />;
+          return <ToolCardBoundary key={block.id || i} tool={block} stopped={stopped} />;
         })}
         {item.error ? (
           <Bubble variant="destructive" className="my-2 max-w-full">

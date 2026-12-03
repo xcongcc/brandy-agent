@@ -15,9 +15,9 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("../lib/toast", () => ({ toast }));
 
 vi.mock("./ToolCard", () => ({
-  ToolCard: ({ tool }: { tool: ToolBlock }) => {
+  ToolCard: ({ tool, stopped }: { tool: ToolBlock; stopped?: boolean }) => {
     if (tool.id === control.failTool) throw new Error("tool card failed");
-    return `card ${tool.name}`;
+    return `card ${tool.name}${stopped ? " stopped" : ""}`;
   },
 }));
 vi.mock("./Markdown", () => ({
@@ -245,7 +245,11 @@ describe("AssistantMessage semantics", () => {
     const time = messageTime(timestamp);
     const container = await render(answer({ timestamp }));
     const article = getByRole(container, "article", { name: `pi, ${time}` });
-    expect(getByRole(article, "heading", { level: 2, name: `pi, ${time}` })).toBeDefined();
+    const heading = getByRole(article, "heading", { level: 2, name: `pi, ${time}` });
+    // Hidden but selectable text would end up in copied chat text.
+    expect(heading.className.split(" ")).toEqual(
+      expect.arrayContaining(["sr-only", "select-none"]),
+    );
     // The name keeps the visible label, so speech input can say "Copy".
     expect(getByRole(article, "button", { name: "Copy reply" }).textContent).toBe("Copy");
   });
@@ -261,5 +265,23 @@ describe("AssistantMessage semantics", () => {
     const zh = await render(answer({ timestamp }));
     expect(getByRole(zh, "article", { name: `pi，${messageTime(timestamp)}` })).toBeDefined();
     expect(getByRole(zh, "button", { name: "复制回复" })).toBeDefined();
+  });
+});
+
+describe("AssistantMessage stopped tool calls", () => {
+  it("marks its tool calls stopped when the message was stopped or failed", async () => {
+    for (const [stopReason, stopped] of [
+      ["aborted", true],
+      ["error", true],
+      ["length", false],
+      [undefined, false],
+    ] as const) {
+      const container = await render({ ...message(), stopReason });
+      const text = container.textContent ?? "";
+      expect(text.includes("card bash stopped"), String(stopReason)).toBe(stopped);
+      await act(async () => root!.unmount());
+      root = null;
+      container.remove();
+    }
   });
 });

@@ -26,7 +26,8 @@ import type { AssistantBlock, ToolBlock, ToolResultView } from "../lib/transcrip
 import { toolTarget } from "../lib/transcript";
 import { DiffView } from "./DiffView";
 
-export function ToolCard({ tool }: { tool: ToolBlock }) {
+/** `stopped`: the message ended (stopped or failed), so a call without a result is not running. */
+export function ToolCard({ tool, stopped = false }: { tool: ToolBlock; stopped?: boolean }) {
   crashCheck("tool", tool.id);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -36,7 +37,9 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   if (questions.length > 0) return <QuestionCard tool={tool} questions={questions} />;
   const result = tool.result;
   const run = tool.run;
-  const running = !result && (!run || run.running);
+  const unfinished = !result && (!run || run.running);
+  const running = unfinished && !stopped;
+  const halted = unfinished && stopped;
   const failed = result?.isError || run?.isError;
   const output = result?.text || run?.text || "";
   const details = result?.details as { diff?: string; patch?: string } | undefined;
@@ -47,7 +50,13 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   const hasBody = Boolean(output || diff || result?.images.length || Object.keys(tool.args).length);
   const longOutput = output.length > 900 || output.split("\n").length > 12;
   // The icon alone does not tell a screen reader whether the call failed.
-  const status = running ? t("Running") : failed ? t("Failed") : t("Completed");
+  const status = running
+    ? t("Running")
+    : halted
+      ? t("Stopped")
+      : failed
+        ? t("Failed")
+        : t("Completed");
   const header = (
     <>
       <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-canvas text-subtle">
@@ -64,12 +73,15 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
       <span className="flex shrink-0 items-center gap-1.5 text-micro text-faint">
         {running ? (
           <span className="size-2.5 animate-spin rounded-full border border-border-strong border-t-brand" />
+        ) : halted ? (
+          <span aria-hidden="true">{status}</span>
         ) : failed ? (
           <CircleAlert size={12} className="text-danger" />
         ) : (
           <Check size={12} className="text-success" />
         )}
-        <span data-tool-status className="sr-only">
+        {/* Not selectable, so copying the chat does not pick up the status. */}
+        <span data-tool-status className="sr-only select-none">
           {status}
         </span>
         {result?.durationMs != null ? <span>{result.durationMs}ms</span> : null}

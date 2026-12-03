@@ -957,5 +957,6 @@ way without the range extractor.
 **Rule.** The transcript passes a `rangeExtractor` that adds the row holding
 focus to the virtualizer's window. It records the row's index and item id on
 `focusin` in a ref (no per-row subscription and no extra render) and clears it
-when focus leaves the list. The same test bounds the mounted rows to the window
+when focus leaves the list. The index is only a hint: when the rows shift (a
+standalone result row folds into its call), the extractor finds the row by id. The same test bounds the mounted rows to the window
 plus that one row.

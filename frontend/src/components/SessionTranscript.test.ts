@@ -502,7 +502,10 @@ describe("transcript semantics", () => {
     const time = messageTime("2026-01-01T09:30:00Z");
     const container = await renderTranscript(users(1));
     const article = getByRole(container, "article", { name: `You, ${time}` });
-    expect(getByRole(article, "heading", { level: 2, name: `You, ${time}` })).toBeDefined();
+    const heading = getByRole(article, "heading", { level: 2, name: `You, ${time}` });
+    expect(heading.className.split(" ")).toEqual(
+      expect.arrayContaining(["sr-only", "select-none"]),
+    );
     expect(getByRole(article, "button", { name: "Copy message" }).textContent).toBe("Copy");
     expect(getByRole(article, "button", { name: "Fork from here" })).toBeDefined();
     await act(async () => setLocale("zh"));
@@ -561,5 +564,40 @@ describe("transcript semantics", () => {
     await act(async () => {});
     expect(container.querySelector('[data-index="299"]')).toBeNull();
     expect(container.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(bound);
+  });
+});
+
+describe("focused row after the list shifts", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
+
+  const session = { status: "ready", truncated: false } as unknown as ChatSession;
+
+  it("keeps the focused message when an earlier row is removed", async () => {
+    const items: ChatItem[] = Array.from({ length: 300 }, (_, i) => ({
+      kind: "user" as const,
+      id: `u${i}`,
+      text: `message ${i}`,
+      images: [],
+    }));
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const draw = (list: ChatItem[]) =>
+      act(async () => root!.render(createElement(SessionTranscript, { session, items: list })));
+    await draw(items);
+    const scroller = getByRole(container, "region", { name: "Messages" });
+    const copy = getByRole(container.querySelector<HTMLElement>('[data-index="299"]')!, "button", {
+      name: "Copy message",
+    });
+    await act(async () => copy.focus());
+
+    // A standalone result row folded into its call: the rows after it shift by one.
+    await draw(items.slice(1));
+    await act(async () => scroller.scrollTo({ top: 0 }));
+    await act(async () => {});
+    expect(copy.isConnected).toBe(true);
+    expect(document.activeElement).toBe(copy);
+    expect(copy.closest("[data-index]")?.getAttribute("data-index")).toBe("298");
   });
 });

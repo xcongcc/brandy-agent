@@ -18,12 +18,12 @@ afterEach(() => {
   setLocale("en");
 });
 
-async function render(tool: ToolBlock) {
+async function render(tool: ToolBlock, stopped?: boolean) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(createElement(ToolCard, { tool }));
+    root.render(createElement(ToolCard, { tool, stopped }));
   });
   return { container, unmount: () => act(async () => root.unmount()) };
 }
@@ -119,7 +119,10 @@ describe("ToolCard semantics", () => {
       const view = await render(block);
       const header = getByRole(view.container, "button", { name: /Shell/ });
       expect(header.querySelector("[data-tool-status]")?.textContent).toBe(status);
-      expect(header.querySelector("[data-tool-status]")?.className).toContain("sr-only");
+      const statusClasses = header.querySelector("[data-tool-status]")?.className.split(" ");
+      expect(statusClasses).toContain("sr-only");
+      // Hidden text that is selectable ends up in copied chat text.
+      expect(statusClasses).toContain("select-none");
       await view.unmount();
       view.container.remove();
     }
@@ -151,5 +154,31 @@ describe("ToolCard semantics", () => {
       getByRole(view.container, "button", { name: "Show less" }).getAttribute("aria-expanded"),
     ).toBe("true");
     await view.unmount();
+  });
+});
+
+describe("ToolCard in a stopped message", () => {
+  it("reads Stopped without a spinner when the message ended before the result", async () => {
+    const view = await render(tool, true);
+    const header = getByRole(view.container, "button", { name: /Shell/ });
+    expect(header.querySelector("[data-tool-status]")?.textContent).toBe("Stopped");
+    expect(header.textContent).toContain("Stopped");
+    expect(header.querySelector(".animate-spin")).toBeNull();
+    await view.unmount();
+    view.container.remove();
+
+    // A result that arrived before the stop keeps its own status.
+    const done = await render(
+      { ...tool, result: { id: "c1", name: "bash", text: "ok", images: [], isError: false } },
+      true,
+    );
+    expect(done.container.querySelector("[data-tool-status]")?.textContent).toBe("Completed");
+    await done.unmount();
+    done.container.remove();
+
+    const live = await render(tool);
+    expect(live.container.querySelector("[data-tool-status]")?.textContent).toBe("Running");
+    expect(live.container.querySelector(".animate-spin")).not.toBeNull();
+    await live.unmount();
   });
 });

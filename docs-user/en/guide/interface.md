@@ -63,7 +63,7 @@ The transcript shows the current session.
 
 Long sessions use a virtual list. brandy renders only the messages near the visible area.
 
-With a screen reader, each message is announced with its author and time ("You, 09:30" or "pi, 09:31"), and you can move between messages by heading. Press Tab to reach the message list, then scroll it with the arrow keys, Page Up, Page Down, Home, and End. The Copy buttons are read as "Copy message" and "Copy reply", and a tool card reads its status (Running, Failed, or Completed) and whether it is expanded.
+With a screen reader, each message is announced with its author and time ("You, 09:30" or "pi, 09:31"), and you can move between messages by heading. Press Tab to reach the message list, then scroll it with the arrow keys, Page Up, Page Down, Home, and End. The Copy buttons are read as "Copy message" and "Copy reply", and a tool card reads its status (Running, Failed, or Completed) and whether it is expanded. A tool call that was cut off when you stopped the reply shows Stopped.
 
 ### Find in chat
 

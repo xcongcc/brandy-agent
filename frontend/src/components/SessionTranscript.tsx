@@ -53,20 +53,32 @@ export function SessionTranscript({
   const hasItems = items.length > 0;
   // The row that holds keyboard focus stays mounted when it scrolls out of the
   // window, or its focused Copy or Fork button would drop focus to the page
-  // (P-095). Refs, so the extractor stays stable and the window is not
-  // recomputed on every render.
+  // (P-095). Focus is tracked in a ref, so focus moves render nothing.
   const itemsRef = useRef(items);
   const focusedRow = useRef<{ index: number; id: string } | null>(null);
   useLayoutEffect(() => {
     itemsRef.current = items;
   }, [items]);
-  const rangeExtractor = useCallback((range: Range) => {
-    const indexes = defaultRangeExtractor(range);
-    const focused = focusedRow.current;
-    if (!focused || itemsRef.current[focused.index]?.id !== focused.id) return indexes;
-    if (indexes.includes(focused.index)) return indexes;
-    return [...indexes, focused.index].sort((a, b) => a - b);
-  }, []);
+  // Depends on items: the window is computed during render, before the
+  // layout effect above updates the ref.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      const focused = focusedRow.current;
+      if (!focused) return indexes;
+      // Rows shift when a standalone result row is folded into its call, so
+      // the index is a hint and the id decides.
+      let index = focused.index;
+      if (items[index]?.id !== focused.id) {
+        index = items.findIndex((item) => item.id === focused.id);
+        if (index < 0) return indexes;
+        focusedRow.current = { index, id: focused.id };
+      }
+      if (indexes.includes(index)) return indexes;
+      return [...indexes, index].sort((a, b) => a - b);
+    },
+    [items],
+  );
   const trackFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const row = (event.target as Element).closest<HTMLElement>("[data-index]");
     const index = row ? Number(row.dataset.index) : -1;
