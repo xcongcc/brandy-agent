@@ -1124,3 +1124,23 @@ caller's error and the exit report both name the stall; a frame written in
 full stays a success. `TestCommandDeadlineStartsAfterEncoding`,
 `TestManagerCommandDeadlineStartsAfterEncoding`, and
 `TestStallKillReportsStallToWriter` pin it.
+
+### P-105 — Superseded palette searches kept decoding every session
+**Evidence.** #22: with 150 sessions of about 1.8 MB in one workspace, a
+palette query that matched nothing took 4.9–5.7 s on a 2 vCPU development host
+(6.7–16.8 s under load), 85% of it in `encoding/json`, which decoded each line
+three to four times. `Sessions.Search` took no context and the page passed no
+signal, so every debounced keystroke (180 ms) started another full scan while
+the superseded ones ran to completion.
+**Rule.** An interactive query takes the call's context, and the page aborts
+it when a newer query, a closed surface, or another workspace supersedes it
+(`.with({ signal })`, as `PiConfig.listModels`). A loop that reads files
+checks the context before each read and caps a read (64 KB in `Search`).
+Filter raw bytes before decoding JSON, and keep the filter from rejecting a
+real match: lower-case into a separate buffer and decode the original bytes;
+skip the filter for a query that holds a character JSON escapes (`"`, `\`,
+control characters) or U+FFFD; decode a session that holds a real escape of
+any other character; and handle the runes outside ASCII that lower-case to
+ASCII (U+212A, U+0130). `TestSearchStopsReadingAfterCancel`,
+`TestSearchPrefilterNeverRejectsAMatch`, and
+`TestSearchDecodesOnlyCandidateSessions` pin it.
