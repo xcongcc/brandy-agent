@@ -34,7 +34,7 @@ var rpcCommands = map[string]string{
 	"clear_queue":                   "TestStartAndInspectRealPi",
 	"abort":                         "TestStartAndInspectRealPi",
 	"abort_retry":                   "TestStartAndInspectRealPi",
-	"export_html":                   "TestStartAndInspectRealPi",
+	"export_html":                   "TestAutoTitleRealPi",
 	"prompt":                        "TestAutoTitleRealPi",
 	"set_model":                     "TestAutoTitleRealPi",
 	"compact":                       "TestAutoTitleRealPi",
@@ -46,10 +46,19 @@ var rpcCommands = map[string]string{
 // realPiTests is the -run pattern of scripts/test-real-pi.sh.
 var realPiTests = regexp.MustCompile(`RealPi|RealCompanion`)
 
+// refusals lists the only pi errors a real pi test accepts, by command:
+// commands that pi refuses in the small sessions the tests build. Every
+// other command must succeed.
+var refusals = map[string]string{
+	"compact": "Nothing to compact (session too small)",
+}
+
 // TestRPCCommandsAreContractTested fails when non-test code in this package
-// builds a command whose type is not a string literal, or one that has no
-// row in rpcCommands. It looks at every map[string]any (or
-// map[string]interface{}) composite literal with a "type" key.
+// builds a command the guard cannot read, or one that has no row in
+// rpcCommands. It reads every map[string]any (or map[string]interface{})
+// composite literal: each key must be a string literal, and a "type" value
+// must be one too. Setting "type" by index (command["type"] = x) fails, since
+// the guard cannot see the value.
 func TestRPCCommandsAreContractTested(t *testing.T) {
 	fset := token.NewFileSet()
 	paths, err := filepath.Glob("*.go")
@@ -94,6 +103,20 @@ type commandProblem struct {
 func commandTypes(file *ast.File, sent map[string]bool) []commandProblem {
 	var problems []commandProblem
 	ast.Inspect(file, func(n ast.Node) bool {
+		if assign, ok := n.(*ast.AssignStmt); ok {
+			for _, lhs := range assign.Lhs {
+				index, ok := lhs.(*ast.IndexExpr)
+				if !ok {
+					continue
+				}
+				if key, ok := index.Index.(*ast.BasicLit); ok && key.Kind == token.STRING {
+					if name, _ := strconv.Unquote(key.Value); name == "type" {
+						problems = append(problems, commandProblem{lhs.Pos(), `"type" is set by index; put it in the command literal so rpcCommands can check it`})
+					}
+				}
+			}
+			return true
+		}
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok || !isAnyMap(lit.Type) {
 			return true
@@ -105,6 +128,7 @@ func commandTypes(file *ast.File, sent map[string]bool) []commandProblem {
 			}
 			key, ok := kv.Key.(*ast.BasicLit)
 			if !ok || key.Kind != token.STRING {
+				problems = append(problems, commandProblem{kv.Key.Pos(), "map key is not a string literal, so the guard cannot tell whether it sets the command type"})
 				continue
 			}
 			if name, _ := strconv.Unquote(key.Value); name != "type" {
@@ -197,9 +221,8 @@ func newContract(t *testing.T) *contract {
 	return c
 }
 
-// check records command and fails t (the test or one of its subtests) unless pi accepted the command or
-// refused it with an error of its own. "Unknown command" means pi no longer
-// knows the type.
+// check records command and fails t (the test or one of its subtests) unless
+// pi accepted the command or refused it with the exact error refusals lists.
 func (c *contract) check(t *testing.T, command string, err error) {
 	t.Helper()
 	if _, ok := rpcCommands[command]; !ok {
@@ -215,10 +238,14 @@ func (c *contract) check(t *testing.T, command string, err error) {
 	if !errors.As(err, &cmdErr) {
 		t.Fatalf("%s: %v", command, err)
 	}
-	if strings.Contains(cmdErr.Message, "Unknown command") {
+	if cmdErr.Message == "Unknown command: "+command {
 		t.Fatalf("pi does not know %s: %v", command, err)
 	}
-	t.Logf("%s: pi refused it with its own error, which is accepted: %v", command, err)
+	if want, ok := refusals[command]; ok && cmdErr.Message == want {
+		t.Logf("%s: pi refused it as expected: %v", command, err)
+		return
+	}
+	t.Fatalf("%s failed: %v", command, err)
 }
 
 // checkStateKeys fails when pi's raw get_state data lacks a field that

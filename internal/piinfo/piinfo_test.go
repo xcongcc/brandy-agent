@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/probetest"
 )
 
@@ -101,19 +101,15 @@ func TestDiscoverExplicitDoesNotFallBack(t *testing.T) {
 	}
 }
 
+// TestDiscoverFindsBunInstall installs pi as Bun does into a custom
+// BUN_INSTALL: bin/pi, or bin/pi.exe on Windows.
 func TestDiscoverFindsBunInstall(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix Bun symlink fixture")
-	}
-	self := useVersionFixture(t, "1.7.0")
+	useVersionFixture(t, "1.7.0")
 	bun := t.TempDir()
 	if err := os.Mkdir(filepath.Join(bun, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(bun, "bin", "pi")
-	if err := os.Symlink(self, path); err != nil {
-		t.Fatal(err)
-	}
+	path := pitest.Copy(t, filepath.Join(bun, "bin", "pi"))
 	t.Setenv("BUN_INSTALL", bun)
 	t.Setenv("BRANDY_AGENT_PI", "")
 	t.Setenv("PATH", t.TempDir())
@@ -124,9 +120,6 @@ func TestDiscoverFindsBunInstall(t *testing.T) {
 }
 
 func TestCheckReturnsWhenBackgroundChildHoldsOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script fixture")
-	}
 	type result struct {
 		st  Status
 		err error

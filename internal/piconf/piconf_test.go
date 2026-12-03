@@ -1059,9 +1059,6 @@ func TestFingerprintIgnoresProjectMCPOverrides(t *testing.T) {
 }
 
 func TestModelsUsesResolvedExecutable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script fixture")
-	}
 	type result struct {
 		models []AvailableModel
 		err    error

@@ -146,7 +146,7 @@ bun install --minimum-release-age=604800 --ignore-scripts
 - 任何 `bun audit` 公告；
 - `scripts/audit-allow.txt` 中的条目没有跟踪 issue 链接，或对应的公告已不再报告。
 
-扫描依赖网络和在线数据库，所以不在 `scripts/check.sh` 和提交 hook 中。`.github/workflows/security.yml` 在修改 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/` 或扫描本身的 PR 上运行，在每次推送 `main` 时运行，每周一 01:23 UTC 运行，也可手动运行。`Security` 检查失败时不能合并。新公告会在 `main` 和每周运行中出现，修复它（通常是 Dependabot 安全 PR 或 `bun audit fix`），或登记确认。定时运行失败的通知发给最后修改 cron 行的用户。网络错误会让运行失败，重新运行即可。
+扫描依赖网络和在线数据库，所以不在 `scripts/check.sh` 和提交 hook 中。`.github/workflows/security.yml` 在修改 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/` 或扫描本身的 PR 上运行，在每次推送 `main` 时运行，每周一 01:23 UTC 运行，也可手动运行。PR 触发 `Security` 工作流时，须等它通过再合并。这是项目规则，不是 GitHub 的必需状态检查。新公告会在 `main` 和每周运行中出现，修复它（通常是 Dependabot 安全 PR 或 `bun audit fix`），或登记确认。定时运行失败的通知发给最后修改 cron 行的用户。网络错误会让运行失败，重新运行即可。
 
 只有暂时无法修复的公告才登记确认。在 `scripts/audit-allow.txt` 中加一行：
 
@@ -304,6 +304,8 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
 
 以下规则适用于所有合入 `main` 的 PR，包括 Dependabot PR。
 
+使用 [PR 模板](../.github/pull_request_template.md)记录文档变更、验证结果和未能验证的项目。
+
 - 只用 **Squash and merge** 合并。squash 后的提交标题遵循 [`AGENTS.md`](../AGENTS.md) 的提交规则；不使用合并提交或 rebase 合并。
 - PR 最新提交上的每个必需检查都通过后才能合并。被取消或跳过的运行不算通过，需要重新运行。必需检查来自 `.github/workflows/ci.yml`，每个 pull request 都会运行：
   - `go`
@@ -324,9 +326,10 @@ CI 工作流本身不会阻止合并。上述规则要由仓库管理员完成�
 3. Settings → Rules → Rulesets（或 Branches → Branch protection rule）为 `main` 设置：
    - 合并前必须通过 pull request；
    - 要求状态检查通过，勾选「Require branches to be up to date before merging」，并添加上面列出的十个检查（`go`、`frontend`、`windows-go`、`package-macos` 和六个 `cross-build (…)`）。不要添加 `audit`；
-   - 禁止强制推送和删除 `main`。
+   - 禁止强制推送和删除 `main`；
+   - 分支保护也适用于管理员，与 `main` 的现行规则一致。
 
-`scripts/release.sh` 直接把发布提交和标签推送到 `main`（见[发布](release.zh.md)）。由于规则集要求 pull request 和状态检查，需要为执行发布的维护者添加绕过。
+`scripts/release.sh` 直接把发布提交和标签推送到 `main`（见[发布](release.zh.md)）。直接推送到受保护的 `main` 需要为发布维护者明确配置绕过权限。运行发布脚本前先核对该权限；分支保护对管理员生效时，仅有管理员权限还不够。
 
 ## 构建本地应用
 

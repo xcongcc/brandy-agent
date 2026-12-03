@@ -148,11 +148,13 @@ go test ./internal/...
 
 `agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
-`shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
+`shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。在 Windows 上，假 pi 自己启动这个进程，它继承 pi 的输出句柄，两者都通过回环监听向测试报告；登录 shell 探测在那里不做任何事。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
 
 Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
 
 夹具不假定宿主的目录布局。工作区到达 brandy 时已解析符号链接，所以 `trust`、`mcp`、`piconf` 的测试在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`，此后 `t.TempDir` 返回规范路径（macOS 上不是 `/var`，Windows 上不是 `RUNNER~1` 这类 8.3 短名）。`ostest.SetHome` 设置 `HOME`，在 Windows 上还设置 `os.UserHomeDir` 读取的 `USERPROFILE`。`ostest.JSONPath` 给写入 JSON 夹具的路径加引号并转义，因为 Windows 路径含反斜杠。`agent` 中 pi 的工作目录来自 `workDir`，它在删除目录之前先停止管理器的会话：Windows 无法删除正在运行的进程的工作目录。`gitx` 集成测试使用 `isolatedGit`，Git for Windows 系统配置中的 `core.autocrlf` 就不会改写测试文件。
+
+`internal/permtest` 在测试的剩余时间内收回访问权限：`DenyRead` 让文件不可读，`DenyWrite` 禁止在目录中新建条目。在 Unix 上它修改权限位，以 root 运行时跳过；在 Windows 上它在访问控制列表中为当前用户加一条拒绝项，对 CI 运行器这样的管理员同样生效，并在此期间关闭进程的备份特权（P-101）。两种情况下访问仍然可行时都让测试失败，并在清理时恢复原来的权限位或列表。`internal/gittest.OnPath` 为 `files` 和 `gitx` 的信任测试在 `PATH` 最前面放一个假 git：名为 `git` 的测试二进制副本（Windows 上为 `git.exe`，那里名为 `git` 的 shell 脚本永远不会被找到），它记录参数，然后失败或调用真实的 git。brandy 每条命令都在 `PATH` 上查找 git，所以假 git 能看到每次调用。
 
 ### Windows 上的跳过
 
@@ -163,11 +165,10 @@ CI 的 `windows-go` 任务在 Windows 上对整个模块运行 `go vet` 和 `go 
 - 登录 shell 的 `PATH` 解析，在 Windows 上不做任何事。
 - 目录的搜索权限位，Windows 没有。
 - 真实 pi 测试（CI 只在 Linux 的 `frontend` 任务中通过 `scripts/test-real-pi.sh` 运行）和真实会话测试。
-- 只有夹具依赖 POSIX、功能本身不依赖的测试（用 chmod 制造不可读文件、shell 脚本假 git、shell 钩子、Unix 描述符传递）。#12 在后续 PR 中移植它们，在此之前清单项会写明。
 
 只有添加清单项并写明原因，才能让测试在 Windows 上跳过；测试能运行后删除清单项。
 
-Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设为空设备并设置 `GIT_CONFIG_NOSYSTEM=1`，不并行运行，标记文件写在 `t.TempDir()` 下。带陷阱的夹具（`internal/gitx/fixture_test.go`）设置 `core.fsmonitor`、`diff=evil` textconv、`filter=evil` clean 过滤器，以及 `post-checkout`、`post-index-change` 和 `reference-transaction` 钩子，每项都会创建一个标记文件。每个加固测试先运行普通 git 并要求标记出现，证明夹具确实生效，再运行 brandy 的命令并要求标记不出现。夹具使用 shell 钩子，在 Windows 上跳过；`TestRunArgv` 仍通过可替换的 `command` 函数记录每条命令的参数和环境。`TestPartialCloneSkipsLazyFetch` 准备一个无 blob 的部分克隆，其 `core.sshCommand` 会创建标记文件：普通的 `diff --numstat`、`diff` 和 `restore` 会通过按需获取运行它，brandy 的命令不会。`TestFindGitRepoMatchesGit` 在去除空白和 `.git` 文件大小上限有影响的布局上，把 `FindGitRepo` 与 `git rev-parse --absolute-git-dir` 的结果对比。`TestOnlyRunGoStartsGit` 解析模块中的非测试 Go 文件，在 `internal/gitx/run.go` 之外直接启动 git 时失败，包括以 git 路径或同一包中声明的字符串常量给出程序、`exec.Cmd{Path}` 字面量、点导入 `os/exec`，以及以直接调用以外的方式使用 `exec` 函数。它只检查源码，不解析其他包的常量。
+Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设为空设备并设置 `GIT_CONFIG_NOSYSTEM=1`，不并行运行，标记文件写在 `t.TempDir()` 下。带陷阱的夹具（`internal/gitx/fixture_test.go`）设置 `core.fsmonitor`、`diff=evil` textconv、`filter=evil` clean 过滤器，以及 `post-checkout`、`post-index-change` 和 `reference-transaction` 钩子，每项都会创建一个标记文件。每个加固测试先运行普通 git 并要求标记出现，证明夹具确实生效，再运行 brandy 的命令并要求标记不出现。Git 用 POSIX shell 运行钩子和配置的命令，在 Windows 上是 Git for Windows 自带的 `sh`，所以夹具在那里也运行；标记文件路径用正斜杠写入。`TestRunArgv` 还通过可替换的 `command` 函数记录每条命令的参数和环境。`TestPartialCloneSkipsLazyFetch` 准备一个无 blob 的部分克隆，其 `core.sshCommand` 会创建标记文件：普通的 `diff --numstat`、`diff` 和 `restore` 会通过按需获取运行它，brandy 的命令不会。`TestFindGitRepoMatchesGit` 在去除空白和 `.git` 文件大小上限有影响的布局上，把 `FindGitRepo` 与 `git rev-parse --absolute-git-dir` 的结果对比。`TestOnlyRunGoStartsGit` 解析模块中的非测试 Go 文件，在 `internal/gitx/run.go` 之外直接启动 git 时失败，包括以 git 路径或同一包中声明的字符串常量给出程序、`exec.Cmd{Path}` 字面量、点导入 `os/exec`，以及以直接调用以外的方式使用 `exec` 函数。它只检查源码，不解析其他包的常量。
 
 ## 真实 pi 测试
 
@@ -176,14 +177,14 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 - `scripts/pi-contract/min` 固定为 `piinfo.Min`，即支持的最低 pi。两者不一致时 `TestPinnedContractVersions`（`internal/piinfo`）失败，所以支持范围的下限始终是测过的版本。
 - `scripts/pi-contract/latest` 固定为最新的已测 pi 1.x。
 
-每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。一次运行约 35 秒。
+每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。在 CI 中一次运行约 28 秒。
 
 固定的 pi 版本带着 pi 自己的精确依赖版本。`cross-spawn` 7.0.6 和 `minimatch` 11.0.3 有安全公告（GHSA-ghv9-86vm-4v8m、GHSA-cf2h-pxjq-68xw、GHSA-c859-jr93-m5j4、GHSA-hqmv-qgp3-jx75）。它们登记在 `scripts/audit-allow.txt`，跟踪 issue 为 [#145](https://github.com/xcongcc/brandy-agent/issues/145)，而不是用 overrides 覆盖，这样测试运行的 pi 与用户安装的完全一致；这些包只在 Linux CI 中运行，不随应用发布。白名单按公告 ID 匹配，不区分三个 lockfile，所以发布的依赖出现同一公告也会被放过：#145 跟踪移除这些条目。
 
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 
-- `rpcCommands`（`internal/agent/contract_test.go`）列出 Go 发送的每种 RPC 命令及发送它的真实 pi 测试。`TestRPCCommandsAreContractTested` 解析本包的非测试 Go 文件，以下情况失败：`map[string]any` 字面量的 `"type"` 不是字符串字面量、某个类型没有对应行、某行对应的命令代码已不再发送。`TestRPCCommandRowsNameContractTests` 在某行指向不存在的函数或脚本不运行的函数时失败。每个真实 pi 测试结束时，指向它的每一行都必须已发送；pi 可以用自己的错误拒绝命令（如 `Nothing to export yet`），但不能是 `Unknown command`。
-- `bridgeEvents`（`internal/bridge/events_test.go`）列出 bridge 用 `pi.on` 订阅的九个事件。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。
+- `rpcCommands`（`internal/agent/contract_test.go`）列出 Go 发送的每种 RPC 命令及发送它的真实 pi 测试。`TestRPCCommandsAreContractTested` 解析本包的非测试 Go 文件，以下情况失败：`map[string]any` 字面量的键或 `"type"` 值不是字符串字面量、用索引设置 `"type"`（`command["type"] = x`）、某个类型没有对应行、某行对应的命令代码已不再发送。`TestRPCCommandRowsNameContractTests` 在某行指向不存在的函数或脚本不运行的函数时失败。每个真实 pi 测试结束时，指向它的每一行都必须已发送，且每个命令都必须成功。唯一的例外以原文列在 `refusals` 中：`compact` 可以返回 `Nothing to compact (session too small)`。
+- `bridgeEvents`（`internal/bridge/events_test.go`）列出 bridge 用 `pi.on` 订阅的九个事件。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。真实 pi 测试证明 `session_start`、`before_agent_start`、`context_with_system`、`tool_call`、`agent_end` 和 `agent_settled` 会触发；`session_tree`、`session_info_changed` 和 `session_shutdown` 尚未证明会触发（#21 会为它们加上按事件计数的投递统计）。
 
 启动并检查真实 pi：
 
@@ -191,11 +192,11 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectRealPi
 ```
 
-这个测试在临时 pi 档案下启动真实 pi 进程，发送所有不需要模型运行的命令：状态、命令列表、统计、会话树、条目、模型、思考级别、设置思考级别、自动压缩和名称、清空队列、中止、中止重试、HTML 导出。它不发送 prompt，不消耗模型调用。
+这个测试在临时 pi 档案下启动真实 pi 进程，发送所有不需要模型运行的命令：状态、命令列表、统计、会话树、条目、模型、思考级别、设置思考级别、自动压缩和名称、清空队列、中止、中止重试。它不发送 prompt，不消耗模型调用。
 
 `TestPermissionModeSurvivesRestartWithRealPi` 把内置 bridge 加载到一个已有用户消息的会话文件中，用 bridge 命令切换到完全权限，重启会话，再克隆和分叉；默认值为默认权限时，每一步都必须报告 `allow`。命令不需要模型调用。
 
-`TestAutoTitleRealPi` 让临时 pi 档案指向本地假的 OpenAI 兼容服务（写入 `models.json` 和 `settings.json` 默认值），不消耗 token。新会话第一次回复后得到服务返回的标题，重启后保留且不再请求标题；第一条消息前已改名的会话不发送标题请求。每次 prompt 都必须返回 `started` 处置，流式输出能被合并器解码的文本增量，以 `message_end.message` 结束消息，并以布尔值 `agent_settled.aborted` 结束运行。已改名的会话还会用 `set_model` 切换模型，检查原始 `get_state` 数据包含 `SessionState` 读取的每个字段，并请求一次压缩。用 `BRANDY_AGENT_PI` 指定要测试的 pi。
+`TestAutoTitleRealPi` 让临时 pi 档案指向本地假的 OpenAI 兼容服务（写入 `models.json` 和 `settings.json` 默认值），不消耗 token。新会话第一次回复后得到服务返回的标题，重启后保留且不再请求标题；第一条消息前已改名的会话不发送标题请求。每次 prompt 都必须返回 `started` 处置，流式输出能被合并器解码的文本增量，以 `message_end.message` 结束消息，并以布尔值 `agent_settled.aborted` 结束运行。已改名的会话还会用 `set_model` 切换模型，检查原始 `get_state` 数据包含 `SessionState` 读取的每个字段，把会话导出为 HTML（必须包含 `<html`），并请求一次压缩。用 `BRANDY_AGENT_PI` 指定要测试的 pi。
 
 `TestAutoApprovalRealPi` 使用同类假服务，它还会返回工具调用和 AI 判断的回答。在自动授权会话中，`ls /etc` 被标记、判断一次、不弹对话框直接执行，并为 `call_1` 留下一条 `brandy-agent-approval` 条目；`sudo ls` 以底线代码 `privilege` 询问且没有 AI 判断请求，选择拒绝后不记录放行。
 

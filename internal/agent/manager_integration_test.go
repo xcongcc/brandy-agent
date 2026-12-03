@@ -86,8 +86,6 @@ func TestStartAndInspectRealPi(t *testing.T) {
 	c.check(t, "clear_queue", err)
 	c.check(t, "abort", m.Abort(ctx, info.ID))
 	c.check(t, "abort_retry", m.AbortRetry(ctx, info.ID))
-	_, err = m.exportHtml(ctx, m.info(info.ID).File)
-	c.check(t, "export_html", err)
 	m.Close(info.ID)
 }
 
@@ -516,6 +514,15 @@ func TestAutoTitleRealPi(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkStateKeys(t, resp.Data)
+		exported, err := m.exportHtml(ctx, m.info(info.ID).File)
+		c.check(t, "export_html", err)
+		// pi returns the file name relative to its working directory.
+		if !filepath.IsAbs(exported) {
+			exported = filepath.Join(info.Cwd, exported)
+		}
+		if html, err := os.ReadFile(exported); err != nil || !strings.Contains(string(html), "<html") {
+			t.Fatalf("export_html wrote %q: %v", exported, err)
+		}
 		_, err = m.Compact(ctx, info.ID)
 		c.check(t, "compact", err)
 		m.Close(info.ID)

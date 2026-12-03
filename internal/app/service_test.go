@@ -3,11 +3,11 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 
 	"brandy-agent/internal/auth"
+	"brandy-agent/internal/permtest"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/workspace"
 )
@@ -77,13 +77,7 @@ func TestBootstrapReportsSettingsRecovery(t *testing.T) {
 	if boot.SettingsPath != path || boot.SettingsLoadError != "" {
 		t.Fatalf("path = %q, load error = %q", boot.SettingsPath, boot.SettingsLoadError)
 	}
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		return
-	}
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	permtest.DenyRead(t, path)
 	if boot := open().Bootstrap(); boot.SettingsLoadError == "" || boot.SettingsRecovery != nil {
 		t.Fatalf("an unreadable file must be reported: %+v", boot)
 	}

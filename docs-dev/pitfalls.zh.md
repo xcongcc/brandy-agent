@@ -456,3 +456,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-100：内联的 Streamdown 选项会让每个代码块重新高亮
 **证据。** #140：`Markdown.tsx` 传入 `shikiTheme={["github-light", "github-dark"]}`，每次渲染都是一个新数组。Streamdown 把选项放进一个 context 值，其 `useMemo` 依赖包含每个选项；每个高亮代码块（`HighlightedCodeBlockBody`）的 effect 依赖也包含 `shikiTheme`。所以流式回复每更新一次，所有已结束的代码块都重新高亮，并重新提交全部 token span，Streamdown 自己的分块缓存因此失效。在生产构建中，每次更新的耗时随已结束代码块的数量增长：1 万字符时 9.4 ms，4 万字符时 19.4 ms（超过一帧的 16 ms）；主题稳定后分别是 4.7 ms 和 8.5 ms（`testing.zh.md`「已记录的测量」）。`translations` 不是原因：Streamdown 用 `JSON.stringify` 比较它，而不是比较对象是否相同。
 **规则。** 传给 `Streamdown` 的只能是模块级或经过 memo 的值；不要在渲染时为它创建数组、对象或函数。`components/Markdown.test.ts` 检查每个 prop 在相邻两次更新间是同一对象，并检查已结束的代码块不再重新高亮。开发服务器上的冒烟测试在 mock 回复上花的 5–7 s 来自开发版 React 和外围应用，不是 Markdown（同一回复在生产构建中只需 2.5 s）：先测生产构建，再断定流式输出的开销是真实的（P-030）。
+
+### P-101：启用的备份特权会越过拒绝项读取文件
+**证据。** #12，CI 运行 47083284556：在 `windows-latest` 上，设置文件上拒绝 `FILE_READ_DATA` 的访问控制项没有挡住 `os.ReadFile`，而目录上同类拒绝 `FILE_ADD_FILE` 的项挡住了 `os.CreateTemp`。Go 以读方式打开文件时带 `FILE_FLAG_BACKUP_SEMANTICS`（为了也能打开目录），runner 的提权进程启用了 `SeBackupPrivilege`，它不看访问控制列表就授予读权限。以写方式打开时不带这个标志。
+**规则。** 对提权的 Windows 进程必须成立的访问检查，不能只靠一条读取拒绝项。`permtest` 在收回访问期间关闭进程令牌中的备份特权，并在恢复时重新打开。

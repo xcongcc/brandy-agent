@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -39,15 +38,14 @@ func runProcessFixture(mode string) {
 		if err != nil {
 			os.Exit(10)
 		}
-		ready, signal, err := os.Pipe()
-		if err != nil {
-			os.Exit(11)
-		}
 		gc := exec.Command(self)
 		gc.Env = append(os.Environ(), processModeEnv+"=descendant")
 		gc.Stdout = os.Stdout
 		gc.Stderr = os.Stderr
-		gc.ExtraFiles = []*os.File{signal}
+		ready, err := readiness(gc)
+		if err != nil {
+			os.Exit(11)
+		}
 		goAhead, err := gc.StdinPipe()
 		if err != nil {
 			os.Exit(12)
@@ -55,13 +53,12 @@ func runProcessFixture(mode string) {
 		if err := gc.Start(); err != nil {
 			os.Exit(13)
 		}
-		_ = signal.Close()
 		fmt.Fprintf(os.Stdout, `{"type":"descendant","pid":%d}`+"\n", gc.Process.Pid)
 		fmt.Fprintln(os.Stderr, "diagnostic: parent exiting")
 		if _, err := goAhead.Write([]byte{1}); err != nil {
 			os.Exit(14)
 		}
-		if _, err := ready.Read(make([]byte, 1)); err != nil {
+		if err := ready(); err != nil {
 			os.Exit(15)
 		}
 		os.Exit(0)
@@ -70,9 +67,9 @@ func runProcessFixture(mode string) {
 			os.Exit(20)
 		}
 		fmt.Fprint(os.Stdout, `{"type":"cut`)
-		signal := os.NewFile(3, "signal")
-		_, _ = signal.Write([]byte{1})
-		_ = signal.Close()
+		if err := signalReady(); err != nil {
+			os.Exit(21)
+		}
 		// Holds the inherited pipes; the test kills it during cleanup.
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
@@ -278,9 +275,6 @@ func TestPendingCallGetsExitErrorWithDiagnostics(t *testing.T) {
 }
 
 func TestExitIsReportedWhileDescendantHoldsPipes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture passes a readiness pipe through ExtraFiles")
-	}
 	f := startFixture(t, "leave-descendant")
 	var pid int
 	select {

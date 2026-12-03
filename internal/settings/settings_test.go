@@ -5,13 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"brandy-agent/internal/atomicfile"
+	"brandy-agent/internal/permtest"
 )
 
 func TestOpenMissingUsesDefaults(t *testing.T) {
@@ -188,19 +188,13 @@ func TestDamagedFileStaysWhenReplacementFails(t *testing.T) {
 }
 
 func TestUnreadableFileIsNotOverwritten(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs POSIX permissions enforced for this user")
-	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
 	const original = `{"version":5,"theme":"dark"}`
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	restore := permtest.DenyRead(t, path)
 	store, err := Open(dir)
 	if err == nil || store.LoadError() == nil {
 		t.Fatalf("Open = %v, LoadError = %v", err, store.LoadError())
@@ -208,9 +202,7 @@ func TestUnreadableFileIsNotOverwritten(t *testing.T) {
 	if err := store.Update(func(c *Settings) error { c.Theme = ThemeLight; return nil }); err == nil {
 		t.Fatal("an unreadable file must not be overwritten")
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	if got := readFile(t, path); got != original {
 		t.Fatalf("file changed: %s", got)
 	}
