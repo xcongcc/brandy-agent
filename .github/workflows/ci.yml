@@ -71,7 +71,7 @@ jobs:
   # (#109); #12 extends it to the rest of the Go tests.
   windows-auth:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -80,6 +80,10 @@ jobs:
           cache: true
       - name: Go sign-in terminal and pi resolution tests on Windows
         run: go test -count=1 -v -timeout 10m ./internal/auth/... ./internal/app/... ./internal/pitest/...
+      # Temporary (#115): repeat the process tree test; removed before merge.
+      - name: Repeat the ConPTY process tree test 25 times (temporary, #115)
+        if: ${{ !cancelled() }}
+        run: go test -count=25 -run TestConptyProcessTree -v -timeout 45m ./internal/auth
 
   frontend:
     runs-on: ubuntu-latest
