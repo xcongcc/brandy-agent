@@ -728,7 +728,8 @@ the data `explain` reads; the floor keeps `Cmd.writes`. The plan analysis
 also has its own PowerShell parser branches: `{…}` and `(…)` are argument
 words whose commands are read like a substitution's, and `walk` starts after
 an assignment (`assignedFrom`); Default parses PowerShell without them, and
-any change to them reruns the 0-change `policy-diff` against main. Add each case to the `shell word rules` tests and keep the
+any change to them reruns the 0-change `policy-diff` against main. Add each
+case to the `shell word rules` tests and keep the
 `no regression from main` oracle test green. `internal/bridge/testdata/policy-<sha>.ts`
 is never edited in place. A PR that intentionally removes or narrows an ask
 adds a new oracle copied from its own post-change rules, named after that

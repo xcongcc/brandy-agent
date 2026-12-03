@@ -1748,6 +1748,11 @@ export const POWERSHELL_PLAN_BLOCKS = [
   './echo "rm x"',
   'echo.exe "rm x"',
   '/bin/echo "rm -rf x"',
+  // Text whose output feeds code is not text.
+  'iex (echo "rm x")',
+  'iex (Write-Output "Remove-Item x")',
+  'iex $(Write-Output "Remove-Item x")',
+  '[scriptblock]::Create((Write-Output "Remove-Item x")).Invoke()',
   // Redirections to a file.
   "Get-Content f > g",
   "Get-Content f > '$null'",

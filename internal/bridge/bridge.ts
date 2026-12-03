@@ -1498,14 +1498,16 @@ function psTextHead(word: Word) {
 }
 
 /**
- * Plan mode: the arguments of a PowerShell text command that is the only
- * command word, in the last pipeline stage, without redirection. A word with
- * a substitution or a group is never text.
+ * Plan mode: the arguments of a top-level PowerShell text command that is
+ * the only command word, in the last pipeline stage, without redirection. A
+ * text command inside `(…)` or a substitution is not text: its output may
+ * feed code (`iex (echo "rm x")`). A word with a substitution or a group is
+ * never text.
  */
 function psTextWords(cmd: Cmd): Set<Word> {
   const out = new Set<Word>();
   const { args, walk: w } = cmd;
-  if (w.open || w.cands.length !== 1 || !cmd.last || cmd.redirected) return out;
+  if (w.open || w.cands.length !== 1 || !cmd.last || cmd.redirected || !cmd.top) return out;
   const at = w.cands[0];
   if (!psTextHead(args[at])) return out;
   for (const word of args.slice(at + 1)) if (word.subFrom < 0) out.add(word);
