@@ -29,8 +29,8 @@ bun run test:smoke
 | bridge | `bun run test:bridge` | 审批规则、计划模式、路径检查 |
 | Go 单元 | `go test ./internal/... .` | 设置、信任、会话、MCP、pi 配置、文件、Git、认证、进程、菜单标签 |
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
-| 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、发布资产的暂存与汇总、候选版本的更新说明 |
-| 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
+| 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、安装包载荷与更新归档的比对、Debian 和 rpm 元数据、发布资产的暂存与汇总（含更新公钥检查）、候选版本的更新说明 |
+| 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package.yml` 步骤；CI 用一次性密钥、不带 secret 打包；按每种模式运行签名步骤的脚本。内置的失败样例证明每条规则都能拦住对应的回退 |
 | Go 测试报告 | `bun test scripts/go-test-report.test.ts` | Windows 跳过检查：失败测试的输出、未登记和已失效的跳过、忽略包级跳过、某个包没有结果时不比较、名称含空格的子测试、构建标签文件清单 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 浏览器冒烟 | `bun run test:smoke` | 在 Google Chrome 里打开 mock 页面：加载时没有控制台错误、切换对话、发送消息并等流式回复结束、用键盘执行命令面板命令、审批请求获得焦点并用键盘作答、用快捷键打开设置、英文切到中文、对起始页运行 axe |
@@ -184,7 +184,7 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 
 - `rpcCommands`（`internal/agent/contract_test.go`）列出 Go 发送的每种 RPC 命令及发送它的真实 pi 测试。`TestRPCCommandsAreContractTested` 解析本包的非测试 Go 文件，以下情况失败：`map[string]any` 字面量的键或 `"type"` 值不是字符串字面量、用索引设置 `"type"`（`command["type"] = x`）、某个类型没有对应行、某行对应的命令代码已不再发送。`TestRPCCommandRowsNameContractTests` 在某行指向不存在的函数或脚本不运行的函数时失败。每个真实 pi 测试结束时，指向它的每一行都必须已发送，且每个命令都必须成功。唯一的例外以原文列在 `refusals` 中：`compact` 可以返回 `Nothing to compact (session too small)`。
-- `bridgeEvents`（`internal/bridge/events_test.go`）列出 bridge 用 `pi.on` 订阅的九个事件。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。真实 pi 测试证明 `session_start`、`before_agent_start`、`context_with_system`、`tool_call`、`agent_end` 和 `agent_settled` 会触发；`session_tree`、`session_info_changed` 和 `session_shutdown` 尚未证明会触发（#21 会为它们加上按事件计数的投递统计）。
+- `bridgeEvents`（`internal/bridge/events_test.go`）把 bridge 用 `pi.on` 订阅的九个事件分别对应到证明 pi 会投递它的真实 pi 测试。`TestBridgeEventsMatchSource` 在以下情况失败：`bridge.ts` 中的事件没有对应行、某行 bridge 已不再使用、`pi.on` 的事件名不是字符串字面量。pi 对未知事件名不报错，所以事件改名只会表现为真实 pi 测试中缺少的效果。`TestBridgeEventRowsAreProved` 在以下情况失败：某行指向的测试不在 `internal/agent` 中、不由 `scripts/test-real-pi.sh` 运行，或从未以该事件名调用 `eventFired`。pi 对未知事件名不报错，所以证据是计数：`BRANDY_AGENT_TEST_EVENTS=1` 时（Go 只通过未导出的 `Manager.eventCounts` 钩子设置它），bridge 在状态 `brandy-agent:bridge-events` 中上报每个处理函数运行的次数，`watchBridgeEvents` / `eventFired`（`internal/agent/contract_test.go`）等待计数出现。`session_shutdown` 在 Go 停止读取 pi 输出之后才运行，所以 bridge 还把计数追加为 `brandy-agent:bridge-events` 会话条目，测试在 Close 后从会话文件读取（在 pi 1.6.0 和 1.6.1 上该条目会写入文件）。
 
 启动并检查真实 pi：
 
@@ -371,8 +371,9 @@ bun run test:smoke
 
 - Go 格式、模块整洁、构建、vet，以及 `-race` 下的测试。
 - 六个目标的交叉编译（只构建）。
-- 前端格式、lint、类型检查、bridge 测试、真实 pi 测试（`scripts/test-real-pi.sh`，Go 版本取自 `go.mod` 且不用 Go 缓存，Node 22.23.5）、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试、构建。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
+- 前端格式、lint、类型检查、bridge 测试、真实 pi 测试（`scripts/test-real-pi.sh`，Go 版本取自 `go.mod` 且不用 Go 缓存，Node 22.23.5）、Vitest、浏览器冒烟（先打印 `google-chrome --version`）、发布辅助脚本和工作流测试，以及发布的 web 步骤（`release.sh web`：构建、崩溃探针检查、许可声明），产物作为 `ci-web` 上传。浏览器冒烟使用 runner 镜像自带的 Google Chrome；`release.yml` 会调用 `ci.yml`，所以 runner 镜像上的 Chrome 坏了也会挡住发布。
 - 文档站构建。
+- Windows 和 Linux 安装包（`package / windows`、`package / linux`）：发布用的打包工作流 `.github/workflows/package.yml`，以一次性更新密钥签名。它在 Linux 上为 amd64 和 arm64 构建 NSIS 安装器、deb、rpm 和更新归档，校验更新清单，并逐个核对安装包载荷与更新归档、Debian 和 rpm 元数据。不安装也不启动。见[发布工作流](release.zh.md#发布工作流)。
 - 在 Windows 上以 `-race` 对整个模块运行 Go vet 和测试（`windows-go`），并做上述跳过检查。其中包括 `internal/auth`（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app`（用假 pi 检查 pi 解析）。
 - 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，由 `frontend` 任务运行。
 
@@ -382,7 +383,7 @@ bun run test:smoke
 
 ## 已知缺口
 
-- Windows 和 Linux 没有完整的运行时 QA。
+- Windows 和 Linux 没有完整的运行时 QA。CI 每次变更都构建并静态检查它们的安装包，但不安装也不启动。
 - 打包后的 WKWebView 没有自动化界面测试。
 - 更新安装路径需要手工验证。
 

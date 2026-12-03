@@ -1,28 +1,35 @@
 package bridge
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// bridgeEvents lists every pi event the bridge subscribes to with pi.on. pi
-// accepts an unknown event name without an error, so an event pi renamed
-// would stop the matching bridge feature (approvals on tool_call, for
-// example) without any sign. The real pi tests in internal/agent run the
-// bridge against the pinned floor and latest pi (scripts/test-real-pi.sh).
-var bridgeEvents = []string{
-	"session_start",
-	"session_tree",
-	"session_info_changed",
-	"session_shutdown",
-	"before_agent_start",
-	"context_with_system",
-	"tool_call",
-	"agent_end",
-	"agent_settled",
+// bridgeEvents maps every pi event the bridge subscribes to with pi.on to
+// the real pi test in internal/agent that proves pi delivers it: that test
+// calls eventFired with the event's name, which waits for the bridge's
+// test-only count (BRANDY_AGENT_TEST_EVENTS). pi accepts an unknown event
+// name without an error, so an event pi renamed would stop the matching
+// bridge feature (approvals on tool_call, for example) without any sign.
+// scripts/test-real-pi.sh runs those tests against the pinned floor and
+// latest pi.
+var bridgeEvents = map[string]string{
+	"session_start":        "TestAutoTitleRealPi",
+	"session_tree":         "TestPermissionModeSurvivesRestartWithRealPi",
+	"session_info_changed": "TestPermissionModeSurvivesRestartWithRealPi",
+	"session_shutdown":     "TestPermissionModeSurvivesRestartWithRealPi",
+	"before_agent_start":   "TestAutoTitleRealPi",
+	"context_with_system":  "TestAutoTitleRealPi",
+	"tool_call":            "TestAutoApprovalRealPi",
+	"agent_end":            "TestAutoTitleRealPi",
+	"agent_settled":        "TestAutoTitleRealPi",
 }
 
 var piOn = regexp.MustCompile(`\bpi\s*\.\s*on\s*\(\s*`)
@@ -58,20 +65,102 @@ func TestBridgeEventsMatchSource(t *testing.T) {
 	if len(names) == 0 {
 		t.Fatal("found no pi.on call in bridge.ts; the guard no longer matches the source")
 	}
-	listed := map[string]bool{}
-	for _, name := range bridgeEvents {
-		listed[name] = true
-	}
 	used := map[string]bool{}
 	for _, name := range names {
 		used[name] = true
-		if !listed[name] {
+		if _, ok := bridgeEvents[name]; !ok {
 			t.Errorf("bridge.ts subscribes to %q, which bridgeEvents does not list", name)
 		}
 	}
-	for _, name := range bridgeEvents {
+	for name := range bridgeEvents {
 		if !used[name] {
 			t.Errorf("bridgeEvents lists %q, which bridge.ts no longer subscribes to", name)
 		}
 	}
+}
+
+// TestBridgeEventRowsAreProved fails when the test a bridgeEvents row names
+// does not exist in internal/agent, is not one scripts/test-real-pi.sh runs,
+// or never calls eventFired with the row's event as a string literal.
+func TestBridgeEventRowsAreProved(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("..", "agent", "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proved := map[string]map[string]bool{}
+	fset := token.NewFileSet()
+	for _, path := range paths {
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Body == nil {
+				continue
+			}
+			events := map[string]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "eventFired" {
+					return true
+				}
+				for _, arg := range call.Args {
+					if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						name, _ := strconv.Unquote(lit.Value)
+						events[name] = true
+					}
+				}
+				return true
+			})
+			// eventFired calls in a loop over a literal list count too.
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				loop, ok := n.(*ast.RangeStmt)
+				if !ok {
+					return true
+				}
+				list, ok := loop.X.(*ast.CompositeLit)
+				if !ok || !callsEventFired(loop.Body) {
+					return true
+				}
+				for _, elt := range list.Elts {
+					if lit, ok := elt.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						name, _ := strconv.Unquote(lit.Value)
+						events[name] = true
+					}
+				}
+				return true
+			})
+			proved[fn.Name.Name] = events
+		}
+	}
+	realPi := regexp.MustCompile(`RealPi|RealCompanion`)
+	for event, test := range bridgeEvents {
+		events, ok := proved[test]
+		switch {
+		case !ok:
+			t.Errorf("bridgeEvents[%q] names %s, which is not a function in internal/agent", event, test)
+		case !realPi.MatchString(test):
+			t.Errorf("bridgeEvents[%q] names %s, which scripts/test-real-pi.sh does not run", event, test)
+		case !events[event]:
+			t.Errorf("bridgeEvents[%q] names %s, which never calls eventFired(%q)", event, test, event)
+		}
+	}
+}
+
+func callsEventFired(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "eventFired" {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }

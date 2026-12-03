@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"brandy-agent/internal/pitest"
+
 	"bufio"
 	"context"
 	"encoding/json"
@@ -94,6 +96,7 @@ func runProcessFixture(mode string) {
 	case "stream-exit":
 		// Starts a run and crashes in the middle of its text.
 		in := bufio.NewReader(os.Stdin)
+		fmt.Fprintln(os.Stdout, pitest.HandshakeFrame())
 		id := readCommandFrom(in)
 		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true,"data":{}}`+"\n", id)
 		id = readCommandFrom(in)
@@ -104,6 +107,17 @@ func runProcessFixture(mode string) {
 		}
 		fmt.Fprintln(os.Stderr, "crash")
 		os.Exit(3)
+	case "frames-respond":
+		// Writes a status and a record, then the response, then another
+		// status, and waits for stdin to close.
+		in := bufio.NewReader(os.Stdin)
+		id := readCommandFrom(in)
+		fmt.Fprintln(os.Stdout, `{"type":"extension_ui_request","id":"u1","method":"setStatus","statusKey":"k","statusText":"before"}`)
+		fmt.Fprintln(os.Stdout, `{"type":"agent_settled"}`)
+		fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"command":"get_state","success":true,"data":{}}`+"\n", id)
+		fmt.Fprintln(os.Stdout, `{"type":"extension_ui_request","id":"u2","method":"setStatus","statusKey":"k","statusText":"after"}`)
+		_, _ = io.Copy(io.Discard, in)
+		os.Exit(0)
 	case "oversize":
 		// Writes one record a byte over oversizeLimit, then a valid record,
 		// then answers the command.
@@ -504,7 +518,7 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 	t.Setenv(processModeEnv, "stream-exit")
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	events := make(chan Event, 256)
-	m := NewManager(nil, fixedExecutable(self), func(ev Event) { events <- ev })
+	m := newTestManager(t, nil, fixedExecutable(self), func(ev Event) { events <- ev })
 	t.Cleanup(m.shutdown)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -596,5 +610,48 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 	}
 	if want := strings.Join(streamExitDeltas, ""); text.String() != want {
 		t.Fatalf("text = %q, want %q", text.String(), want)
+	}
+}
+
+// onResponse runs in the reader after every frame that preceded the
+// response and before the waiting call receives it, which is what seals the
+// bridge handshake at pi's first response.
+func TestOnResponseRunsBetweenEarlierFramesAndTheCaller(t *testing.T) {
+	returned, responded := make(chan struct{}), make(chan struct{})
+	var seen []string
+	callReturnedFirst := false
+	var f *fixture
+	f = startFixture(t, "frames-respond", func(opts *processOptions) {
+		opts.onUI = func(raw []byte) {
+			var req struct {
+				StatusText string `json:"statusText"`
+			}
+			_ = json.Unmarshal(raw, &req)
+			f.log.add("ui " + req.StatusText)
+		}
+		opts.onResponse = func() {
+			seen = f.log.snapshot()
+			// The caller is blocked until onResponse returns, so it
+			// cannot have returned within this wait.
+			select {
+			case <-returned:
+				callReturnedFirst = true
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(responded)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := f.proc.call(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatal(err)
+	}
+	close(returned)
+	<-responded
+	if callReturnedFirst {
+		t.Fatal("the call received its response before onResponse ran")
+	}
+	if got := strings.Join(seen, "|"); got != `ui before|record {"type":"agent_settled"}` {
+		t.Fatalf("onResponse saw %q", got)
 	}
 }

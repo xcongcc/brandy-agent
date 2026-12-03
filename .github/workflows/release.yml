@@ -15,12 +15,17 @@ concurrency:
 jobs:
   guard:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Require a version tag
         if: github.ref_type != 'tag' || !startsWith(github.ref_name, 'v')
         run: |
           echo '::error::Start Release from a version tag: gh workflow run release.yml --ref v<version>'
           exit 1
+      - name: Resolve version
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
   # The tagged commit's own CI, with no secrets. Nothing is built for
   # release until every CI job passes.
@@ -56,78 +61,22 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  # The only job that holds the update key. It runs no npm code: no package
-  # install, no `bun run`, no restored Go or Bun cache, and an empty
-  # node_modules so Bun cannot fetch packages on import. Do not add any.
+  # package.yml holds the update key in one step of a job that runs no npm
+  # code; the key goes to it by name and to no other job.
   build:
-    needs: [quality, web]
-    name: ${{ matrix.system }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - system: darwin
-            os: macos-latest
-            platform: darwin/arm64,darwin/amd64
-          - system: windows
-            os: ubuntu-latest
-            platform: windows/amd64,windows/arm64
-          - system: linux
-            os: ubuntu-latest
-            platform: linux/amd64,linux/arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-          no-cache: true
-      - name: Install Windows installer and inspection tools
-        if: matrix.system == 'windows'
-        run: sudo apt-get update && sudo apt-get install -y nsis p7zip-full
-      - name: Install Linux package inspection tools
-        if: matrix.system == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: brandy-web
-          path: .cache/web-artifact
-      - name: Place the verified web build
-        shell: bash
-        run: |
-          rm -rf frontend/dist .cache/release-notices
-          mkdir -p .cache/release-notices
-          cp -R .cache/web-artifact/frontend/dist frontend/dist
-          cp .cache/web-artifact/.cache/release-notices/THIRD_PARTY_NOTICES.md .cache/release-notices/THIRD_PARTY_NOTICES.md
-          rm -rf .cache/web-artifact
-      - name: Disable package installs
-        shell: bash
-        run: mkdir node_modules && [ -z "$(ls -A node_modules)" ]
-      - name: Resolve version
-        shell: bash
-        run: echo "BRANDY_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-      - name: Sign packages and updates without uploading
-        env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-          BRANDY_AGENT_UPDATE_PUBLIC_KEY: ${{ vars.BRANDY_AGENT_UPDATE_PUBLIC_KEY }}
-          BRANDY_AGENT_UPDATE_GITHUB: ${{ github.repository }}
-        run: |
-          : "${MYGO_UPDATER_PRIVATE_KEY:?Set the repository secret MYGO_UPDATER_PRIVATE_KEY}"
-          : "${BRANDY_AGENT_UPDATE_PUBLIC_KEY:?Set the repository variable BRANDY_AGENT_UPDATE_PUBLIC_KEY}"
-          ./scripts/release.sh package -platform '${{ matrix.platform }}'
-      - name: Verify packaged notices and select release assets
-        env:
-          BRANDY_AGENT_UPDATE_PUBLIC_KEY: ${{ vars.BRANDY_AGENT_UPDATE_PUBLIC_KEY }}
-        run: bun scripts/release-bundles.ts stage build build/release-stage '${{ matrix.system }}'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: brandy-release-${{ matrix.system }}
-          path: build/release-stage/
-          if-no-files-found: error
+    needs: [guard, quality, web]
+    uses: ./.github/workflows/package.yml
+    with:
+      matrix: >-
+        [{"system": "darwin", "os": "macos-latest", "platform": "darwin/arm64,darwin/amd64"},
+        {"system": "windows", "os": "ubuntu-latest", "platform": "windows/amd64,windows/arm64"},
+        {"system": "linux", "os": "ubuntu-latest", "platform": "linux/amd64,linux/arm64"}]
+      version: ${{ needs.guard.outputs.version }}
+      web-artifact: brandy-web
+      artifact-prefix: brandy-release
+      signing: release
+    secrets:
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
 
   upload:
     needs: build
@@ -143,9 +92,13 @@ jobs:
         with:
           pattern: brandy-release-*
           path: .cache/release-parts
+      # Assembly refuses packages whose updates were verified against any
+      # other key, such as the disposable key of a CI run.
       - name: Assemble and upload the verified release draft
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANDY_AGENT_UPDATE_PUBLIC_KEY: ${{ vars.BRANDY_AGENT_UPDATE_PUBLIC_KEY }}
         run: |
+          : "${BRANDY_AGENT_UPDATE_PUBLIC_KEY:?Set the repository variable BRANDY_AGENT_UPDATE_PUBLIC_KEY}"
           export BRANDY_AGENT_VERSION="${GITHUB_REF_NAME#v}"
           ./scripts/release.sh upload .cache/release-parts

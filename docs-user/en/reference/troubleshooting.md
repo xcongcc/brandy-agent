@@ -151,6 +151,16 @@ Check:
 
 If the session file is damaged, try another session from the sidebar, or restore the file from a backup.
 
+## A chat does not start: brandy's bridge
+
+brandy loads its bridge into pi for approvals, plan mode, and companions. A chat does not start without it, and the chat shows one of these messages:
+
+- **brandy's bridge is not available.** brandy could not write the bridge file. Free disk space or fix the permissions of the `extensions` folder the message names (in `~/.brandy-agent`), then start the chat again.
+- **brandy's bridge did not start in pi.** pi loaded the bridge, but it failed while starting. The message shows pi's version and the error. Update pi to a version brandy supports, or start the chat again. Settings → Diagnostics shows the pi in use.
+- **pi lacks APIs brandy's bridge needs.** The pi in use does not provide what the bridge calls. Install a pi version brandy supports (see [Unsupported pi version](#unsupported-pi-version)) and click Check in Settings.
+
+If the message stays after an update, [collect diagnostics](#collect-diagnostics) and include the message in your report.
+
 ## A tool call fails
 
 A tool card shows the error.

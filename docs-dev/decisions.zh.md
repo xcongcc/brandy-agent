@@ -417,3 +417,13 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 **后果。** 用户目录中的伙伴对 pi 的 agent 类扩展可见，手写的文件在窗口重新获得焦点时出现在 brandy 中。`.brandy-agent/agents` 中的项目伙伴对读取 `.pi/agents` 的 pi 示例扩展不可见；改用 `.pi/agents` 只需改一个常量和信任资源。已受信任且含有 `.brandy-agent/agents` 的项目需要重新审核一次。pi 的示例会修剪正文，所以迁移后的提示词会去掉首尾空白。少见的 YAML 写法（flow 映射、缩进的顶层键、带锚点的 `name`）会被拒绝并提示「edit it by hand」。改名和删除涉及两个文件和索引，没有事务；崩溃会留下孤立文件，显示为重名或未索引的伙伴，不会丢失数据。迁移之后由旧版 brandy 创建的伙伴不会再次迁移。应用多链接一个 Go 模块（已列入 `reviewedGoModules`）。
 
 **替代方案。** 伙伴仍存 `settings.json` 并导出文件（两个数据来源）；项目文件放 `.pi/agents`（与 pi 示例兼容，但需求指定了 brandy 自己的目录）；重新编码整个 frontmatter（会重排版并丢失注释）；迁移未完成时 bridge 回退读取 `settings.json`（两个数据来源）。
+
+## ADR-030 — bridge 握手失败即拒绝
+
+**背景。** 每个 brandy 会话都在 pi 中运行内置 bridge，审批、计划模式、伙伴和标题都靠它。在 pi 1.6.0 和 1.6.1 上，`session_start` 抛错的 bridge 只产生 `extension_error`；pi 仍响应 `get_state`，于是会话在审批只初始化一半时报告就绪。应用启动时 `bridge.Ensure` 失败，`main.go` 只记日志，此后所有会话都不带 bridge 运行。两种情况窗口里都没有任何提示（#21）。
+
+**决策。** bridge 在 `session_start` 开头检查 pi 是否提供它调用的每个 API；最后一条语句把状态 `brandy-agent:bridge` 设为 `{"missing":[]}`，缺少 API 时设为缺少的列表。`Manager.Start` 每次启动都写出 bridge，并要求在 `get_state` 响应之前收到列表为空的这一帧。否则关闭 pi，返回包含 pi 版本、bridge 版本、原因（Ensure 错误、bridge 自己的第一条 `extension_error` 或缺少的 API）以及恢复方法的错误。不回退、不重试，也不启动其他 pi。Go 消费这一帧，从不转发。不设协议版本号：Go 与 bridge 同在一个二进制中发布，pi 的版本来自探测。pi 的事件名无法在运行时检查，所以 CI 在固定的最低版本（`piinfo.Min`）和最新已测 pi 上运行真实 pi 测试，并在那里证明 bridge 的每个 `pi.on` 事件都会触发。
+
+**后果。** 缺少 API 或让 bridge 启动失败的 pi 会以一条信息拒绝每个会话，而不是不带审批地运行。只有标题与自动授权的 AI 判断（缺少 `streamSimple` 时）和树导航（缺少 `navigateTree` 时）降级。数据目录磁盘已满或权限错误时会话被拒绝，修复后下一次启动即可成功，无需重启应用。CI 尚未测过的 pi 版本中事件改名，要等对应的 Dependabot PR 运行后才会发现（P-015）。
+
+**备选方案。** 不带 bridge 运行并显示警告（审批无声关闭，比没有会话更糟）；交换协议或 bridge 版本（没有独立的一方可比）；按 API 部分降级（审批只有一部分比没有更糟）；用 pi 的 `.d.ts` 对 bridge 做类型检查（bridge 以 `any` 读取事件，几乎查不出问题）。

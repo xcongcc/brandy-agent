@@ -40,7 +40,7 @@ func TestStartStopsEarlierProcessOnSameFile(t *testing.T) {
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
 	starting := make(chan string, 4)
-	m := NewManager(nil, exe, func(ev Event) {
+	m := newTestManager(t, nil, exe, func(ev Event) {
 		if ev.Kind == "status" && ev.Status == "starting" {
 			starting <- ev.SessionID
 		}
@@ -92,7 +92,7 @@ func TestForkAndCloneReportRejectionWithoutDroppingSession(t *testing.T) {
 	exe := fakePiProgram(t, rejectingPi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, exe, func(Event) {})
+	m := newTestManager(t, nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {
@@ -127,7 +127,7 @@ func TestForkTakesPiNameEvenWhenUnnamed(t *testing.T) {
 	exe := fakePiProgram(t, renamedThenForkedPi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, exe, func(Event) {})
+	m := newTestManager(t, nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {
@@ -196,7 +196,7 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			m := NewManager(store, exe, func(Event) {})
+			m := newTestManager(t, store, exe, func(Event) {})
 			t.Cleanup(m.shutdown)
 			m.setGuardGate(tc.gate)
 			cwd := workDir(t, m)
@@ -210,7 +210,7 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 	}
 
 	t.Run("resume uses the default at that moment", func(t *testing.T) {
-		m := NewManager(store, exe, func(Event) {})
+		m := newTestManager(t, store, exe, func(Event) {})
 		t.Cleanup(m.shutdown)
 		m.setGuardGate("on")
 		if err := store.Update(func(c *settings.Settings) error {
@@ -238,7 +238,7 @@ func TestStartPassesAutoTitleSetting(t *testing.T) {
 	}
 	start := func(t *testing.T, store *settings.Store) string {
 		t.Helper()
-		m := NewManager(store, exe, func(Event) {})
+		m := newTestManager(t, store, exe, func(Event) {})
 		t.Cleanup(m.shutdown)
 		cwd := workDir(t, m)
 		if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
@@ -261,7 +261,7 @@ func TestStartPassesAutoTitleSetting(t *testing.T) {
 }
 
 func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
-	m := NewManager(nil, nil, func(Event) {})
+	m := newTestManager(t, nil, nil, func(Event) {})
 	t.Cleanup(m.shutdown)
 	if _, err := m.Start(t.Context(), StartRequest{Path: "existing.jsonl", PermissionMode: "allow"}); err == nil || !strings.Contains(err.Error(), "new session") {
 		t.Fatalf("a resumed session must keep its own mode, got %v", err)
@@ -288,7 +288,7 @@ func TestClearQueueReturnsQueuedTextAndAbortRetrySendsItsCommand(t *testing.T) {
 	exe := fakePiProgram(t, queuePi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, exe, func(Event) {})
+	m := newTestManager(t, nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {
@@ -331,7 +331,7 @@ func TestClearQueueReturnsEmptyListsWithoutData(t *testing.T) {
 	exe := fakePiProgram(t, emptyQueuePi)
 	cwd := t.TempDir()
 	path := writeSessionFile(t, cwd)
-	m := NewManager(nil, exe, func(Event) {})
+	m := newTestManager(t, nil, exe, func(Event) {})
 	t.Cleanup(m.shutdown)
 	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
 	if err != nil {

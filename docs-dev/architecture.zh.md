@@ -128,6 +128,19 @@ Go 侧行为：
 
 pi 退出时，Go 先回收进程，再最多等待 2 秒，让 stdout 和 stderr 读到 EOF；后代进程可能仍持有这两个管道。交付顺序为：pi 退出前写出的响应和记录，然后是 stderr 诊断，最后是退出。响应已经到达的调用拿到该响应；没有响应的调用收到退出错误，其中包含 stderr 末尾。被 2 秒上限截断的半行会被丢弃，退出之后不再交付任何记录或诊断。
 
+### bridge 握手
+
+每个会话都加载内置 bridge，且只有 bridge 报告启动完成后会话才算就绪（ADR-030）：
+
+- `Manager.Start` 每次启动前都用 `bridge.Ensure` 写出 bridge；文件已是最新时只是一次内容比较。失败时 Start 报 `brandy's bridge is not available: <错误>. Free disk space or fix the permissions of <data>/extensions, then start the chat again`。
+- bridge 在 `session_start` 开头用 `typeof` 检查 pi 是否提供它调用的每个 API（`internal/bridge/bridge.ts` 的 `missingApis`）。缺少时把状态 `brandy-agent:bridge` 设为 `{"missing":[...]}` 并停止；否则在最后一条语句设置 `{"missing":[]}`，所以这一帧也说明初始化没有抛错。
+- pi 先运行 `session_start` 再响应 RPC，所以这一帧先于 pi 的第一个响应（即结束 Start 的 `get_state` 响应）到达；该响应到达时 Go 在读取协程中封存握手（`processOptions.onResponse`）。没有这一帧时 Start 报 `brandy's bridge did not start in pi <版本> (bridge <n>): <bridge 自己的第一条 extension_error（按 `-e` 路径匹配），或 "no handshake before get_state">`；`missing` 非空时报 `pi <版本> lacks APIs brandy's bridge needs: <列表> (bridge <n>)`。每条信息都说明如何恢复，页面按界面语言显示（`frontend/src/lib/start-errors.ts`）。pi 随即关闭，不回退、不重试。
+- 版本取自 pi 探测报告的版本（`PiResolver.Resolve`），bridge 不上报 pi 版本。
+- Go 在会话的整个生命周期内（分叉、克隆和重新加载都会再次运行 `session_start`）消费 `brandy-agent:bridge`，从不转发。分叉和克隆不再检查。
+- `pi.on` 和 `pi.registerCommand` 在扩展加载时运行；缺少它们时加载失败，pi 退出或报告 `extension_error`，Start 报告该错误。
+- 保留两种降级：没有 `ctx.modelRegistry.streamSimple` 时不生成标题，自动授权的 AI 判断改为询问；没有 `ctx.navigateTree` 时导航命令报告 `Tree navigation needs ctx.navigateTree, which this pi does not provide`。
+- 仅测试用：`BRANDY_AGENT_TEST_EVENTS=1` 时 bridge 统计收到的 pi 事件，通过状态 `brandy-agent:bridge-events` 上报（`session_shutdown` 期间还写入同类型的会话条目）。Go 为每个会话把该变量设为空，覆盖用户环境；只有未导出的测试钩子会把它设为 1；该状态在任何情况下都被丢弃。
+
 ## 增量合并
 
 pi 的文本输出按 token 发送。直接转发会造成大量 React 更新。

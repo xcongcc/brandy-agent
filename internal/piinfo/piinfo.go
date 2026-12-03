@@ -21,6 +21,12 @@ const Min = "1.6.0"
 // MaxMajor is the last supported major version (exclusive of the next).
 const MaxMajor = 2
 
+// Executable is a compatible pi and the version its probe reported.
+type Executable struct {
+	Path    string
+	Version string
+}
+
 // Status is the result of discovery, safe to send to the UI.
 type Status struct {
 	Found      bool   `json:"found"`
