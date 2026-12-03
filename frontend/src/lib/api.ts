@@ -206,9 +206,9 @@ export const api = {
    * Reads the newest page of a session's history. Aborting the signal
    * cancels the Go read and rejects the promise.
    */
-  async readSession(path: string, signal?: AbortSignal): Promise<Transcript> {
-    if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
-    return signal ? Sessions.read.with({ signal })(path) : Sessions.read(path);
+  async readSession(path: string, signal: AbortSignal): Promise<Transcript> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRead(path, signal);
+    return Sessions.read.with({ signal })(path);
   },
   /**
    * Reads the page of history before `cursor`. It rejects with "session
@@ -222,9 +222,10 @@ export const api = {
     if (!insideShell && MOCK) return (await loadMock()).mockSummary();
     return Sessions.summary(path);
   },
-  async readSessionAt(path: string, leafId: string): Promise<Transcript> {
-    if (!insideShell && MOCK) return (await loadMock()).mockTranscript(path);
-    return Sessions.readAt(path, leafId);
+  /** Reads the newest page ending at `leafId`; aborting cancels the Go read. */
+  async readSessionAt(path: string, leafId: string, signal: AbortSignal): Promise<Transcript> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRead(path, signal);
+    return Sessions.readAt.with({ signal })(path, leafId);
   },
   async getTree(id: string): Promise<unknown> {
     if (!insideShell && MOCK) return (await loadMock()).mockTree();

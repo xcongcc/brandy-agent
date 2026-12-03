@@ -342,7 +342,7 @@ defaults and is reported, never silently overwritten.
 | App bundle excluding pi | < 30 MB |
 | Session switch (cached) | < 100 ms |
 | Session list title scan, 64 MB file without a tail rename (warm) | < 50 ms |
-| First history page of any session (warm), excluding the walk back to the latest compaction and todo set (ADR-031) | < 150 ms |
+| First history page (warm): the page plus the bytes since the latest compaction and todo set; a session with no todo set walks to the root (ADR-031) | < 150 ms |
 
 Measured on the delivery machine. Regressions are recorded in `testing.md`.
 
@@ -1361,8 +1361,8 @@ active branch, and `Sessions.ReadEarlier` returns the page before a cursor.
   escape) are decoded. The page folds it before its own entries.
 - The page prepends an earlier page when the reader reaches the top, after
   the first scroll to the latest message, or on Load earlier. It applies a
-  page only if the path and cursor still match. A re-read after a turn or a
-  tree move splices: when the new page's oldest entry is already loaded, the
+  page only if the path and cursor still match. A re-read after a tree move
+  splices: when the new page's oldest entry is already loaded, the
   loaded entries before it stay, with the oldest cursor.
 - There is no index file. Name and first message come from the cached
   summary scan.

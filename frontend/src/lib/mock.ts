@@ -633,6 +633,6 @@ export {
   mockSearchSessions,
   mockStart,
   mockSummary,
-  mockTranscript,
+  mockRead,
   mockTree,
 } from "./mock-chat";

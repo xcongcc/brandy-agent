@@ -801,7 +801,11 @@ describe("chat store", () => {
       "Moved in pi, but that point is not in the session file yet. The shown history is unchanged.",
     );
 
-    expect(mocks.readSessionAt).toHaveBeenCalledWith("/sessions/leaf-1.jsonl", "far");
+    expect(mocks.readSessionAt).toHaveBeenCalledWith(
+      "/sessions/leaf-1.jsonl",
+      "far",
+      expect.any(AbortSignal),
+    );
     expect(useChat.getState().sessions["leaf-1"]?.entries).toBe(entries);
   });
 
@@ -856,6 +860,27 @@ describe("chat store", () => {
       expect(toast.error).not.toHaveBeenCalled();
     });
 
+    it("aborts a tree move's read when the session closes", async () => {
+      await pagedSession("pg-9", ["c"]);
+      mocks.navigateTree.mockResolvedValue(undefined);
+      mocks.getEntries.mockResolvedValue({ leafId: "c" });
+      let signal: AbortSignal | undefined;
+      let started!: () => void;
+      const reading = new Promise<void>((resolve) => (started = resolve));
+      mocks.readSessionAt.mockImplementation((_path: string, _leaf: string, s: AbortSignal) => {
+        signal = s;
+        started();
+        return new Promise((_, reject) => s.addEventListener("abort", () => reject(s.reason)));
+      });
+
+      const move = useChat.getState().navigateTree("pg-9", "c", false);
+      await reading;
+      await useChat.getState().close("pg-9");
+
+      await expect(move).resolves.toBeUndefined();
+      expect(signal?.aborted).toBe(true);
+    });
+
     it("reads the newest page again when the file was rewritten", async () => {
       await pagedSession("pg-3", ["c", "d"], cursor("c"));
       mocks.readSessionEarlier.mockRejectedValue(new Error("session history changed"));
@@ -868,7 +893,11 @@ describe("chat store", () => {
 
       await useChat.getState().loadEarlier("pg-3");
 
-      expect(mocks.readSessionAt).toHaveBeenCalledWith("/sessions/pg-3.jsonl", "d2");
+      expect(mocks.readSessionAt).toHaveBeenCalledWith(
+        "/sessions/pg-3.jsonl",
+        "d2",
+        expect.any(AbortSignal),
+      );
       const session = useChat.getState().sessions["pg-3"]!;
       expect(ids(session.entries)).toEqual(["c2", "d2"]);
       expect(session.earlier).toEqual(cursor("c2"));

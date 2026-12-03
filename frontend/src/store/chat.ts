@@ -647,9 +647,12 @@ export const useChat = create<Store>((set, get) => ({
     const s = get().sessions[key];
     if (!s?.path) return;
     let tr: Transcript;
+    const read = trackRead(key);
     try {
-      tr = await api.readSessionAt(s.path, leafId ?? "");
+      tr = await api.readSessionAt(s.path, leafId ?? "", read.signal);
     } catch (error) {
+      // The session closed or was replaced.
+      if (read.signal.aborted) return;
       if (!errorText(error).includes(LEAF_NOT_FOUND)) throw error;
       // pi has moved to an entry it has not written; keep the shown history.
       throw new Error(
@@ -658,6 +661,8 @@ export const useChat = create<Store>((set, get) => ({
         ),
         { cause: error },
       );
+    } finally {
+      untrackRead(key, read);
     }
     set((state) => {
       const cur = state.sessions[key];
@@ -712,7 +717,11 @@ export const useChat = create<Store>((set, get) => ({
   async refreshContext(key) {
     const s = get().sessions[key];
     if (!s?.path) return;
-    const tr = await api.readSessionAt(s.path, "").catch(() => null);
+    const read = trackRead(key);
+    const tr = await api
+      .readSessionAt(s.path, "", read.signal)
+      .catch(() => null)
+      .finally(() => untrackRead(key, read));
     if (!tr?.context) return;
     set((state) => {
       const cur = state.sessions[key];
@@ -998,10 +1007,11 @@ export function startAgentEvents(): () => void {
  * file's last entry.
  */
 async function readNewestAgain(key: string, path: string) {
+  const read = trackRead(key);
   try {
     const appId = useChat.getState().sessions[key]?.appId;
     const raw = appId ? ((await api.getEntries(appId)) as { leafId?: string } | null) : null;
-    const tr = await api.readSessionAt(path, raw?.leafId ?? "");
+    const tr = await api.readSessionAt(path, raw?.leafId ?? "", read.signal);
     let replaced = false;
     useChat.setState((state) => {
       const cur = state.sessions[key];
@@ -1022,7 +1032,10 @@ async function readNewestAgain(key: string, path: string) {
     });
     if (replaced) toast.info(t("The session file changed. Showing its latest messages."));
   } catch (error) {
+    if (read.signal.aborted) return;
     toast.error(t("Could not load earlier messages"), { description: errorText(error) });
+  } finally {
+    untrackRead(key, read);
   }
 }
 
@@ -1049,9 +1062,11 @@ async function replaceSession(key: string, switchPi: (appId: string) => Promise<
       return false;
     }
     let tr: Transcript | undefined;
+    const read = trackRead(key);
     try {
-      tr = await api.readSession(info.file);
+      tr = await api.readSession(info.file, read.signal);
     } finally {
+      untrackRead(key, read);
       useChat.setState((state) => {
         const cur = state.sessions[key];
         if (!cur) return state;

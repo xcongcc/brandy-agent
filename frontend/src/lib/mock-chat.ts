@@ -29,7 +29,7 @@ const INSTALL_LOG = [
   "482 packages installed [812.00ms]",
 ].join("\n");
 
-export function mockTranscript(path: string): Transcript {
+function mockTranscript(path: string): Transcript {
   const entries: Entry[] = [
     {
       id: "u1",
@@ -236,6 +236,15 @@ export function mockTranscript(path: string): Transcript {
 const MOCK_HEADER = "mock-session";
 const EARLIER_PAGES = 3;
 const EARLIER_TURNS = 8;
+
+/**
+ * Reads the mock session like `Sessions.read` and `readAt`: an aborted read
+ * rejects with the signal's reason.
+ */
+export function mockRead(path: string, signal: AbortSignal): Promise<Transcript> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return Promise.resolve(mockTranscript(path));
+}
 
 /**
  * An earlier page of the mock session: user and assistant turns from before

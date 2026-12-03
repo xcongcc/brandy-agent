@@ -1161,6 +1161,7 @@ any other character; and handle the runes outside ASCII that lower-case to
 ASCII (U+212A, U+0130). `TestSearchStopsReadingAfterCancel`,
 `TestSearchPrefilterNeverRejectsAMatch`, and
 `TestSearchDecodesOnlyCandidateSessions` pin it.
+
 ### P-106 — An oversized session showed its beginning
 **Evidence.** #22: the display read started at the top of the JSONL and
 stopped at 128 MB, so a 200 MB session showed its first messages with a
