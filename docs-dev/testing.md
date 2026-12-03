@@ -28,6 +28,7 @@ bun run check:web
 | Release script | `sh scripts/test-release-verify.sh` | Draft asset checks in `scripts/release.sh` against synthetic drafts and a stub `gh`; release candidate versions in `publish` and the suggested version |
 | Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, release asset staging and assembly, release candidate update notes |
 | Workflows | `bun test scripts/workflows.test.ts` | Actions pinned to commit SHAs; the release waits for the full CI; the update key only in the npm-free `package` step. Built-in failing examples show each rule catches its regression |
+| Go test report | `bun test scripts/go-test-report.test.ts` | The Windows skip check: failed test output, unlisted and stale skips, package-level skips ignored, no comparison when a package has no result, subtest names with spaces, the build-tagged file list |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
 | Real pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC start, state, commands, real session |
 | Manual QA | `bun run dev` | Interface, tools, approvals, layout, and cross-platform behavior |
@@ -37,7 +38,7 @@ bun run check:web
 - Go format check.
 - Go build and vet.
 - Go tests under the race detector (`go test -race`, which needs a C compiler).
-- Release script, release helper, and workflow tests.
+- Release script, release helper, workflow, policy diff, and Go test report tests.
 - Bun version pin check and its test.
 - Vite+ format, lint, and type checks.
 - Production frontend build.
@@ -133,7 +134,7 @@ Coverage:
 Go tests that start processes fall into three classes, kept apart:
 
 - Cross-compile: the `cross-build` CI job builds six targets with `CGO_ENABLED=0` and runs nothing.
-- Fixture execution: Go tests in which the test binary plays pi or the login shell. They run under `-race` on Linux (gate and CI) and macOS (CI). On Windows, CI runs `internal/auth` and `internal/app`; #12 tracks the rest.
+- Fixture execution: Go tests in which the test binary plays pi or the login shell. They run under `-race` on Linux (gate and CI) and macOS (CI). On Windows, CI runs the whole module under `-race` (see [Windows skips](#windows-skips)).
 - Real pi: the integration tests below. They need `BRANDY_AGENT_INTEGRATION=1` and never run in CI.
 
 The `agent` and `app` tests share one fake pi, `internal/pitest` (imported only by tests). `pitest.RunChild` in `TestMain` re-runs the test binary as pi, and a JSON script in `BRANDY_AGENT_TEST_PI_SCRIPT` says, per session, start, or executable path, what to answer, emit, write to stderr, or record, which version to print for `--version`, and when to exit. The `app` tests copy the test binary to one path per fake installation (`pi.exe` on Windows) and give each path its own version and launch log. No Go test uses a shell script as pi, so both packages build and run on Windows. The child inherits `GORACE=halt_on_error=1`, so a race in it makes the child exit with code 66.
@@ -141,6 +142,21 @@ The `agent` and `app` tests share one fake pi, `internal/pitest` (imported only 
 The `shellpath`, `auth`, `piinfo`, `agent`, and `app` process tests re-run their Go test binaries as login shell or pi fixtures. They exercise real process starts without relying on the host's login scripts or pi installation. For the model list, version, and login shell probes on macOS and Linux, the fixture passes the actual stdout descriptor to a separate process. The test checks the probe result before releasing and reaping that process. The PTY test waits for output and exit events and includes cleanup while the child is waiting for input. On Windows it also runs through a `pi.cmd` wrapper in a directory whose name contains a space, and a process-tree test checks that a GUI stand-in for the browser (a copy of the test binary marked GUI subsystem) survives a normal exit, Cancel, and shutdown. A console helper started without a console survives a normal exit. By the time Cancel or shutdown reports the exit, every console process of the login has ended: a console-attached child and a login process that both ignore the close event, the console helper without a console, and a late child created suspended and resumed only when the fixture's close event arrives. The late child may run or fail to start; the test logs which. Another test makes the image check fail and expects the sweep to end even the GUI stand-in (P-090).
 
 Git tests need `git` on the machine. They skip when Git is missing.
+
+Fixtures do not assume a host layout. Workspaces reach brandy with symbolic links resolved, so the `trust`, `mcp`, and `piconf` tests call `ostest.UseCanonicalTempDir` in `TestMain`: `t.TempDir` then returns canonical paths (not `/var` on macOS, not 8.3 short names such as `RUNNER~1` on Windows). `ostest.SetHome` sets `HOME` and, on Windows, `USERPROFILE`, which `os.UserHomeDir` reads there. `ostest.JSONPath` quotes a path written into a JSON fixture, since Windows paths hold backslashes. In `agent`, a pi working directory comes from `workDir`, which stops the manager's sessions before the directory is removed: Windows cannot remove the working directory of a running process. The `gitx` integration tests use `isolatedGit`, so Git for Windows' system `core.autocrlf` does not rewrite their files.
+
+### Windows skips
+
+The `windows-go` CI job runs `go vet` and `go test -race` over the whole module on Windows. `scripts/go-test-report.ts` reads the `go test -json` output, prints the output of each failed test, and compares the skipped tests with `scripts/go-skips-windows.txt` in both directions: a skip that is not listed fails the job, and so does a listed test that runs. It compares only when every package reported a result; a build failure, panic, or timeout fails the job on its own. The list gives a reason for each entry. The categories:
+
+- POSIX permission bits and umask (Windows uses ACLs).
+- Filesystem FIFOs and `/dev/zero`; these tests are in build-tagged files that Windows never compiles, listed in a separate section whose files must exist.
+- Login shell `PATH` resolution, which does nothing on Windows.
+- The directory search bit, which Windows does not have.
+- Real pi and real session tests, skipped on every OS in CI.
+- Fixtures that are POSIX-only while the feature is not (chmod-based unreadable files, shell-script fake git, shell hooks, Unix descriptor passing). #12 ports them in a follow-up PR; until then their entries say so.
+
+Add a skip on Windows only with an entry and a reason; remove the entry when the test runs.
 
 The Git trust and hardening tests set `HOME` to a temporary directory, `GIT_CONFIG_GLOBAL` to the null device, and `GIT_CONFIG_NOSYSTEM=1`, never run in parallel, and write marker files under `t.TempDir()`. The armed fixture (`internal/gitx/fixture_test.go`) sets `core.fsmonitor`, a `diff=evil` textconv, a `filter=evil` clean filter, and `post-checkout`, `post-index-change`, and `reference-transaction` hooks that each touch a marker. Each hardening test first runs plain git and requires its markers to appear, which proves the fixture is armed, then runs brandy's command and requires them to stay absent. The fixture uses shell hooks and skips on Windows; there `TestRunArgv` still records the arguments and environment of every command through the swappable `command` function. `TestPartialCloneSkipsLazyFetch` arms a blobless clone whose `core.sshCommand` touches a marker: plain `diff --numstat`, `diff`, and `restore` run it through a lazy fetch, brandy's do not. `TestFindGitRepoMatchesGit` compares `FindGitRepo` with `git rev-parse --absolute-git-dir` on layouts where trimming and the `.git` file size limit matter. `TestOnlyRunGoStartsGit` parses the module's non-test Go files and fails on a direct git start outside `internal/gitx/run.go`, including a program given as a git path or a string constant declared in the same package, an `exec.Cmd{Path}` literal, a dot import of `os/exec`, and an `exec` function used other than in a direct call. It checks source only and does not resolve constants from other packages.
 
@@ -292,7 +308,7 @@ Recorded measurements:
 - Six cross-compile targets (build only).
 - Frontend format, lint, type checks, bridge tests, Vitest, release helper and workflow tests, and build.
 - Documentation build.
-- Windows Go tests for `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown) and `internal/app` (pi resolution with the fake pi).
+- Windows Go vet and tests for the whole module under `-race` (`windows-go`), with the skip check above. They include `internal/auth` (ConPTY round trip, `pi.cmd` wrapper, process tree after Cancel and shutdown) and `internal/app` (pi resolution with the fake pi).
 - macOS Go tests for `internal/auth`, `internal/shellpath`, `internal/piinfo`, `internal/agent`, and `internal/app` under `-race`, then the macOS app package. The tests use synthetic child processes (the test binary acts as the login shell or pi), and the sign-in test runs its PTY round trip on the macOS runner. Only the real-pi integration tests skip; they need `BRANDY_AGENT_INTEGRATION=1` and an installed pi.
 
 `.github/workflows/security.yml` runs govulncheck (symbol level, GOOS linux, darwin, and windows) and `bun audit` on PRs that change dependencies, on `main`, and weekly. It blocks; acknowledgements are in `scripts/audit-allow.txt`. See [Dependencies](development.md#dependencies).

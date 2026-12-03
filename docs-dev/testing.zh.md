@@ -28,6 +28,7 @@ bun run check:web
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
 | 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、发布资产的暂存与汇总、候选版本的更新说明 |
 | 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package` 步骤。内置的失败样例证明每条规则都能拦住对应的回退 |
+| Go 测试报告 | `bun test scripts/go-test-report.test.ts` | Windows 跳过检查：失败测试的输出、未登记和已失效的跳过、忽略包级跳过、某个包没有结果时不比较、名称含空格的子测试、构建标签文件清单 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 真实 pi | `BRANDY_AGENT_INTEGRATION=1 ...` | RPC 启动、状态、命令、真实会话 |
 | 手工 QA | `bun run dev` | 界面、工具、审批、布局和跨平台行为 |
@@ -37,7 +38,7 @@ bun run check:web
 - Go 格式检查。
 - Go build 和 vet。
 - 在竞态检测下运行 Go 测试（`go test -race`，需要 C 编译器）。
-- 发布脚本、发布辅助脚本和工作流测试。
+- 发布脚本、发布辅助脚本、工作流、策略差异和 Go 测试报告的测试。
 - Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
 - 生产前端构建。
@@ -133,7 +134,7 @@ go test ./internal/...
 启动进程的 Go 测试分三类，互不混用：
 
 - 交叉编译：CI 的 `cross-build` 任务以 `CGO_ENABLED=0` 构建六个目标，不运行任何东西。
-- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 运行 `internal/auth` 和 `internal/app`，其余由 #12 跟进。
+- 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 以 `-race` 运行整个模块（见 [Windows 上的跳过](#windows-上的跳过)）。
 - 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`，从不在 CI 中运行。
 
 `agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
@@ -141,6 +142,21 @@ go test ./internal/...
 `shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
 
 Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
+
+夹具不假定宿主的目录布局。工作区到达 brandy 时已解析符号链接，所以 `trust`、`mcp`、`piconf` 的测试在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`，此后 `t.TempDir` 返回规范路径（macOS 上不是 `/var`，Windows 上不是 `RUNNER~1` 这类 8.3 短名）。`ostest.SetHome` 设置 `HOME`，在 Windows 上还设置 `os.UserHomeDir` 读取的 `USERPROFILE`。`ostest.JSONPath` 给写入 JSON 夹具的路径加引号并转义，因为 Windows 路径含反斜杠。`agent` 中 pi 的工作目录来自 `workDir`，它在删除目录之前先停止管理器的会话：Windows 无法删除正在运行的进程的工作目录。`gitx` 集成测试使用 `isolatedGit`，Git for Windows 系统配置中的 `core.autocrlf` 就不会改写测试文件。
+
+### Windows 上的跳过
+
+CI 的 `windows-go` 任务在 Windows 上对整个模块运行 `go vet` 和 `go test -race`。`scripts/go-test-report.ts` 读取 `go test -json` 的输出，打印每个失败测试的输出，并把跳过的测试与 `scripts/go-skips-windows.txt` 双向比较：未登记的跳过让任务失败，已登记却运行了的测试也让任务失败。只有每个包都报告了结果才比较；构建失败、panic 或超时本身就会让任务失败。清单为每一项写明原因。类别如下：
+
+- POSIX 权限位和 umask（Windows 使用 ACL）。
+- 文件系统 FIFO 和 `/dev/zero`；这些测试在 Windows 不编译的构建标签文件中，列在单独一节，所列文件必须存在。
+- 登录 shell 的 `PATH` 解析，在 Windows 上不做任何事。
+- 目录的搜索权限位，Windows 没有。
+- 真实 pi 和真实会话的测试，在 CI 的所有系统上都跳过。
+- 只有夹具依赖 POSIX、功能本身不依赖的测试（用 chmod 制造不可读文件、shell 脚本假 git、shell 钩子、Unix 描述符传递）。#12 在后续 PR 中移植它们，在此之前清单项会写明。
+
+只有添加清单项并写明原因，才能让测试在 Windows 上跳过；测试能运行后删除清单项。
 
 Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设为空设备并设置 `GIT_CONFIG_NOSYSTEM=1`，不并行运行，标记文件写在 `t.TempDir()` 下。带陷阱的夹具（`internal/gitx/fixture_test.go`）设置 `core.fsmonitor`、`diff=evil` textconv、`filter=evil` clean 过滤器，以及 `post-checkout`、`post-index-change` 和 `reference-transaction` 钩子，每项都会创建一个标记文件。每个加固测试先运行普通 git 并要求标记出现，证明夹具确实生效，再运行 brandy 的命令并要求标记不出现。夹具使用 shell 钩子，在 Windows 上跳过；`TestRunArgv` 仍通过可替换的 `command` 函数记录每条命令的参数和环境。`TestPartialCloneSkipsLazyFetch` 准备一个无 blob 的部分克隆，其 `core.sshCommand` 会创建标记文件：普通的 `diff --numstat`、`diff` 和 `restore` 会通过按需获取运行它，brandy 的命令不会。`TestFindGitRepoMatchesGit` 在去除空白和 `.git` 文件大小上限有影响的布局上，把 `FindGitRepo` 与 `git rev-parse --absolute-git-dir` 的结果对比。`TestOnlyRunGoStartsGit` 解析模块中的非测试 Go 文件，在 `internal/gitx/run.go` 之外直接启动 git 时失败，包括以 git 路径或同一包中声明的字符串常量给出程序、`exec.Cmd{Path}` 字面量、点导入 `os/exec`，以及以直接调用以外的方式使用 `exec` 函数。它只检查源码，不解析其他包的常量。
 
@@ -292,7 +308,7 @@ bun run dev:web
 - 六个目标的交叉编译（只构建）。
 - 前端格式、lint、类型检查、bridge 测试、Vitest、发布辅助脚本和工作流测试、构建。
 - 文档站构建。
-- 在 Windows 上运行 `internal/auth` 的 Go 测试（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app` 的 Go 测试（用假 pi 检查 pi 解析）。
+- 在 Windows 上以 `-race` 对整个模块运行 Go vet 和测试（`windows-go`），并做上述跳过检查。其中包括 `internal/auth`（ConPTY 往返、`pi.cmd` 包装、取消和关闭应用后的进程树）和 `internal/app`（用假 pi 检查 pi 解析）。
 - 在 macOS 上以 `-race` 运行 `internal/auth`、`internal/shellpath`、`internal/piinfo`、`internal/agent`、`internal/app` 的 Go 测试，然后打包 macOS 应用。这些测试使用合成子进程（测试二进制自身充当登录 shell 或 pi），登录测试在 macOS runner 上执行 PTY 往返断言。只有真实 pi 集成测试会跳过，它们需要 `BRANDY_AGENT_INTEGRATION=1` 和已安装的 pi。
 
 `.github/workflows/security.yml` 在修改依赖的 PR 上、在 `main` 上和每周运行 govulncheck（符号级，GOOS linux、darwin、windows）和 `bun audit`。失败即阻塞；登记确认的公告在 `scripts/audit-allow.txt`。见[依赖](development.zh.md#依赖)。

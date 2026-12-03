@@ -16,6 +16,7 @@ brandy-agent/internal/shellpath  TestLoginReadsFakeShell  login shell PATH resol
 brandy-agent/internal/shellpath  TestApplyPrependsLoginPath  login shell PATH resolution is POSIX only; shellpath does nothing on Windows
 brandy-agent/internal/shellpath  TestReadReturnsWhenBackgroundChildHoldsStdout  login shell PATH resolution is POSIX only; shellpath does nothing on Windows
 brandy-agent/internal/workspace  TestFindGitRepo/objects that is a plain file resolves to the outer repository  Windows has no directory search bit; it checks only that objects exists
+brandy-agent/internal/workspace  TestFindGitRepoMatchesGit/gitdir with trailing space and tab  Windows file names cannot hold a tab or end with a space
 brandy-agent/internal/agent  TestStartAndInspectRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
 brandy-agent/internal/agent  TestStartAndInspectRealCompanion  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI
 brandy-agent/internal/agent  TestPermissionModeSurvivesRestartWithRealPi  needs an installed pi and BRANDY_AGENT_INTEGRATION=1; skipped on every OS in CI

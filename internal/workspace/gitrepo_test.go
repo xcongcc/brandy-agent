@@ -241,7 +241,7 @@ func TestFindGitRepoMatchesGit(t *testing.T) {
 		// Git for Windows prints the path with forward slashes.
 		return filepath.FromSlash(strings.TrimRight(string(out), "\n")), true
 	}
-	agree := func(name, dir string, wantFound bool) {
+	agree := func(t *testing.T, name, dir string, wantFound bool) {
 		t.Helper()
 		gitDir, gitOK := gitDirOf(dir)
 		if gitOK != wantFound {
@@ -257,26 +257,31 @@ func TestFindGitRepoMatchesGit(t *testing.T) {
 
 	vt := filepath.Join(outer, "vt")
 	makeGitDir(t, filepath.Join(vt, ".git"), "ref:\vrefs/heads/main\n")
-	agree("HEAD with a vertical tab", vt, true)
+	agree(t, "HEAD with a vertical tab", vt, true)
 	if got, _ := FindGitRepo(vt); got.Root != outer {
 		t.Fatalf("HEAD with a vertical tab must resolve to the outer repository: %+v", got)
 	}
 
-	spaced := filepath.Join(outer, "spaced")
-	makeGitDir(t, filepath.Join(outer, "mod \t"), "ref: refs/heads/main\n")
-	writeFile(t, filepath.Join(spaced, ".git"), "gitdir: ../mod \t\n")
-	agree("gitdir with trailing space and tab", spaced, true)
+	t.Run("gitdir with trailing space and tab", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows file names cannot hold a tab or end with a space")
+		}
+		spaced := filepath.Join(outer, "spaced")
+		makeGitDir(t, filepath.Join(outer, "mod \t"), "ref: refs/heads/main\n")
+		writeFile(t, filepath.Join(spaced, ".git"), "gitdir: ../mod \t\n")
+		agree(t, "gitdir with trailing space and tab", spaced, true)
+	})
 
 	linked := filepath.Join(outer, "linked")
 	wtDir := filepath.Join(outer, ".git", "worktrees", "linked")
 	writeFile(t, filepath.Join(wtDir, "HEAD"), "ref: refs/heads/main\n")
 	writeFile(t, filepath.Join(wtDir, "commondir"), "../.. \n")
 	writeFile(t, filepath.Join(linked, ".git"), "gitdir: "+wtDir+"\n")
-	agree("commondir with a trailing space", linked, false)
+	agree(t, "commondir with a trailing space", linked, false)
 
 	big := filepath.Join(outer, "big")
 	modDir := filepath.Join(outer, "bigmod")
 	makeGitDir(t, modDir, "ref: refs/heads/main\n")
 	writeFile(t, filepath.Join(big, ".git"), "gitdir: "+modDir+strings.Repeat("\n", 1<<20))
-	agree("oversized .git file", big, false)
+	agree(t, "oversized .git file", big, false)
 }
