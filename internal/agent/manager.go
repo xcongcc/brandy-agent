@@ -490,9 +490,7 @@ func (m *Manager) fetchState(ctx context.Context, id string, timeout time.Durati
 }
 
 func (s *session) fetchState(ctx context.Context, timeout time.Duration) (SessionState, error) {
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	resp, err := s.proc.call(cctx, map[string]any{"type": "get_state", "_timeout": timeout})
+	resp, err := s.proc.call(ctx, map[string]any{"type": "get_state", "_timeout": timeout})
 	if err != nil {
 		return SessionState{}, err
 	}
@@ -883,6 +881,11 @@ func (m *Manager) Close(id string) {
 	}
 }
 
+// call sends one command to a session's pi. timeout is passed to
+// process.call as the command's _timeout, so the deadline starts after the
+// frame is encoded; no outer deadline is set here, since an earlier one
+// would win. When it expires the error reads "pi <type> timed out after
+// <timeout>" and wraps context.DeadlineExceeded.
 func (m *Manager) call(ctx context.Context, id string, command map[string]any, timeout time.Duration) (Response, error) {
 	m.mu.Lock()
 	s := m.sessions[id]
@@ -890,10 +893,8 @@ func (m *Manager) call(ctx context.Context, id string, command map[string]any, t
 	if s == nil {
 		return Response{}, ErrNoSession
 	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	command["_timeout"] = timeout
-	return s.proc.call(cctx, command)
+	return s.proc.call(ctx, command)
 }
 
 func newID() string {
@@ -939,9 +940,13 @@ func (m *Manager) RespondUI(ctx context.Context, sessionID string, resp UIRespon
 	if resp.Cancelled != nil {
 		command["cancelled"] = *resp.Cancelled
 	}
+	frame, err := encodeFrame(command)
+	if err != nil {
+		return err
+	}
 	wctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	return s.proc.write(wctx, command)
+	return s.proc.write(wctx, frame)
 }
 
 func (m *Manager) closeByFile(path string) {

@@ -335,7 +335,9 @@ func TestStalledWriteClosesSessionAtItsDeadline(t *testing.T) {
 	command := largeCommand()
 	command["_timeout"] = 300 * time.Millisecond
 	// The child never reads, so the write blocks on a full pipe until the
-	// command's deadline.
+	// command's deadline. The deadline starts after the frame is encoded, so
+	// the 300 ms covers only waiting for the slot and the write, not encoding
+	// 2 MiB on a busy machine (#148).
 	_, err := f.proc.call(t.Context(), command)
 	if !errors.Is(err, errInputStalled) {
 		t.Fatalf("stalled write error = %v", err)
@@ -406,7 +408,9 @@ func TestQueuedWriteHonorsItsOwnDeadline(t *testing.T) {
 	defer cancelFirst()
 	command := largeCommand()
 	command["_timeout"] = firstTimeout
-	// call sets its deadline after this, so the stall cannot come earlier.
+	// call sets its deadline after this, once the frame is encoded, so the
+	// stall cannot come earlier and the encoding of the large frame does not
+	// spend the window the queued call runs in (#148).
 	stallNotBefore := time.Now().Add(firstTimeout)
 	first := make(chan error, 1)
 	go func() {
@@ -452,6 +456,102 @@ func TestQueuedWriteHonorsItsOwnDeadline(t *testing.T) {
 	}
 	if _, err := f.proc.call(t.Context(), map[string]any{"type": "abort"}); !errors.Is(err, errInputStalled) {
 		t.Fatalf("write after a torn frame = %v", err)
+	}
+	waitProcessGone(t, f.proc, f.exitRan)
+}
+
+// blockingValue encodes as a JSON string only after the test releases it,
+// standing in for an encoding slower than the command's deadline.
+type blockingValue struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newBlockingValue(t *testing.T) *blockingValue {
+	t.Helper()
+	v := &blockingValue{started: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(v.open)
+	return v
+}
+
+func (v *blockingValue) open() { v.once.Do(func() { close(v.release) }) }
+
+func (v *blockingValue) MarshalJSON() ([]byte, error) {
+	close(v.started)
+	<-v.release
+	return []byte(`"slow"`), nil
+}
+
+// holdEncodingPast waits for v's encoding to start, keeps it blocked until
+// longer than timeout has passed, and then lets it finish.
+func holdEncodingPast(t *testing.T, v *blockingValue, timeout time.Duration) {
+	t.Helper()
+	select {
+	case <-v.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("encoding never started")
+	}
+	// A deliberate wait, not an ordering sleep: a deadline started before
+	// encoding would have passed by now.
+	past, cancel := context.WithTimeout(t.Context(), 2*timeout)
+	defer cancel()
+	<-past.Done()
+	v.open()
+}
+
+func TestCommandDeadlineStartsAfterEncoding(t *testing.T) {
+	f := startFixture(t, "no-read")
+	entered := f.watchWrites()
+	value := newBlockingValue(t)
+	const timeout = 500 * time.Millisecond
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.proc.call(t.Context(), map[string]any{"type": "prompt", "message": value, "_timeout": timeout})
+		result <- err
+	}()
+	holdEncodingPast(t, value, timeout)
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a frame whose encoding outlasted the timeout was never written")
+	}
+	// The child never answers, so the call ends at its own deadline, which
+	// names the command and still matches context.DeadlineExceeded.
+	err := waitResult(t, "the call", result)
+	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "pi prompt timed out after 500ms: context deadline exceeded" {
+		t.Fatalf("call error = %v", err)
+	}
+	f.proc.kill(errors.New("test finished"))
+	waitProcessGone(t, f.proc, f.exitRan)
+}
+
+func TestStallKillReportsStallToWriter(t *testing.T) {
+	f := startFixture(t, "no-read")
+	entered := f.watchWrites()
+	command := largeCommand()
+	// Far past the test: the kill below stands in for the stall timer.
+	command["_timeout"] = time.Minute
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.proc.call(t.Context(), command)
+		result <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the write never started")
+	}
+	// The kill the stall timer makes, so the timer acting before the
+	// caller's deadline is reproduced: the blocked write then fails with a
+	// broken pipe, which must still be reported as the stall.
+	f.proc.kill(errInputStalled)
+	if err := waitResult(t, "the stalled call", result); !errors.Is(err, errInputStalled) {
+		t.Fatalf("stalled call error = %v, want the stall reason", err)
+	}
+	ex := f.waitExit(t, 10*time.Second)
+	if !errors.Is(ex.err, errInputStalled) {
+		t.Fatalf("exit report error = %v, want the stall reason", ex.err)
 	}
 	waitProcessGone(t, f.proc, f.exitRan)
 }

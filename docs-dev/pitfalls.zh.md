@@ -464,3 +464,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-102：pi 的 export_html 返回相对其工作目录的文件名
 **证据。** #147，以及 #21 的真实 pi 测试（它自己拼接了工作目录）：pi 1.6.0–1.7.0 的 `exportSessionToHtml` 在没有 `outputPath` 时用裸文件名写入 `pi-session-<id>.html`，并返回这个文件名。文件落在 pi 进程的工作目录中，而不是会话文件旁边；pi 的 JSDoc 却写着「defaults to session directory」，它的 RPC 文档示例也是绝对路径（只针对调用方传入的 `outputPath`）。brandy 曾在「会话已导出」提示中直接显示这个裸文件名。
 **规则。** `Manager.exportHtml` 以 `SessionInfo.Cwd`（pi 进程的工作目录）解析 pi 的返回值，已是绝对路径的结果保持不变；不要直接显示或打开 pi 原始的导出路径。pi 运行期间项目文件夹被移动时，拼出的路径会失效；这种情况不处理。
+
+### P-103：大命令的编码耗掉了 pi 的期限
+**证据。** #148：CPU 负载下，`TestStalledWriteClosesSessionAtItsDeadline` 报 `pi prompt timed out after 300ms`，而不是写入阻塞（同一核上四个忙循环时 200 次失败 162 次，十六个时 200 次全部失败）。`process.call` 先开始命令期限，`write` 再在期限内编码 2 MiB 的帧；在 `-race` 下编码在空闲核上耗时 54–63 ms，负载下 270–378 ms，帧因此从未发出。`Manager.call` 和 `session.fetchState` 还在 `process.call` 之前设置了同样长的外层期限，较早的期限生效，所以在应用中，繁忙机器上的大提示词在 pi 收到任何字节之前就耗掉了 pi 的一部分预算。另外，阻塞定时器先于调用方期限杀掉 pi 时，写协程的断管错误可能以 `write pi command: write |1: broken pipe` 交给调用方，而退出报告写的是写入阻塞。
+**规则。** 命令期限在帧编码完成后才开始：它衡量 pi，不衡量 brandy 的 CPU。`process.call` 先编码帧，再按 `_timeout` 开始期限；`Manager.call` 和 `fetchState` 只通过 `_timeout` 传递时长，不设自己的期限。期限的原因写明命令并包装 `context.DeadlineExceeded`（`pi prompt timed out after 2m0s: context deadline exceeded`）。pi 因写入阻塞被杀后失败的写入报告 `errInputStalled`，调用方的错误和退出报告都写明写入阻塞；完整写出的帧仍然成功。由 `TestCommandDeadlineStartsAfterEncoding`、`TestManagerCommandDeadlineStartsAfterEncoding` 和 `TestStallKillReportsStallToWriter` 固定。

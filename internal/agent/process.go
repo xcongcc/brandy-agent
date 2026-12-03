@@ -352,7 +352,10 @@ func (p *process) stopCause() error {
 }
 
 // call sends one command and waits for its matching response. The deadline
-// covers waiting to write, the write itself, and the response.
+// is the command's _timeout (commandTimeout when absent). It starts once the
+// frame is encoded and covers waiting to write, the write itself, and the
+// response, so it measures pi, not the host's encoding work. Its cause names
+// the command and wraps context.DeadlineExceeded.
 func (p *process) call(ctx context.Context, command map[string]any) (Response, error) {
 	if _, ok := command["type"]; !ok {
 		return Response{}, errors.New("command has no type")
@@ -362,10 +365,14 @@ func (p *process) call(ctx context.Context, command map[string]any) (Response, e
 		timeout = v
 	}
 	delete(command, "_timeout")
-	cctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("pi %v timed out after %s", command["type"], timeout))
-	defer cancel()
 	id := fmt.Sprintf("brandy-agent-%d", p.nextID.Add(1))
 	command["id"] = id
+	frame, err := encodeFrame(command)
+	if err != nil {
+		return Response{}, err
+	}
+	cctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("pi %v timed out after %s: %w", command["type"], timeout, context.DeadlineExceeded))
+	defer cancel()
 	ch := make(chan Response, 1)
 	p.pendingMu.Lock()
 	p.pending[id] = ch
@@ -375,7 +382,7 @@ func (p *process) call(ctx context.Context, command map[string]any) (Response, e
 		delete(p.pending, id)
 		p.pendingMu.Unlock()
 	}
-	if err := p.write(cctx, command); err != nil {
+	if err := p.write(cctx, frame); err != nil {
 		cleanup()
 		return Response{}, err
 	}
@@ -409,8 +416,18 @@ func responseResult(resp Response) (Response, error) {
 	return resp, nil
 }
 
-// write sends one frame. ctx must carry a deadline; it is the stall
-// deadline. Waiting for the write slot honors ctx, and a request whose
+// encodeFrame encodes one command as a newline-terminated JSON frame.
+func encodeFrame(command map[string]any) ([]byte, error) {
+	data, err := json.Marshal(command)
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+// write sends one encoded frame. ctx must carry a deadline; it is the stall
+// deadline and covers waiting for the write slot and the write, not
+// encoding. Waiting for the write slot honors ctx, and a request whose
 // context has ended is never sent late. Once the frame is being written,
 // cancelling ctx only stops the caller waiting: the frame is never
 // retracted and keeps the slot until it is written. A frame still unwritten
@@ -420,16 +437,11 @@ func responseResult(resp Response) (Response, error) {
 // The stall check is a one-shot timer on that deadline rather than a write
 // deadline on the pipe: StdinPipe hides the file, and Windows pipes do not
 // support SetWriteDeadline.
-func (p *process) write(ctx context.Context, command map[string]any) error {
+func (p *process) write(ctx context.Context, data []byte) error {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return errors.New("pi command write has no deadline")
 	}
-	data, err := json.Marshal(command)
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
 	if p.broken.Load() {
 		return errInputStalled
 	}
@@ -472,11 +484,11 @@ func (p *process) write(ctx context.Context, command map[string]any) error {
 	}()
 	select {
 	case err := <-result:
-		return writeResult(err)
+		return p.writeResult(err)
 	case <-ctx.Done():
 		select {
 		case err := <-result:
-			return writeResult(err)
+			return p.writeResult(err)
 		default:
 		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -493,11 +505,18 @@ func (p *process) write(ctx context.Context, command map[string]any) error {
 	}
 }
 
-func writeResult(err error) error {
-	if err != nil {
-		return fmt.Errorf("write pi command: %w", err)
+// writeResult reports how a started write ended. A write broken because pi
+// was killed for a stall reports the stall, so the caller's error and the
+// exit report agree whichever of the stall timer and the caller's deadline
+// acted first. A frame written in full stays a success.
+func (p *process) writeResult(err error) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	if errors.Is(p.stopCause(), errInputStalled) {
+		return errInputStalled
+	}
+	return fmt.Errorf("write pi command: %w", err)
 }
 
 func (p *process) exitError() error {

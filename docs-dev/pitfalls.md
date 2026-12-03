@@ -1097,3 +1097,30 @@ RPC documentation shows an absolute path (only for a caller-supplied
 `SessionInfo.Cwd` (pi's process working directory) and keeps a result that is
 already absolute; never show or open pi's raw export path. A project folder
 moved while pi runs makes the joined path stale; that case is not handled.
+
+### P-103 — A large command's encoding spent pi's deadline
+**Evidence.** #148: under CPU load,
+`TestStalledWriteClosesSessionAtItsDeadline` failed with
+`pi prompt timed out after 300ms` instead of the stall (162 of 200 runs with
+four busy loops on its core, 200 of 200 with sixteen). `process.call` started
+the command deadline and `write` then encoded the 2 MiB frame inside it;
+under `-race` the encoding took 54–63 ms on an idle core and 270–378 ms on a
+loaded one, so the frame was never sent. `Manager.call` and
+`session.fetchState` also set an outer deadline of the same length before
+`process.call`, and the earlier deadline wins, so in the app a large prompt on
+a busy machine spent part of pi's budget before pi saw a byte. Separately,
+when the stall timer killed pi before the caller's deadline acted, the
+writer's broken pipe could reach the caller as
+`write pi command: write |1: broken pipe` while the exit report named the
+stall.
+**Rule.** A command's deadline starts after its frame is encoded: it measures
+pi, not brandy's CPU. `process.call` encodes the frame and then starts the
+deadline from `_timeout`; `Manager.call` and `fetchState` pass the time only
+as `_timeout` and set no deadline of their own. The deadline's cause names
+the command and wraps `context.DeadlineExceeded`
+(`pi prompt timed out after 2m0s: context deadline exceeded`). A write that
+fails after pi was killed for a stall reports `errInputStalled`, so the
+caller's error and the exit report both name the stall; a frame written in
+full stays a success. `TestCommandDeadlineStartsAfterEncoding`,
+`TestManagerCommandDeadlineStartsAfterEncoding`, and
+`TestStallKillReportsStallToWriter` pin it.
