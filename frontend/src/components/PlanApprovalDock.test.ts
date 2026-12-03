@@ -1,9 +1,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../lib/i18n";
-import { PlanAnnouncer, PlanApprovalDock } from "./PlanApprovalDock";
+import { PlanApprovalDock } from "./PlanApprovalDock";
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 
@@ -59,7 +59,7 @@ it("names the region and lists the actions in order, without taking focus", () =
     "Keep planning",
     "Exit plan mode",
   ]);
-  // The announcement lives in PlanAnnouncer, which outlives the card.
+  // The announcement lives in SessionAnnouncer, which outlives the card.
   expect(host.querySelector('[role="status"]')).toBeNull();
   expect(document.activeElement).toBe(focused);
 });
@@ -101,19 +101,62 @@ it("moves to the composer or exits plan mode", () => {
   expect(onExit).toHaveBeenCalledOnce();
 });
 
-it("keeps an empty status region and fills it when a plan is offered", () => {
-  const announce = (candidate: string | null) =>
-    act(() => root.render(createElement(PlanAnnouncer, { candidate })));
-  announce(null);
-  const region = host.querySelector('[role="status"]');
-  expect(region?.textContent).toBe("");
-  announce("a1");
-  // The same element, so a screen reader already watching it reads the change.
-  expect(host.querySelector('[role="status"]')).toBe(region);
-  expect(region?.textContent).toBe("Plan ready");
-  announce(null);
-  expect(region?.textContent).toBe("");
-  setLocale("zh");
-  announce("a2");
-  expect(region?.textContent).toBe("计划已就绪");
+describe("focus when the card leaves", () => {
+  let composer: HTMLTextAreaElement;
+
+  beforeEach(() => {
+    const stage = document.createElement("div");
+    stage.dataset.composerStage = "";
+    composer = document.createElement("textarea");
+    stage.append(composer);
+    document.body.append(stage);
+  });
+
+  afterEach(() => {
+    composer.parentElement?.remove();
+  });
+
+  const nextFrame = () =>
+    act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+  it("moves focus to the composer after Approve and start succeeds", async () => {
+    render({ onApprove: async () => {} });
+    const approve = button("Approve and start");
+    approve.focus();
+    await act(async () => approve.click());
+    // The run starts and the plan is no longer offered, so the card goes.
+    act(() => root.render(null));
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("moves focus to the composer after Exit plan mode", async () => {
+    render();
+    const exit = button("Exit plan mode");
+    exit.focus();
+    act(() => exit.click());
+    act(() => root.render(null));
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("keeps focus on the button when approving fails", async () => {
+    render({ onApprove: () => Promise.reject(new Error("pi is not running")) });
+    const approve = button("Approve and start");
+    approve.focus();
+    await act(async () => approve.click());
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Approve and start"));
+  });
+
+  it("leaves focus alone when the card goes while the user is elsewhere", async () => {
+    render();
+    const other = document.createElement("input");
+    document.body.append(other);
+    other.focus();
+    act(() => root.render(null));
+    await nextFrame();
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
 });

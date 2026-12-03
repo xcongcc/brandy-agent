@@ -1,0 +1,88 @@
+import userEvent from "@testing-library/user-event";
+import { act, createElement, type FunctionComponent } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { frontendSources } from "../lib/source-files";
+import { CommandPalette } from "./CommandPalette";
+import { ModelPickerDialog } from "./ModelPickerDialog";
+import { RenameDialog } from "./RenameDialog";
+
+vi.mock("../lib/api", () => ({ api: { searchSessions: async () => [] } }));
+vi.mock("../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+
+let host: HTMLDivElement;
+let root: Root;
+let composer: HTMLTextAreaElement;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  composer = document.createElement("textarea");
+  host = document.createElement("div");
+  document.body.append(composer, host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+const frames = async (count: number) => {
+  for (let i = 0; i < count; i++)
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+};
+
+type Props = Record<string, unknown>;
+
+// Each dialog with the props it needs; `open` and `onOpenChange` come from the test.
+const dialogs: Array<[string, FunctionComponent<Props>, Record<string, unknown>]> = [
+  [
+    "CommandPalette",
+    CommandPalette as unknown as FunctionComponent<Props>,
+    { actions: [], onOpenSession: () => {} },
+  ],
+  [
+    "ModelPickerDialog",
+    ModelPickerDialog as unknown as FunctionComponent<Props>,
+    {
+      session: null,
+      onChooseModel: async () => {},
+      onChooseThinking: async () => {},
+      onToggleAutoCompaction: async () => {},
+      onRefresh: async () => {},
+    },
+  ],
+  [
+    "RenameDialog",
+    RenameDialog as unknown as FunctionComponent<Props>,
+    { initial: "", placeholder: "", onSave: async () => {} },
+  ],
+];
+
+describe("a dialog opened from the composer", () => {
+  it.each(dialogs)("%s focuses its field and returns focus on Esc", async (_, component, props) => {
+    const render = (open: boolean) =>
+      act(() => root.render(createElement(component, { ...props, open, onOpenChange: setOpen })));
+    const setOpen = (open: boolean) => render(open);
+    composer.focus();
+    render(true);
+    await frames(2);
+    const field = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+    expect(document.activeElement).toBe(field);
+    await act(() => userEvent.keyboard("{Escape}"));
+    await frames(3);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+});
+
+describe("source guard", () => {
+  it("uses initialFocus, not autoFocus, inside a Base UI dialog (P-092)", () => {
+    const offenders = Object.entries(frontendSources())
+      .filter(([, text]) => /<DialogSurface\b/.test(text) && /\bautoFocus\b/.test(text))
+      .map(([file]) => file);
+    expect(offenders).toEqual([]);
+  });
+});

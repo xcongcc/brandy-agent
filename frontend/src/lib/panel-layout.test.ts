@@ -168,7 +168,9 @@ describe("usePanelLayout", () => {
     // Hidden after a choice in the overlay.
     resize(800);
     expect(layout.sidebarOpen).toBe(true);
-    act(() => layout.closeSidebarIfOverlay());
+    act(() => {
+      layout.closeSidebarIfOverlay();
+    });
     expect(layout.sidebarOpen).toBe(false);
     resize(1280);
     expect(layout.sidebarOpen).toBe(true);
@@ -206,11 +208,15 @@ describe("usePanelLayout", () => {
 
   it("closes the sidebar after a choice only when it overlays", () => {
     start(1280);
-    act(() => layout.closeSidebarIfOverlay());
+    act(() => {
+      layout.closeSidebarIfOverlay();
+    });
     expect(layout.sidebarOpen).toBe(true);
 
     resize(800);
-    act(() => layout.closeSidebarIfOverlay());
+    act(() => {
+      layout.closeSidebarIfOverlay();
+    });
     expect(layout.sidebarOpen).toBe(false);
   });
 

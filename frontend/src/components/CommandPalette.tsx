@@ -51,6 +51,7 @@ export function CommandPalette({
   // Bumped only by ArrowUp/ArrowDown, so hovering a row never scrolls the list.
   const [keyboardMoves, setKeyboardMoves] = useState(0);
   const selectedRow = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -143,13 +144,13 @@ export function CommandPalette({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <DialogOverlay />
-        <DialogSurface width="md" className="top-[18%] translate-y-0">
+        <DialogSurface width="md" className="top-[18%] translate-y-0" initialFocus={input}>
           <Dialog.Title className="sr-only">{t("Command palette")}</Dialog.Title>
           <div className="flex flex-col">
             <div className="flex items-center gap-2 border-b border-border px-3">
               <Search size={14} className="shrink-0 text-faint" />
               <TextInput
-                autoFocus
+                ref={input}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {

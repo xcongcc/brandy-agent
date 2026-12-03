@@ -1,5 +1,5 @@
 import { ArrowRight, CircleAlert, HelpCircle, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea, TextInput } from "@/components/ui/field";
@@ -14,11 +14,13 @@ import {
   type ApprovalRequest,
 } from "../lib/approval";
 import { crashCheck } from "../lib/crash-switch";
+import { focusComposer, requestTakesFocus, returnFocusFromDock } from "../lib/focus-return";
 import { isImeEnter } from "../lib/ime";
 import { t } from "../lib/i18n";
 import { formatShortcut, matchesShortcut } from "../lib/platform";
 import type { ExtensionDialog, ExtensionUIResponse } from "../lib/pi-types";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
+import { FocusReturn } from "./FocusReturn";
 
 type DockProps = {
   dialog: ExtensionDialog;
@@ -44,35 +46,65 @@ export function DialogDockBoundary({ onTimeout, ...props }: DockProps) {
     const timer = setTimeout(() => expired.current?.(), dialog.timeout);
     return () => clearTimeout(timer);
   }, [dialog.id, dialog.timeout]);
+  // When the request leaves (answered, cancelled, timed out) while it holds
+  // focus, focus goes to the next request or the composer.
   return (
-    <ErrorBoundary
-      region="dialog-dock"
-      resetKeys={[props.dialog.id]}
-      fallback={({ reset, repeated }) => (
-        <div className="mx-auto w-full max-w-chat px-5 pb-2">
-          <InlineErrorFallback
-            message={t("Could not display this request")}
-            reset={reset}
-            repeated={repeated}
-          />
-          <div className="-mt-1 flex justify-end">
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => props.onRespond({ cancelled: true })}
-            >
-              {t("Cancel request")}
-            </Button>
+    <FocusReturn onLeave={returnFocusFromDock}>
+      <ErrorBoundary
+        region="dialog-dock"
+        resetKeys={[props.dialog.id]}
+        fallback={({ reset, repeated }) => (
+          <div className="mx-auto w-full max-w-chat px-5 pb-2">
+            <InlineErrorFallback
+              message={t("Could not display this request")}
+              reset={reset}
+              repeated={repeated}
+            />
+            <div className="-mt-1 flex justify-end">
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => props.onRespond({ cancelled: true })}
+              >
+                {t("Cancel request")}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
-    >
-      <DialogDock {...props} />
-    </ErrorBoundary>
+        )}
+      >
+        <DialogDock {...props} />
+      </ErrorBoundary>
+    </FocusReturn>
   );
 }
 
-/** Only the dock UI; `DialogDockBoundary` owns the timeout and the error boundary. */
+/** The heading of a request, by its kind. */
+function requestLabel(dialog: ExtensionDialog, approval: ApprovalRequest | undefined): string {
+  if (dialog.method === "confirm" || approval) return t("Approval needed");
+  if (dialog.method === "select") return t("Choose an answer");
+  if (dialog.method === "editor") return t("Edit text");
+  return t("Input needed");
+}
+
+/** What `SessionAnnouncer` reads when a request arrives: its kind and its question. */
+export function requestAnnouncement(dialog: ExtensionDialog): string {
+  const approval = parseApprovalRequest(dialog);
+  const label = requestLabel(dialog, approval);
+  const detail = approval
+    ? t("Allow {tool}?", { tool: approval.tool })
+    : (dialog.title ?? "").split("\n")[0]!.trim();
+  return detail ? t("{label}: {detail}", { label, detail }) : label;
+}
+
+/**
+ * Only the dock UI; `DialogDockBoundary` owns the timeout and the error boundary.
+ *
+ * When the request appears, it takes focus if focus is nowhere, already in the
+ * dock slot, or in the composer the dock handed it to (`requestTakesFocus`).
+ * Focus goes to the request itself, never to an option, so a pending Enter or
+ * Space cannot answer it; a text request focuses its field. Esc moves focus to
+ * the composer and leaves the request pending.
+ */
 export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTimeout">) {
   crashCheck("approval");
   const [text, setText] = useState(dialog.prefill ?? "");
@@ -80,6 +112,19 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
     (option) => !/type something\.?$/i.test(option.trim()),
   );
   const approval = parseApprovalRequest(dialog);
+  const section = useRef<HTMLElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const titleId = useId();
+  const detailsId = useId();
+  const questionId = useId();
+  const hasDetails = Boolean(approval || dialog.title || dialog.message);
+  const groupLabel = approval || dialog.title ? questionId : titleId;
+
+  useLayoutEffect(() => {
+    const el = section.current;
+    if (!el || !requestTakesFocus(el.closest("[data-dock-slot]"))) return;
+    (field.current ?? el).focus();
+  }, []);
 
   const submitText = () => {
     if (text.trim()) onRespond({ value: text });
@@ -87,38 +132,57 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
 
   return (
     <div className="mx-auto w-full max-w-chat px-5 pb-2">
-      <div className="overflow-hidden rounded-xl border border-brand/30 bg-surface shadow-float">
+      <section
+        ref={section}
+        tabIndex={-1}
+        data-dock-request
+        aria-labelledby={titleId}
+        aria-describedby={hasDetails ? detailsId : undefined}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || e.defaultPrevented || isImeEnter(e)) return;
+          if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+          // Leave the request pending; the window handler sees the default prevented.
+          e.preventDefault();
+          focusComposer();
+        }}
+        className="overflow-hidden rounded-xl border border-brand/30 bg-surface shadow-float"
+      >
         <div className="flex items-start gap-2.5 border-b border-border/70 bg-brand-soft/40 px-3.5 py-2.5">
           <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border border-brand/30 bg-surface text-brand-ink">
-            {dialog.method === "confirm" ? <CircleAlert size={11} /> : <HelpCircle size={11} />}
+            {dialog.method === "confirm" ? (
+              <CircleAlert aria-hidden size={11} />
+            ) : (
+              <HelpCircle aria-hidden size={11} />
+            )}
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="text-label font-medium text-brand-ink">
-                {dialog.method === "confirm" || approval
-                  ? t("Approval needed")
-                  : dialog.method === "select"
-                    ? t("Choose an answer")
-                    : dialog.method === "editor"
-                      ? t("Edit text")
-                      : t("Input needed")}
-              </span>
+              <h2 id={titleId} className="text-label font-medium text-brand-ink">
+                {requestLabel(dialog, approval)}
+              </h2>
               {pending > 1 ? (
                 <span className="rounded-full border border-brand/25 px-1.5 py-0.5 text-micro text-brand-ink">
                   {t("1 of {count}", { count: pending })}
                 </span>
               ) : null}
             </div>
-            {approval ? (
-              <ApprovalDetails request={approval} />
-            ) : dialog.title ? (
-              <div className="mt-1 whitespace-pre-wrap text-label font-medium leading-5">
-                {dialog.title}
-              </div>
-            ) : null}
-            {dialog.message ? (
-              <div className="mt-1 whitespace-pre-wrap text-label leading-5 text-subtle">
-                {dialog.message}
+            {hasDetails ? (
+              <div id={detailsId}>
+                {approval ? (
+                  <ApprovalDetails request={approval} questionId={questionId} />
+                ) : dialog.title ? (
+                  <div
+                    id={questionId}
+                    className="mt-1 whitespace-pre-wrap text-label font-medium leading-5"
+                  >
+                    {dialog.title}
+                  </div>
+                ) : null}
+                {dialog.message ? (
+                  <div className="mt-1 whitespace-pre-wrap text-label leading-5 text-subtle">
+                    {dialog.message}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -128,7 +192,7 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
               className="flex size-6 shrink-0 items-center justify-center rounded text-faint hover:bg-surface-2 hover:text-fg"
               aria-label={t("Cancel request")}
             >
-              <X size={13} />
+              <X aria-hidden size={13} />
             </TooltipTrigger>
             <TooltipContent>{t("Cancel request")}</TooltipContent>
           </Tooltip>
@@ -136,25 +200,21 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
 
         <div className="px-3.5 py-2.5">
           {dialog.method === "confirm" ? (
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => onRespond({ confirmed: false })}
-                className="h-8 rounded-md border border-control px-3 text-label text-subtle hover:bg-surface-2 hover:text-fg"
-              >
+            <div role="group" aria-labelledby={groupLabel} className="flex justify-end gap-2">
+              <Button variant="outline" size="md" onClick={() => onRespond({ confirmed: false })}>
                 {t("Deny")}
-              </button>
-              <button
-                type="button"
-                onClick={() => onRespond({ confirmed: true })}
-                className="h-8 rounded-md bg-primary px-3 text-label font-medium text-primary-foreground hover:opacity-90"
-              >
+              </Button>
+              <Button variant="primary" size="md" onClick={() => onRespond({ confirmed: true })}>
                 {t("Allow")}
-              </button>
+              </Button>
             </div>
           ) : dialog.method === "select" ? (
             <div>
-              <div className="max-h-[260px] space-y-1 overflow-y-auto scroll-thin">
+              <div
+                role="group"
+                aria-labelledby={groupLabel}
+                className="max-h-[260px] space-y-1 overflow-y-auto scroll-thin"
+              >
                 {options.map((option, i) => (
                   <button
                     key={option}
@@ -162,13 +222,16 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
                     onClick={() => onRespond({ value: option })}
                     className="flex w-full items-start gap-2 rounded-md border border-border/70 bg-canvas px-2.5 py-2 text-left text-label leading-5 transition-colors hover:border-border-strong hover:bg-surface-2"
                   >
-                    <span className="mt-0.5 w-4 shrink-0 text-right text-micro tabular-nums text-faint">
+                    <span
+                      aria-hidden
+                      className="mt-0.5 w-4 shrink-0 text-right text-micro tabular-nums text-faint"
+                    >
                       {i + 1}
                     </span>
                     <span className="min-w-0 flex-1 whitespace-pre-wrap">
                       {approval ? approvalOptionLabel(option) : option}
                     </span>
-                    <ArrowRight size={11} className="mt-1 shrink-0 text-faint" />
+                    <ArrowRight aria-hidden size={11} className="mt-1 shrink-0 text-faint" />
                   </button>
                 ))}
               </div>
@@ -184,20 +247,16 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
                     aria-label={t("Your answer")}
                     className="min-w-0 flex-1 text-label"
                   />
-                  <button
-                    type="button"
-                    disabled={!text.trim()}
-                    onClick={submitText}
-                    className="h-8 rounded-md border border-control px-3 text-label text-subtle hover:bg-surface-2 hover:text-fg disabled:opacity-40"
-                  >
+                  <Button variant="outline" size="md" disabled={!text.trim()} onClick={submitText}>
                     {t("Send")}
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </div>
           ) : (
             <div>
               <Textarea
+                ref={field}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
@@ -208,7 +267,6 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
                 }}
                 placeholder={dialog.placeholder ?? ""}
                 rows={dialog.method === "editor" ? 6 : 3}
-                autoFocus
                 aria-label={
                   dialog.title || (dialog.method === "editor" ? t("Edit text") : t("Input needed"))
                 }
@@ -218,14 +276,9 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
                 <span className="mr-auto text-micro text-faint">
                   {t("{shortcut} to send", { shortcut: formatShortcut("Mod+Enter") })}
                 </span>
-                <button
-                  type="button"
-                  disabled={!text.trim()}
-                  onClick={submitText}
-                  className="h-8 rounded-md bg-primary px-3 text-label font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-                >
+                <Button variant="primary" size="md" disabled={!text.trim()} onClick={submitText}>
                   {t("Send")}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -237,13 +290,19 @@ export function DialogDock({ dialog, pending, onRespond }: Omit<DockProps, "onTi
             </p>
           ) : null}
         </div>
-      </div>
+      </section>
     </div>
   );
 }
 
 /** What an approval request asks about, translated; the AI check's reason is data. */
-function ApprovalDetails({ request }: { request: ApprovalRequest }) {
+function ApprovalDetails({
+  request,
+  questionId,
+}: {
+  request: ApprovalRequest;
+  questionId: string;
+}) {
   const target = [
     request.command ? `$ ${request.command}` : "",
     request.path ? `${t("Path")}: ${request.path}` : "",
@@ -253,7 +312,7 @@ function ApprovalDetails({ request }: { request: ApprovalRequest }) {
     .join("\n");
   return (
     <div data-approval-request className="mt-1 space-y-1.5">
-      <div className="text-label font-medium leading-5">
+      <div id={questionId} className="text-label font-medium leading-5">
         {t("Allow {tool}?", { tool: request.tool })}
       </div>
       {target ? (

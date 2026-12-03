@@ -103,6 +103,7 @@ export function TopBar({
       <Tooltip>
         <TooltipTrigger
           onClick={onToggleSidebar}
+          data-panel-toggle="sidebar"
           aria-label={t("Toggle sidebar")}
           aria-expanded={sidebarOpen}
           className={iconButton}
@@ -156,6 +157,7 @@ export function TopBar({
         <Tooltip>
           <TooltipTrigger
             onClick={onToggleRight}
+            data-panel-toggle="changes"
             aria-label={t("Toggle changes panel")}
             className={cn(
               "flex size-7 shrink-0 items-center justify-center rounded-md border transition-colors",

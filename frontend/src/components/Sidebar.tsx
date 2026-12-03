@@ -436,7 +436,9 @@ export function Sidebar({
                         <ul className="flex flex-col gap-0.5 py-0.5">
                           {chats.map((chat) => (
                             <ChatRow
-                              key={chat.key}
+                              // A chat keeps its row (and focus) when opening turns
+                              // its summary into a live session with a new key.
+                              key={chat.path ?? chat.key}
                               id={chat.path}
                               title={chat.title}
                               meta={chat.meta}

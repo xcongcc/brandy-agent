@@ -54,14 +54,16 @@ bun run check:web
 - `components/AssistantMessage.test.ts`：工具卡片或 Markdown 块出错时，消息其余部分照常显示（该块退回为纯文本）。「复制」写入全部文本块的 Markdown 原文并提示成功，剪贴板拒绝时显示错误提示，没有时间和用量时仍显示页脚，常显示的时间排在隐藏的「复制」和用量之前、没有「复制」时也与回答左对齐，与用量信息一起在悬停或焦点位于消息内时显示（没有 `title`），输出中、折叠、仅图片和空白文本的消息不显示，中文文案。
 - `components/SessionTranscript.test.ts`：用户消息「复制」写入文本并提示成功，剪贴板拒绝时以中英文显示错误提示。在 jsdom 中给行设定尺寸后测试在对话中查找：渲染窗口外的结果被渲染并标为当前，Enter 和 Shift+Enter 循环跳转，输入法 Enter 不跳转，结果在跳转后和停止输入片刻后播报而非每次按键播报，Esc 关闭查找栏、恢复焦点并先于窗口的 Esc 处理，流式更新保持当前结果和滚动位置，高亮不改变消息 DOM，中文计数和标签，以及在 2,000 行上每次按键只调用一次 `findInTranscript`。行经过 memo：对象未变的行不重新渲染，变化的行重新渲染，切换语言时已结束的行重新渲染（压缩和后台任务标签改为中文，统计用户行和助手行的渲染次数）。长对话：200 行和 2,000 行挂载的行数相同，最多为视口行数加两倍 overscan。
 - `lib/transcript-search.test.ts`：在对话中查找的范围（以及不查找的思考、折叠前置文本、工具调用和压缩摘要）、大小写折叠、中文、Markdown 原文、跨格式的 DOM 范围、已结束的行只转换一次小写，工具更新后只有重建的行再次转换，以及内部滚动框滚动到结果。`lib/transcript-viewport.test.ts` 另外检查 `reveal()` 退出跟随模式。`app/App.remount.test.ts` 用 Ctrl+F 打开查找，并检查其 Esc 不会停止运行中的对话。
-- `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭。
+- `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭，回退界面的「取消请求」把焦点还给输入框。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
 - `app/root.test.ts`：根兜底界面显示期间 pi 事件仍进入 store，重试会重新挂载，事件只订阅一次。`app/App.remount.test.ts` 挂载真实的 App：根的重试之后，设置提示不重复，新对话草稿保留。
 - `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。
 - `lib/transcript-folder.test.ts`：在 2,000 条目的历史上测试增量折叠。对每种事件（文本和思考增量、用户和助手的 `message_end`、`tool_execution_start`/`update`/`end`、toolResult 的 `message_end`、授权、扩展消息、`compaction_end`）统计条目和工具运行的读取次数，检查只有允许的行得到新对象，且结果等于 `foldEntries`。另外：切换到 id 相同的分支时所有行重新折叠，reset，相同输入返回同一结果（StrictMode），以及与完整折叠的带种子比较，覆盖 200 个各 60 个事件的随机序列（重复的调用 id、孤立结果、未知调用的运行、随机重新读取）。`store/session-reducer.test.ts` 检查折叠依赖的约定：追加事件保留之前的条目对象，工具事件保留其他工具运行。
 - `lib/use-transcript-items.test.ts`：在 StrictMode 下，实时行和工具运行不变时 hook 仍显示每个新条目；没有会话后再次传入相同条目时，所有行重新折叠。
-- `lib/plan-approval.test.ts`：只有计划模式开启、已发布计划回复且会话空闲（没有运行、提交、压缩、重试、对话框或排队消息）时才显示计划卡片。`components/PlanApprovalDock.test.ts`：区域名称、按钮顺序、中英文标签、不自动聚焦、只批准一次且等待期间所有按钮禁用、失败时显示错误提示并重新启用按钮、「继续规划」和「退出计划模式」；`PlanAnnouncer` 始终保留一个空的状态区，提供计划时填入「计划已就绪」。`store/chat.test.ts` 检查 `approvePlan` 发送 `/brandy-agent-plan approve <entryId>`；`lib/transcript.test.ts` 和 `lib/transcript-search.test.ts` 检查已加载和实时的「计划已批准」标记，以及在两种语言下都能查找到它。
-- `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。
+- `lib/plan-approval.test.ts`：只有计划模式开启、已发布计划回复且会话空闲（没有运行、提交、压缩、重试、对话框或排队消息）时才显示计划卡片。`components/PlanApprovalDock.test.ts`：区域名称、按钮顺序、中英文标签、不自动聚焦、只批准一次且等待期间所有按钮禁用、失败时显示错误提示并重新启用按钮、「继续规划」和「退出计划模式」；「批准并开始」或「退出计划模式」后卡片离开时焦点移到输入框，批准失败时焦点留在按钮上，焦点原本在别处时不移动。`components/SessionAnnouncer.test.ts`：打开对话或切换对话时不播报；新请求以标题和问题播报一次，重新渲染时不重复；「计划已就绪」「回复已完成」和「运行失败」只在状态转换时播报，从不按流式增量播报；每次播报先清空同一个区域，所以重复的消息会再次朗读；同一帧内的消息合并；中文文本。`store/chat.test.ts` 检查 `approvePlan` 发送 `/brandy-agent-plan approve <entryId>`；`lib/transcript.test.ts` 和 `lib/transcript-search.test.ts` 检查已加载和实时的「计划已批准」标记，以及在两种语言下都能查找到它。
+- `components/DialogDock.test.ts`：结构化审批请求的渲染和翻译（风险与底线代码、每种 AI 判断说明、模型理由按文本显示），选项以协议值回答；没有标记的 Allow once/Deny select 或损坏的标记按普通问题显示。键盘和焦点（使用 `@testing-library/user-event`）：请求是以标题命名、以请求内容描述的区域；选项是以问题命名的组，序号为 `aria-hidden`；焦点在 `body` 上时到达的请求聚焦自身而不是选项，随后的 Enter 或空格不作回答；输入框有焦点时到达的请求不移动焦点（输入请求也是如此），需要获得焦点的文本请求聚焦其输入框；回答后焦点移到下一个请求或输入框，之后的请求会再次获得焦点，除非用户在输入框中输入过或移动了焦点；Esc 把焦点移到输入框，请求保持等待，窗口处理函数收到的事件已阻止默认行为；输入法组合中的 Esc 不起作用。
+- `components/dialog-focus-return.test.ts`：从有焦点的输入框打开的命令面板、模型选择器和重命名对话框聚焦其输入框，按 Esc 后把焦点还给输入框；源码守卫拒绝在渲染 `DialogSurface` 的文件中使用 `autoFocus`（P-092）。
+- `app/App.focus.test.ts` 挂载真实 App：交互坞中的 Esc 让请求保持等待、运行继续，并把焦点移到输入框；打开或切换对话不播报，当前对话中结束的运行会播报；「从这里分叉」把焦点移到输入框；覆盖式侧边栏打开时聚焦当前项，用 `⌘B` 关闭时焦点回到其开关按钮，在其中作出选择后焦点移到输入框；停靠的侧边栏中，打开的对话的会话换了新键时，其行保持焦点。
 - `components/ToolCard.test.ts`：「已自动授权」标记位于标题按钮之外，中英文。
 - `components/ExtensionStatusRail.test.ts`：状态组成带名称的列表（仅在有状态时渲染），每条状态是 Tab 停靠点且位于 widget 开关之前，名称和共享工具提示都含来源与完整内容，没有 `title`，开关的 `aria-expanded`/`aria-controls`，中文名称。
 - `components/ui/focus-ring.test.ts`：共享控件（包括「思考」触发按钮、按钮形式的 BubbleContent、附件条及其移除按钮）保留全局外框；没有类名字符串去除外框（包括变体前缀之后）又自绘 `focus-visible:outline-*` 或 `focus-visible:ring-*`，也没有半透明焦点阴影（`ring-*/NN`）。
@@ -184,6 +186,15 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
 - 流式文本、思考块、代码块、Mermaid、数学公式和图片。
 - 工具卡片：shell、read、edit、write、grep、find、ls、todo、子代理。
 - 审批：允许一次、会话内允许、拒绝。
+- 键盘和读屏软件（`bun run dev`，macOS 上用 VoiceOver；有条件时 Windows 上用 NVDA、Linux 上用 Orca）。只用键盘：
+  - 空闲、焦点不在任何元素上：审批请求到达，播报「需要审批：允许 bash？」，焦点在请求上而不是选项上。单按 Enter 或空格不作回答；Tab 可到达选项。
+  - 在输入框中输入时：审批请求到达，会播报，输入框保持焦点，按键不丢失。
+  - 连续审批：回答一个后，焦点移到下一个排队的请求或输入框。不输入任何内容，等运行再次请求：焦点移到新请求。先在输入框中输入，焦点则留在输入框。
+  - 交互坞中的 Esc：焦点移到输入框，请求保留，运行继续。
+  - 计划卡片：「批准并开始」和「退出计划模式」把焦点移到输入框；「计划已就绪」只播报一次。
+  - 运行结束：当前对话中每次运行播报一次「回复已完成」；打开或切换对话不播报。
+  - 从输入框按 ⌘K、⌘⇧M 和重命名：Esc 把焦点还给输入框。「从这里分叉」把焦点移到输入框。
+  - 覆盖式侧边栏（窄窗口）：打开时聚焦打开的对话；⌘B 或点击遮罩时焦点回到侧边栏按钮；选择对话后焦点移到输入框。右侧面板 sheet 及其选中的标签页同理。
 - 自动授权（真实提供方）：在权限按钮菜单（无需确认）和设置中选择自动授权。请求运行 `bun install` 这类符合请求的被标记命令：命令直接执行，卡片上有「已自动授权」标记，提示框显示理由和模型；重新加载会话后标记仍在。请求运行 `sudo ls`：对话框说明自动授权对提升权限始终询问，且没有发出模型请求。请求一个与对话无关的被标记命令（例如删除项目外的文件夹）：对话框显示 AI 判断的风险和理由。判断进行中停止运行：不弹出对话框。退出登录或使用错误的 API key：被标记的调用附「AI 判断不可用」询问。在英文和中文界面下检查对话框和标记。
 - 权限模式：把会话切换到完全权限（需要确认，取消则保持默认权限），运行 `rm -rf build` 这类会被标记的命令，不弹出对话框；再开启计划模式，编辑仍被拦截。重启 brandy 并重新打开该会话，仍是完全权限。分叉和克隆该会话，都保持完全权限。在设置中修改默认值（选择完全权限需要确认）：新会话使用新的默认值，旧会话保持自己的模式。审批对话框打开时切换到完全权限：已打开的对话框仍决定那一次调用，下一次调用不再询问。取消勾选「使用 brandy 审批」后打开会话：按钮为划线盾牌，提示框显示「审批已关闭」，不能打开。以完全权限开启新对话：会话启动期间按钮显示完全权限。
 - 计划模式：只读工具和修改拦截。

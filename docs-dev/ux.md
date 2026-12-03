@@ -136,11 +136,15 @@ Icons:
 ## Interaction dock
 
 - Approval and extension dialogs appear above the composer. They do not cover the transcript.
-- Plan approval card: when plan mode is on and the bridge offers a finished plan reply, a card in the same slot and shell as the dialog dock reads "Plan ready" with Approve and start (primary), Keep planning (moves focus to the composer, where feedback revises the plan), and Exit plan mode. A pending dialog always takes the slot; the card is also hidden while the session runs, queues, retries, or compacts. It is a region named by its title and takes no focus when it appears. A hidden status region stays mounted in the slot and receives "Plan ready" when a plan is offered, so screen readers announce it. While the approval is sent, all three buttons are disabled and the primary reads Starting…; a failed request shows an error toast. There is no shortcut for Approve. An approved plan shows a "Plan approved. Starting." separator in the transcript.
+- Plan approval card: when plan mode is on and the bridge offers a finished plan reply, a card in the same slot and shell as the dialog dock reads "Plan ready" with Approve and start (primary), Keep planning (moves focus to the composer, where feedback revises the plan), and Exit plan mode. A pending dialog always takes the slot; the card is also hidden while the session runs, queues, retries, or compacts. It is a region named by its title and takes no focus when it appears; the session announcer (below) reads "Plan ready". While the approval is sent, all three buttons are disabled and the primary reads Starting…; a failed request shows an error toast and keeps focus on the button. When the card leaves while it holds focus (the plan was approved, or plan mode was exited), focus moves to the composer. There is no shortcut for Approve. An approved plan shows a "Plan approved. Starting." separator in the transcript.
 - An approval request shows "Allow <tool>?", the command or path in a mono block, every reason as a translated line, and in Auto the floor line ("Auto always asks before …", warning tone) or the AI check's note with the model's reason quoted as data. The options are translated labels for the protocol values Allow once, Allow for this session, and Deny; there is no free-text field. A select without the approval marker keeps the ordinary question layout.
 - A tool call the AI check approved shows an Auto-approved badge (half-filled shield, label, truncated reason) beside the card header, outside its toggle button; the tooltip has the full reason and the model, or says the same call was approved earlier in the session.
 - The dock shows one request at a time. The rest queue.
 - A timeout dismisses the dock; pi resolves the request on its side.
+- A request is a region named by its heading ("Approval needed", "Choose an answer", "Edit text", or "Input needed") and described by its question, target, and reasons. The options form a group named by the question; the ordinal digits beside them are hidden from screen readers and are not shortcuts.
+- Focus when a request appears: it moves to the request itself (or the field of a text request) when focus is nowhere, already in the dock, or in the composer only because the dock moved it there after the previous answer and the user has neither typed nor moved since. Otherwise focus stays where the user is working, so a request that arrives while the user types does not take the keystrokes. Focus never lands on an option, so a pending Enter or Space cannot approve.
+- After an answer, a cancel, or a timeout that leaves while the request holds focus, focus moves to the next queued request or to the composer. The error fallback's Cancel request does the same.
+- `Esc` inside the dock moves focus to the composer without answering; the request stays pending (principle 4). pi's terminal UI treats Esc as cancel; brandy differs on purpose, because an answer, even Deny, should be a deliberate choice. Esc in the dock never stops the run.
 
 ## Status and notifications
 
@@ -163,6 +167,14 @@ Icons:
   - Restart (the root, or a region that fails again right after Try again): "brandy hit an interface error" with Try again (keeps drafts and running chats), Reload window, and Copy details.
   - Config (Settings, pi configuration, MCP, model picker): says a settings file may hold a value brandy cannot show; Try again and Copy details. Copy details includes the settings and data paths.
 
+## Focus and announcements
+
+- Never move focus to a button that approves, answers, or runs something. A surface that takes focus focuses itself (`tabIndex={-1}`) or a text field.
+- When a surface that holds focus leaves (a request, the plan card, a panel), focus moves to a defined place instead of falling to the page: the next request, the composer, or the panel's top-bar toggle (`lib/focus-return.ts`). Fork from here moves focus to the composer of the new session. Opening a chat keeps focus on its sidebar row.
+- A panel that opens over the transcript focuses its current item: the open chat in the sidebar, the selected tab in the right panel. Closing it with focus inside, or clicking the scrim, returns focus to its top-bar toggle; a choice in the overlay sidebar that closes it moves focus to the composer. A docked panel does not move focus when it opens.
+- A dialog focuses its first field through `initialFocus`, not `autoFocus`, so Esc returns focus to the control that opened it (P-092).
+- One polite status region, `SessionAnnouncer`, announces the active session: a new request ("Approval needed: Allow bash?", or the request's heading and question), "Plan ready", and the end of a run ("Response finished", or "Run failed" when the session reports an error). The run end comes from the session's streaming state going from on to off in the same chat; opening or switching chats announces nothing, and streaming text is never live. Each announcement clears the region and then sets it, so a repeated message is read again, and messages in the same frame are joined.
+
 ## Keyboard
 
 On Windows and Linux the app shows `Ctrl` for `⌘` and `Shift` for `⇧` (`lib/platform.ts`). It matches the same way: `⌘` is Command only on macOS, where Ctrl+B, Ctrl+F, Ctrl+K, and the other Ctrl+letter keys stay text editing in fields, and extra modifiers such as AltGr do not fire a shortcut (`matchesShortcut`, P-091).
@@ -172,7 +184,7 @@ On Windows and Linux the app shows `Ctrl` for `⌘` and `Shift` for `⇧` (`lib/
 - `⌘B` sidebar, `⌘⇧G` right panel.
 - `⌘⇧T` session tree, `⌘⇧C` compact, `⌘⇧M` model.
 - `⌘F` find in chat; Enter and Shift+Enter move between results, Esc closes.
-- `Esc` stops a run when no dialog is open and focus is not in the find bar, after moving the queued messages back to the composer.
+- `Esc` stops a run when no dialog is open and focus is not in the find bar, after moving the queued messages back to the composer. In the interaction dock, Esc moves focus to the composer and leaves the request pending.
 
 The full list is in the [keyboard shortcuts guide](../docs-user/en/guide/shortcuts.md).
 

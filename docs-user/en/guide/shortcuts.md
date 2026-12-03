@@ -70,7 +70,10 @@ An Enter that confirms an input method candidate does not move to a result. See 
 | Action | Key |
 |---|---|
 | Send text | `⌘Enter` / `Ctrl+Enter` |
+| Back to the composer, request stays open | Esc |
 | Cancel | Click the close button at the top right |
+
+When a request appears and you are not typing elsewhere, focus moves to the request, not to an option, so Enter or Space alone does not answer it; press Tab to reach the options. If you are typing in the composer, focus stays there. Esc in the dock moves focus to the composer and leaves the request waiting; it does not cancel the request or stop the run. Unlike pi in the terminal, where Esc cancels, brandy waits for you to choose. After you answer, focus moves to the next request or back to the composer.
 
 ## Menus
 
