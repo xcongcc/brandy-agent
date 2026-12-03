@@ -391,3 +391,13 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 **后果。** 新增、编辑和删除都保留注释、尾随逗号、键顺序、缩进和未改动数字的原文。删除提供商或模型时删除它自己的注释；紧挨在第一个提供商上方的分组注释会随它删除，除非中间有空行。重命名模型会去掉旧模型的注释，与它原本就丢掉旧模型的未知字段一致。读取器拒绝的文件、hujson 无法应用的修改都不会改动文件，并原样显示错误（`parse models.json: …`、`edit models.json: …; edit it by hand`）。空的 `models.json` 不再是读取错误。应用多链接一个 Go 模块（BSD-3-Clause，已列入 `reviewedGoModules`）。pi 修改加载器时，需要对照它重新检查 `jsonx.StripJSONC`。
 
 **替代方案。** 写入纯 JSON 前询问（所有者否决：注释仍会丢失）；写入纯 JSON 并保留备份（配置多了一份副本）；用 `hujson.Format` 格式化整个文件（会用制表符和对齐重写用户的排版）；手写 JSONC 编辑器（代码比基于 hujson 的补丁层更多）；按位置匹配重命名的模型（关于旧 id 的注释会留在另一个模型上）。
+
+## ADR-028 — 伙伴采用 pi 的 agent 文件
+
+**背景。** brandy 把伙伴（UUID、名称、角色提示词、头像）保存在自己的 `settings.json` 中，只有 brandy 能用（#9）。pi 生态有一套 agent 定义约定：一个 agent 一个 Markdown 文件，YAML frontmatter 写 `name`、`description`、`model` 和 `tools`，正文是系统提示词。核心 pi 1.7.0 不读取这些文件（`dist/` 中没有加载 `agents` 目录的代码，信任资源中也没有 `agents`）。读取它们的是 pi 的示例扩展 `subagent`（`examples/extensions/subagent/agents.ts`）：从 `getAgentDir()/agents` 和最近的 `.pi/agents` 读取平铺的 `*.md`，`name` 和 `description` 不都是字符串的文件会被跳过，项目 agent 按名称覆盖用户 agent。
+
+**决策。** `internal/companions` 把每个伙伴保存为这样的文件。用户文件在 `<PI_CODING_AGENT_DIR>/agents`（`~/.brandy-agent/agent/agents`），brandy 启动 pi 时 pi 的扩展也读取这里。项目文件按需求放在最近的 `.brandy-agent/agents`，只在受信项目中加载；该目录是信任资源。brandy 不读取终端 pi 的 `~/.pi/agent/agents` 或 `~/.agents/agents`，与不导入终端 pi 配置的边界一致。brandy 应用 `name`、`description` 和正文；`model`、`tools` 和其他键保留但不应用。brandy 总是写出 `description`（必要时为空），以免 pi 的扩展跳过该文件。UUID 和头像保存在 brandy 的索引 `companions.json` 中，因为文件名和 `name` 都可能变化。frontmatter 用 `go.yaml.in/yaml/v3`（MIT 和 Apache-2.0）解析；切分规则与 pi 的 `extractFrontmatter` 逐字节一致，只做切分的 bridge 与 Go 共用一套测试语料。编辑只替换 `name`、`description` 的值所在的行和正文，并像 `models.json` 的编辑（ADR-027）一样读回检查（其他键和注释行不变）。索引损坏时阻止写入，直到用户重置，因为头像只存在于索引中。设置中的列表在启动时迁移一次并原样保留；`companionsMigrated` 记录迁移已完成。
+
+**后果。** 用户目录中的伙伴对 pi 的 agent 类扩展可见，手写的文件在窗口重新获得焦点时出现在 brandy 中。`.brandy-agent/agents` 中的项目伙伴对读取 `.pi/agents` 的 pi 示例扩展不可见；改用 `.pi/agents` 只需改一个常量和信任资源。已受信任且含有 `.brandy-agent/agents` 的项目需要重新审核一次。pi 的示例会修剪正文，所以迁移后的提示词会去掉首尾空白。少见的 YAML 写法（flow 映射、缩进的顶层键、带锚点的 `name`）会被拒绝并提示「edit it by hand」。改名和删除涉及两个文件和索引，没有事务；崩溃会留下孤立文件，显示为重名或未索引的伙伴，不会丢失数据。迁移之后由旧版 brandy 创建的伙伴不会再次迁移。应用多链接一个 Go 模块（已列入 `reviewedGoModules`）。
+
+**替代方案。** 伙伴仍存 `settings.json` 并导出文件（两个数据来源）；项目文件放 `.pi/agents`（与 pi 示例兼容，但需求指定了 brandy 自己的目录）；重新编码整个 frontmatter（会重排版并丢失注释）；迁移未完成时 bridge 回退读取 `settings.json`（两个数据来源）。

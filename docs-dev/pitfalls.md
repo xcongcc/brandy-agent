@@ -627,6 +627,9 @@ not read. Keep the bytes as a copy: moving the damaged file away before its
 replacement is written leaves the path empty after a refused change, a failed
 write, or a crash, and the next launch seeds settings from the legacy file. Save app settings only through `Store.Update`, which reads the file
 again under `settings.json.lock` before every write.
+Since settings version 8 the replacement defaults mark companions as
+migrated, so companions that exist only in the damaged copy are not moved to
+companion files; they stay readable in `settings.json.corrupt-<time>`.
 
 ### P-078 — A rename after the summary prefix never reached the session list
 **Evidence.** After a rename, the session list and the command palette search
@@ -829,3 +832,16 @@ stall check is a one-shot timer on the write's own deadline, so it survives
 the cancel. `TestCancelMidWriteKeepsPiRunning`,
 `TestQueuedWriteHonorsItsOwnDeadline`, and
 `TestStalledWriteClosesSessionAtItsDeadline` pin it.
+
+### P-089 — Go and JavaScript trim different characters
+**Evidence.** pi trims a companion file's body with JavaScript `trim()`,
+which removes U+FEFF and keeps U+0085; Go's `strings.TrimSpace` does the
+opposite. A Go reader built on `TrimSpace` gave a different role prompt
+than the bridge for the same file, and a prompt length checked in Go
+(UTF-8 runes) differed from one counted in UTF-16 units.
+**Rule.** `companions.Split` trims with `jsTrim`, JavaScript's whitespace and
+line-terminator set, and limits count code points on both sides. The shared
+corpus in `internal/companions/testdata/split` is read by both the Go tests
+and `bridge.test.ts`; add a case there for every edge found, and keep the
+directory out of the formatter and line-ending conversion
+(`.gitattributes`, `vite.config.ts`).

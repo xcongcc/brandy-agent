@@ -4,8 +4,10 @@ brandy 使用 `~/.brandy-agent/` 下的独立档案，不导入其他应用安�
 
 | 档案内的路径 | 内容 |
 | --- | --- |
-| `settings.json` | 应用偏好、最近项目、伙伴和项目信任决定 |
+| `settings.json` | 应用偏好、最近项目和项目信任决定。来自 brandy 0.1 的设置还保留着伙伴迁移为文件之前的原样 |
 | `agent/` | brandy 启动的 pi 所用的个人配置和资源 |
+| `agent/agents/` | 你的伙伴，每个伙伴一个 Markdown 文件 |
+| `agent/companions.json` | 伙伴 ID、文件名和头像 |
 | `sessions/` | pi 的 JSONL 会话历史 |
 | `extensions/` | 应用自带的 bridge，与 pi 的个人扩展目录 `agent/extensions/` 分开 |
 
@@ -15,7 +17,7 @@ brandy 使用 `~/.brandy-agent/` 下的独立档案，不导入其他应用安�
 
 pi 写入会话历史和自己的 `agent/auth.json`。brandy 读取历史来显示对话，不改写其中的内容。在应用中删除会话时，文件会被移到系统废纸篓。
 
-只有你主动在应用里保存时，brandy 才会更改 pi 的 `settings.json`、`models.json` 或 `mcp.json`，并保留不认识的字段。如果这些个人配置文件是符号链接，应用写入目标文件并保留链接。brandy 不写入 pi 的 `auth.json` 或 `trust.json`。保存带 API 密钥的自定义提供商时，密钥会写入 `models.json`。应用可以告诉界面是否已配置密钥，但不返回密钥内容。
+只有你主动在应用里保存时，brandy 才会更改 pi 的 `settings.json`、`models.json` 或 `mcp.json`，并保留不认识的字段。如果这些个人配置文件是符号链接，应用写入目标文件并保留链接。只有你保存或删除伙伴时，brandy 才写入 `agent/agents/` 和受信项目 `.brandy-agent/agents/` 中的伙伴文件；删除会把文件移到系统废纸篓。brandy 不写入 pi 的 `auth.json` 或 `trust.json`。保存带 API 密钥的自定义提供商时，密钥会写入 `models.json`。应用可以告诉界面是否已配置密钥，但不返回密钥内容。
 
 诊断不包含登录终端输出或凭据。pi 报错时，界面可能显示其最近的标准错误输出；brandy 不会对 pi 自己写出的消息脱敏。分享诊断或报错前请先检查内容。
 

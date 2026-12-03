@@ -40,9 +40,9 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 ## 伙伴
 
-`CompanionSection` 以展开列表或紧凑的头像视图显示保存的角色提示词。选择伙伴会在项目中新建对话，不会发送消息。侧边栏和对话顶栏都能打开伙伴编辑器。提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
+`CompanionSection` 以展开列表或紧凑的头像视图显示用户和受信项目的伙伴文件；项目伙伴带「项目」标记。选择伙伴会在项目中新建对话，不会发送消息；手写的文件此时获得 UUID。侧边栏和对话顶栏都能打开伙伴编辑器，可编辑名称、简介、角色提示词和头像，并显示文件路径。无法加载的文件连同原因列在弹出层中。迁移失败时显示错误和「重试」，`companions.json` 损坏时显示「重置索引」。窗口重新获得焦点时重新读取列表。文件格式、索引、提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
 
-测试：`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/bridge/bridge.test.ts`。
+测试：`internal/companions/*_test.go`、`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/trust/trust_test.go`、`internal/bridge/bridge.test.ts`、`frontend/src/components/CompanionSection.test.ts`、`frontend/src/components/CompanionDialog.test.ts`、`frontend/src/lib/companion-list.test.ts`。
 
 ## 流式输出
 
@@ -253,6 +253,7 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 - `merge` 填充缺失值，并迁移旧文件。
 - 版本 2 增加 `sendOnEnter`；版本 1 文件保持 Enter 发送。
 - `SetPreferences` 校验范围和语言值。
+- 版本 8 增加 `companionsMigrated`。旧文件读取时它为 false，其中的 `companions` 列表原样保留，作为一次性迁移为伙伴文件的来源（见[伙伴](architecture.zh.md#伙伴)）。`Bootstrap` 不把该列表发给页面。
 - `language` 取 `system`（默认）、`en` 或 `zh`。版本 7 增加 `system`。旧文件不论用户是否选过都会写入 `language`，所以 `merge` 保留它们当时显示的语言：`zh` 仍为 `zh`；`en`、缺失值或无效值变为 `en`。只有新档案（没有 `settings.json`）或选择「跟随系统」的用户才跟随操作系统。版本 7 文件中的无效值或缺失值按 `system` 读取。
 - macOS 限制：mygo 的 `SetLocale` 把标签保存到应用自己的 `AppleLanguages` 偏好中，AppKit 和 WKWebView 只在启动时读取它，而 `SetLanguages` 在 macOS 上不做任何事。在「跟随系统」下，操作系统从中文切换到英文后，第一次启动时 AppKit 和 WebKit 自己的文字（右键菜单、拼写检查、文件对话框）仍是旧语言，页面和更新器已跟随新语言；下一次启动才一致。用户从未在系统设置中排列过语言时，mygo 回退到 `NSLocale.preferredLanguages`，其中包含 brandy 保存的标签，「跟随系统」因此保持上一次的结果。
 - 旧版 brandy 把 `system` 视为无效值并显示英文。如果它随后保存任何设置，会以版本 7 写入 `en`，「跟随系统」的选择因此丢失，新版应用把 `en` 当作明确选择保留。

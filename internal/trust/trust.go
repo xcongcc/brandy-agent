@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"brandy-agent/internal/profile"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/workspace"
 )
@@ -331,8 +332,43 @@ func resources(dir string) []string {
 			break
 		}
 	}
+	// brandy's own project companions: the nearest .brandy-agent/agents.
+	if agents := ProjectAgentsDir(dir); agents != "" && present(agents) {
+		if agents == filepath.Join(dir, projectAgentsRel) {
+			out = append(out, filepath.ToSlash(projectAgentsRel))
+		} else {
+			out = append(out, agents)
+		}
+	}
 	sort.Strings(out)
 	return out
+}
+
+// projectAgentsRel is where a project keeps brandy companion files.
+var projectAgentsRel = filepath.Join(profile.DirName, "agents")
+
+// ProjectAgentsDir returns the canonical path of the nearest
+// .brandy-agent/agents directory at or above dir, or "" when there is none.
+// Only the nearest one counts; ancestors above it are not merged. A
+// .brandy-agent directory that is brandy's own profile root (in the home
+// directory) is never treated as a project.
+func ProjectAgentsDir(dir string) string {
+	root := ""
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		root = workspace.Canonical(filepath.Join(home, profile.DirName))
+	}
+	for current := filepath.Clean(dir); ; {
+		base := filepath.Join(current, profile.DirName)
+		candidate := filepath.Join(current, projectAgentsRel)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() && workspace.Canonical(base) != root {
+			return workspace.Canonical(candidate)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return ""
+		}
+		current = parent
+	}
 }
 
 // present reports a resource that would actually load. An empty directory

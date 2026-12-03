@@ -35,6 +35,7 @@ flowchart LR
 | `internal/profile` | Private profile paths and the environment shared by pi subprocesses |
 | `internal/piconf` | pi settings, providers, skills, extensions, and package reads, and writes through `atomicfile` |
 | `internal/trust` | Project trust resources, resource fingerprints, and pi trust record reads |
+| `internal/companions` | Companion agent files: format, discovery, the UUID index, edits, and migration |
 | `internal/workspace` | Canonical workspace paths shared by the app, sessions, and trust; repository discovery without git |
 | `internal/settings` | App settings and schema migration |
 | `internal/piinfo` | pi discovery and version checks |
@@ -72,7 +73,7 @@ Start arguments:
 
 - New session: `--session-id <id>`, optional `--name`, `--approve`, `-e <bridge>`.
 - Resume: `--session <path>`.
-- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart`, `auto`, or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, `BRANDY_AGENT_SETTINGS_PATH`, the companion variables, `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), and the profile paths below.
+- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart`, `auto`, or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, the companion variables (`BRANDY_AGENT_COMPANION_ID`, `BRANDY_AGENT_COMPANION_SESSION_ID`, `BRANDY_AGENT_COMPANIONS_INDEX`, `BRANDY_AGENT_PROJECT_AGENTS`, and `BRANDY_AGENT_PROJECT_AGENT_HASHES`; see [Companions](#companions)), `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), and the profile paths below.
 
 The agent manager maps a session id to its process. When a session closes, Go closes stdin, waits 3 seconds, then kills the process.
 
@@ -218,7 +219,7 @@ pi remains the source of truth for model context. brandy reads the files for dis
 brandy uses these profile paths:
 
 - `~/.brandy-agent/settings.json`: brandy application settings. A missing file means default settings. The app does not search or import another installation's settings. Every save reads the file again under `settings.json.lock`, so several brandy processes keep each other's changes. A file that does not parse is kept as `settings.json.corrupt-<time>` (Bootstrap `settingsRecovery`, Diagnostics `settingsBackup`); a file that cannot be read is never overwritten (Bootstrap `settingsLoadError`).
-- `~/.brandy-agent/agent/`: the personal profile for pi launched by brandy, including `settings.json`, `auth.json`, `models.json`, `mcp.json`, `AGENTS.md`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `extensions/`, `skills/`, `prompts/`, and `trust.json`.
+- `~/.brandy-agent/agent/`: the personal profile for pi launched by brandy, including `settings.json`, `auth.json`, `models.json`, `mcp.json`, `AGENTS.md`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `extensions/`, `skills/`, `prompts/`, and `trust.json`. brandy keeps companion files in `agents/` and their index in `companions.json` there.
 - `~/.brandy-agent/sessions/`: where pi writes new session JSONL. brandy uses this directory for history and search.
 
 brandy sets `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR` for its own process and its children only. Diagnostics, configuration reads and writes, model discovery, sign-in, and RPC use the same profile. Settings → Diagnostics shows the brandy profile and application settings paths; Settings → Pi configuration → Defaults shows the agent directory and configuration file paths.
@@ -238,6 +239,7 @@ pi owns:
 brandy owns:
 
 - `~/.brandy-agent/settings.json`.
+- `~/.brandy-agent/agent/companions.json`. The companion files in `agents/` are shared with pi's agent extensions.
 - The bundled bridge in `~/.brandy-agent/extensions/`.
 - `window-state.json` in the platform configuration directory under `brandy-agent`. On Windows, WebView2 has a separate directory at `~/.brandy-agent/WebView2`.
 - Drafts and last-session records in WebView local storage, outside a `~/.brandy-agent/` backup.
@@ -248,6 +250,7 @@ Every file brandy writes goes through `internal/atomicfile` ([ADR-023](decisions
 
 - pi's personal `settings.json`, `models.json`, and `mcp.json`: the link is resolved and its target replaced, so dotfile links keep working.
 - A project's `.pi/mcp.json`: the target is resolved and must stay inside the workspace; the lock and the write use that checked target.
+- Companion files: a user file's link is resolved and its target replaced; a project file's target must stay inside the folder that holds its `.brandy-agent`. A new or renamed file is created exclusively and never replaces another one.
 - `~/.brandy-agent/settings.json` and the bridge extension: the path itself is replaced.
 
 The replacement is a new file: owner, ACLs, extended attributes, and hard links of the old file are not kept, only the mode brandy sets.
@@ -256,11 +259,22 @@ brandy does not write pi `trust.json`, `auth.json`, or session content. Custom p
 
 ### Companions
 
-brandy stores companion IDs, names, role prompts, and optional PNG avatars in its own `settings.json`. The desktop service saves changes atomically. On a new companion chat, the agent manager validates the ID against that store and passes the ID, the intended pi session ID, and the app settings path to the bridge. The prompt itself is not a launch argument or environment variable.
+A companion is one Markdown agent file in the format pi's agent extensions read (pi's example `subagent` extension; core pi 1.7 does not read agent files itself): YAML frontmatter with `name` (required), `description`, `model`, and `tools`, and the role prompt as the body. brandy reads `name`, `description`, and the body. It keeps `model`, `tools`, and any other key in the file but does not apply them. `internal/companions` owns the format, discovery, the index, edits, and the migration ([ADR-028](decisions.md)).
 
-The bridge associates the chat through a `brandy-agent:companion` custom entry containing only the ID. pi persists the entry with the session when it saves the conversation. On resume or a session switch, the bridge reads the destination's entry instead of reusing the original launch association. The renderer receives the active ID in an extension status event and resolves it against the saved companions. The bounded session index also reads that ID from the existing JSONL metadata for closed chats. The bridge writes the entry only when a fresh session starts, so it is always within the index prefix. The avatar stays in brandy settings and never goes to the model or the session file.
+- Files: the user's `~/.brandy-agent/agent/agents/*.md` (`<PI_CODING_AGENT_DIR>/agents`), and the project's nearest `.brandy-agent/agents/*.md` at or above the working directory. Only the nearest project directory counts, and `~/.brandy-agent` itself is never a project. Only flat `*.md` files are read: no subdirectories, no dotfiles, no `SKILL.md`. Links to files are followed. A project file hides a user file with the same `name`. Terminal pi's `~/.pi/agent/agents` and `~/.agents/agents` are not read.
+- Reading: the split is pi's (`Split`, the same rule as `extractFrontmatter`), the YAML is parsed with `go.yaml.in/yaml/v3`, and `name` and `description` must be strings in pi's YAML 1.2 reading. A file is at most 256 KiB, the name 80 characters, the description 1000, the prompt 1 to 16000 code points. A file that cannot be used is listed with its path and a reason code (`ListCompanions` `issues`); a later file with a name already used in the same directory is a `duplicate-name`.
+- Index: `~/.brandy-agent/agent/companions.json` maps the companion UUID to the file name, the canonical project agents directory for a project file, and the avatar (a PNG data URL of at most 96 KiB and 128 × 128). Chats are bound by UUID, so a rename keeps them. A hand-written file has no UUID until it is first used (`AdoptCompanion`) or saved. A missing index is empty. An index that does not parse blocks every companion write until the user chooses Reset, which keeps it as `companions.json.corrupt-<time>`; an index that cannot be read is never replaced.
+- Project trust: a project's companions load only when the project is trusted, and `.brandy-agent/agents` is a trust resource (see [Trust](#trust)). In an untrusted or changed project they are hidden and the section says so.
+- Edits: `Edit` changes only the lines of the `name` and `description` values and the body. Comments, blank lines, unknown keys, a byte order mark, and CRLF line endings stay. The result must read back with the new values, the other keys must decode to the same values, and the comment lines must be the same; otherwise nothing is written and the error ends with `edit it by hand`. The save carries the file's sha256 from the editor and is refused when the file changed on disk. A name change renames the file to the new slug (NFC, case-insensitive collision check, exclusive create); a linked file keeps its name. A new companion is created in the user directory. A project file is written inside `trust.AfterAppWrite` and must resolve inside the project. Delete moves the file to the system Trash and removes the index entry.
+- Migration: settings files before version 8 kept companions in `settings.json` `companions`. At startup, before any service is bound, `Store.Migrate` writes one file per companion and its index entry, keeping the UUID, name, prompt, and a valid avatar. A later companion whose name is already used gets `Name (2)`. The settings list is kept unchanged as the original record; `companionsMigrated` is set when every companion is in the index. A failure keeps what was written and leaves the flag off; the section shows the error with Retry, which resumes. Until it succeeds, resuming a chat whose companion is still only in the settings list is refused with an error that points to Retry. A `settings.json` that does not parse is replaced by defaults with the flag on, so companions only in that file stay in its `.corrupt-<time>` copy.
 
-At `before_agent_start`, the bridge captures the latest role prompt for that run. `context_with_system` appends it to the outgoing system message without changing pi's persisted prompt. An extension that explicitly replaces the system prompt through pi can still override it. If the companion was deleted, the chat stays in the same project history and the bridge does not add a role prompt. Ordinary chats do not read the companion settings. Trust and approvals are unchanged.
+On a new companion chat, the agent manager resolves the UUID (its index entry exists, its file reads, and a project companion belongs to the working directory's trusted project) before spawning pi, and passes the UUID, the intended pi session ID, the index path, the trusted project's agents directory, and the sha256 of each usable project file to the bridge. The prompt itself is not a launch argument or environment variable.
+
+The bridge associates the chat through a `brandy-agent:companion` custom entry containing only the ID. pi persists the entry with the session when it saves the conversation. On resume or a session switch, the bridge reads the destination's entry instead of reusing the original launch association. The renderer receives the active ID in an extension status event and resolves it against `ListCompanions` `known`, which names every indexed companion whose file reads, in any project. The bounded session index also reads that ID from the existing JSONL metadata for closed chats. The bridge writes the entry only when a fresh session starts, so it is always within the index prefix. The avatar stays in the index and never goes to the model or the session file.
+
+At `before_agent_start`, the bridge reads the index and the file again and captures the role prompt for that run, so saved edits apply from the next run. It splits the file with pi's rule and does not parse YAML. A project file is used only while its hash matches the one Go checked at spawn; a change made outside brandy waits for the next start and its trust check. `context_with_system` appends the prompt to the outgoing system message without changing pi's persisted prompt. An extension that explicitly replaces the system prompt through pi can still override it. If the companion was deleted, the chat stays in the same project history and the bridge does not add a role prompt. Ordinary chats do not read companion files. Trust and approvals are unchanged.
+
+The page reloads the list on boot, on a project change, after a trust decision, after a save, delete, Retry, or Reset, and on the window's `focus` and `visibilitychange` events, so a file written by hand appears when the window is refocused. There is no file watch or polling.
 
 ## Trust
 
@@ -273,6 +287,7 @@ Resources:
 - `SYSTEM.md` and `APPEND_SYSTEM.md` in the project root.
 - `.agents/skills` in the project root and every ancestor.
 - The user's own `~/.agents/skills` is excluded.
+- brandy's project companions: the nearest `.brandy-agent/agents` at or above the project root, unless it is the profile root `~/.brandy-agent`. pi does not gate this directory; brandy gates its own use of it. A project that is already trusted and has the directory asks for one review.
 
 Decision order:
 

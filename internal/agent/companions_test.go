@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,35 +11,207 @@ import (
 	"testing"
 	"time"
 
+	"brandy-agent/internal/companions"
 	"brandy-agent/internal/pitest"
+	"brandy-agent/internal/sessions"
 	"brandy-agent/internal/settings"
+	"brandy-agent/internal/trust"
 )
 
+// companionFixture returns a companion store in a temporary agent directory
+// with one saved user companion.
+func companionFixture(t *testing.T, store *settings.Store) (*companions.Store, companions.Companion) {
+	t.Helper()
+	comps := companions.New(store, t.TempDir())
+	companion, err := comps.Save(companions.SaveRequest{Name: "Reviewer", Prompt: "Look for regressions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return comps, companion
+}
+
 func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	companion, err := store.SaveCompanion("", "Reviewer", "Look for regressions", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	comps, companion := companionFixture(t, store)
 	m := NewManager(store, nil, func(Event) {})
 	t.Cleanup(m.shutdown)
 	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID, Path: "existing.jsonl"}); err == nil || !strings.Contains(err.Error(), "new session") {
 		t.Fatalf("a companion must not be reassigned on resume, got %v", err)
 	}
-	if _, err := m.Start(t.Context(), StartRequest{CompanionID: "malformed"}); !errors.Is(err, settings.ErrCompanionNotFound) {
+	if _, err := m.Start(t.Context(), StartRequest{CompanionID: "malformed"}); !errors.Is(err, companions.ErrNotFound) {
 		t.Fatalf("a malformed companion must be rejected, got %v", err)
 	}
 	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID}); err == nil || !strings.Contains(err.Error(), "bridge is not available") {
 		t.Fatalf("a companion requires the bundled bridge, got %v", err)
 	}
-	if err := store.DeleteCompanion(companion.ID); err != nil {
+	m.setBridgePath("bundled-bridge.ts")
+	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID}); !errors.Is(err, companions.ErrNotFound) {
+		t.Fatalf("a companion requires the companion store, got %v", err)
+	}
+
+	// The fake pi records its environment, so a spawn leaves a file.
+	m = NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
+	t.Cleanup(m.shutdown)
+	m.setBridgePath("bundled-bridge.ts")
+	SetCompanions(m, comps)
+	spawned := func(cwd string) bool {
+		_, err := os.Stat(filepath.Join(cwd, "env"))
+		return err == nil
+	}
+	if err := comps.Delete(companion.ID, ""); err == nil {
+		t.Fatal("delete without a Trash must fail")
+	}
+	comps.Trash = os.Remove
+	if err := comps.Delete(companion.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Start(t.Context(), StartRequest{CompanionID: companion.ID}); !errors.Is(err, settings.ErrCompanionNotFound) {
-		t.Fatalf("a deleted companion must be rejected, got %v", err)
+	cwd := t.TempDir()
+	if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd, CompanionID: companion.ID}); !errors.Is(err, companions.ErrNotFound) || spawned(cwd) {
+		t.Fatalf("a deleted companion must be rejected before spawning, got %v", err)
+	}
+
+	// A project companion needs its own project and trust.
+	project := t.TempDir()
+	agents := filepath.Join(project, ".brandy-agent", "agents")
+	if err := os.MkdirAll(agents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agents, "lint.md"), companions.Create("Lint", "", "Lint it"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := trust.Decide(store, project, sessions.AgentDir(), settings.TrustTrusted); err != nil {
+		t.Fatal(err)
+	}
+	lint, err := comps.Adopt(project, companions.ScopeProject, "lint.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if _, err := m.Start(t.Context(), StartRequest{Cwd: other, CompanionID: lint.ID}); !errors.Is(err, companions.ErrNotFound) || spawned(other) {
+		t.Fatalf("a project companion must be rejected in another project, got %v", err)
+	}
+	if _, err := trust.Decide(store, project, sessions.AgentDir(), settings.TrustUntrusted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(t.Context(), StartRequest{Cwd: project, CompanionID: lint.ID}); !errors.Is(err, companions.ErrNotFound) || spawned(project) {
+		t.Fatalf("a project companion must be rejected in an untrusted project, got %v", err)
+	}
+}
+
+func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	comps := companions.New(store, t.TempDir())
+	m := NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
+	t.Cleanup(m.shutdown)
+	SetCompanions(m, comps)
+	start := func(t *testing.T, cwd string) map[string]string {
+		t.Helper()
+		if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		return recordedEnv(t, cwd)
+	}
+	plain := start(t, t.TempDir())
+	if _, ok := plain["BRANDY_AGENT_SETTINGS_PATH"]; ok {
+		t.Fatal("the bridge must not read settings.json for companions")
+	}
+	if plain["BRANDY_AGENT_COMPANIONS_INDEX"] != comps.IndexPath() || plain["BRANDY_AGENT_PROJECT_AGENTS"] != "" || plain["BRANDY_AGENT_PROJECT_AGENT_HASHES"] != "{}" {
+		t.Fatalf("env without a project directory = %v", plain)
+	}
+
+	project := t.TempDir()
+	agents := filepath.Join(project, ".brandy-agent", "agents")
+	if err := os.MkdirAll(agents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := companions.Create("Lint", "", "Lint it")
+	if err := os.WriteFile(filepath.Join(agents, "lint.md"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agents, "broken.md"), []byte("no frontmatter"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	untrusted := start(t, project)
+	if untrusted["BRANDY_AGENT_PROJECT_AGENTS"] != "" || untrusted["BRANDY_AGENT_PROJECT_AGENT_HASHES"] != "{}" {
+		t.Fatalf("an untrusted project must not pass its agents: %v", untrusted)
+	}
+	if err := os.Remove(filepath.Join(project, "env")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := trust.Decide(store, project, sessions.AgentDir(), settings.TrustTrusted); err != nil {
+		t.Fatal(err)
+	}
+	trusted := start(t, project)
+	sum := sha256.Sum256(data)
+	wantHashes := `{"lint.md":"` + hex.EncodeToString(sum[:]) + `"}`
+	if trusted["BRANDY_AGENT_PROJECT_AGENTS"] != trust.ProjectAgentsDir(project) || trusted["BRANDY_AGENT_PROJECT_AGENT_HASHES"] != wantHashes {
+		t.Fatalf("a trusted project passes its valid files: %v", trusted)
+	}
+}
+
+func TestStartRefusesAChatWhoseCompanionIsNotMigrated(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	dataDir := t.TempDir()
+	const legacyID = "176bf29c-1ddf-4ed2-afc9-2ff46b2d6535"
+	file := `{"version":7,"companions":[{"id":"` + legacyID + `","name":"Old","prompt":"Old prompt"}]}`
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := settings.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentDir := t.TempDir()
+	comps := companions.New(store, agentDir)
+	// The index is a directory, so the migration cannot read it.
+	if err := os.Mkdir(comps.IndexPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := comps.Migrate(); err == nil {
+		t.Fatal("expected the migration to fail")
+	}
+	m := NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
+	t.Cleanup(m.shutdown)
+	SetCompanions(m, comps)
+	cwd := t.TempDir()
+	withCompanion := func(id string) string {
+		dir := t.TempDir()
+		t.Setenv("PI_CODING_AGENT_SESSION_DIR", dir)
+		path := filepath.Join(dir, "chat.jsonl")
+		data := `{"type":"session","id":"s1","cwd":"` + cwd + `"}` + "\n" +
+			`{"type":"custom","customType":"brandy-agent:companion","data":{"id":"` + id + `"}}` + "\n"
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if _, err := m.Start(t.Context(), StartRequest{Path: withCompanion(legacyID)}); !errors.Is(err, ErrCompanionNotMigrated) {
+		t.Fatalf("resuming a chat with an unmigrated companion = %v", err)
+	}
+	if _, err := m.Start(t.Context(), StartRequest{Path: withCompanion("0b6d0a4c-34f5-4d3f-9f39-3f1b8f3f6a10")}); err != nil {
+		t.Fatalf("other chats are unaffected: %v", err)
+	}
+	if err := os.Remove(comps.IndexPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := comps.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(t.Context(), StartRequest{Path: withCompanion(legacyID)}); err != nil {
+		t.Fatalf("after a retry the chat resumes: %v", err)
 	}
 }
 
@@ -46,10 +220,7 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	companion, err := store.SaveCompanion("", "Reviewer", "Look for regressions", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	comps, companion := companionFixture(t, store)
 	// The bridge's startup events, its companion acknowledgement (unless
 	// the case drops it), and a get_state answer naming the session pi was
 	// told to open (unless the case names another one).
@@ -90,6 +261,7 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 			m := NewManager(store, exe, func(ev Event) { events <- ev })
 			t.Cleanup(m.shutdown)
 			m.setBridgePath("bundled-bridge.ts")
+			SetCompanions(m, comps)
 			req := StartRequest{ID: "startup-test", Cwd: cwd, CompanionID: tc.companionID}
 			info, err := m.Start(t.Context(), req)
 			if tc.failMode != "" {

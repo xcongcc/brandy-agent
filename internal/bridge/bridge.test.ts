@@ -1,6 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import loadExtension, {
@@ -8,11 +9,13 @@ import loadExtension, {
   callModelOnce,
   capUtf8,
   cleanTitle,
+  type CompanionEnv,
   createBridge,
   createPolicy,
   JUDGE_PROMPT,
   parseVerdict,
   REASONING_HEADROOM,
+  readCompanionPrompt,
   type SuppressKind,
   titleInput,
 } from "./bridge";
@@ -87,7 +90,9 @@ function loadBridge(overrides: Record<string, string> = {}, options?: BridgeOpti
     BRANDY_AGENT_GUARD: "on",
     BRANDY_AGENT_PERMISSION_MODE: "smart",
     BRANDY_AGENT_WORKSPACE: "/tmp",
-    BRANDY_AGENT_SETTINGS_PATH: "",
+    BRANDY_AGENT_COMPANIONS_INDEX: "",
+    BRANDY_AGENT_PROJECT_AGENTS: "",
+    BRANDY_AGENT_PROJECT_AGENT_HASHES: "",
     BRANDY_AGENT_COMPANION_ID: "",
     BRANDY_AGENT_COMPANION_SESSION_ID: "",
     PI_CODING_AGENT_DIR: "/home/someone/.brandy-agent/agent",
@@ -450,25 +455,39 @@ const companionId = "176bf29c-1ddf-4ed2-afc9-2ff46b2d6535";
 const companionStatus = "brandy-agent:companion";
 const marker: Entry = { type: "custom", customType: companionStatus, data: { id: companionId } };
 
-function withCompanionSettings(run: (path: string, save: (prompt?: string) => void) => void) {
+/** A companion file as Go's companions.Create writes it. */
+function companionFile(prompt: string, name = "Persona") {
+  return `---\nname: ${JSON.stringify(name)}\ndescription: ""\n---\n${prompt}\n`;
+}
+
+/**
+ * Runs with a profile agent directory holding companions.json and one user
+ * companion file. save rewrites the file, or removes it without a prompt.
+ */
+function withCompanionFiles(run: (index: string, save: (prompt?: string) => void) => void) {
   const dir = mkdtempSync(join(tmpdir(), "brandy-agent-companions-"));
   try {
-    const path = join(dir, "settings.json");
+    const index = join(dir, "companions.json");
+    mkdirSync(join(dir, "agents"));
+    writeFileSync(
+      index,
+      JSON.stringify({ version: 1, companions: { [companionId]: { file: "persona.md" } } }),
+    );
+    const file = join(dir, "agents", "persona.md");
     const save = (prompt?: string) =>
-      writeFileSync(
-        path,
-        JSON.stringify({ companions: prompt ? [{ id: companionId, prompt }] : [] }),
-      );
+      prompt === undefined
+        ? rmSync(file, { force: true })
+        : writeFileSync(file, companionFile(prompt));
     save("First persona prompt");
-    run(path, save);
+    run(index, save);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-function startWithCompanionSettings(path: string) {
+function startWithCompanionFiles(index: string) {
   return loadBridge({
-    BRANDY_AGENT_SETTINGS_PATH: path,
+    BRANDY_AGENT_COMPANIONS_INDEX: index,
     BRANDY_AGENT_COMPANION_ID: companionId,
     BRANDY_AGENT_COMPANION_SESSION_ID: "session-1",
   });
@@ -476,8 +495,8 @@ function startWithCompanionSettings(path: string) {
 
 describe("bridge companions", () => {
   it("stores only the id and snapshots settings once per run for request-only context", () => {
-    withCompanionSettings((path, save) => {
-      const { handlers, entries } = startWithCompanionSettings(path);
+    withCompanionFiles((path, save) => {
+      const { handlers, entries } = startWithCompanionFiles(path);
       const ctx = context(() => {}, entries);
       handlers.get("session_start")!({ reason: "startup" }, ctx);
       expect(entries).toEqual([marker]);
@@ -529,9 +548,9 @@ describe("bridge companions", () => {
   });
 
   it("restores marked history across reload, resume, and fork/clone without re-appending", () => {
-    withCompanionSettings((path) => {
+    withCompanionFiles((path) => {
       for (const reason of ["reload", "resume", "fork"]) {
-        const { handlers, entries } = loadBridge({ BRANDY_AGENT_SETTINGS_PATH: path });
+        const { handlers, entries } = loadBridge({ BRANDY_AGENT_COMPANIONS_INDEX: path });
         const ctx = context(() => {}, [marker], "replacement");
         handlers.get("session_start")!({ reason }, ctx);
         expect(entries).toEqual([]);
@@ -549,10 +568,10 @@ describe("bridge companions", () => {
   });
 
   it("does not seed an unmarked resume, native new session, or fork/clone", () => {
-    withCompanionSettings((path) => {
+    withCompanionFiles((path) => {
       for (const reason of ["startup", "reload", "resume", "new", "fork"]) {
         // Pi rebuilds the extension runtime for session replacement, but the env survives.
-        const { handlers, entries } = startWithCompanionSettings(path);
+        const { handlers, entries } = startWithCompanionFiles(path);
         const ctx = context(() => {}, entries, reason === "startup" ? "another-id" : "session-1");
         ctx.statuses.set(companionStatus, "previous-status");
         handlers.get("session_start")!({ reason }, ctx);
@@ -566,11 +585,11 @@ describe("bridge companions", () => {
   });
 
   it("keeps deleted and unreadable personas inactive in resumed history", () => {
-    withCompanionSettings((path, save) => {
+    withCompanionFiles((path, save) => {
       save();
       for (const corrupt of [false, true]) {
         if (corrupt) writeFileSync(path, "{");
-        const { handlers } = loadBridge({ BRANDY_AGENT_SETTINGS_PATH: path });
+        const { handlers } = loadBridge({ BRANDY_AGENT_COMPANIONS_INDEX: path });
         const ctx = context(() => {}, [marker]);
         handlers.get("session_start")!({ reason: "startup" }, ctx);
         expect(ctx.statuses.has(companionStatus)).toBe(true);
@@ -585,12 +604,14 @@ describe("bridge companions", () => {
   it("preserves plan instructions and tool blocking alongside the persona", async () => {
     const dir = mkdtempSync(join(tmpdir(), "brandy-agent-companion-plan-"));
     try {
-      const path = join(dir, "settings.json");
+      const path = join(dir, "companions.json");
+      mkdirSync(join(dir, "agents"));
       writeFileSync(
         path,
-        JSON.stringify({ companions: [{ id: companionId, prompt: "A persona" }] }),
+        JSON.stringify({ version: 1, companions: { [companionId]: { file: "p.md" } } }),
       );
-      const { handlers, commands, entries } = startWithCompanionSettings(path);
+      writeFileSync(join(dir, "agents", "p.md"), companionFile("A persona"));
+      const { handlers, commands, entries } = startWithCompanionFiles(path);
       const ctx = context(() => {}, entries);
       handlers.get("session_start")!({ reason: "startup" }, ctx);
       await commands.get("brandy-agent-plan")!("on", ctx);
@@ -2540,5 +2561,138 @@ describe("bridge Auto mode", () => {
     await commands.get("brandy-agent-permissions")!("auto", ctx);
     expect(ctx.statuses.get(guardStatus)).toBe("auto");
     expect(entries).toEqual([modeEntry("auto")]);
+  });
+});
+
+describe("companion files", () => {
+  const userId = companionId;
+  const projectId = "2a9b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+  const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+
+  /** A profile agent directory and a project agents directory. */
+  function withProfile(run: (env: CompanionEnv, agentDir: string, projectDir: string) => void) {
+    const dir = mkdtempSync(join(tmpdir(), "brandy-agent-companion-files-"));
+    try {
+      const agentDir = join(dir, "agent");
+      const projectDir = join(dir, "project", ".brandy-agent", "agents");
+      mkdirSync(join(agentDir, "agents"), { recursive: true });
+      mkdirSync(projectDir, { recursive: true });
+      writeFileSync(join(agentDir, "agents", "user.md"), companionFile("User prompt"));
+      const projectData = companionFile("Project prompt");
+      writeFileSync(join(projectDir, "lint.md"), projectData);
+      const index = join(agentDir, "companions.json");
+      writeFileSync(
+        index,
+        JSON.stringify({
+          version: 1,
+          companions: {
+            [userId]: { file: "user.md", avatar: "" },
+            [projectId]: { file: "lint.md", project: projectDir },
+          },
+        }),
+      );
+      run(
+        { index, projectDir, projectHashes: { "lint.md": sha256(projectData) } },
+        agentDir,
+        projectDir,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("reads the prompt through the index", () => {
+    withProfile((env, agentDir) => {
+      expect(readCompanionPrompt(env, userId)).toBe("User prompt");
+      expect(readCompanionPrompt(env, projectId)).toBe("Project prompt");
+      expect(readCompanionPrompt(env, "3b4c5d6e-7f80-4192-a3b4-c5d6e7f80912")).toBeUndefined();
+      expect(readCompanionPrompt(env, undefined)).toBeUndefined();
+      expect(readCompanionPrompt({ ...env, index: "companions.json" }, userId)).toBeUndefined();
+      // Edits apply on the next read; a deleted file gives no prompt.
+      writeFileSync(join(agentDir, "agents", "user.md"), companionFile("Edited"));
+      expect(readCompanionPrompt(env, userId)).toBe("Edited");
+      rmSync(join(agentDir, "agents", "user.md"));
+      expect(readCompanionPrompt(env, userId)).toBeUndefined();
+    });
+  });
+
+  it("uses a project file only in its trusted project and while its hash matches", () => {
+    withProfile((env, _agentDir, projectDir) => {
+      expect(readCompanionPrompt({ ...env, projectDir: "" }, projectId)).toBeUndefined();
+      expect(
+        readCompanionPrompt({ ...env, projectDir: `${projectDir}-other` }, projectId),
+      ).toBeUndefined();
+      expect(readCompanionPrompt({ ...env, projectHashes: {} }, projectId)).toBeUndefined();
+      // A change made outside brandy (git pull) is not injected until Go
+      // checks it again at the next start.
+      writeFileSync(join(projectDir, "lint.md"), companionFile("Pulled prompt"));
+      expect(readCompanionPrompt(env, projectId)).toBeUndefined();
+      expect(
+        readCompanionPrompt(
+          { ...env, projectHashes: { "lint.md": sha256(companionFile("Pulled prompt")) } },
+          projectId,
+        ),
+      ).toBe("Pulled prompt");
+    });
+  });
+
+  it("rejects index entries that name another file", () => {
+    withProfile((env, agentDir) => {
+      writeFileSync(join(agentDir, "agents", "SKILL.md"), companionFile("Skill"));
+      writeFileSync(join(agentDir, "secret.md"), companionFile("Outside"));
+      for (const file of [
+        "SKILL.md",
+        "skill.md",
+        "../secret.md",
+        "sub/x.md",
+        "..\\secret.md",
+        ".hidden.md",
+        "user.txt",
+        3,
+        null,
+      ]) {
+        writeFileSync(
+          env.index,
+          JSON.stringify({ version: 1, companions: { [userId]: { file } } }),
+        );
+        expect(readCompanionPrompt(env, userId)).toBeUndefined();
+      }
+      writeFileSync(
+        env.index,
+        JSON.stringify({ version: 2, companions: { [userId]: { file: "user.md" } } }),
+      );
+      expect(readCompanionPrompt(env, userId)).toBeUndefined();
+      writeFileSync(env.index, "{");
+      expect(readCompanionPrompt(env, userId)).toBeUndefined();
+    });
+  });
+
+  // The corpus is shared with internal/companions/format_test.go.
+  it("splits the shared corpus exactly as Go does", () => {
+    const corpus = join(import.meta.dir, "..", "companions", "testdata", "split");
+    const cases = readdirSync(corpus).filter((name) => name.endsWith(".md"));
+    expect(cases.length).toBeGreaterThan(10);
+    withProfile((env, agentDir) => {
+      for (const name of cases) {
+        const stem = name.slice(0, -3);
+        writeFileSync(join(agentDir, "agents", "user.md"), readFileSync(join(corpus, name)));
+        const want = readdirSync(corpus).includes(`${stem}.body`)
+          ? readFileSync(join(corpus, `${stem}.body`), "utf8")
+          : undefined;
+        expect([stem, readCompanionPrompt(env, userId)]).toEqual([stem, want]);
+      }
+    });
+  });
+
+  it("counts the prompt limit in code points", () => {
+    withProfile((env, agentDir) => {
+      const file = join(agentDir, "agents", "user.md");
+      writeFileSync(file, companionFile("\u{1F600}".repeat(16000)));
+      expect(Array.from(readCompanionPrompt(env, userId) ?? "").length).toBe(16000);
+      writeFileSync(file, companionFile("\u{1F600}".repeat(16001)));
+      expect(readCompanionPrompt(env, userId)).toBeUndefined();
+      writeFileSync(file, Buffer.from([...Buffer.from("---\nname: a\n---\n"), 0xff]));
+      expect(readCompanionPrompt(env, userId)).toBeUndefined();
+    });
   });
 });

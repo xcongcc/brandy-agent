@@ -15,6 +15,8 @@ export default defineConfig({
       "resources/**",
       "README.md",
       "CHANGELOG.md",
+      // Byte-exact fixtures shared by the Go and bridge tests.
+      "internal/companions/testdata/**",
     ],
   },
   lint: {

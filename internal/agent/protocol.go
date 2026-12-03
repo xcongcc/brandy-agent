@@ -155,6 +155,10 @@ type Event struct {
 // ErrNoSession is returned for an unknown app session id.
 var ErrNoSession = errors.New("session not found")
 
+// ErrCompanionNotMigrated means the chat's companion is still only in the
+// settings list because companion migration failed.
+var ErrCompanionNotMigrated = errors.New("this chat's companion has not been migrated to a companion file yet; use Retry in the Companions section")
+
 // maxRecordBytes bounds one protocol line. Tool results can be large; this is
 // a safety limit, not a normal truncation point.
 const maxRecordBytes = 64 << 20

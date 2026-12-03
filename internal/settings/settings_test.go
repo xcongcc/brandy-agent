@@ -462,8 +462,8 @@ func TestLanguageDefaultsAndMigration(t *testing.T) {
 		if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "settings.json"))), &onDisk); err != nil {
 			t.Fatal(err)
 		}
-		if onDisk.Version != 7 || onDisk.Language != "system" {
-			t.Fatalf("written version %d, language %q; want 7 and system", onDisk.Version, onDisk.Language)
+		if onDisk.Version != Version || onDisk.Language != "system" {
+			t.Fatalf("written version %d, language %q; want %d and system", onDisk.Version, onDisk.Language, Version)
 		}
 		again, err := Open(dir)
 		if err != nil {

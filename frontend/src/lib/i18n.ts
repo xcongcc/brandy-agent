@@ -11,7 +11,6 @@ export const zh = {
   "Delete companion": "删除伙伴",
   "New chat with {name}": "与{name}开始新对话",
   "Save a role prompt to reuse in chats.": "保存常用的角色提示词，在新对话中复用。",
-  "Use a saved role prompt in any project.": "可在任意项目中使用这个角色提示词。",
   "Companion avatar": "伙伴头像",
   "Choose avatar…": "选择头像…",
   "Remove avatar": "移除头像",
@@ -26,8 +25,50 @@ export const zh = {
   "Describe how this companion should respond.": "描述这个伙伴应该如何回应。",
   "Saved changes apply the next time a chat with this companion runs.":
     "保存后，从使用此伙伴的下一次运行起生效。",
-  "Your chats stay in the project list but stop using this role prompt.":
-    "对话仍保留在原项目列表中，但之后不再使用此角色提示词。",
+  "The file moves to the Trash, so pi extensions stop seeing it too. Your chats stay in the project list but stop using this role prompt.":
+    "文件会移到废纸篓，pi 扩展也不再读取它。对话仍保留在原项目列表中，但之后不再使用此角色提示词。",
+  "Saved in this project's .brandy-agent/agents folder. Only this project uses it.":
+    "保存在此项目的 .brandy-agent/agents 文件夹中，只在这个项目中使用。",
+  "Saved as a Markdown file in your brandy profile. Use it in any project.":
+    "以 Markdown 文件保存在你的 brandy 配置目录中，可在任意项目中使用。",
+  Description: "简介",
+  "Optional.": "可选。",
+  "e.g. Reviews diffs for regressions": "例如：审查改动中的回归问题",
+  "Model and tools in this file are kept but not applied by brandy.":
+    "文件中的模型和工具设置会保留，但 brandy 不会应用。",
+  File: "文件",
+  Project: "项目",
+  Retry: "重试",
+  "Companions could not be moved from settings.json to companion files.":
+    "未能把伙伴从 settings.json 迁移到伙伴文件。",
+  "Chats with these companions run without their role prompt until this succeeds.":
+    "迁移成功前，与这些伙伴的对话不会使用其角色提示词。",
+  "brandy cannot use companions.json.": "brandy 无法使用 companions.json。",
+  "Reset keeps the damaged file as a backup and starts a new index. Companion files stay; their avatars are lost.":
+    "重置会把损坏的文件保留为备份并新建索引。伙伴文件保留不变，但头像会丢失。",
+  "Reset index": "重置索引",
+  "Fix the file's permissions or remove it, then reopen the window.":
+    "请修复该文件的权限或删除它，然后重新打开窗口。",
+  "Project companions in .brandy-agent/agents load after you trust this project.":
+    "信任此项目后，才会加载 .brandy-agent/agents 中的项目伙伴。",
+  "{from} was renamed {to} because another companion uses that name.":
+    "{from} 已改名为 {to}，因为另一个伙伴已使用该名称。",
+  "1 companion file could not be loaded": "1 个伙伴文件无法加载",
+  "{count} companion files could not be loaded": "{count} 个伙伴文件无法加载",
+  "The file could not be read.": "无法读取该文件。",
+  "The file is larger than 256 KB.": "文件超过 256 KB。",
+  "The file is not UTF-8 text.": "文件不是 UTF-8 文本。",
+  "The file does not start with --- frontmatter.": "文件开头没有 --- 包围的 frontmatter。",
+  "The frontmatter is not valid YAML.": "frontmatter 不是有效的 YAML。",
+  "The frontmatter is not a set of keys.": "frontmatter 不是键值映射。",
+  "The frontmatter has no name.": "frontmatter 中没有 name。",
+  "The name is not text.": "name 不是文本。",
+  "The name is longer than 80 characters.": "name 超过 80 个字符。",
+  "The description is not text.": "description 不是文本。",
+  "The description is longer than 1000 characters.": "description 超过 1000 个字符。",
+  "The file has no role prompt after the frontmatter.": "frontmatter 之后没有角色提示词。",
+  "The role prompt is longer than 16000 characters.": "角色提示词超过 16000 个字符。",
+  "Another file in this folder already uses this name.": "此文件夹中已有其他文件使用这个名称。",
   Projects: "项目",
   "Search projects and chats…": "搜索项目和对话…",
   "No projects or chats match.": "没有匹配的项目或对话。",

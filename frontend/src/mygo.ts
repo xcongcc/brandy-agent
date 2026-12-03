@@ -77,8 +77,15 @@ export interface Bootstrap {
 export interface Companion {
   id: string;
   name: string;
+  description: string;
   prompt: string;
-  avatar?: string;
+  avatar: string;
+  scope: string;
+  file: string;
+  path: string;
+  revision: string;
+  hasModel: boolean;
+  hasTools: boolean;
 }
 
 export interface ContextBreakdown {
@@ -208,7 +215,33 @@ export interface Info {
   gitCommonDir?: string;
 }
 
+export interface Issue {
+  path: string;
+  scope: string;
+  code: string;
+  detail?: string;
+}
+
+export interface Known {
+  id: string;
+  name: string;
+  avatar: string;
+}
+
 export type Language = string;
+
+export interface List {
+  companions: Companion[];
+  known: Known[];
+  issues: Issue[];
+  userDir: string;
+  projectDir?: string;
+  projectHidden: boolean;
+  migrationError?: string;
+  renamed: Rename[];
+  indexError?: string;
+  indexResettable: boolean;
+}
 
 /** Listing is the MCP dialog's view of one workspace. */
 export interface Listing {
@@ -369,6 +402,11 @@ export interface Recovery {
   reason: string;
 }
 
+export interface Rename {
+  from: string;
+  to: string;
+}
+
 /** Resource is a skill or extension pi can load. */
 export interface Resource {
   name: string;
@@ -394,6 +432,18 @@ export interface Resource {
    * loaded, because pi also finds them another way.
    */
   stillDiscovered?: boolean;
+}
+
+export interface SaveRequest {
+  id: string;
+  scope: string;
+  file: string;
+  revision: string;
+  name: string;
+  description: string;
+  prompt: string;
+  avatar: string;
+  cwd: string;
 }
 
 export interface SearchHit {
@@ -456,7 +506,8 @@ export interface Settings {
   palette: Palette;
   lastWorkspace?: string;
   recents: Recent[];
-  companions: Companion[];
+  companions?: unknown;
+  companionsMigrated: boolean;
   trust: Record<string, TrustDecision>;
   trustSnapshots: Record<string, string>;
   permissions: Permissions;
@@ -597,6 +648,11 @@ export interface Worktree {
  */
 export const Desktop = {
   /**
+   * AdoptCompanion gives a hand-written companion file a UUID so a chat can
+   * use it.
+   */
+  adoptCompanion: bind<[string, string, string], Companion>("Desktop.AdoptCompanion", (cwd: string, scope: string, file: string) => [cwd, scope, file]),
+  /**
    * Bootstrap returns the app's initial state and starts pi discovery in the
    * background. It never blocks the first paint on a process or the network.
    */
@@ -616,10 +672,16 @@ export const Desktop = {
    * It returns a zero Workspace when the user cancels.
    */
   chooseProject: bind<[], Workspace>("Desktop.ChooseProject", () => []),
-  /** DeleteCompanion removes the saved persona without removing its sessions. */
-  deleteCompanion: bind<[string], void>("Desktop.DeleteCompanion", (id: string) => [id]),
+  /** DeleteCompanion moves the companion file to the Trash. Its chats stay. */
+  deleteCompanion: bind<[string, string], void>("Desktop.DeleteCompanion", (id: string, cwd: string) => [id, cwd]),
   /** Diagnostics returns paths and versions for a support report. */
   diagnostics: bind<[], Diagnostics>("Desktop.Diagnostics", () => []),
+  /**
+   * ListCompanions returns the companions usable in cwd ("" for the user's
+   * own only), the files that could not be loaded, and the migration and index
+   * state.
+   */
+  listCompanions: bind<[string], List>("Desktop.ListCompanions", (cwd: string) => [cwd]),
   /**
    * Notify shows a native completion notification when the user enabled them.
    * id groups notifications by session; title and body are truncated by the
@@ -633,12 +695,22 @@ export const Desktop = {
   /** RemoveRecent forgets a workspace without deleting any files. */
   removeRecent: bind<[string], void>("Desktop.RemoveRecent", (path: string) => [path]),
   /**
+   * ResetCompanionIndex keeps a damaged companions.json as a backup and
+   * starts an empty one, then returns the list for cwd.
+   */
+  resetCompanionIndex: bind<[string], List>("Desktop.ResetCompanionIndex", (cwd: string) => [cwd]),
+  /**
+   * RetryCompanionMigration runs the companion migration again and returns
+   * the list for cwd.
+   */
+  retryCompanionMigration: bind<[string], List>("Desktop.RetryCompanionMigration", (cwd: string) => [cwd]),
+  /**
    * Reveal shows a path in the file manager. It never opens the file with its
    * default application, which could execute a script or app bundle.
    */
   reveal: bind<[string], void>("Desktop.Reveal", (path: string) => [path]),
-  /** SaveCompanion creates or updates a saved prompt persona. */
-  saveCompanion: bind<[string, string, string, string], Companion>("Desktop.SaveCompanion", (id: string, name: string, prompt: string, avatar: string) => [id, name, prompt, avatar]),
+  /** SaveCompanion creates a companion file or edits one. */
+  saveCompanion: bind<[SaveRequest], Companion>("Desktop.SaveCompanion", (req: SaveRequest) => [req]),
   /** SetPiPath stores an explicit executable and rechecks it. */
   setPiPath: bind<[string], PiStatus>("Desktop.SetPiPath", (path: string) => [path]),
   /** SetPreferences applies non-nil preference fields. */

@@ -16,6 +16,7 @@ import (
 	"brandy-agent/internal/app"
 	"brandy-agent/internal/auth"
 	"brandy-agent/internal/bridge"
+	"brandy-agent/internal/companions"
 	"brandy-agent/internal/files"
 	"brandy-agent/internal/gitx"
 	"brandy-agent/internal/guard"
@@ -96,7 +97,17 @@ func main() {
 		}
 	}
 	agent.SetGuardGate(mgr, guardGate)
+	// Companion files live in the private profile's pi agent directory. The
+	// one-time migration from settings.json finishes before anything is
+	// bound, so no session can start while it runs.
+	comps := companions.New(store, paths.Agent)
+	comps.Trash = mygo.Shell.TrashItem
+	if err := comps.Migrate(); err != nil {
+		log.Printf("brandy-agent: %v", err)
+	}
+	agent.SetCompanions(mgr, comps)
 	svc := app.New(store, dataDir, mgr, pi)
+	app.SetCompanions(svc, comps)
 	if mygo.IsDev() {
 		if open := os.Getenv("BRANDY_AGENT_OPEN"); open != "" {
 			if _, err := svc.OpenProject(open); err != nil {

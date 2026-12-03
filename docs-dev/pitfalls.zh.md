@@ -363,7 +363,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 
 ### P-077：读取失败的设置在下次保存时被覆盖
 **证据。** `~/.brandy-agent/settings.json` 无法解析或无法读取时，`settings.Open` 返回默认值和错误，下一次 `Store.Update`（打开项目、切换主题、编辑伙伴）就用这些默认值覆盖文件。信任决定和伙伴随之丢失，错误只在「设置 → 诊断」中可见，ADR-012 所说的「永不静默覆盖」并不成立。同一档案上的两个 brandy 进程也会互相覆盖，因为各自保存的是自己内存中的副本。
-**规则。** 无法解析的文件，必须先保留其字节（`settings.json.corrupt-<时间>`）再替换；无法读取的文件不得替换。字节要以副本保留：若在替换文件写入前就把损坏的文件移走，修改被拒绝、写入失败或崩溃后路径为空，下次启动会从旧文件初始化设置。应用设置只通过 `Store.Update` 保存，它在每次写入前持有 `settings.json.lock` 重新读取文件。
+**规则。** 无法解析的文件，必须先保留其字节（`settings.json.corrupt-<时间>`）再替换；无法读取的文件不得替换。字节要以副本保留：若在替换文件写入前就把损坏的文件移走，修改被拒绝、写入失败或崩溃后路径为空，下次启动会从旧文件初始化设置。应用设置只通过 `Store.Update` 保存，它在每次写入前持有 `settings.json.lock` 重新读取文件。设置版本 8 起，替换用的默认值把伙伴标记为已迁移，所以只存在于损坏副本中的伙伴不会迁移为伙伴文件，仍可在 `settings.json.corrupt-<时间>` 中读到。
 
 ### P-078：摘要前缀之后的重命名没有进入会话列表
 **证据。** 超过 4 MB 的会话重命名后，会话列表和命令面板搜索仍显示旧标题。pi 把每条 `session_info` 记录追加到文件末尾，而摘要扫描只读取前 4 MB，于是保留前缀内最后一个名称或第一条用户消息。转录读取和 pi 的 `getSessionName` 都能读到新名称。
@@ -408,3 +408,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-088：写入途中取消调用会杀掉正常的 pi
 **证据。** #108：`write` 把上下文的任何结束都当作写入阻塞，调用方在帧写入途中取消时，pi 被杀，会话报告 `exited`。表现为 `TestAbortDuringStart` 的「cancel」用例偶发失败（#15）：取消恰好遇上 `get_state` 的写入。
 **规则。** 只有到命令期限仍未写完的帧才算阻塞。调用方取消时返回其原因，帧留在写入槽后继续写入；pi 照常执行这条命令，其响应被丢弃。阻塞检查是挂在写入自身期限上的一次性定时器，所以取消后仍然有效。由 `TestCancelMidWriteKeepsPiRunning`、`TestQueuedWriteHonorsItsOwnDeadline` 和 `TestStalledWriteClosesSessionAtItsDeadline` 固定。
+
+### P-089：Go 和 JavaScript 修剪的字符不同
+**证据。** pi 用 JavaScript 的 `trim()` 修剪伙伴文件的正文，它去掉 U+FEFF、保留 U+0085；Go 的 `strings.TrimSpace` 正好相反。基于 `TrimSpace` 的 Go 读取器对同一个文件得到的角色提示词与 bridge 不同，按 UTF-8 rune 检查的提示词长度也与按 UTF-16 单元计数的不同。
+**规则。** `companions.Split` 用 `jsTrim`（JavaScript 的空白和行终止符集合）修剪，两侧都按码点计数。`internal/companions/testdata/split` 中的共用语料同时由 Go 测试和 `bridge.test.ts` 读取；发现新的边界情况就在那里加一个用例，并让该目录不受格式化和换行转换影响（`.gitattributes`、`vite.config.ts`）。
