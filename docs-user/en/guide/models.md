@@ -135,14 +135,17 @@ Other API types cannot list models; add them by hand.
 
 Which key is sent:
 
-- A key you type is sent as written. `$NAME` or `${NAME}` uses the environment
+- A key you type is sent without leading or trailing spaces. `$NAME` or `${NAME}` uses the environment
   variable that brandy, and so pi, sees. A variable that is not set, or is
   empty, stops the fetch with its name.
 - A key that starts with `!` (a command) is not run for fetching. Type the
   key itself to fetch, or add the models by hand.
-- When you edit a provider and leave the key blank, brandy uses the stored key,
-  and any `headers` stored for the provider, only if the base URL still points
-  to the same host, port, and scheme. For another host, type the key again.
+- When you edit a provider and leave the key blank, brandy uses the stored key
+  only if the base URL still points to the same host, port, and scheme. For
+  another host, type the key again.
+- The `headers` and `authHeader` stored for the provider are sent whenever the
+  base URL points to that same host, port, and scheme, whether the key is
+  stored or typed, and never to another host.
 - Without a key (a new provider, or **Remove stored key**), the request has
   no key. Local servers such as LM Studio often need none.
 

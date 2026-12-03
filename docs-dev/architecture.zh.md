@@ -367,7 +367,7 @@ Go 从不调用模型（只在列出提供商的模型时解析提供商密钥�
 - 已保存的 `headers`（按同样规则解析）和 `authHeader: true` 无论密钥来自哪里都只发往已保存的源，并像 pi 一样最后合并、覆盖 brandy 设置的请求头。模型级请求头被忽略。
 - `urlOrigin`（`httpclient.go`）是唯一的同源规则：协议和主机名转小写，加上端口，缺省时补 443/80。它同时用于已保存密钥的规则和 `checkListRedirect`（最多 3 次重定向、同源、不含用户信息）。带用户信息或片段的基础 URL 返回 `invalid_url`。
 - 代理和 TLS 与 pi 一致，不使用系统设置：`http_proxy`/`HTTP_PROXY`、`https_proxy`/`HTTPS_PROXY`（未设置时退回 http 代理）、`no_proxy`/`NO_PROXY`，大写变量未设置时使用 pi `settings.json` 的 `httpProxy`。Go 从不代理 localhost 和回环地址。根证书为系统根证书加 `NODE_EXTRA_CA_CERTS`；TLS 1.2 及以上。
-- 限制：每次调用 20 秒（页面的中止信号可以更早取消），连接和 TLS 握手各 10 秒，等待响应头 15 秒，所有页面合计读取 16 MiB，Anthropic 最多 10 页，5,000 个 ID（超出时 `truncated`）。ID 去掉首尾空白，不超过 200 字节，不含控制字符，去重并排序；包含密钥或请求头值的 ID 或名称会被丢弃。
+- 限制：每次调用 20 秒（页面的中止信号可以更早取消），连接和 TLS 握手各 10 秒，等待响应头 15 秒，所有页面合计读取 16 MiB，Anthropic 最多 10 页，5,000 个 ID（超出时 `truncated`）。ID 去掉首尾空白，不超过 200 字节，不含控制字符，去重并排序；包含解析后的密钥或至少 8 字节的解析后请求头值的 ID 或名称会被丢弃。
 - 结果是问题代码（`ListModelsResult.problem`），附 HTTP 状态、提示和 `detail`：提供商自己的 JSON 错误信息（脱敏并截断到 300 个字符）或变量名。从不返回原始 Go 错误和 URL；这条路径不写日志。
 
 ## 安全边界

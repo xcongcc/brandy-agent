@@ -1107,8 +1107,9 @@ characters without control characters. Answers are problem codes the page
 translates; a provider's own error message is redacted (the key, header
 values, and their URL-escaped forms, Bearer tokens, `sk-` keys) and cut to 300
 characters. Raw Go errors, which name the URL, are never returned, and
-nothing on this path is logged. An ID or name that contains the key or a
-header value is dropped, so an echoing provider cannot hand a stored key to
+nothing on this path is logged. An ID or name that contains the resolved key
+or a resolved header value of at least 8 bytes is dropped (shorter values such
+as `openai` would hide real IDs), so an echoing provider cannot hand a stored key to
 the page. The page cancels the call through mygo's abort signal when the
 draft changes or the form closes. Picked IDs only change the draft; saving
 stays `SaveProvider` and the default model is not touched.
@@ -1121,7 +1122,10 @@ The same-origin, no-command, and redaction rules therefore guard against user
 mistakes and accidental leaks (a changed host, a provider that echoes the
 key), not against a compromised page. A provider that echoes a transformed
 key (for example base64) inside its error message is not caught. Go never
-proxies localhost or loopback addresses, where pi's undici would. Gateways
+proxies localhost or loopback addresses, while pi's undici proxies them unless
+`NO_PROXY` lists them: with a proxy set, a fetch from a local server can work
+and a chat with the same provider then fail through the proxy. Adding
+`localhost` (and `127.0.0.1`) to `NO_PROXY` makes both direct. Gateways
 with another list format (Ollama's `/api/tags`) show `not_found` or
 `bad_response`; the user adds models by hand, as before.
 

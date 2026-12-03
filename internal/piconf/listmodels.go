@@ -140,7 +140,13 @@ type listPlan struct {
 	anthropic bool
 	base      *url.URL
 	header    http.Header
-	secrets   []string
+	// secrets are redacted from a provider's message: every key and header
+	// text, raw and resolved, of at least 4 bytes, with escaped forms.
+	secrets []string
+	// idSecrets drop a listed ID or name: only the resolved key and resolved
+	// stored header values of at least 8 bytes, with escaped forms, so a short
+	// header such as "openai" does not hide "openai/gpt-4o".
+	idSecrets []string
 }
 
 func problemOf(code string) *ListModelsResult {
@@ -215,7 +221,9 @@ func planList(req ListModelsRequest, agentDir string, lookup func(string) (strin
 		}
 		key = value.Value
 	}
+	var resolved []string
 	if key != "" {
+		resolved = append(resolved, key)
 		plan.secrets = append(plan.secrets, key)
 		if !httpguts.ValidHeaderFieldValue(key) {
 			return nil, problemOf(ProblemInvalidKey), nil
@@ -261,6 +269,7 @@ func planList(req ListModelsRequest, agentDir string, lookup func(string) (strin
 					return nil, problem, nil
 				}
 				plan.secrets = append(plan.secrets, value.Value)
+				resolved = append(resolved, value.Value)
 				if !httpguts.ValidHeaderFieldValue(value.Value) {
 					return nil, problemOf(ProblemBadConfig), nil
 				}
@@ -269,7 +278,8 @@ func planList(req ListModelsRequest, agentDir string, lookup func(string) (strin
 		}
 	}
 	plan.header = header
-	plan.secrets = secretForms(plan.secrets)
+	plan.secrets = secretForms(plan.secrets, 4)
+	plan.idSecrets = secretForms(resolved, 8)
 	return plan, nil, nil
 }
 
@@ -299,14 +309,14 @@ func parseBaseURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
-// secretForms returns each secret of at least 4 bytes with its URL-escaped
+// secretForms returns each value of at least minLen bytes with its URL-escaped
 // forms, longest first, so redaction replaces a whole secret before a part.
-func secretForms(values []string) []string {
+func secretForms(values []string, minLen int) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, value := range values {
 		for _, form := range []string{value, url.QueryEscape(value), url.PathEscape(value)} {
-			if len(form) >= 4 && !seen[form] {
+			if len(value) >= minLen && len(form) >= minLen && !seen[form] {
 				seen[form] = true
 				out = append(out, form)
 			}
@@ -383,8 +393,9 @@ func (p *listPlan) run(ctx context.Context, client *http.Client) (ListModelsResu
 }
 
 // addModel cleans one listed model and adds it unless its ID is invalid,
-// already listed, or contains a secret (an echoing provider must not hand the
-// stored key to the page). A name with a secret or a control character is dropped.
+// already listed, or contains the resolved key or a resolved header value of
+// at least 8 bytes, so an echoing provider cannot hand the stored key to the
+// page. A name with such a value or a control character is dropped.
 func (p *listPlan) addModel(collected map[string]ListedModel, model ListedModel) bool {
 	id := strings.TrimSpace(model.ID)
 	if id == "" || len(id) > maxListedIDLen || hasControl(id) || p.hasSecret(id) {
@@ -402,7 +413,7 @@ func (p *listPlan) addModel(collected map[string]ListedModel, model ListedModel)
 }
 
 func (p *listPlan) hasSecret(text string) bool {
-	for _, secret := range p.secrets {
+	for _, secret := range p.idSecrets {
 		if strings.Contains(text, secret) {
 			return true
 		}

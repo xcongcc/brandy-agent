@@ -224,11 +224,12 @@ export function MultiCombobox({
                 <ComboboxOptionItem key={option.value} option={option} />
               )}
             </ComboboxPrimitive.List>
-            {limit !== undefined && limitLabel && matches > limit ? (
-              <p className="border-t border-border px-2 pt-1.5 pb-1 text-micro text-faint">
-                {limitLabel(limit, matches)}
-              </p>
-            ) : null}
+            {/* Stays mounted so screen readers announce a change of its text. */}
+            <ComboboxPrimitive.Status className="border-t border-border px-2 pt-1.5 pb-1 text-micro text-faint empty:hidden">
+              {limit !== undefined && limitLabel && matches > limit
+                ? limitLabel(limit, matches)
+                : null}
+            </ComboboxPrimitive.Status>
           </ComboboxPrimitive.Popup>
         </ComboboxPrimitive.Positioner>
       </ComboboxPrimitive.Portal>

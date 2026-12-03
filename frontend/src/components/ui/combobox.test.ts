@@ -120,7 +120,11 @@ describe("MultiCombobox", () => {
     act(() => input.focus());
     await key(input, { key: "ArrowDown" });
     expect(document.querySelectorAll("[role=option]")).toHaveLength(1);
-    expect(document.body.textContent).toContain("1 of 2");
+    const note = [...document.querySelectorAll("[role=status]")].find(
+      // Base UI appends an invisible word joiner briefly so the first text is announced.
+      (el) => el.textContent?.replace("\u2060", "") === "1 of 2",
+    );
+    expect(note?.getAttribute("aria-live")).toBe("polite");
   });
 
   it("filters on the label and the detail, as Combobox does", async () => {

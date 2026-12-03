@@ -84,6 +84,7 @@ Fetch models in a custom provider shows why it failed. You can always add models
 | The key or a header runs a command | brandy does not run `!command` values for fetching. Type the key, or add models by hand. |
 | Type the API key again to fetch models from a different host | The stored key belongs to the saved base URL's host. Type the key for the new host. |
 | Couldn't reach the provider | Check the base URL and your network. brandy uses `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and pi's `httpProxy` setting, not the system proxy. |
+| Fetching from a local server works, but chat fails | With a proxy set, brandy fetches from `localhost` directly, but pi sends chat through the proxy. Add `localhost,127.0.0.1` to `NO_PROXY` where brandy starts. |
 | The provider's certificate isn't trusted | For a company certificate, set `NODE_EXTRA_CA_CERTS` to its PEM file where brandy starts; pi needs the same. |
 | The provider redirected to another address | Use the final address as the base URL. brandy does not follow redirects to another host. |
 | The provider's answer isn't a model list | The endpoint does not return the OpenAI or Anthropic list format. Add models by hand. |

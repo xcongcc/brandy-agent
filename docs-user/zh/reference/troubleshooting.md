@@ -82,6 +82,7 @@ brandy 支持 `pi >= 1.6 < 2`。
 | 密钥或某个请求头会运行命令 | brandy 获取列表时不运行 `!command` 值。请直接输入密钥，或手动添加模型。 |
 | 要从其他主机获取模型列表，请重新输入 API 密钥 | 已保存的密钥属于保存时 Base URL 的主机。请输入新主机的密钥。 |
 | 无法连接到提供商 | 检查 Base URL 和网络。brandy 使用 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY` 和 pi 的 `httpProxy` 设置，不使用系统代理。 |
+| 能从本地服务获取模型列表，但对话失败 | 设置了代理时，brandy 直接连接 `localhost` 获取列表，而 pi 的对话会经过代理。在启动 brandy 的环境中把 `localhost,127.0.0.1` 加入 `NO_PROXY`。 |
 | 提供商的证书不受信任 | 如果是公司证书，在启动 brandy 的环境中把 `NODE_EXTRA_CA_CERTS` 设为它的 PEM 文件；pi 同样需要。 |
 | 提供商重定向到了其他地址 | 把最终地址填为 Base URL。brandy 不跟随到其他主机的重定向。 |
 | 提供商的响应不是模型列表 | 该端点返回的不是 OpenAI 或 Anthropic 的列表格式。请手动添加模型。 |

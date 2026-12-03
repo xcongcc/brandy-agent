@@ -704,6 +704,28 @@ func TestListModelsDropsModelsThatEchoSecrets(t *testing.T) {
 	}
 }
 
+func TestListModelsKeepsIDsWithShortHeaderValues(t *testing.T) {
+	agent := setupList(t)
+	t.Setenv("GPT", "gpt-env-key-long-enough")
+	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, 200, `{"data":[{"id":"openai/gpt-4o"},{"id":"mistral/large"},{"id":"$GPT-model"},
+			{"id":"echo-`+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+`"}]}`)
+	})
+	storeProvider(t, agent, "gw", map[string]any{
+		"api": "openai-completions", "baseUrl": srv.URL,
+		"headers": map[string]any{"x-portkey-provider": "openai", "x-title": "mistral"},
+	})
+	// Short header values and the raw "$GPT" text do not hide IDs; the
+	// resolved key, 8 bytes or more, still does.
+	got := listNow(t, ListModelsRequest{ProviderID: "gw", API: "openai-completions", BaseURL: srv.URL, APIKey: "$GPT"})
+	if got.Problem != "" || ids(got.Models) != "$GPT-model,mistral/large,openai/gpt-4o" {
+		t.Fatalf("result = %+v", got)
+	}
+	if h := srv.got()[0].Header; h.Get("X-Portkey-Provider") != "openai" || h.Get("Authorization") != "Bearer gpt-env-key-long-enough" {
+		t.Fatalf("headers = %v", h)
+	}
+}
+
 // TestListModelsNeverRevealsSecrets runs every outcome against a provider that
 // echoes the key and headers in its body, WWW-Authenticate, and a redirect
 // Location, and checks that no secret reaches the result, the error, or the log.
