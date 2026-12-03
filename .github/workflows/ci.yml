@@ -97,12 +97,15 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      # Go and Node for the real pi contract tests. The go job owns the Go cache.
+      # Go and Node for the real pi contract tests, and Go for the module
+      # notices of release.sh web. The go job owns the Go cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -133,9 +136,42 @@ jobs:
           if-no-files-found: ignore
       - name: Release helper and workflow tests
         run: bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts scripts/go-test-report.test.ts
-      - run: bun run build:web
-      - run: sh scripts/check-crash-probe.sh
+      # The release's web step: frontend build, crash probe check, notices.
+      - name: Build the frontend and collect notices
+        run: ./scripts/release.sh web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-web
+          path: |
+            frontend/dist/
+            .cache/release-notices/
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+      # A prerelease of VERSION that no release uses; release.sh takes the
+      # prerelease path, so CHANGELOG.md needs the VERSION section.
+      - name: CI package version
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: echo "version=$(cat VERSION)-ci.$RUN_NUMBER" >> "$GITHUB_OUTPUT"
       - run: bun run docs:build
+
+  # The Windows and Linux packages a release builds, from the same workflow,
+  # signed with a key made for this run: no secret, so fork and Dependabot
+  # pull requests run it too.
+  package:
+    needs: frontend
+    uses: ./.github/workflows/package.yml
+    with:
+      matrix: >-
+        [{"system": "windows", "os": "ubuntu-latest", "platform": "windows/amd64,windows/arm64"},
+        {"system": "linux", "os": "ubuntu-latest", "platform": "linux/amd64,linux/arm64"}]
+      version: ${{ needs.frontend.outputs.version }}
+      web-artifact: ci-web
+      artifact-prefix: ci-package
+      signing: disposable
+      retention-days: "3"
 
   package-macos:
     runs-on: macos-latest
