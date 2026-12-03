@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"brandy-agent/internal/ostest"
 )
 
 // allowAll is the gate of a trusted project.
@@ -27,7 +29,7 @@ func isolatedGit(t *testing.T) string {
 	if gitPath, err = filepath.Abs(gitPath); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	return gitPath

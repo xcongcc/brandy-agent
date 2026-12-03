@@ -1010,6 +1010,38 @@ avatar initial as generated content (`data-initial` with
 description instead of the name (the companion button's "New chat"). The
 browser smoke runs axe on the start page (`bun run test:smoke`).
 
+### P-098 — Go test fixtures assumed a Unix host layout
+**Evidence.** The first `windows-go` run (#12, CI run 47030108248) failed 60
+tests whose features work on Windows. JSON fixtures concatenated a path, and
+its backslashes made invalid escapes, so a session file had no `cwd`. Trust,
+MCP, and pi configuration fixtures stored `t.TempDir` paths as decision keys,
+but brandy canonicalizes workspaces, and the runner's temporary directory is
+an 8.3 short name (`RUNNER~1`); the same tests fail on macOS, where `/var`
+links to `/private/var`, and on Linux with a symlinked `TMPDIR`. `HOME` does
+not move `os.UserHomeDir` on Windows. Agent tests created pi's working
+directory after the manager, so the directory's cleanup ran before pi was
+stopped, and Windows refuses to remove a running process's working
+directory. Git integration tests read Git for Windows' system
+`core.autocrlf` and found `one\r\n`. Git prints paths with forward slashes.
+**Rule.** Write paths into JSON with `ostest.JSONPath`. Packages whose
+fixtures store or compare workspace paths call `ostest.UseCanonicalTempDir`
+in `TestMain`. Set the home directory with `ostest.SetHome`. A directory a
+child process runs in is created before whatever stops that process, or
+through a helper such as `agent`'s `workDir`. Git fixtures use an isolated
+configuration. Compare paths after `filepath.FromSlash` or `ToSlash`.
+
+### P-099 — A lock directory being removed refuses Mkdir on Windows
+**Evidence.** CI run 47030108248: `TestWithLockExcludes` failed with
+`mkdir …\settings.json.lock: Access is denied.` Eight writers took the lock
+in turn; Windows keeps a removed directory until its last handle closes, and
+`Mkdir` of that name meanwhile fails with `ERROR_ACCESS_DENIED`, not
+`ERROR_ALREADY_EXISTS`. `WithLock` returned the error instead of waiting, so
+a brandy or pi write that met another's release failed.
+**Rule.** On Windows, `WithLock` treats `ERROR_ACCESS_DENIED` from `Mkdir` as
+a lock that may be releasing and waits for it like a held lock. If it is
+still refused at the end of the wait, `WithLock` returns that error, so a
+real permission problem is not reported as a busy lock.
+
 ### P-100 — An inline Streamdown option re-highlights every code block
 **Evidence.** #140: `Markdown.tsx` passed `shikiTheme={["github-light", "github-dark"]}`,
 a new array on every render. Streamdown puts its options in a context value

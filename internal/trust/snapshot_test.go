@@ -8,13 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/settings"
 )
 
 // project creates a workspace with one project extension. It never runs it.
 func project(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, ".pi", "extensions", "tool.ts"), "export default {}")
 	return dir
@@ -100,7 +101,7 @@ func TestTrustedProjectNeedsReviewAfterResourcesChange(t *testing.T) {
 }
 
 func TestDecisionStatesStayDistinct(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	agentDir := t.TempDir()
 	store := openStore(t)
 
@@ -131,7 +132,7 @@ func TestLegacyApprovalIsAdoptedWithoutPrompt(t *testing.T) {
 	dir := project(t)
 	agentDir := t.TempDir()
 	data := t.TempDir()
-	write(t, filepath.Join(data, "settings.json"), `{"version":4,"trust":{"`+dir+`":"trusted"}}`)
+	write(t, filepath.Join(data, "settings.json"), `{"version":4,"trust":{`+ostest.JSONPath(dir)+`:"trusted"}}`)
 	store, err := settings.Open(data)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +153,7 @@ func TestLegacyApprovalIsAdoptedWithoutPrompt(t *testing.T) {
 func TestPiApprovalIsAdoptedOnce(t *testing.T) {
 	dir := project(t)
 	agentDir := t.TempDir()
-	write(t, filepath.Join(agentDir, "trust.json"), `{"`+dir+`":true}`)
+	write(t, filepath.Join(agentDir, "trust.json"), `{`+ostest.JSONPath(dir)+`:true}`)
 	store := openStore(t)
 	info := mustResolve(t, store, dir, agentDir)
 	if !info.Effective || info.Changed {
@@ -162,7 +163,7 @@ func TestPiApprovalIsAdoptedOnce(t *testing.T) {
 	if cfg.Trust[dir] != settings.TrustTrusted || cfg.TrustSnapshots[dir] == "" {
 		t.Fatalf("pi approval was not adopted: %v %v", cfg.Trust, cfg.TrustSnapshots)
 	}
-	if got, err := os.ReadFile(filepath.Join(agentDir, "trust.json")); err != nil || string(got) != `{"`+dir+`":true}` {
+	if got, err := os.ReadFile(filepath.Join(agentDir, "trust.json")); err != nil || string(got) != `{`+ostest.JSONPath(dir)+`:true}` {
 		t.Fatalf("pi's trust file changed: %q, %v", got, err)
 	}
 	write(t, filepath.Join(dir, ".pi", "mcp.json"), "{}")
@@ -179,7 +180,7 @@ func TestInspectDoesNotWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentDir := t.TempDir()
-	write(t, filepath.Join(agentDir, "trust.json"), `{"`+dir+`":true}`)
+	write(t, filepath.Join(agentDir, "trust.json"), `{`+ostest.JSONPath(dir)+`:true}`)
 	if info := Inspect(dir, agentDir, store.Snapshot()); !info.Effective {
 		t.Fatalf("pi approval: %+v", info)
 	}

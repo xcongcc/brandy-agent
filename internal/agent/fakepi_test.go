@@ -146,6 +146,16 @@ func newFakeManager(t *testing.T, script pitest.Script) (*Manager, *eventLog) {
 	return m, log
 }
 
+// workDir returns a temporary working directory for m's sessions and stops
+// them before the directory is removed: cleanups run in reverse order, and
+// Windows cannot remove the working directory of a running process.
+func workDir(t *testing.T, m *Manager) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(m.shutdown)
+	return dir
+}
+
 // sessionProcess returns a registered session's process.
 func sessionProcess(t *testing.T, m *Manager, id string) *process {
 	t.Helper()

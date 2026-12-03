@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/settings"
 )
 
@@ -22,7 +23,7 @@ func fakeRepo(t *testing.T, dir string) {
 }
 
 func TestGitAllowedNoResources(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	agentDir := t.TempDir()
 	store := openStore(t)
 	dir := t.TempDir()
@@ -60,19 +61,19 @@ func TestGitAllowedNoResources(t *testing.T) {
 }
 
 func TestGitAllowedPiAncestor(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	fakeRepo(t, repo)
 	store := openStore(t)
 
 	agentDir := t.TempDir()
-	write(t, filepath.Join(agentDir, "trust.json"), `{"`+root+`":true}`)
+	write(t, filepath.Join(agentDir, "trust.json"), `{`+ostest.JSONPath(root)+`:true}`)
 	if !GitAllowed(repo, agentDir, store) {
 		t.Fatal("a pi approval of a parent must allow Git in a child repository")
 	}
 	denied := t.TempDir()
-	write(t, filepath.Join(denied, "trust.json"), `{"`+root+`":false}`)
+	write(t, filepath.Join(denied, "trust.json"), `{`+ostest.JSONPath(root)+`:false}`)
 	if GitAllowed(repo, denied, store) {
 		t.Fatal("a pi denial must not allow Git")
 	}
@@ -82,7 +83,7 @@ func TestGitAllowedPiAncestor(t *testing.T) {
 }
 
 func TestGitAllowedChanged(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	agentDir := t.TempDir()
 	store := openStore(t)
 	dir := t.TempDir()
@@ -101,13 +102,13 @@ func TestGitAllowedChanged(t *testing.T) {
 // --approve and Trusted read: a folder without pi resources is trusted for pi
 // in every decision state.
 func TestInspectNoResourceUnchanged(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	dir := t.TempDir()
 	agentDir := t.TempDir()
 	piTrusted := t.TempDir()
-	write(t, filepath.Join(piTrusted, "trust.json"), `{"`+dir+`":true}`)
+	write(t, filepath.Join(piTrusted, "trust.json"), `{`+ostest.JSONPath(dir)+`:true}`)
 	piDenied := t.TempDir()
-	write(t, filepath.Join(piDenied, "trust.json"), `{"`+dir+`":false}`)
+	write(t, filepath.Join(piDenied, "trust.json"), `{`+ostest.JSONPath(dir)+`:false}`)
 	cases := []struct {
 		name     string
 		agentDir string
@@ -138,7 +139,7 @@ func TestInspectNoResourceUnchanged(t *testing.T) {
 }
 
 func TestInheritWorktree(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	agentDir := t.TempDir()
 
 	source := func(t *testing.T, store *settings.Store) string {
@@ -212,7 +213,7 @@ func TestInheritWorktree(t *testing.T) {
 		from := t.TempDir()
 		fakeRepo(t, from)
 		piAgent := t.TempDir()
-		write(t, filepath.Join(piAgent, "trust.json"), `{"`+from+`":true}`)
+		write(t, filepath.Join(piAgent, "trust.json"), `{`+ostest.JSONPath(from)+`:true}`)
 		to := t.TempDir()
 		if err := InheritWorktree(store, from, to, piAgent); err != nil {
 			t.Fatal(err)
@@ -265,7 +266,7 @@ func TestInheritWorktree(t *testing.T) {
 		piAgent := t.TempDir()
 		from := t.TempDir()
 		fakeRepo(t, from)
-		write(t, filepath.Join(piAgent, "trust.json"), `{"`+from+`":true}`)
+		write(t, filepath.Join(piAgent, "trust.json"), `{`+ostest.JSONPath(from)+`:true}`)
 		err = InheritWorktree(store, from, t.TempDir(), piAgent)
 		if err == nil || !strings.Contains(err.Error(), "settings could not be read") {
 			t.Fatalf("err = %v", err)
@@ -280,7 +281,7 @@ func TestInheritWorktree(t *testing.T) {
 }
 
 func TestInspectReportsSharedGitDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	main := t.TempDir()
 	fakeRepo(t, main)
 	gitDir := filepath.Join(main, ".git", "worktrees", "wt")

@@ -445,6 +445,14 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 **证据。** #16：axe（`label-content-name-mismatch`，WCAG 2.5.3 名称包含标签）在起始页标出六个控件：伙伴按钮（`aria-label="New chat with …"`，而按钮上显示的是名称和描述）、项目和对话树项（按标题命名，显示的却更多）、输入框的上下文按钮（名称是「正在读取用量」，显示的是「0%」）。语音输入用户说出看到的文字，却匹配不到任何名称。axe 还会把相邻元素的文本不加空格地拼在一起，`<span>Code reviewer</span><span>Reviews diffs</span>` 会读成 `Code reviewerReviews diffs`，即使名称包含两部分也会失败；头像的首字母也算可见文本。
 **规则。** 用 `aria-label` 或 `aria-labelledby` 取代控件内容时，名称要包含控件显示的全部内容，并以它的标签开头：上下文按钮的名称以百分比开头，对话项用标题加元信息命名。组成名称的文本元素之间放一个空格（`{" "}`）；flex 和 block 布局会忽略它。头像首字母这类装饰性文字用生成内容显示（`data-initial` 加 `before:content-[attr(data-initial)]`），不作为页面文本。动作放进描述而不是名称（伙伴按钮的「新对话」）。浏览器冒烟会对起始页运行 axe（`bun run test:smoke`）。
 
+### P-098：Go 测试夹具假定了 Unix 宿主的目录布局
+**证据。** 第一次 `windows-go` 运行（#12，CI 运行 47030108248）有 60 个测试失败，而它们测的功能在 Windows 上可用。JSON 夹具直接拼接路径，路径中的反斜杠成了非法转义，会话文件因此没有 `cwd`。信任、MCP 和 pi 配置的夹具把 `t.TempDir` 路径存为决定的键，而 brandy 会把工作区规范化，runner 的临时目录又是 8.3 短名（`RUNNER~1`）；同样的测试在 macOS 上（`/var` 链接到 `/private/var`）和 `TMPDIR` 为符号链接的 Linux 上也会失败。在 Windows 上设置 `HOME` 不会改变 `os.UserHomeDir`。agent 测试在管理器之后才创建 pi 的工作目录，目录的清理先于停止 pi 运行，而 Windows 拒绝删除正在运行的进程的工作目录。Git 集成测试读到 Git for Windows 系统配置中的 `core.autocrlf`，得到 `one\r\n`。Git 输出的路径使用正斜杠。
+**规则。** 写入 JSON 的路径用 `ostest.JSONPath`。夹具会存储或比较工作区路径的包在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`。用 `ostest.SetHome` 设置主目录。子进程的工作目录要在停止该进程的清理之前创建，或通过 `agent` 的 `workDir` 这类辅助函数创建。Git 夹具使用隔离的配置。比较路径前先 `filepath.FromSlash` 或 `ToSlash`。
+
+### P-099：Windows 上正在删除的锁目录会让 Mkdir 失败
+**证据。** CI 运行 47030108248：`TestWithLockExcludes` 失败，报 `mkdir …\settings.json.lock: Access is denied.`。八个写入者轮流取锁；Windows 在最后一个句柄关闭之前保留已删除的目录，在此期间创建同名目录的 `Mkdir` 失败，错误是 `ERROR_ACCESS_DENIED` 而不是 `ERROR_ALREADY_EXISTS`。`WithLock` 直接返回该错误而不等待，所以 brandy 或 pi 的写入碰上另一方释放锁时会失败。
+**规则。** 在 Windows 上，`WithLock` 把 `Mkdir` 返回的 `ERROR_ACCESS_DENIED` 当作可能正在释放的锁，像对待被占用的锁一样等待。等待结束时仍被拒绝，就返回该错误，真正的权限问题不会被报告成锁被占用。
+
 ### P-100：内联的 Streamdown 选项会让每个代码块重新高亮
 **证据。** #140：`Markdown.tsx` 传入 `shikiTheme={["github-light", "github-dark"]}`，每次渲染都是一个新数组。Streamdown 把选项放进一个 context 值，其 `useMemo` 依赖包含每个选项；每个高亮代码块（`HighlightedCodeBlockBody`）的 effect 依赖也包含 `shikiTheme`。所以流式回复每更新一次，所有已结束的代码块都重新高亮，并重新提交全部 token span，Streamdown 自己的分块缓存因此失效。在生产构建中，每次更新的耗时随已结束代码块的数量增长：1 万字符时 9.4 ms，4 万字符时 19.4 ms（超过一帧的 16 ms）；主题稳定后分别是 4.7 ms 和 8.5 ms（`testing.zh.md`「已记录的测量」）。`translations` 不是原因：Streamdown 用 `JSON.stringify` 比较它，而不是比较对象是否相同。
 **规则。** 传给 `Streamdown` 的只能是模块级或经过 memo 的值；不要在渲染时为它创建数组、对象或函数。`components/Markdown.test.ts` 检查每个 prop 在相邻两次更新间是同一对象，并检查已结束的代码块不再重新高亮。开发服务器上的冒烟测试在 mock 回复上花的 5–10 s 来自开发版 React 和外围应用，不是 Markdown（同一回复在生产构建中只需 2.5 s）：先测生产构建，再断定流式输出的开销是真实的（P-030）。

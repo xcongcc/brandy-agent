@@ -289,7 +289,7 @@ These rules apply to every PR into `main`, including Dependabot PRs.
 - Merge only when every required check is green on the PR's latest commit. A cancelled or skipped run does not count; re-run it. The required checks come from `.github/workflows/ci.yml`, which runs on every pull request:
   - `go`
   - `frontend`
-  - `windows-auth`
+  - `windows-go`
   - `package-macos`
   - `cross-build (linux/amd64)`, `cross-build (linux/arm64)`, `cross-build (windows/amd64)`, `cross-build (windows/arm64)`, `cross-build (darwin/arm64)`, `cross-build (darwin/amd64)`
 - `audit` (`.github/workflows/security.yml`) runs on a PR only when it changes `go.mod`, `go.sum`, `package.json`, `bun.lock`, `scripts/audit.sh`, `scripts/audit-allow.txt`, or `security.yml` itself. When it runs, it must be green as well. It cannot be a required status check in GitHub: a required check that never runs leaves every other PR waiting.
@@ -304,7 +304,7 @@ A CI workflow does not by itself stop a merge. The rules above are enforced only
 2. Settings → General → Pull Requests: enable "Automatically delete head branches".
 3. Settings → Rules → Rulesets (or Branches → Branch protection rule) for `main`:
    - require a pull request before merging;
-   - require status checks to pass, with "Require branches to be up to date before merging", and add the ten checks listed above (`go`, `frontend`, `windows-auth`, `package-macos`, and the six `cross-build (…)` checks). Do not add `audit`;
+   - require status checks to pass, with "Require branches to be up to date before merging", and add the ten checks listed above (`go`, `frontend`, `windows-go`, `package-macos`, and the six `cross-build (…)` checks). Do not add `audit`;
    - block force pushes and deletion of `main`.
 
 `scripts/release.sh` pushes the release commit and tag directly to `main` (see [release](release.md)). Because the ruleset requires pull requests and status checks, add a bypass for the maintainer who runs releases.

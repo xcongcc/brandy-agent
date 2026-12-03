@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"brandy-agent/internal/ostest"
 )
 
 // gitRepo creates a repository with a committed tracked.txt, an untracked
@@ -23,7 +25,7 @@ func gitRepo(t *testing.T) (dir, gitPath string) {
 	if err != nil {
 		t.Skip("git not installed")
 	}
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir = t.TempDir()
