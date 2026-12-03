@@ -24,19 +24,32 @@ type pendingDelta struct {
 // extension UI events, passes through in order, with pending text flushed
 // before it.
 type coalescer struct {
-	emit func(Event)
-	in   chan Event
-	stop chan struct{}
-	done chan struct{}
-	once sync.Once
+	emit      func(Event)
+	in        chan Event
+	ticks     <-chan time.Time
+	stopTicks func()
+	stop      chan struct{}
+	done      chan struct{}
+	once      sync.Once
 }
 
+// newCoalescer flushes pending deltas every coalesceInterval.
 func newCoalescer(emit func(Event)) *coalescer {
+	ticker := time.NewTicker(coalesceInterval)
+	return newCoalescerTicks(emit, ticker.C, ticker.Stop)
+}
+
+// newCoalescerTicks flushes pending deltas on each value from ticks and
+// calls stopTicks when it stops. Tests drive the window with their own
+// channel.
+func newCoalescerTicks(emit func(Event), ticks <-chan time.Time, stopTicks func()) *coalescer {
 	c := &coalescer{
-		emit: emit,
-		in:   make(chan Event, 2048),
-		stop: make(chan struct{}),
-		done: make(chan struct{}),
+		emit:      emit,
+		in:        make(chan Event, 2048),
+		ticks:     ticks,
+		stopTicks: stopTicks,
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	go c.run()
 	return c
@@ -59,8 +72,7 @@ func (c *coalescer) Close() {
 
 func (c *coalescer) run() {
 	defer close(c.done)
-	ticker := time.NewTicker(coalesceInterval)
-	defer ticker.Stop()
+	defer c.stopTicks()
 
 	pending := map[string]*pendingDelta{}
 	var order uint64
@@ -134,7 +146,7 @@ func (c *coalescer) run() {
 				flushAll()
 				c.emit(in)
 			}
-		case <-ticker.C:
+		case <-c.ticks:
 			flushAll()
 		case <-c.stop:
 			flushAll()

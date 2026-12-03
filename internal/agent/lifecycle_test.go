@@ -510,6 +510,33 @@ func TestCancelMidWriteKeepsPiRunning(t *testing.T) {
 	waitProcessGone(t, p, exitRan)
 }
 
+// promptSeen is emitted by the fake when it reads a prompt it never answers.
+const promptSeen = `{"type":"prompt_seen"}`
+
+func TestManagerCommandDeadlineStartsAfterEncoding(t *testing.T) {
+	m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{Rules: []pitest.Rule{
+		pitest.On("get_state", pitest.Reply(`{}`)),
+		pitest.On("prompt", pitest.Emit(promptSeen), pitest.NoReply()),
+	}}}})
+	p, exitRan := startSession(t, m, "slow-encode")
+	value := newBlockingValue(t)
+	const timeout = 500 * time.Millisecond
+	result := make(chan error, 1)
+	go func() {
+		_, err := m.call(t.Context(), "slow-encode", map[string]any{"type": "prompt", "message": value}, timeout)
+		result <- err
+	}()
+	holdEncodingPast(t, value, timeout)
+	// pi reads the frame: no deadline in the manager started before encoding.
+	log.waitFor(t, "prompt read by pi", isRecord("slow-encode", promptSeen))
+	err := waitResult(t, "the call", result)
+	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "pi prompt timed out after 500ms: context deadline exceeded" {
+		t.Fatalf("call error = %v", err)
+	}
+	m.Close("slow-encode")
+	waitProcessGone(t, p, exitRan)
+}
+
 // streamingPi starts a run on prompt and stays in it.
 var streamingPi = pitest.Program{Rules: []pitest.Rule{
 	pitest.On("get_state", pitest.Reply(`{}`)),
