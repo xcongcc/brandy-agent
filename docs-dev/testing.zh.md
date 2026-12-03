@@ -332,7 +332,7 @@ bun run test:smoke
 | 路径 | 自动工作量检查 |
 | --- | --- |
 | 会话首屏读取 | 之前有 5k、50k 和 20 万个条目时，第一页读取的字节相同（`internal/sessions` 中的 `TestFirstPageReadsSameBytesForAnyHistoryLength`）；随机会话的各页拼接起来就是整条活动分支（`TestPagesConcatenateToActiveBranch`）。取消的读取不再读取（`TestReadStopsAfterCancel`）。更早的一页只应用一次，且只在游标仍一致时应用（`store/chat.test.ts`，「earlier pages」）；在前面插入一页时，已显示的行位置不变，挂载的行数有界（`components/SessionTranscript.test.ts`，「earlier pages」）。条目只折叠一次（`lib/transcript-folder.test.ts`）。列表只挂载有界的行窗口（`components/SessionTranscript.test.ts`，「long transcript」）。首屏耗时手工测量。 |
-| 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。 |
+| 会话列表扫描 | 尾部字节加一个块；只解析包含标记的行；只为返回的行读取尾部（`TestTailScanParsesOnlyBlocksWithToken`、`TestListReadsTailsOnlyForKeptRows`）。查找伴侣时，解码一条转义后的标记，跳过 300 条仅含无关 Unicode 转义或字面量 `\u` 的工具结果（`TestListCompanionMarkerDecodeBudget`）。 |
 | 命令面板搜索 | `Search` 每个会话最多读取 `maxSearchBytes + 1` 字节，每次读取最多 64 KB。上下文被取消后它不再读取任何字节，并返回 `context.Canceled`（`internal/sessions` 中的 `TestSearchStopsReadingAfterCancel`、`TestSearchWithCancelledContextOpensNoSession`）。20 个会话中只有原始字节包含查询的那个会被解码（`TestSearchDecodesOnlyCandidateSessions`），`TestSearchPrefilterNeverRejectsAMatch` 检查字节过滤保留解码能找到的每个匹配。新的查询或关闭面板会中止进行中的调用（`components/CommandPalette.test.ts`）。`TestSearchMatchesOnlyTitleOfTruncatedSession` 检查被截断的会话只按标题匹配。 |
 | 流式文本更新 | 文本和思考增量在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。折叠只读取事件影响的部分并保留其他行对象（`lib/transcript-folder.test.ts`）。只有变化的行重新渲染（`components/SessionTranscript.test.ts`，「transcript rows」）。已结束的代码块不再重新高亮，Streamdown 的选项保持同一对象（`components/Markdown.test.ts`）。 |
 | 长会话中的流式工具输出 | `tool_execution_start`/`update`/`end` 在 2,000 轮上读取的已结束条目数与 50 轮相同（`store/chat.test.ts`）。每个事件的条目和运行记录读取次数（`lib/transcript-folder.test.ts`）。 |
@@ -378,6 +378,12 @@ bun run test:smoke
   - 改动前的结果（任何形态，10/50/200 MB）：`Read` 130/590–650/1,550 ms，编码 60/280/780 ms，分配 47/241/617 MB，RSS 峰值 73/380/945 MB，负载 10/50/129 MB（200 MB 的文件在 128 MB 处截断，显示的是开头），解析 20/100/267 ms，折叠 7/28/86 ms。
   - 改动后的结果，末尾附近有压缩和待办列表：`Read` 63/66/101 ms，编码 9–14 ms，分配 14 MB，RSS 峰值 18–19 MB，负载 2.0 MB，解析 4 ms，折叠 1.4 ms，各种大小都一样。
   - 改动后的结果，没有待办列表：待办查找走到根，约每 MB 4.3 ms；有压缩时 81/239/858 ms，没有压缩时 92/368/1,210 ms，RSS 峰值 18–22 MB；负载、解析和折叠同上。约 30 MB 以上时这种情况超过 150 ms 的预算。
+
+- 冷摘要缓存下会话列表查找伴侣（#159），2026-12-03。
+  - 数据：同一工作区中的 150 个合成会话。文件大小 p50 为 1.62 MiB，p90 为 5.97 MiB。各文件 4 MiB 前缀内合计约 298 MiB。夹具有 15 条伴侣标记，没有尾部重命名。带 ANSI 转义的工具结果占 1%（`sparseEscapes`）或 20%（`coloredToolOutput`）。
+  - 机器：macOS arm64，Apple M5 Max，Go 1.27.4。每次清空 Go 摘要缓存，不清空 OS 页缓存。生成夹具和验证结果均不计时。
+  - 命令：`go test -c -o <scratch>/candidate.test ./internal/sessions`。对照版用 `go test -overlay <scratch>/old-guard-overlay.json -c -o <scratch>/baseline.test ./internal/sessions` 编译。overlay 将 `internal/sessions/sessions.go` 的绝对路径映射到一个副本，只把预筛中的 `mayEscapeMarker(line)` 换成 `7a0a6ad` 上的 ``bytes.Contains(line, []byte(`\u`))``。两版使用同一个计数夹具。两版二进制均用 `-test.run '^$' -test.bench '^BenchmarkListCold150$' -test.benchtime=3x` 运行，共七对，交替运行顺序。
+  - 结果：低转义负载每次耗时 261–268 → 251–267 ms（中位数 267 → 257），分配量 355 → 351 MB，完整标记解码 1,184 → 15 次。带彩色工具输出的负载每次耗时 322–348 → 256–264 ms（中位数 331 → 262），分配量 428 → 351 MB，完整标记解码 22,128 → 15 次。耗时仅覆盖后端 `List(150)`，不代表侧栏首屏。
 
 ## CI
 

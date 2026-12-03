@@ -506,12 +506,18 @@ func readFullAt(r io.ReaderAt, p []byte, off int64) error {
 	return err
 }
 
+const companionMarkerType = "brandy-agent:companion"
+
 // The bridge uses the latest matching record, even when its data is invalid.
 func companionMarker(line []byte) (id string, matched bool) {
-	// pi emits literal keys and values, but escaped spellings are valid JSON too.
-	if !bytes.Contains(line, []byte(`"brandy-agent:companion"`)) && !bytes.Contains(line, []byte(`\u`)) {
+	if !bytes.Contains(line, []byte(`"`+companionMarkerType+`"`)) && !mayEscapeMarker(line) {
 		return "", false
 	}
+	return decodeCompanionMarker(line)
+}
+
+// Tests replace decodeCompanionMarker to count full decodes in List.
+var decodeCompanionMarker = func(line []byte) (id string, matched bool) {
 	// Maps keep key lookups case-sensitive, as in the bridge.
 	var entry map[string]json.RawMessage
 	if json.Unmarshal(line, &entry) != nil {
@@ -519,7 +525,7 @@ func companionMarker(line []byte) (id string, matched bool) {
 	}
 	var kind, customType string
 	if json.Unmarshal(entry["type"], &kind) != nil || kind != "custom" ||
-		json.Unmarshal(entry["customType"], &customType) != nil || customType != "brandy-agent:companion" {
+		json.Unmarshal(entry["customType"], &customType) != nil || customType != companionMarkerType {
 		return "", false
 	}
 	var data map[string]json.RawMessage
@@ -527,6 +533,28 @@ func companionMarker(line []byte) (id string, matched bool) {
 		return "", true
 	}
 	return id, true
+}
+
+// An escaped spelling of the ASCII marker must escape at least one of its characters.
+// Real escapes outside the marker value can still reach the JSON decoder.
+func mayEscapeMarker(line []byte) bool {
+	for {
+		i := bytes.Index(line, []byte(`\u`))
+		if i < 0 {
+			return false
+		}
+		start := i
+		for start > 0 && line[start-1] == '\\' {
+			start--
+		}
+		line = line[i+2:]
+		if (i-start)%2 != 0 {
+			continue // The backslash before u is itself escaped.
+		}
+		if r, ok := hexRune(line); ok && strings.ContainsRune(companionMarkerType, r) {
+			return true
+		}
+	}
 }
 
 type summaryCacheEntry struct {
