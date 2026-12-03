@@ -132,7 +132,7 @@ Dependabot does not cover these:
 - any `bun audit` advisory;
 - an entry in `scripts/audit-allow.txt` that has no tracking issue URL, or whose advisory is no longer reported.
 
-The scan is not part of `scripts/check.sh` or the pre-commit hook, because it depends on the network and on a live database. `.github/workflows/security.yml` runs it on PRs that change `go.mod`, `go.sum`, `package.json`, `bun.lock`, or the scan itself, on every push to `main`, weekly on Monday at 01:23 UTC, and on demand. A red `Security` check blocks the merge. A new advisory shows up on `main` and in the weekly run; fix it (usually a Dependabot security PR or `bun audit fix`) or acknowledge it. GitHub sends scheduled-run failure notifications to the user who last changed the cron line. A network error fails the run; re-run it.
+The scan is not part of `scripts/check.sh` or the pre-commit hook, because it depends on the network and on a live database. `.github/workflows/security.yml` runs it on PRs that change `go.mod`, `go.sum`, `package.json`, `bun.lock`, or the scan itself, on every push to `main`, weekly on Monday at 01:23 UTC, and on demand. When the `Security` workflow runs on a PR, wait for it to pass before merging. This is a project rule, not a required GitHub status check. A new advisory shows up on `main` and in the weekly run; fix it (usually a Dependabot security PR or `bun audit fix`) or acknowledge it. GitHub sends scheduled-run failure notifications to the user who last changed the cron line. A network error fails the run; re-run it.
 
 Acknowledge an advisory only when it cannot be fixed yet. Add one line to `scripts/audit-allow.txt`:
 
@@ -285,6 +285,8 @@ The test starts pi, reads state and commands, then closes the session. It sends 
 
 These rules apply to every PR into `main`, including Dependabot PRs.
 
+Use the [PR template](../.github/pull_request_template.md) to record documentation changes, verification results, and anything you could not verify.
+
 - Merge with **Squash and merge** only. The squashed commit title follows the commit rules in [`AGENTS.md`](../AGENTS.md); do not use merge commits or rebase merges.
 - Merge only when every required check is green on the PR's latest commit. A cancelled or skipped run does not count; re-run it. The required checks come from `.github/workflows/ci.yml`, which runs on every pull request:
   - `go`
@@ -305,9 +307,10 @@ A CI workflow does not by itself stop a merge. The rules above are enforced only
 3. Settings → Rules → Rulesets (or Branches → Branch protection rule) for `main`:
    - require a pull request before merging;
    - require status checks to pass, with "Require branches to be up to date before merging", and add the ten checks listed above (`go`, `frontend`, `windows-go`, `package-macos`, and the six `cross-build (…)` checks). Do not add `audit`;
-   - block force pushes and deletion of `main`.
+   - block force pushes and deletion of `main`;
+   - apply the protection to administrators, as the current `main` rule does.
 
-`scripts/release.sh` pushes the release commit and tag directly to `main` (see [release](release.md)). Because the ruleset requires pull requests and status checks, add a bypass for the maintainer who runs releases.
+`scripts/release.sh` pushes the release commit and tag directly to `main` (see [release](release.md)). A direct push to a protected `main` requires an explicit bypass for the release maintainer. Verify that access before running the release script; admin access alone is not enough when protection applies to admins.
 
 ## Build the local app
 
