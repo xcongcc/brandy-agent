@@ -6,8 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/settings"
 )
+
+// Workspaces reach trust already resolved, so the fixtures use canonical
+// temporary paths.
+func TestMain(m *testing.M) {
+	ostest.UseCanonicalTempDir()
+	os.Exit(m.Run())
+}
 
 func TestInspectResourcesAndAppDecision(t *testing.T) {
 	dir := t.TempDir()
@@ -39,7 +47,7 @@ func TestInspectHonorsPiAncestor(t *testing.T) {
 	}
 	agent := t.TempDir()
 	trustFile := filepath.Join(agent, "trust.json")
-	if err := os.WriteFile(trustFile, []byte(`{"`+project+`":true}`), 0o600); err != nil {
+	if err := os.WriteFile(trustFile, []byte(`{`+ostest.JSONPath(project)+`:true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	info := Inspect(sub, agent, settings.Settings{})
@@ -50,7 +58,7 @@ func TestInspectHonorsPiAncestor(t *testing.T) {
 
 func TestInspectRequiresTrustForAncestorSkills(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	ostest.SetHome(t, home)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".agents", "skills", "example"), 0o755); err != nil {
 		t.Fatal(err)
@@ -65,7 +73,7 @@ func TestInspectRequiresTrustForAncestorSkills(t *testing.T) {
 	}
 	found := false
 	for _, resource := range info.Resources {
-		if strings.Contains(resource, ".agents/skills") {
+		if strings.Contains(filepath.ToSlash(resource), ".agents/skills") {
 			found = true
 		}
 	}
@@ -76,7 +84,7 @@ func TestInspectRequiresTrustForAncestorSkills(t *testing.T) {
 
 func TestInspectIgnoresUserSkillsAtHome(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	ostest.SetHome(t, home)
 	if err := os.MkdirAll(filepath.Join(home, ".agents", "skills", "example"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +96,8 @@ func TestInspectIgnoresUserSkillsAtHome(t *testing.T) {
 
 func TestProjectAgentsDirectoryIsAResource(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	project := realTempDir(t)
+	ostest.SetHome(t, home)
+	project := t.TempDir()
 	agents := filepath.Join(project, ".brandy-agent", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
@@ -132,8 +140,8 @@ func TestProjectAgentsDirectoryIsAResource(t *testing.T) {
 }
 
 func TestProfileRootIsNotAProject(t *testing.T) {
-	home := realTempDir(t)
-	t.Setenv("HOME", home)
+	home := t.TempDir()
+	ostest.SetHome(t, home)
 	agents := filepath.Join(home, ".brandy-agent", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
@@ -154,7 +162,7 @@ func TestProfileRootIsNotAProject(t *testing.T) {
 }
 
 func TestProjectsWithoutAgentsKeepTheirSnapshot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	project := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(project, ".pi", "skills", "s"), 0o755); err != nil {
 		t.Fatal(err)
@@ -165,15 +173,4 @@ func TestProjectsWithoutAgentsKeepTheirSnapshot(t *testing.T) {
 	if got := Fingerprint(project, resources(project)); got != want {
 		t.Fatalf("fingerprint changed: %s != %s", got, want)
 	}
-}
-
-// realTempDir returns a temporary directory without symbolic links (macOS
-// puts them under /var, a link to /private/var).
-func realTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }

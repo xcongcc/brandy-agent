@@ -514,7 +514,7 @@ func TestMidStreamExitReportsInOrder(t *testing.T) {
 	t.Cleanup(m.shutdown)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
+	info, err := m.Start(ctx, StartRequest{Cwd: workDir(t, m)})
 	if err != nil {
 		t.Fatal(err)
 	}

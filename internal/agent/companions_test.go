@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"brandy-agent/internal/companions"
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/sessions"
 	"brandy-agent/internal/settings"
@@ -32,7 +33,7 @@ func companionFixture(t *testing.T, store *settings.Store) (*companions.Store, c
 }
 
 func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
 	store, err := settings.Open(t.TempDir())
@@ -106,7 +107,7 @@ func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
 }
 
 func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
 	store, err := settings.Open(t.TempDir())
@@ -124,7 +125,7 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 		}
 		return recordedEnv(t, cwd)
 	}
-	plain := start(t, t.TempDir())
+	plain := start(t, workDir(t, m))
 	if _, ok := plain["BRANDY_AGENT_SETTINGS_PATH"]; ok {
 		t.Fatal("the bridge must not read settings.json for companions")
 	}
@@ -132,7 +133,7 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 		t.Fatalf("env without a project directory = %v", plain)
 	}
 
-	project := t.TempDir()
+	project := workDir(t, m)
 	agents := filepath.Join(project, ".brandy-agent", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
@@ -180,7 +181,7 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 	sessionDir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", sessionDir)
 	chat := filepath.Join(sessionDir, "chat.jsonl")
-	jsonl := `{"type":"session","id":"s1","cwd":"` + project + `"}` + "\n" +
+	jsonl := `{"type":"session","id":"s1","cwd":` + ostest.JSONPath(project) + `}` + "\n" +
 		`{"type":"custom","customType":"brandy-agent:companion","data":{"id":"` + lint.ID + `"}}` + "\n"
 	if err := os.WriteFile(chat, []byte(jsonl), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,7 +198,7 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 }
 
 func TestStartRefusesAChatWhoseCompanionIsNotMigrated(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	ostest.SetHome(t, t.TempDir())
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	dataDir := t.TempDir()
 	const legacyID = "176bf29c-1ddf-4ed2-afc9-2ff46b2d6535"
@@ -221,12 +222,12 @@ func TestStartRefusesAChatWhoseCompanionIsNotMigrated(t *testing.T) {
 	m := NewManager(store, fakePiProgram(t, envRecordingPi), func(Event) {})
 	t.Cleanup(m.shutdown)
 	SetCompanions(m, comps)
-	cwd := t.TempDir()
+	cwd := workDir(t, m)
 	withCompanion := func(id string) string {
 		dir := t.TempDir()
 		t.Setenv("PI_CODING_AGENT_SESSION_DIR", dir)
 		path := filepath.Join(dir, "chat.jsonl")
-		data := `{"type":"session","id":"s1","cwd":"` + cwd + `"}` + "\n" +
+		data := `{"type":"session","id":"s1","cwd":` + ostest.JSONPath(cwd) + `}` + "\n" +
 			`{"type":"custom","customType":"brandy-agent:companion","data":{"id":"` + id + `"}}` + "\n"
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)

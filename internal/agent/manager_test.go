@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 )
@@ -17,7 +18,7 @@ func writeSessionFile(t *testing.T, cwd string) string {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", dir)
 	path := filepath.Join(dir, "chat.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","cwd":"`+cwd+`"}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"type":"session","cwd":`+ostest.JSONPath(cwd)+`}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -198,7 +199,7 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 			m := NewManager(store, exe, func(Event) {})
 			t.Cleanup(m.shutdown)
 			m.setGuardGate(tc.gate)
-			cwd := t.TempDir()
+			cwd := workDir(t, m)
 			if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd, PermissionMode: tc.requested}); err != nil {
 				t.Fatalf("Start: %v", err)
 			}
@@ -218,7 +219,7 @@ func TestStartPassesGuardGateAndPermissionMode(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		cwd := t.TempDir()
+		cwd := workDir(t, m)
 		path := writeSessionFile(t, cwd)
 		if _, err := m.Start(t.Context(), StartRequest{Path: path}); err != nil {
 			t.Fatalf("Start: %v", err)
@@ -239,7 +240,7 @@ func TestStartPassesAutoTitleSetting(t *testing.T) {
 		t.Helper()
 		m := NewManager(store, exe, func(Event) {})
 		t.Cleanup(m.shutdown)
-		cwd := t.TempDir()
+		cwd := workDir(t, m)
 		if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
