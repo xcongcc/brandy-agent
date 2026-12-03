@@ -1057,7 +1057,7 @@ measurements"). `translations` was not a cause: Streamdown compares it with
 **Rule.** Pass `Streamdown` only module-level or memoized values; never build
 an array, object, or function for it during render. `components/Markdown.test.ts`
 checks that every prop keeps its identity between updates and that settled
-code blocks are not highlighted again. The 5–10 s the dev-server smoke run
+code blocks are not highlighted again. The 5–7 s the dev-server smoke run
 spends on the mock reply is development React and the surrounding app, not
 Markdown (the same reply takes 2.5 s in a production build): measure a
 production build before you call a streaming cost real (P-030).
