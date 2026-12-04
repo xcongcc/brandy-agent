@@ -36,6 +36,16 @@ type Script struct {
 	Executables map[string]Program `json:"executables,omitempty"`
 	Sessions    map[string]Program `json:"sessions,omitempty"`
 	Sequence    []Program          `json:"sequence,omitempty"`
+	// VersionProbes opts exact executable paths into --version diagnostics.
+	VersionProbes map[string]VersionProbe `json:"versionProbes,omitempty"`
+}
+
+// VersionProbe names optional empty files in the caller's test temp directory.
+// Entered is written after script decoding, before program selection. Written
+// is written after the stdout write succeeds. Both writes are best effort.
+type VersionProbe struct {
+	Entered string `json:"entered,omitempty"`
+	Written string `json:"written,omitempty"`
 }
 
 // Program is what one fake pi process does.
@@ -239,6 +249,11 @@ func RunChild() {
 		fmt.Fprintln(os.Stderr, "fake pi: bad script:", err)
 		os.Exit(90)
 	}
+	var probe VersionProbe
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		probe = script.VersionProbes[os.Args[0]]
+		writeProbeMarker(probe.Entered)
+	}
 	prog := pick(script)
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		if prog.Version == "" {
@@ -246,6 +261,7 @@ func RunChild() {
 			os.Exit(98)
 		}
 		writeLine(os.Stdout, prog.Version)
+		writeProbeMarker(probe.Written)
 		os.Exit(0)
 	}
 	f := &run{counts: map[string]int{}}
@@ -422,6 +438,12 @@ func (f *run) respond(cmd command, a Answer) {
 func writeLine(f *os.File, line string) {
 	if _, err := f.WriteString(line + "\n"); err != nil {
 		os.Exit(94)
+	}
+}
+
+func writeProbeMarker(path string) {
+	if path != "" {
+		_ = os.WriteFile(path, nil, 0o600)
 	}
 }
 

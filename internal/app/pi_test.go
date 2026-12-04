@@ -134,6 +134,24 @@ func TestSwitchingPiRefusesWithoutFallback(t *testing.T) {
 	onPath := f.install("on-path", "1.6.3")
 	t.Setenv("PATH", filepath.Dir(onPath)+string(os.PathListSeparator)+os.Getenv("PATH"))
 
+	goodProbe := pitest.VersionProbe{Entered: good + ".version-entered", Written: good + ".version-written"}
+	oldProbe := pitest.VersionProbe{Entered: old + ".version-entered", Written: old + ".version-written"}
+	pitest.Use(t, pitest.Script{
+		Executables:   f.programs,
+		VersionProbes: map[string]pitest.VersionProbe{good: goodProbe, old: oldProbe},
+	})
+	t.Cleanup(func() {
+		if t.Failed() {
+			observed := func(path string) bool {
+				_, err := os.Stat(path)
+				return err == nil
+			}
+			t.Logf("fake pi --version markers: good entered=%t written=%t; old entered=%t written=%t",
+				observed(goodProbe.Entered), observed(goodProbe.Written),
+				observed(oldProbe.Entered), observed(oldProbe.Written))
+		}
+	})
+
 	if st := f.setPath(good); !st.Compatible || st.Path != good {
 		t.Fatalf("compatible pi status: %+v", st)
 	}
