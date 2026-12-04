@@ -330,6 +330,46 @@ func TestSearchRejectsCancelledShortQuery(t *testing.T) {
 	}
 }
 
+func TestSearchStopsListingAfterCancel(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	const first = "176bf29c-1ddf-4ed2-afc9-2ff46b2d6535"
+	const second = "176bf29c-1ddf-4ed2-afc9-2ff46b2d6536"
+	marker := func(id string) string {
+		return fmt.Sprintf(`{"type":"custom","customType":"brandy-agent:companion","data":{"id":%q}}`, id) + "\n"
+	}
+	// ReadDir returns a.jsonl before b.jsonl regardless of their modification times.
+	writeMarkerFixture(t, dir, cwd, "a", marker(first))
+	writeMarkerFixture(t, dir, cwd, "b", marker(second))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	decode := decodeCompanionMarker
+	t.Cleanup(func() { decodeCompanionMarker = decode })
+	var scanned []string
+	decodeCompanionMarker = func(line []byte) (string, bool) {
+		id, matched := decode(line)
+		scanned = append(scanned, id)
+		if id == first {
+			cancel()
+		}
+		return id, matched
+	}
+	open := openSearchFile
+	t.Cleanup(func() { openSearchFile = open })
+	openSearchFile = func(path string) (io.ReadCloser, error) {
+		t.Errorf("opened session body %q after cancellation", path)
+		return open(path)
+	}
+
+	hits, err := Search(ctx, cwd, "needle", 10)
+	if hits != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("hits = %+v, err = %v; want nil hits and context.Canceled", hits, err)
+	}
+	if len(scanned) != 1 || scanned[0] != first {
+		t.Errorf("scanned markers = %v, want only the marker in a.jsonl (%s)", scanned, first)
+	}
+}
+
 func TestSearchPassesCancellationToBodyDecode(t *testing.T) {
 	cwd, dir := searchWorkspace(t)
 	writeRawSession(t, dir, "body.jsonl", cwd, "there is the needle")
