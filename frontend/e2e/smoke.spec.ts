@@ -40,7 +40,32 @@ test("edits personal MCP entries in the browser preview", async ({ page }) => {
     await palette.getByText("Manage MCP servers…", { exact: true }).click();
     await expect(dialog).toBeVisible();
   };
+  const close = async () => {
+    await dialog.getByRole("button", { name: "Close MCP servers" }).click();
+    await expect(dialog).toBeHidden();
+  };
   const row = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
+  const checkSummary = async (state: "enabled" | "disabled" | "removed") => {
+    await close();
+    await page.keyboard.press("Control+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
+    const summaryRow = (name: string) =>
+      settings.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+    const entry = summaryRow("preview-mcp");
+    if (state === "removed") {
+      await expect(summaryRow("docs")).toBeVisible();
+      await expect(entry).toHaveCount(0);
+    } else {
+      await expect(entry).toBeVisible();
+      await expect(entry.getByText("disabled", { exact: true })).toHaveCount(
+        state === "disabled" ? 1 : 0,
+      );
+    }
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    await open();
+  };
   const add = async (name: string) => {
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
     await dialog.getByRole("textbox", { name: "Command (stdio)" }).fill("test-command");
@@ -52,15 +77,15 @@ test("edits personal MCP entries in the browser preview", async ({ page }) => {
   await add("preview-mcp");
   const enabled = row("preview-mcp").getByRole("checkbox");
   await expect(enabled).toBeChecked();
+  await checkSummary("enabled");
   await enabled.click();
   await expect(enabled).not.toBeChecked();
-  await dialog.getByRole("button", { name: "Close MCP servers" }).click();
-  await expect(dialog).toBeHidden();
-  await open();
+  await checkSummary("disabled");
   await expect(enabled).toBeVisible();
   await expect(enabled).not.toBeChecked();
   await enabled.click();
   await expect(enabled).toBeChecked();
+  await checkSummary("enabled");
 
   await add("preview-mcp");
   await expect(page.getByText('MCP server "preview-mcp" already exists')).toBeVisible();
@@ -71,9 +96,7 @@ test("edits personal MCP entries in the browser preview", async ({ page }) => {
     .getByRole("button", { name: "Remove", exact: true })
     .click();
   await expect(page.getByRole("dialog", { name: "Remove preview-mcp?" })).toBeHidden();
-  await dialog.getByRole("button", { name: "Close MCP servers" }).click();
-  await expect(dialog).toBeHidden();
-  await open();
+  await checkSummary("removed");
   await expect(row("Documentation search")).toBeVisible();
   await expect(row("preview-mcp")).toHaveCount(0);
 

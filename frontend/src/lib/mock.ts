@@ -11,6 +11,7 @@ import type {
 } from "../mygo";
 import { localeOf, type Locale } from "./i18n";
 import { mockRenameSession, mockSessionPath } from "./mock-chat";
+import { mockMcpList } from "./mock-mcp";
 import {
   UI_SIZE_MAX,
   UI_SIZE_MIN,
@@ -263,8 +264,29 @@ export function mockResetCompanionIndex(cwd: string): CompanionList {
   return mockListCompanions(cwd);
 }
 
+function mockPiConfigFingerprint(servers: PiConfigSnapshot["userMcp"]): string {
+  // Match the personal MCP fields tracked by pi configuration; return only a preview checksum.
+  const content = JSON.stringify(
+    servers.map(({ name, enabled, kind, url, command, args }) => [
+      name,
+      enabled,
+      kind,
+      url,
+      command,
+      args,
+    ]),
+  );
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < content.length; i++) {
+    hash = Math.imul(hash ^ content.charCodeAt(i), 0x01000193);
+  }
+  return `mock-pi-config-${(hash >>> 0).toString(16)}`;
+}
+
 /** A pi configuration for the browser-only UI dev server. */
-export function mockPiConfig(): PiConfigSnapshot {
+export function mockPiConfig(workspace: string): PiConfigSnapshot {
+  const { servers: mcp, projectTrusted: trusted } = mockMcpList(workspace);
+  const { servers: userMcp } = mockMcpList("");
   return {
     agentDir: "/Users/you/.brandy-agent/agent",
     defaults: { provider: "magpie", model: "group/deepseek-flash", thinking: "high" },
@@ -343,26 +365,10 @@ export function mockPiConfig(): PiConfigSnapshot {
       { source: "npm:pi-subagents", project: false, active: true },
       { source: "npm:cc-safety-net", project: false, active: true },
     ],
-    mcp: [
-      {
-        name: "docs",
-        source: "user",
-        kind: "http",
-        url: "https://example.com/mcp",
-        enabled: true,
-      },
-    ],
-    userMcp: [
-      {
-        name: "docs",
-        source: "user",
-        kind: "http",
-        url: "https://example.com/mcp",
-        enabled: true,
-      },
-    ],
-    trusted: false,
-    fingerprint: "mock-pi-config",
+    mcp,
+    userMcp,
+    trusted,
+    fingerprint: mockPiConfigFingerprint(userMcp),
   };
 }
 
