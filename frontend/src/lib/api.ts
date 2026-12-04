@@ -476,7 +476,7 @@ export const api = {
     await MCP.add(workspace, req);
   },
   async piConfigInspect(workspace: string): Promise<PiConfigSnapshot> {
-    if (!insideShell && MOCK) return (await loadMock()).mockPiConfig();
+    if (!insideShell && MOCK) return (await loadMock()).mockPiConfig(workspace);
     return PiConfig.inspect(workspace);
   },
   async piConfigModels(): Promise<AvailableModel[]> {
