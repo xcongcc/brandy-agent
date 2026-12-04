@@ -200,7 +200,17 @@ func EncodeWorkspace(cwd string) string {
 
 // List returns recent main sessions for cwd, newest first.
 func List(cwd string, limit int) ([]Summary, error) {
+	return list(context.Background(), cwd, limit)
+}
+
+func list(ctx context.Context, cwd string, limit int) ([]Summary, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	abs, err := filepath.Abs(cwd)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -214,14 +224,29 @@ func List(cwd string, limit int) ([]Summary, error) {
 	seen := map[string]bool{}
 	var all []candidate
 	for _, dir := range SessionDirs(abs) {
-		if base := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); base != "" && !insideRoot(base, dir) {
-			continue
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if base := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); base != "" {
+			allowed := insideRoot(base, dir)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
+			}
 		}
 		entries, err := os.ReadDir(dir)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if err != nil {
 			continue
 		}
 		for _, ent := range entries {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if !ent.Type().IsRegular() || !strings.HasSuffix(ent.Name(), ".jsonl") {
 				continue
 			}
@@ -231,30 +256,51 @@ func List(cwd string, limit int) ([]Summary, error) {
 			}
 			seen[path] = true
 			info, err := ent.Info()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			if err != nil {
 				continue
 			}
 			sum, err := scanFileCached(path, abs, info, false)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			if err != nil || sum.ID == "" {
 				continue
 			}
 			all = append(all, candidate{sum, info})
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// The order comes from the file time, so only the rows kept need the
 	// title, which can read the whole tail of a large file.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].sum.UpdatedAt.After(all[j].sum.UpdatedAt) })
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(all) > limit {
 		all = all[:limit]
 	}
 	out := make([]Summary, 0, len(all))
 	for _, c := range all {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		sum, err := scanFileCached(c.sum.Path, abs, c.info, true)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if err != nil {
 			continue
 		}
 		sum.listedSize = c.info.Size()
 		out = append(out, sum)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -639,9 +685,9 @@ type SearchHit struct {
 // abandoned fork, so the prefix cannot stand in for the active branch.
 //
 // Search returns ctx.Err() instead of hits when it observes cancellation. It
-// checks between phases and during body reads and decode reads, but List and
-// the raw filter run without a context. Only sessions whose raw bytes can
-// contain the query are decoded (see rawFilter).
+// checks between list operations and during body and decode reads. It does
+// not interrupt an in-flight list operation or the raw filter. Only sessions
+// whose raw bytes can contain the query are decoded (see rawFilter).
 func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -653,10 +699,7 @@ func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, err
 	if limit <= 0 || limit > 50 {
 		limit = 12
 	}
-	summaries, err := List(cwd, 150)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
-	}
+	summaries, err := list(ctx, cwd, 150)
 	if err != nil {
 		return nil, err
 	}
