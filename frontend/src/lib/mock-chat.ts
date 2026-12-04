@@ -381,8 +381,16 @@ export async function mockSearchSessions(
   if (signal.aborted) throw signal.reason;
   return [...mockSessions.values()]
     .filter(({ summary, visibility }) => summary.cwd === workspace && visibility !== "live")
+    .filter(
+      ({ summary }) =>
+        summary.id !== firstSession.id || summary.title.toLowerCase().includes(query.toLowerCase()),
+    )
     .slice(0, limit)
-    .map(({ summary }) => ({ ...summary, snippet: `…${query}…`, role: "assistant" }));
+    .map(({ summary }) =>
+      summary.id === firstSession.id
+        ? { ...summary, snippet: summary.title, titleOnly: true }
+        : { ...summary, snippet: `…${query}…`, role: "assistant" },
+    );
 }
 
 export function mockReplaceSession(id: string): SessionInfo {

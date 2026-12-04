@@ -211,47 +211,62 @@ function type(input: HTMLInputElement, value: string) {
 
 // Session titles are user content: shown as is, and an empty one reads New chat.
 it.each([
-  ["en", "New chat"],
-  ["zh", "新对话"],
-])("labels session hits untranslated in %s", async (locale, untitled) => {
-  setLocale(locale);
-  vi.useFakeTimers();
-  searchSessions.mockResolvedValue([hit("named", "New chat"), hit("untitled", "")]);
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  try {
-    act(() =>
-      root.render(
-        createElement(CommandPalette, {
-          open: true,
-          onOpenChange: () => {},
-          actions: [
-            { id: "settings", label: "Settings", group: "View", translate: false, run() {} },
-          ],
-          workspace: "/work",
-          onOpenSession: () => {},
-        }),
-      ),
-    );
-    const input = document.body.querySelector<HTMLInputElement>("input")!;
-    type(input, "match");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(searchSessions).toHaveBeenCalledWith("/work", "match", 8, expect.any(AbortSignal));
-    const shown = rows().map((row) => row.textContent);
-    expect(shown).toEqual(["New chat…match…", `${untitled}…match…`]);
+  ["en", "New chat", "Title only: session exceeds the text search limit"],
+  ["zh", "新对话", "会话过大，仅匹配标题"],
+])(
+  "labels session hits and marks an oversized title match in %s",
+  async (locale, untitled, notice) => {
+    setLocale(locale);
+    vi.useFakeTimers();
+    const oversized = {
+      ...hit("named", "New chat"),
+      snippet: "New chat",
+      role: undefined,
+      titleOnly: true,
+    };
+    searchSessions.mockResolvedValue([oversized, hit("untitled", "")]);
+    const onOpenSession = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(CommandPalette, {
+            open: true,
+            onOpenChange: () => {},
+            actions: [
+              { id: "settings", label: "Settings", group: "View", translate: false, run() {} },
+            ],
+            workspace: "/work",
+            onOpenSession,
+          }),
+        ),
+      );
+      const input = document.body.querySelector<HTMLInputElement>("input")!;
+      type(input, "match");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(searchSessions).toHaveBeenCalledWith("/work", "match", 8, expect.any(AbortSignal));
+      const shown = rows().map((row) => row.textContent);
+      expect(shown).toEqual([`New chat${notice}`, `${untitled}…match…`]);
+      expect(active(input)).toBe(`New chat${notice}`);
+      vi.useRealTimers();
+      await waitForInputFocus(input);
+      await act(() => userEvent.keyboard("{Enter}"));
+      expect(onOpenSession).toHaveBeenCalledExactlyOnceWith(oversized);
 
-    // An untranslated label matches only its own text.
-    type(input, "设置");
-    expect(rows().map((row) => row.textContent)).not.toContain("Settings");
-    type(input, "Settings");
-    expect(rows().map((row) => row.textContent)).toContain("Settings");
-  } finally {
-    act(() => root.unmount());
-  }
-});
+      // An untranslated label matches only its own text.
+      type(input, "设置");
+      expect(rows().map((row) => row.textContent)).not.toContain("Settings");
+      type(input, "Settings");
+      expect(rows().map((row) => row.textContent)).toContain("Settings");
+    } finally {
+      act(() => root.unmount());
+    }
+  },
+);
 
 it("names its search field and keeps an IME Enter from running a row", async () =>
   withPalette(async (input, run) => {

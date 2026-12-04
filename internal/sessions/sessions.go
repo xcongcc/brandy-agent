@@ -59,6 +59,7 @@ type Summary struct {
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	CompanionID string    `json:"companionId,omitempty"`
+	listedSize  int64
 }
 
 // Entry is one displayable entry on the active branch.
@@ -251,6 +252,7 @@ func List(cwd string, limit int) ([]Summary, error) {
 		if err != nil {
 			continue
 		}
+		sum.listedSize = c.info.Size()
 		out = append(out, sum)
 	}
 	return out, nil
@@ -625,8 +627,9 @@ func cachedScan(path, cwd string, info os.FileInfo, withTitle bool) (summaryCach
 // SearchHit is one session whose active branch contains the query.
 type SearchHit struct {
 	Summary
-	Snippet string `json:"snippet"`
-	Role    string `json:"role,omitempty"`
+	Snippet   string `json:"snippet"`
+	Role      string `json:"role,omitempty"`
+	TitleOnly bool   `json:"titleOnly,omitempty"`
 }
 
 // Search scans recent sessions in cwd for a case-insensitive query. Bodies
@@ -657,7 +660,7 @@ func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, err
 			return nil, err
 		}
 		if snippet, ok := searchText(sum.Title, q); ok {
-			hits = append(hits, SearchHit{Summary: sum, Snippet: snippet})
+			hits = append(hits, SearchHit{Summary: sum, Snippet: snippet, TitleOnly: sum.listedSize > maxSearchBytes})
 			if len(hits) >= limit {
 				break
 			}
