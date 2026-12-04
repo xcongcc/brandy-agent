@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -194,9 +195,9 @@ func TestSearchDecodesOnlyCandidateSessions(t *testing.T) {
 	}
 	decodes := 0
 	decode := decodeSearchSession
-	decodeSearchSession = func(data []byte) (Transcript, error) {
+	decodeSearchSession = func(ctx context.Context, data []byte) (Transcript, error) {
 		decodes++
-		return decode(data)
+		return decode(ctx, data)
 	}
 	t.Cleanup(func() { decodeSearchSession = decode })
 
@@ -209,6 +210,153 @@ func TestSearchDecodesOnlyCandidateSessions(t *testing.T) {
 	}
 	if decodes != 1 {
 		t.Fatalf("decoded %d sessions, want only the one that holds the query", decodes)
+	}
+}
+
+func TestSearchRejectsCancelledShortQuery(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	hits, err := Search(ctx, t.TempDir(), "x", 10)
+	if hits != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("hits = %+v, err = %v; want nil hits and context.Canceled", hits, err)
+	}
+}
+
+func TestSearchPassesCancellationToBodyDecode(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	writeRawSession(t, dir, "body.jsonl", cwd, "there is the needle")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	decode := decodeSearchSession
+	var decodeErr error
+	decodeSearchSession = func(ctx context.Context, data []byte) (Transcript, error) {
+		cancel()
+		tr, err := decode(ctx, data)
+		decodeErr = err
+		return tr, err
+	}
+	t.Cleanup(func() { decodeSearchSession = decode })
+
+	hits, err := Search(ctx, cwd, "needle", 10)
+	if !errors.Is(decodeErr, context.Canceled) || hits != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("decode err = %v, hits = %+v, search err = %v; want both cancelled and no hits", decodeErr, hits, err)
+	}
+}
+
+func searchTitleBeforeBody(t *testing.T, bodyMatches bool) (cwd, body, query string) {
+	t.Helper()
+	cwd, dir := searchWorkspace(t)
+	body = writeRawSession(t, dir, "body.jsonl", cwd, "ordinary reply")
+	raw, err := os.ReadFile(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The session header includes cwd. Pick a query absent even if the
+	// temporary directory whose path it stores contains "needle".
+	lower := strings.ToLower(string(raw))
+	for i := 0; ; i++ {
+		query = fmt.Sprintf("needle%d", i)
+		if !strings.Contains(lower, query) {
+			break
+		}
+	}
+	if bodyMatches {
+		writeRawSession(t, dir, "body.jsonl", cwd, "there is the "+query)
+	}
+	title := writeRawSession(t, dir, "title.jsonl", cwd, "ordinary reply")
+	appendText(t, title, fmt.Sprintf(`{"type":"session_info","id":"c","parentId":"b","name":%q}`+"\n", query+" title"))
+	old := time.Unix(1_700_000_000, 0)
+	for path, mtime := range map[string]time.Time{body: old, title: old.Add(time.Minute)} {
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cwd, body, query
+}
+
+func TestSearchDiscardsHitsWhenCancelledAfterDecode(t *testing.T) {
+	cwd, _, query := searchTitleBeforeBody(t, true)
+	before, err := Search(t.Context(), cwd, query, 2)
+	if err != nil || len(before) != 2 || before[0].ID != "title.jsonl" || before[1].ID != "body.jsonl" {
+		t.Fatalf("control: hits = %+v, err = %v; want title then body", before, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	decode := decodeSearchSession
+	decoded := false
+	decodeSearchSession = func(ctx context.Context, data []byte) (Transcript, error) {
+		tr, err := decode(ctx, data)
+		decoded = err == nil && len(tr.Entries) > 0
+		cancel()
+		return tr, err
+	}
+	t.Cleanup(func() { decodeSearchSession = decode })
+
+	hits, err := Search(ctx, cwd, query, 2)
+	if !decoded || hits != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("decoded = %t, hits = %+v, err = %v; want successful decode but no hits and context.Canceled", decoded, hits, err)
+	}
+}
+
+func TestSearchDiscardsHitsWhenCancelledBeforeFinalMiss(t *testing.T) {
+	cwd, body, query := searchTitleBeforeBody(t, false)
+	before, err := Search(t.Context(), cwd, query, 2)
+	if err != nil || len(before) != 1 || before[0].ID != "title.jsonl" || before[0].Role != "" {
+		t.Fatalf("control: hits = %+v, err = %v; want the title hit", before, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	open := openSearchFile
+	openSearchFile = func(path string) (io.ReadCloser, error) {
+		f, err := open(path)
+		if err != nil || path != body {
+			return f, err
+		}
+		return countingFile{ReadCloser: f, onRead: func(n int) {
+			if n == 0 {
+				cancel() // EOF has already been read, so the body read can succeed.
+			}
+		}}, nil
+	}
+	t.Cleanup(func() { openSearchFile = open })
+	decode := decodeSearchSession
+	decodeSearchSession = func(ctx context.Context, data []byte) (Transcript, error) {
+		t.Error("decoded a session whose body does not contain the query")
+		return decode(ctx, data)
+	}
+	t.Cleanup(func() { decodeSearchSession = decode })
+
+	hits, err := Search(ctx, cwd, query, 2)
+	if hits != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("hits = %+v, err = %v; want nil hits and context.Canceled", hits, err)
+	}
+}
+
+func TestSearchSkipsOrdinaryDecodeError(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	old := time.Unix(1_700_000_000, 0)
+	for i, name := range []string{"older.jsonl", "skip.jsonl", "newer.jsonl"} {
+		path := writeRawSession(t, dir, name, cwd, "needle in "+name)
+		mtime := old.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decode := decodeSearchSession
+	decodeSearchSession = func(ctx context.Context, data []byte) (Transcript, error) {
+		if bytes.Contains(data, []byte("needle in skip.jsonl")) {
+			return Transcript{}, errors.New("decode failed")
+		}
+		return decode(ctx, data)
+	}
+	t.Cleanup(func() { decodeSearchSession = decode })
+
+	hits, err := Search(t.Context(), cwd, "needle", 10)
+	if err != nil || len(hits) != 2 || hits[0].ID != "newer.jsonl" || hits[1].ID != "older.jsonl" {
+		t.Fatalf("hits = %+v, err = %v; want newer then older, without failed candidate", hits, err)
 	}
 }
 
