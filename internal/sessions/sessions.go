@@ -637,10 +637,14 @@ type SearchHit struct {
 // matched by title only: its last entry within the budget may sit on an
 // abandoned fork, so the prefix cannot stand in for the active branch.
 //
-// Search stops with ctx.Err() once ctx is cancelled: the page aborts a search
-// that a newer query or a closed palette superseded. A session is decoded only
-// when its raw bytes can contain the query (see rawFilter).
+// Search returns ctx.Err() instead of hits when it observes cancellation. It
+// checks between phases and during body reads and decode reads, but List and
+// the raw filter run without a context. Only sessions whose raw bytes can
+// contain the query are decoded (see rawFilter).
 func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	q := strings.TrimSpace(query)
 	if len([]rune(q)) < 2 {
 		return []SearchHit{}, nil
@@ -649,6 +653,9 @@ func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, err
 		limit = 12
 	}
 	summaries, err := List(cwd, 150)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -679,7 +686,13 @@ func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, err
 		if n > maxSearchBytes || !filter.mayContain(buf[:n]) {
 			continue
 		}
-		tr, err := decodeSearchSession(buf[:n])
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		tr, err := decodeSearchSession(ctx, buf[:n])
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if err != nil {
 			continue
 		}
@@ -699,11 +712,13 @@ func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, err
 			break
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return hits, nil
 }
 
-// searchReadBytes caps one read of a searched session, so a cancelled search
-// stops within one such read.
+// searchReadBytes caps one body read between context checks.
 const searchReadBytes = 64 << 10
 
 // openSearchFile opens a session for Search. Tests replace it to count reads.
@@ -711,8 +726,8 @@ var openSearchFile = func(path string) (io.ReadCloser, error) { return os.Open(p
 
 // decodeSearchSession decodes the whole active branch of a searched
 // session's bytes. Tests replace it to count decodes.
-var decodeSearchSession = func(data []byte) (Transcript, error) {
-	return readTranscript(context.Background(), bytes.NewReader(data), int64(len(data)), "", noLimits, false)
+var decodeSearchSession = func(ctx context.Context, data []byte) (Transcript, error) {
+	return readTranscript(ctx, bytes.NewReader(data), int64(len(data)), "", noLimits, false)
 }
 
 // readSearchFile reads up to len(buf) bytes of path into buf. A result of
