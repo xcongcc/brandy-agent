@@ -370,6 +370,137 @@ func TestSearchStopsListingAfterCancel(t *testing.T) {
 	}
 }
 
+func TestSearchCancelsTitleTailReads(t *testing.T) {
+	t.Run("already canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		counter := newCounter([]byte("\n"))
+		scan := prefixScan{size: 1}
+		_, _, err := scan.titled(titleTailReaderAt{ctx: ctx, r: counter})
+		if counter.reads != 0 || !errors.Is(err, context.Canceled) {
+			t.Fatalf("made %d reads, err = %v; want no reads and context.Canceled", counter.reads, err)
+		}
+	})
+	const titleStart = `{"type":"session_info","name":"needle","padding":"`
+	line := titleStart + strings.Repeat("x", maxTitleLineBytes-1-len(titleStart)-len(`"}`)) + `"}`
+	for _, tc := range []struct {
+		name, tail string
+		cancelAt   func(reads int, n int64) bool
+	}{
+		{"reverse block", strings.Repeat("\n", 2*titleScanBlockBytes), func(reads int, _ int64) bool { return reads == 1 }},
+		{"candidate newline", "{}\n" + titleStart + `"}` + "\n", func(reads int, _ int64) bool { return reads == 3 }},
+		{"full candidate read", line + "\n", func(_ int, n int64) bool { return n == int64(len(line)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			counter := newCounter([]byte(tc.tail))
+			var prev int64
+			var stoppedAt int
+			counter.onRead = func() {
+				if tc.cancelAt(counter.reads, counter.n-prev) {
+					stoppedAt = counter.reads
+					cancel()
+				}
+				prev = counter.n
+			}
+			scan := prefixScan{size: int64(len(tc.tail))}
+			sum, _, err := scan.titled(titleTailReaderAt{ctx: ctx, r: counter})
+			if stoppedAt == 0 || counter.reads != stoppedAt || sum.Title != "" || !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled on read %d, made %d reads, title = %q, err = %v; want no more reads or title and context.Canceled", stoppedAt, counter.reads, sum.Title, err)
+			}
+		})
+	}
+}
+
+type countedSummaryFile struct {
+	io.ReadCloser
+	io.ReaderAt
+}
+
+func countSummaryReads(t *testing.T, target string, onRead func(*countingReaderAt)) {
+	t.Helper()
+	open := openSummaryFile
+	t.Cleanup(func() { openSummaryFile = open })
+	openSummaryFile = func(path string) (summaryFile, error) {
+		f, err := open(path)
+		if err != nil || path != target {
+			return f, err
+		}
+		counter := &countingReaderAt{r: f}
+		counter.onRead = func() { onRead(counter) }
+		return countedSummaryFile{ReadCloser: f, ReaderAt: counter}, nil
+	}
+}
+
+func TestSearchStopsListingDuringTitleTail(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var reads int
+	countSummaryReads(t, path, func(_ *countingReaderAt) {
+		reads++
+		cancel()
+	})
+
+	hits, err := Search(ctx, cwd, "needle", 10)
+	if hits != nil || !errors.Is(err, context.Canceled) || reads != 1 {
+		t.Fatalf("hits = %+v, err = %v, title-tail reads = %d; want nil hits and context.Canceled after one read", hits, err, reads)
+	}
+}
+
+// afterErrContext can cancel after the final read's context check took its
+// snapshot, but before the cache publication check.
+type afterErrContext struct {
+	context.Context
+	afterErr func()
+}
+
+func (c *afterErrContext) Err() error {
+	err := c.Context.Err()
+	if c.afterErr != nil {
+		c.afterErr()
+		c.afterErr = nil
+	}
+	return err
+}
+
+func TestSearchCanceledTitleUpgradeKeepsPrefix(t *testing.T) {
+	cwd, _, path := bigSession(t)
+	const titleLine = `{"type":"session_info","name":"new title"}`
+	appendText(t, path, titleLine+"\n")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, err := cachedScan(path, cwd, info, false)
+	if err != nil || prefix.titled || prefix.scan.tailFrom < 0 {
+		t.Fatalf("prefix = %+v, err = %v; want a prefix-only cache entry", prefix, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	afterRead := &afterErrContext{Context: ctx}
+	var prev int64
+	countSummaryReads(t, path, func(counter *countingReaderAt) {
+		if ctx.Err() == nil && counter.n-prev == int64(len(titleLine)) {
+			afterRead.afterErr = cancel
+		}
+		prev = counter.n
+	})
+	key := path + "\x00" + cwd
+	hits, err := Search(afterRead, cwd, "new title", 10)
+	summaryCache.Lock()
+	got := summaryCache.entries[key]
+	summaryCache.Unlock()
+	if !errors.Is(ctx.Err(), context.Canceled) || !errors.Is(err, context.Canceled) || hits != nil || got != prefix {
+		t.Fatalf("ctx err = %v, search err = %v, hits = %+v, prefix unchanged = %t; want canceled upgrade with no hits and original prefix", ctx.Err(), err, hits, got == prefix)
+	}
+	if title := listTitle(t, cwd); title != "new title" {
+		t.Fatalf("retried list title = %q, want new title", title)
+	}
+}
+
 func TestSearchPassesCancellationToBodyDecode(t *testing.T) {
 	cwd, dir := searchWorkspace(t)
 	writeRawSession(t, dir, "body.jsonl", cwd, "there is the needle")

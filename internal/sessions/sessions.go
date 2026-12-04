@@ -289,13 +289,14 @@ func list(ctx context.Context, cwd string, limit int) ([]Summary, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		sum, err := scanFileCached(c.sum.Path, abs, c.info, true)
+		entry, err := cachedScanContext(ctx, c.sum.Path, abs, c.info, true)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		if err != nil {
 			continue
 		}
+		sum := entry.sum
 		sum.listedSize = c.info.Size()
 		out = append(out, sum)
 	}
@@ -635,6 +636,18 @@ func scanFileCached(path, cwd string, info os.FileInfo, withTitle bool) (Summary
 // cachedScan returns the cache entry of path, scanning what it lacks. The
 // transcript reads its name and first user message from it as well.
 func cachedScan(path, cwd string, info os.FileInfo, withTitle bool) (summaryCacheEntry, error) {
+	return cachedScanContext(context.Background(), path, cwd, info, withTitle)
+}
+
+type summaryFile interface {
+	io.ReadCloser
+	io.ReaderAt
+}
+
+// Tests replace openSummaryFile to count title-tail reads.
+var openSummaryFile = func(path string) (summaryFile, error) { return os.Open(path) }
+
+func cachedScanContext(ctx context.Context, path, cwd string, info os.FileInfo, withTitle bool) (summaryCacheEntry, error) {
 	key := path + "\x00" + cwd
 	summaryCache.Lock()
 	entry, ok := summaryCache.entries[key]
@@ -643,7 +656,7 @@ func cachedScan(path, cwd string, info os.FileInfo, withTitle bool) (summaryCach
 	if fresh && (entry.titled || !withTitle) {
 		return entry, nil
 	}
-	f, err := os.Open(path)
+	f, err := openSummaryFile(path)
 	if err != nil {
 		return summaryCacheEntry{}, err
 	}
@@ -656,19 +669,44 @@ func cachedScan(path, cwd string, info os.FileInfo, withTitle bool) (summaryCach
 		entry = summaryCacheEntry{mod: info.ModTime(), size: info.Size(), scan: scan, sum: scan.sum}
 	}
 	if withTitle || entry.scan.tailFrom < 0 {
-		sum, name, err := entry.scan.titled(f)
+		var r io.ReaderAt = f
+		if entry.scan.tailFrom >= 0 && ctx.Done() != nil {
+			r = titleTailReaderAt{ctx: ctx, r: r}
+		}
+		sum, name, err := entry.scan.titled(r)
 		if err != nil {
 			return summaryCacheEntry{}, err
 		}
 		entry.sum, entry.name, entry.titled = sum, name, true
 	}
 	summaryCache.Lock()
+	if err := ctx.Err(); err != nil {
+		summaryCache.Unlock()
+		return summaryCacheEntry{}, err
+	}
 	if len(summaryCache.entries) >= summaryCacheLimit {
 		clear(summaryCache.entries)
 	}
 	summaryCache.entries[key] = entry
 	summaryCache.Unlock()
 	return entry, nil
+}
+
+type titleTailReaderAt struct {
+	ctx context.Context
+	r   io.ReaderAt
+}
+
+func (r titleTailReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.r.ReadAt(p, off)
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		// readFullAt ignores errors on full reads, so discard n too.
+		return 0, ctxErr
+	}
+	return n, err
 }
 
 // SearchHit is one session whose active branch contains the query.
@@ -685,8 +723,8 @@ type SearchHit struct {
 // abandoned fork, so the prefix cannot stand in for the active branch.
 //
 // Search returns ctx.Err() instead of hits when it observes cancellation. It
-// checks between list operations and during body and decode reads. It does
-// not interrupt an in-flight list operation or the raw filter. Only sessions
+// checks between list operations and at title-tail, body, and decode read
+// boundaries. It does not interrupt an in-flight read or the raw filter. Only sessions
 // whose raw bytes can contain the query are decoded (see rawFilter).
 func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, error) {
 	if err := ctx.Err(); err != nil {
