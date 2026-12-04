@@ -23,6 +23,8 @@ import {
   permissionModeOf,
 } from "./types";
 
+export { mockMcpAdd, mockMcpList, mockMcpRemove, mockMcpSetEnabled } from "./mock-mcp";
+
 const now = Date.now();
 const pi: PiStatus = {
   found: true,

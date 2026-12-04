@@ -29,6 +29,63 @@ async function tabTo(page: Page, target: Locator) {
 const composer = (page: Page) =>
   page.getByRole("textbox", { name: "Ask pi to inspect, change, or explain…" });
 
+test("edits personal MCP entries in the browser preview", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "MCP servers", exact: true });
+  const open = async () => {
+    await page.keyboard.press("Control+K");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("Manage MCP servers");
+    await palette.getByText("Manage MCP servers…", { exact: true }).click();
+    await expect(dialog).toBeVisible();
+  };
+  const row = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
+  const add = async (name: string) => {
+    await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+    await dialog.getByRole("textbox", { name: "Command (stdio)" }).fill("test-command");
+    await dialog.getByRole("button", { name: "Add server" }).click();
+  };
+
+  await open();
+  await expect(row("Documentation search").getByRole("checkbox")).toBeDisabled();
+  await add("preview-mcp");
+  const enabled = row("preview-mcp").getByRole("checkbox");
+  await expect(enabled).toBeChecked();
+  await enabled.click();
+  await expect(enabled).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Close MCP servers" }).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  await expect(enabled).toBeVisible();
+  await expect(enabled).not.toBeChecked();
+  await enabled.click();
+  await expect(enabled).toBeChecked();
+
+  await add("preview-mcp");
+  await expect(page.getByText('MCP server "preview-mcp" already exists')).toBeVisible();
+  await expect(row("preview-mcp")).toHaveCount(1);
+  await row("preview-mcp").getByRole("button", { name: "Remove preview-mcp" }).click();
+  await page
+    .getByRole("dialog", { name: "Remove preview-mcp?" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(page.getByRole("dialog", { name: "Remove preview-mcp?" })).toBeHidden();
+  await dialog.getByRole("button", { name: "Close MCP servers" }).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  await expect(row("Documentation search")).toBeVisible();
+  await expect(row("preview-mcp")).toHaveCount(0);
+
+  await add("preview-mcp");
+  await expect(enabled).toBeChecked();
+  await page.reload();
+  await expect(composer(page)).toBeVisible();
+  await open();
+  await expect(row("Documentation search")).toBeVisible();
+  await expect(row("preview-mcp")).toHaveCount(0);
+});
+
 test("switches a chat, streams a reply, answers an approval, and opens Settings in Chinese", async ({
   page,
 }) => {

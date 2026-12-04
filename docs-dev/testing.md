@@ -304,6 +304,8 @@ Browser mode uses mock data. It does not replace a real pi test.
 
 The history test renames a saved preview chat, closes and reopens it, answers an approval, and deletes it. These changes live in the current preview page; a reload restores the fixtures. `frontend/src/lib/api.mock-history.test.ts` checks that list, search, and path-based reads agree after a rename or deletion. Neither test writes real session files or calls desktop IPC.
 
+The MCP smoke test opens **Manage MCP servers** and checks personal add, enable, disable, remove, and duplicate-name handling. Closing and reopening the dialog preserves edits; reloading the page restores the fixtures. `frontend/src/lib/api.mock-mcp.test.ts` checks that the preview APIs reject writes to untrusted projects without changing the list. These tests do not cover the separate Pi configuration summary, desktop IPC, or a live MCP server.
+
 ```sh
 bun run test:smoke
 ```
