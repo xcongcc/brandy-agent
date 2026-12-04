@@ -17,3 +17,7 @@ Status: implemented
 ## Consequences
 
 标记不需要额外打开或读取文件。文件大小是同次搜索的列表快照；该行提示不代表未返回会话的正文已被搜索。标题命中按 Enter 仍打开原会话。
+
+## Related
+
+[跳过已知超限会话的正文读取](2026-12-04-skip-oversized-session-search-reads.md) 与标记共用列表记录的大小。

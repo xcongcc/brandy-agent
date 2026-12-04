@@ -46,7 +46,8 @@ var sessionInfoToken = []byte(`"session_info"`)
 // faster than the whole token in quote-dense JSON, so it rejects blocks first.
 var sessionInfoFilter = []byte(`_info"`)
 
-// maxSearchBytes bounds how much of one session a palette search reads.
+// maxSearchBytes bounds one session's searchable body. A read can add one
+// byte to distinguish an exact fit from a file that grew past the limit.
 // Search is interactive, so it stops early instead of reading whole files.
 const maxSearchBytes = 2 << 20
 
@@ -666,11 +667,15 @@ func Search(ctx context.Context, cwd, query string, limit int) ([]SearchHit, err
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		titleOnly := sum.listedSize > maxSearchBytes
 		if snippet, ok := searchText(sum.Title, q); ok {
-			hits = append(hits, SearchHit{Summary: sum, Snippet: snippet, TitleOnly: sum.listedSize > maxSearchBytes})
+			hits = append(hits, SearchHit{Summary: sum, Snippet: snippet, TitleOnly: titleOnly})
 			if len(hits) >= limit {
 				break
 			}
+			continue
+		}
+		if titleOnly {
 			continue
 		}
 		if buf == nil {

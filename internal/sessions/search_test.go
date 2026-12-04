@@ -140,15 +140,17 @@ func TestSearchSnippetKeepsItsCase(t *testing.T) {
 	}
 }
 
-func TestSearchMarksOnlyOversizedTitleHits(t *testing.T) {
+func TestSearchMatchesOversizedSessionsByTitleOnly(t *testing.T) {
 	cwd, dir := searchWorkspace(t)
 	for name, size := range map[string]int64{"at-limit.jsonl": maxSearchBytes, "over-limit.jsonl": maxSearchBytes + 1} {
-		path := writeRawSession(t, dir, name, cwd, "reply")
-		if err := os.Truncate(path, size); err != nil {
+		const body = "we can restart now"
+		path := writeRawSession(t, dir, name, cwd, body)
+		info, err := os.Stat(path)
+		if err != nil {
 			t.Fatal(err)
 		}
+		writeRawSession(t, dir, name, cwd, body+strings.Repeat(" ", int(size-info.Size())))
 	}
-	writeRawSession(t, dir, "body.jsonl", cwd, "we can restart now")
 
 	open := openSearchFile
 	var opened []string
@@ -162,8 +164,8 @@ func TestSearchMarksOnlyOversizedTitleHits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 3 || len(opened) != 0 {
-		t.Fatalf("got %d title hits and opened %v; want 3 title hits without body reads", len(hits), opened)
+	if len(hits) != 2 || len(opened) != 0 {
+		t.Fatalf("got %d title hits and opened %v; want 2 title hits without body reads", len(hits), opened)
 	}
 	for _, hit := range hits {
 		if want := hit.ID == "over-limit.jsonl"; hit.TitleOnly != want {
@@ -174,8 +176,114 @@ func TestSearchMarksOnlyOversizedTitleHits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 1 || hits[0].ID != "body.jsonl" || hits[0].TitleOnly || hits[0].Role != "assistant" {
+	if len(hits) != 1 || hits[0].ID != "at-limit.jsonl" || hits[0].TitleOnly || hits[0].Role != "assistant" {
 		t.Fatalf("hits = %+v, want unmarked assistant text hit", hits)
+	}
+	if len(opened) != 1 || opened[0] != "at-limit.jsonl" {
+		t.Fatalf("body search opened %v, want only at-limit.jsonl", opened)
+	}
+}
+
+func TestSearchReturnsTitleAndBodyHitsInSessionOrder(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	older := writeRawSession(t, dir, "older.jsonl", cwd, "the assistant can start")
+	newer := writeRawSession(t, dir, "newer.jsonl", cwd, "ordinary reply")
+	appendText(t, newer, `{"type":"session_info","id":"c","parentId":"b","name":"renamed"}`+"\n")
+	old := time.Unix(1_700_000_000, 0)
+	for path, mtime := range map[string]time.Time{older: old, newer: old.Add(time.Minute)} {
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	open := openSearchFile
+	var opened []string
+	openSearchFile = func(path string) (io.ReadCloser, error) {
+		opened = append(opened, path)
+		return open(path)
+	}
+	t.Cleanup(func() { openSearchFile = open })
+
+	hits, err := Search(t.Context(), cwd, "start", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 2 || hits[0].ID != "newer.jsonl" || hits[0].Role != "user" || hits[1].ID != "older.jsonl" || hits[1].Role != "" {
+		t.Fatalf("hits = %+v, want newer body followed by older title", hits)
+	}
+	if len(opened) != 1 || opened[0] != newer {
+		t.Fatalf("body search opened %v, want only the newer session", opened)
+	}
+}
+
+func TestSearchBoundsReadWhenFileGrowsAfterListing(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	writeRawSession(t, dir, "growing.jsonl", cwd, "the needle")
+	open := openSearchFile
+	var read int
+	openSearchFile = func(path string) (io.ReadCloser, error) {
+		if err := os.Truncate(path, maxSearchBytes+searchReadBytes); err != nil {
+			t.Fatal(err)
+		}
+		f, err := open(path)
+		if err != nil {
+			return nil, err
+		}
+		return countingFile{ReadCloser: f, onRead: func(n int) { read += n }}, nil
+	}
+	t.Cleanup(func() { openSearchFile = open })
+
+	hits, err := Search(t.Context(), cwd, "needle", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 0 || read != maxSearchBytes+1 {
+		t.Fatalf("got %d hits and %d bytes read; want no hits and %d bytes", len(hits), read, maxSearchBytes+1)
+	}
+}
+
+func TestSearchRechecksOversizedFileOnNextQuery(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	shrinking := writeRawSession(t, dir, "shrinking.jsonl", cwd, "the needle")
+	info, err := os.Stat(shrinking)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(shrinking, maxSearchBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	first := writeRawSession(t, dir, "newer.jsonl", cwd, "ordinary reply")
+	old := time.Unix(1_700_000_000, 0)
+	for path, mtime := range map[string]time.Time{shrinking: old, first: old.Add(time.Minute)} {
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	open := openSearchFile
+	didShrink := false
+	openedShrinking := false
+	openSearchFile = func(path string) (io.ReadCloser, error) {
+		// The first body open happens after List collected the sizes.
+		if path == first && !didShrink {
+			if err := os.Truncate(shrinking, info.Size()); err != nil {
+				t.Fatal(err)
+			}
+			didShrink = true
+		} else if path == shrinking {
+			openedShrinking = true
+		}
+		return open(path)
+	}
+	t.Cleanup(func() { openSearchFile = open })
+
+	hits, err := Search(t.Context(), cwd, "needle", 10)
+	if err != nil || !didShrink || openedShrinking || len(hits) != 0 {
+		t.Fatalf("first query: hits = %+v, err = %v, didShrink = %t, openedShrinking = %t; want no open or hit after shrink", hits, err, didShrink, openedShrinking)
+	}
+	hits, err = Search(t.Context(), cwd, "needle", 10)
+	if err != nil || len(hits) != 1 || hits[0].ID != "shrinking.jsonl" || hits[0].TitleOnly || hits[0].Role != "assistant" {
+		t.Fatalf("second query: hits = %+v, err = %v; want unmarked assistant text hit", hits, err)
 	}
 }
 
