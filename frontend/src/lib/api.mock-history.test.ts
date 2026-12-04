@@ -9,7 +9,7 @@ beforeEach(async () => {
 });
 
 const signal = () => new AbortController().signal;
-const search = () => api.searchSessions(workspace, "cache", 10, signal());
+const search = (query = "cache") => api.searchSessions(workspace, query, 10, signal());
 
 describe("browser preview session history", () => {
   it("keeps a renamed history record across reads and a fresh start", async () => {
@@ -36,9 +36,11 @@ describe("browser preview session history", () => {
     expect(await api.readSessionAt(original.path, "a3", signal())).toMatchObject({
       name: "Review history",
     });
-    expect((await search()).find((hit) => hit.path === original.path)?.title).toBe(
-      "Review history",
-    );
+    expect((await search("review")).find((hit) => hit.path === original.path)).toMatchObject({
+      title: "Review history",
+      titleOnly: true,
+    });
+    expect((await search()).some((hit) => hit.path === original.path)).toBe(false);
 
     const reopened = await api.startSession({ path: original.path });
     expect(reopened).toMatchObject({ file: original.path, name: "Review history" });

@@ -139,6 +139,45 @@ func TestSearchSnippetKeepsItsCase(t *testing.T) {
 	}
 }
 
+func TestSearchMarksOnlyOversizedTitleHits(t *testing.T) {
+	cwd, dir := searchWorkspace(t)
+	for name, size := range map[string]int64{"at-limit.jsonl": maxSearchBytes, "over-limit.jsonl": maxSearchBytes + 1} {
+		path := writeRawSession(t, dir, name, cwd, "reply")
+		if err := os.Truncate(path, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRawSession(t, dir, "body.jsonl", cwd, "we can restart now")
+
+	open := openSearchFile
+	var opened []string
+	openSearchFile = func(path string) (io.ReadCloser, error) {
+		opened = append(opened, filepath.Base(path))
+		return open(path)
+	}
+	t.Cleanup(func() { openSearchFile = open })
+
+	hits, err := Search(t.Context(), cwd, "start", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 3 || len(opened) != 0 {
+		t.Fatalf("got %d title hits and opened %v; want 3 title hits without body reads", len(hits), opened)
+	}
+	for _, hit := range hits {
+		if want := hit.ID == "over-limit.jsonl"; hit.TitleOnly != want {
+			t.Errorf("%s titleOnly = %t, want %t", hit.ID, hit.TitleOnly, want)
+		}
+	}
+	hits, err = Search(t.Context(), cwd, "restart", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].ID != "body.jsonl" || hits[0].TitleOnly || hits[0].Role != "assistant" {
+		t.Fatalf("hits = %+v, want unmarked assistant text hit", hits)
+	}
+}
+
 func TestSearchDecodesOnlyCandidateSessions(t *testing.T) {
 	cwd, dir := searchWorkspace(t)
 	for i := range 20 {

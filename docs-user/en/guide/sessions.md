@@ -80,7 +80,7 @@ Open the command palette with `⌘K` on macOS or `Ctrl+K` on Windows and Linux, 
 The palette searches:
 
 - Session titles.
-- User and assistant messages in recent sessions of the current project. A very long session (over 2 MB) matches by title only.
+- User and assistant messages in recent sessions of the current project. A session over 2 MiB matches by title only. Its result says why the command palette did not search its text.
 - brandy commands and settings.
 
 Results appear as rows. Click a result to open the session.

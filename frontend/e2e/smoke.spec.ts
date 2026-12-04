@@ -124,6 +124,29 @@ test("renames and deletes a chat in mock history", async ({ page }) => {
   await expect(chat(original)).toHaveCount(0);
 });
 
+test("shows the full title-only search notice in a narrow preview", async ({ page }) => {
+  await page.setViewportSize({ width: 344, height: 760 });
+  for (const [locale, notice] of [
+    ["en", "Title only: session exceeds the text search limit"],
+    ["zh", "会话过大，仅匹配标题"],
+  ] as const) {
+    await page.goto(`/?platform=linux&lang=${locale}&ui=22`);
+    await expect(page.locator("[data-layout-stage]")).toBeVisible();
+    await page.keyboard.press("Control+K");
+    const palette = page.getByRole("dialog");
+    const input = palette.getByRole("combobox");
+    await expect(input).toBeFocused();
+    await page.keyboard.type("cache");
+    const row = palette.getByRole("option").filter({ hasText: notice });
+    const label = row.getByText(notice, { exact: true });
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(row).toHaveAttribute("data-highlighted", "");
+    await page.keyboard.press("Enter");
+    await expect(palette).toBeHidden();
+  }
+});
+
 test("the start page has no WCAG 2.2 A or AA violations", async ({ page }) => {
   await page.goto(start);
   await expect(composer(page)).toBeVisible();

@@ -19,6 +19,7 @@ export type PaletteAction = {
   icon?: LucideIcon;
   shortcut?: string;
   detail?: string;
+  notice?: MessageKey;
   run: () => void;
 } & (
   | { label: MessageKey; translate?: undefined }
@@ -70,7 +71,8 @@ export function CommandPalette({
         translate: false,
         group: "Session text",
         icon: Search,
-        detail: hit.snippet,
+        detail: hit.titleOnly ? undefined : hit.snippet,
+        notice: hit.titleOnly ? "Title only: session exceeds the text search limit" : undefined,
         run: () => onOpenSession?.(hit),
       })),
     [hits, onOpenSession],
@@ -194,7 +196,7 @@ export function CommandPalette({
                       </Autocomplete.GroupLabel>
                       <Autocomplete.Collection>
                         {(action: PaletteAction) => {
-                          const { id, icon: Icon, shortcut, detail } = action;
+                          const { id, icon: Icon, shortcut, detail, notice } = action;
                           return (
                             <Autocomplete.Item
                               key={id}
@@ -211,6 +213,11 @@ export function CommandPalette({
                               ) : null}
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate">{shownLabel(action)}</span>
+                                {notice ? (
+                                  <span className="mt-0.5 block text-micro text-faint">
+                                    {t(notice)}
+                                  </span>
+                                ) : null}
                                 {detail ? (
                                   <span className="mt-0.5 block truncate text-micro text-faint">
                                     {detail}

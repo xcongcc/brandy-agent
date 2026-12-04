@@ -579,6 +579,7 @@ export interface SearchHit {
   companionId?: string;
   snippet: string;
   role?: string;
+  titleOnly?: boolean;
 }
 
 /** Server is one MCP entry as the settings UI needs it. */

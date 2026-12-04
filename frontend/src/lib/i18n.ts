@@ -150,6 +150,7 @@ export const zh = {
   "Plans and todo lists created by pi appear here.": "pi 创建的计划和待办会显示在这里。",
   "Search commands, sessions, and settings…": "搜索命令、会话和设置…",
   "Nothing found.": "没有找到结果。",
+  "Title only: session exceeds the text search limit": "会话过大，仅匹配标题",
   "Session text": "会话文本",
   "Searching session text…": "正在搜索会话文本…",
   "MCP servers": "MCP 服务器",

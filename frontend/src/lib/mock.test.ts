@@ -91,7 +91,10 @@ describe("the preview's session search", () => {
   it("returns hits and rejects an aborted search like the Go call", async () => {
     const workspace = "/Users/you/Projects/atlas";
     const hits = await mockSearchSessions(workspace, "cache", 10, new AbortController().signal);
-    expect(hits.map((hit) => hit.snippet)).toEqual(["…cache…", "…cache…"]);
+    expect(hits.map(({ snippet, titleOnly }) => [snippet, titleOnly])).toEqual([
+      ["Fix cache invalidation on rename", true],
+      ["…cache…", undefined],
+    ]);
     const controller = new AbortController();
     controller.abort(new Error("superseded"));
     await expect(mockSearchSessions(workspace, "cache", 10, controller.signal)).rejects.toThrow(
