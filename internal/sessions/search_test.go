@@ -180,10 +180,15 @@ func TestSearchMarksOnlyOversizedTitleHits(t *testing.T) {
 
 func TestSearchDecodesOnlyCandidateSessions(t *testing.T) {
 	cwd, dir := searchWorkspace(t)
+	// The raw filter sees the session header, including the workspace path.
+	query, lowerCwd := "needle", strings.ToLower(cwd)
+	for i := 0; strings.Contains(lowerCwd, query); i++ {
+		query = fmt.Sprintf("needle%d", i)
+	}
 	for i := range 20 {
 		text := fmt.Sprintf("ordinary reply number %d", i)
 		if i == 7 {
-			text = "the Needle is here"
+			text = "the " + strings.ToUpper(query) + " is here"
 		}
 		writeRawSession(t, dir, fmt.Sprintf("s%02d.jsonl", i), cwd, text)
 	}
@@ -195,7 +200,7 @@ func TestSearchDecodesOnlyCandidateSessions(t *testing.T) {
 	}
 	t.Cleanup(func() { decodeSearchSession = decode })
 
-	hits, err := Search(t.Context(), cwd, "needle", 10)
+	hits, err := Search(t.Context(), cwd, query, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
