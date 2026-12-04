@@ -455,43 +455,7 @@ export const api = {
     await Agent.setAutoCompaction(id, enabled);
   },
   async mcpList(workspace: string): Promise<Listing> {
-    if (!insideShell) {
-      // The mock project is untrusted so the layout preview shows a personal
-      // server beside an unloaded project entry with the same name.
-      return {
-        projectTrusted: false,
-        servers: [
-          {
-            name: "filesystem",
-            source: "user",
-            kind: "stdio",
-            command: "npx",
-            args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
-            description: "Project files",
-            enabled: true,
-          },
-          {
-            name: "filesystem",
-            source: "project",
-            kind: "stdio",
-            command: "node",
-            args: ["./tools/fs-server.js"],
-            description: "Project file tools",
-            enabled: true,
-            untrusted: true,
-          },
-          {
-            name: "docs",
-            source: "project",
-            kind: "http",
-            url: "https://example.com/mcp",
-            description: "Documentation search",
-            enabled: false,
-            untrusted: true,
-          },
-        ],
-      };
-    }
+    if (!insideShell && MOCK) return (await loadMock()).mockMcpList(workspace);
     return MCP.list(workspace);
   },
   async mcpSetEnabled(
@@ -500,15 +464,15 @@ export const api = {
     enabled: boolean,
     local: boolean,
   ): Promise<void> {
-    if (!insideShell) return;
+    if (!insideShell && MOCK) return (await loadMock()).mockMcpSetEnabled(name, enabled, local);
     await MCP.setEnabled(workspace, name, enabled, local);
   },
   async mcpRemove(workspace: string, name: string, local: boolean): Promise<void> {
-    if (!insideShell) return;
+    if (!insideShell && MOCK) return (await loadMock()).mockMcpRemove(name, local);
     await MCP.remove(workspace, name, local);
   },
   async mcpAdd(workspace: string, req: AddRequest): Promise<void> {
-    if (!insideShell) return;
+    if (!insideShell && MOCK) return (await loadMock()).mockMcpAdd(req);
     await MCP.add(workspace, req);
   },
   async piConfigInspect(workspace: string): Promise<PiConfigSnapshot> {
