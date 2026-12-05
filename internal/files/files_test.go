@@ -20,6 +20,24 @@ func TestRankPrefersBasenamePrefix(t *testing.T) {
 	}
 }
 
+func TestReadUTF8Preview(t *testing.T) {
+	workspace := t.TempDir()
+	const text = "Aé中🌻Z"
+	if err := os.WriteFile(filepath.Join(workspace, "text.txt"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for limit, want := range []string{"A", "A", "Aé", "Aé", "Aé", "Aé中", "Aé中", "Aé中", "Aé中", "Aé中🌻", text, text} {
+		limit++
+		view, err := New(nil).Read(workspace, "text.txt", limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Text != want || view.Size != int64(len(text)) || view.Truncated != (limit < len(text)) || view.Binary {
+			t.Errorf("limit %d: view = %+v, want text %q, size %d, truncated %v, binary false", limit, view, want, len(text), limit < len(text))
+		}
+	}
+}
+
 func TestReadStaysInsideWorkspaceAfterSymlinks(t *testing.T) {
 	workspace := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret.txt")

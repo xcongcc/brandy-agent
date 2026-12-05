@@ -75,7 +75,7 @@ The Files tab lists project files.
 
 The preview shows file content. Text files can be copied.
 
-- A file larger than 512 KB is truncated.
+- A file larger than 512 KB is truncated. If the limit falls inside a UTF-8 character, the preview omits that incomplete character.
 - A binary file shows only its size.
 - The Reveal button shows the file in the system file manager.
 
