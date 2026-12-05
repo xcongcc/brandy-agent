@@ -37,6 +37,6 @@ Status: implemented
 
 - 已接受的误拦截（失败即安全）：`find . -name "-delete"`、`node x.js -e`、`sed 's/[/]/x/' f`、`awk '$3 > 100' f`（main 已拦截）、`git log -S "chmod 644"`、`rg -t ts "curl -o"`、`git merge-file -p`（main 的 `git_change` 正则本来就拦截）、只读选项的缩写。
 - 仍会运行（文档「计划模式的边界」和 ADR-026 列出）：编码或间接的代码、通过配置或选项运行的程序（`git -c core.fsmonitor=…`、`rsync -e`、`~/.curlrc`）、`curl -T`、`curl -w '%output{f}'`、`wget -b`、按路径运行的脚本与工具（`make`、`go build`、`cargo build`、会同步环境的 `uv run`）、`eslint --cache`。
-- 写文件的 PowerShell cmdlet（`Set-Content`、`Remove-Item`、`New-Item` 等）由 #119 按动词表拦截，见 `2026-12-03-powershell-plan-writers.md`。
+- 写文件的 PowerShell cmdlet（`Set-Content`、`Remove-Item`、`New-Item` 等）由 #119 按动词表拦截，见[计划模式拦截 PowerShell 与 Windows 写入程序](./2026-12-03-powershell-plan-writers.md)。
 - Windows 上 Git Bash 的查找规则（大小写、`.cmd`/`.bat`/`.com`）来自 MSYS2 的行为，未在 Windows 上实测；折叠只增加询问，最坏情况是对不会运行的写法误询问。
 - `bun scripts/policy-diff.ts` 对旧对照和 main 的 `bridge.ts` 都是 0 处丢失代码，对照文件保留（P-081）；计划模式与 main 相比，只有上面列出的 git 只读形式放宽。

@@ -15,6 +15,10 @@ Status: implemented
 - 新风险代码 `destructive:option_runs_program`（只在默认权限询问，无底线，与 `xargs`、`sh -c` 一致）：`rg` 带 `--pre`、`--pre-glob`、`--hostname-bin`。选项指定的程序按命令单词的名称检查提权，`sudo`/`doas` 等进入 `privilege` 底线。
 - `git stash drop|clear` 归入 `destructive:destructive_git`，子命令只从第一个参数精确读取。`stash pop`、`rebase`、`commit --amend`、`branch -D`/`-f`、`tag -d` 保持静默：可从 reflog 或 git 打印的 id 恢复，`pop` 冲突时保留 stash。
 
+## Alternatives considered
+
+**无条件拦截文件命令单词。** 这会误拦仅把命令名当作搜索词的只读操作。
+
 ## Consequences
 
 - 计划模式与底线对带工作区外路径的文字命令有意不一致，记在 ADR-026。

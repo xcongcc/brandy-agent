@@ -15,7 +15,11 @@ Status: implemented
 - 计划模式另外拦截 `git branch -f/-m/-c`（含长选项和缩写）。
 - 冻结对照换成本次修改后的策略；PR 列表用 `scripts/policy-diff.ts` 生成。
 
+## Alternatives considered
+
+**把不带分支选项的 `git checkout main` 当作分支切换。** 策略无法区分引用和文件路径；直接放行可能漏掉覆盖未提交修改的操作。
+
 ## Consequences
 
 - 默认权限下切换到已有分支要用 `git switch` 才不询问。
-- 计划模式曾按原始正则拦截 `grep -rn shutdown src`、`echo "rm -rf x"`，已由 #111 处理，见 `2026-12-02-plan-mode-text-and-stash.md`。
+- 计划模式曾按原始正则拦截 `grep -rn shutdown src`、`echo "rm -rf x"`，已由 #111 处理，见[计划模式读取文字参数](./2026-12-02-plan-mode-text-and-stash.md)。
