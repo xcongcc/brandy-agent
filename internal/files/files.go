@@ -66,7 +66,7 @@ func (s *Service) Search(workspace, query string, limit int) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
-	query = strings.TrimSpace(query)
+	query = filepath.ToSlash(strings.TrimSpace(query))
 	if query == "" {
 		out := make([]Hit, 0, min(limit, len(files)))
 		for _, path := range files[:min(limit, len(files))] {

@@ -68,6 +68,8 @@ Type `@` to search project files.
 2. Type part of a file name or path.
 3. Select a file in the suggestion list.
 
+On Windows, search accepts either `/` or `\` as path separators. On macOS and Linux, `\` matches a literal backslash in a file name.
+
 Controls:
 
 - `↑` and `↓` move the selection.

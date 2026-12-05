@@ -11,6 +11,7 @@ The entries describe release contents, not whether installers have been publishe
   image is attached to a model that declares text input only.
 - Compact hover and keyboard-accessible controls and a single content border for Markdown code blocks, Mermaid diagrams, and tables.
 - Fix an empty fullscreen Mermaid chart on macOS WebKit.
+- Windows project file search accepts backslash-separated relative paths.
 
 ## 0.1.0
 
