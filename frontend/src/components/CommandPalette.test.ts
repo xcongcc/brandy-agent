@@ -285,7 +285,7 @@ it("names its search field and keeps an IME Enter from running a row", async () 
   }));
 
 /** Renders a palette over /work whose session searches stay pending. */
-function withPendingSearches() {
+function withPendingSearches(onOpenSession = vi.fn()) {
   const pending: { signal: AbortSignal; resolve: (hits: SearchHit[]) => void }[] = [];
   searchSessions.mockImplementation(
     (_workspace, _query, _limit, signal) =>
@@ -294,15 +294,15 @@ function withPendingSearches() {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const render = (open: boolean) =>
+  const render = (open: boolean, workspace = "/work") =>
     act(() =>
       root.render(
         createElement(CommandPalette, {
           open,
           onOpenChange: () => {},
           actions: [],
-          workspace: "/work",
-          onOpenSession: () => {},
+          workspace,
+          onOpenSession,
         }),
       ),
     );
@@ -352,3 +352,39 @@ it("aborts a pending session search when the palette closes", async () => {
     palette.unmount();
   }
 });
+
+it.each(["query", "workspace"])(
+  "shows only current session results during %s replacement",
+  async (change) => {
+    vi.useFakeTimers();
+    const onOpenSession = vi.fn();
+    const palette = withPendingSearches(onOpenSession);
+    try {
+      type(palette.input, "first");
+      await debounce();
+      const first = hit("first", "First result");
+      await act(async () => palette.pending[0]!.resolve([first]));
+      expect(rows().map((row) => row.textContent)).toEqual(["First result…match…"]);
+      if (change === "query") type(palette.input, "second");
+      else palette.render(true, "/other");
+      expect(rows()).toHaveLength(0);
+      press(palette.input, "Enter");
+      expect(onOpenSession).not.toHaveBeenCalled();
+      expect(palette.pending[0]!.signal.aborted).toBe(true);
+      await debounce();
+      expect(palette.pending).toHaveLength(2);
+      expect(rows()).toHaveLength(0);
+      press(palette.input, "Enter");
+      expect(onOpenSession).not.toHaveBeenCalled();
+      const second = hit("second", "Second result");
+      await act(async () => palette.pending[1]!.resolve([second]));
+      expect(rows().map((row) => row.textContent)).toEqual(["Second result…match…"]);
+      expect(active(palette.input)).toBe("Second result…match…");
+      press(palette.input, "Enter");
+      expect(onOpenSession).toHaveBeenCalledExactlyOnceWith(second);
+    } finally {
+      palette.unmount();
+      for (const pending of palette.pending) pending.resolve([]);
+    }
+  },
+);

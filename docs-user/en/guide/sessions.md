@@ -83,7 +83,7 @@ The palette searches:
 - User and assistant messages in recent sessions of the current project. A session over 2 MiB matches by title only. Its result says why the command palette did not search its text.
 - brandy commands and settings.
 
-Results appear as rows. Click a result to open the session.
+Results appear as rows. Click a result or highlight it and press Enter to open the session. When the search term or current project changes, previous session results disappear immediately while the new search runs. Matching commands and settings remain selectable.
 
 Search reads session files. It does not change them.
 
