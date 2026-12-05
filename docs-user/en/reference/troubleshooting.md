@@ -182,7 +182,7 @@ If brandy cannot display part of the window, only that part shows an error. The 
 - A Markdown answer that cannot be formatted is shown as plain text.
 - If an approval request cannot be displayed, **Cancel request** answers it so pi does not keep waiting.
 - If a settings dialog shows the error, a settings file may contain a value brandy cannot show. Check the file, then try again. **Copy details** includes the settings and data paths.
-- If Try again fails again, or the whole window shows the error, use **Reload window**. brandy reopens the last chat from its history.
+- If Try again fails again, or the whole window shows the error, use **Reload window**. brandy reopens the last selected saved chat from its history, if its restore record has not been cleared by closing it.
 
 **Copy details** copies the diagnostics report with a list of recent interface errors: the time, the part of the window, the error type, and component names. Quoted text, file paths, and URLs in error messages are replaced by `…`. It contains no prompts, messages, or configuration values. Errors are kept only while the window is open.
 

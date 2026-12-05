@@ -30,7 +30,7 @@ Open sessions stay open. Each session has its own pi process and working directo
 
 The sidebar lists projects by last opened time and expands each project into its open and recent chats. brandy keeps up to 20 recent projects.
 
-On the next launch, brandy restores the last project and the saved chat that was selected when you quit. A new chat that has no reply yet is not saved, so brandy restores the saved chat selected before it.
+On the next launch, brandy restores the last project and the last selected saved chat. A new chat that has no reply yet is not saved, so selecting it does not replace the saved chat. Closing the saved chat clears that restore target unless another saved chat has already taken its place. Closed chats remain available in history.
 
 If the last project was moved or deleted, opening a session can fail. Open the project directory again.
 

@@ -516,6 +516,7 @@ export const useChat = create<Store>((set, get) => ({
       closedSessions.add(s.appId);
       await api.closeSession(s.appId).catch(() => {});
     }
+    const removed = get().sessions[key];
     set((state) => {
       const next = { ...state.sessions };
       delete next[key];
@@ -524,6 +525,14 @@ export const useChat = create<Store>((set, get) => ({
       const activeKey = state.activeKey === key ? (Object.keys(next)[0] ?? null) : state.activeKey;
       return { sessions: next, activeKey, orphan };
     });
+    // The selection subscriber may already have recorded a different file.
+    try {
+      if (removed?.path && localStorage.getItem(LAST_SESSION) === removed.path) {
+        localStorage.removeItem(LAST_SESSION);
+      }
+    } catch {
+      // The last session is a convenience; storage failures are ignored.
+    }
   },
 
   async send(key, text, behavior) {

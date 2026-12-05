@@ -1391,6 +1391,104 @@ describe("chat store", () => {
     expect(localStorage.getItem("brandy-agent:last-session")).toBe("/sessions/a-fork.jsonl");
   });
 
+  async function openSaved(id: string) {
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().openSummary({
+      path: `/sessions/${id}.jsonl`,
+      title: "Saved",
+      cwd: "/work",
+    });
+  }
+
+  const lastChat = () => localStorage.getItem("brandy-agent:last-session");
+
+  it("clears the restore target when the only saved chat closes", async () => {
+    await openSaved("close-only");
+    expect(lastChat()).toBe("/sessions/close-only.jsonl");
+    await useChat.getState().close("close-only");
+    expect(useChat.getState().activeKey).toBeNull();
+    expect(lastChat()).toBeNull();
+  });
+
+  it("records the saved replacement when the selected chat closes", async () => {
+    await openSaved("close-replacement");
+    await openSaved("close-selected");
+    await useChat.getState().close("close-selected");
+    expect(useChat.getState().activeKey).toBe("close-replacement");
+    expect(lastChat()).toBe("/sessions/close-replacement.jsonl");
+  });
+
+  it("clears a closed restore target but preserves it when only the blank chat closes", async () => {
+    await openSaved("close-saved");
+    mocks.startSession.mockResolvedValueOnce(info("close-blank"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    expect(lastChat()).toBe("/sessions/close-saved.jsonl");
+    await useChat.getState().close("close-blank");
+    expect(lastChat()).toBe("/sessions/close-saved.jsonl");
+
+    mocks.startSession.mockResolvedValueOnce(info("close-blank-replacement"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().setActive("close-saved");
+    await useChat.getState().close("close-saved");
+    expect(useChat.getState().activeKey).toBe("close-blank-replacement");
+    expect(lastChat()).toBeNull();
+  });
+
+  it("preserves a new saved selection made during a delayed close", async () => {
+    await openSaved("close-pending");
+    const closing = Promise.withResolvers<void>();
+    mocks.closeSession.mockReturnValueOnce(closing.promise);
+    const pending = useChat.getState().close("close-pending");
+    try {
+      await openSaved("close-new-selection");
+      expect(lastChat()).toBe("/sessions/close-new-selection.jsonl");
+      expect(useChat.getState().sessions["close-pending"]).toBeDefined();
+    } finally {
+      closing.resolve();
+      await pending;
+    }
+    expect(useChat.getState().activeKey).toBe("close-new-selection");
+    expect(lastChat()).toBe("/sessions/close-new-selection.jsonl");
+  });
+
+  it("preserves the restore target when an unrelated chat closes", async () => {
+    await openSaved("close-unrelated");
+    await openSaved("close-kept");
+    mocks.startSession.mockResolvedValueOnce(info("close-other-blank"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    await useChat.getState().close("close-unrelated");
+    expect(useChat.getState().activeKey).toBe("close-other-blank");
+    expect(lastChat()).toBe("/sessions/close-kept.jsonl");
+    await useChat.getState().close("close-kept");
+    expect(lastChat()).toBeNull();
+  });
+
+  it.each(["fork", "clone"] as const)(
+    "clears the current file when %s changes the path during a delayed close",
+    async (action) => {
+      const id = `close-${action}`;
+      const file = `/sessions/${action}-destination.jsonl`;
+      await openSaved(id);
+      const closing = Promise.withResolvers<void>();
+      mocks.closeSession.mockReturnValueOnce(closing.promise);
+      const pending = useChat.getState().close(id);
+      try {
+        if (action === "fork") {
+          mocks.forkSession.mockResolvedValueOnce({ ...info(id), file });
+          await useChat.getState().fork(id, "entry-1");
+        } else {
+          mocks.cloneSession.mockResolvedValueOnce({ ...info(id), file });
+          await useChat.getState().clone(id);
+        }
+        expect(lastChat()).toBe(file);
+      } finally {
+        closing.resolve();
+        await pending;
+      }
+      expect(lastChat()).toBeNull();
+    },
+  );
+
   it("does not rewrite the last chat when startup restores it", async () => {
     localStorage.setItem("brandy-agent:last-session", "/sessions/restored.jsonl");
     const setItem = vi.spyOn(Storage.prototype, "setItem");
