@@ -570,6 +570,9 @@ export interface Resource {
   stillDiscovered?: boolean;
 }
 
+/** RuntimeDiagnostic is a fixed classification, with no instance-specific data. */
+export type RuntimeDiagnostic = "oversized_record" | "malformed_record" | "malformed_response" | "response_deadline" | "unexpected_exit";
+
 export interface SaveRequest {
   id: string;
   scope: string;
@@ -847,6 +850,8 @@ export const Desktop = {
    * default application, which could execute a script or app bundle.
    */
   reveal: bind<[string], void>("Desktop.Reveal", (path: string) => [path]),
+  /** RuntimeDiagnostics returns the bounded fixed classifications without report metadata. */
+  runtimeDiagnostics: bind<[], RuntimeDiagnostic[]>("Desktop.RuntimeDiagnostics", () => []),
   /** SaveCompanion creates a companion file or edits one. */
   saveCompanion: bind<[SaveRequest], Companion>("Desktop.SaveCompanion", (req: SaveRequest) => [req]),
   /** SetPiPath stores an explicit executable and rechecks it. */

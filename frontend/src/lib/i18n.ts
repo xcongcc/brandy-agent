@@ -432,8 +432,16 @@ export const zh = {
     "更新来自 GitHub Releases。brandy 每天在后台检查一次。",
   "Check for updates…": "检查更新…",
   "Reveal data folder": "打开数据文件夹",
-  "Paths and versions only. Prompts and credentials are never included.":
-    "仅包含路径和版本，不包含提示词或凭据。",
+  "The legacy report includes local paths and versions.": "旧版报告包含本地路径和版本。",
+  "Runtime diagnostics": "运行诊断",
+  "Preview up to 128 recent RPC classifications. No paths, error text, or conversation data are included.":
+    "预览最近最多 128 条 RPC 分类，不含路径、错误文本或会话数据。",
+  "Generate preview": "生成预览",
+  "Runtime diagnostics preview": "运行诊断预览",
+  "No runtime diagnostics recorded": "没有运行诊断记录",
+  "Could not generate runtime diagnostics": "无法生成运行诊断",
+  "Copy runtime diagnostics": "复制运行诊断",
+  "Runtime diagnostics copied": "已复制运行诊断",
   "Destructive shell commands, sensitive files, and edits outside the project ask first.":
     "破坏性 shell 命令、敏感文件以及项目外编辑都会先询问。",
   "Another guard is present ({names}); built-in approvals stay off unless enabled.":

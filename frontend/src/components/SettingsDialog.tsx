@@ -36,6 +36,7 @@ import {
   permissionModeLabel,
 } from "./PermissionChip";
 import { SectionLabel } from "./ui/section-label";
+import { RuntimeDiagnosticsPreview } from "./RuntimeDiagnosticsPreview";
 import { Select } from "./ui/select";
 
 const sizesFrom = (min: number, max: number) =>
@@ -117,7 +118,13 @@ const SECTIONS: SettingsSection[] = [
     id: "diagnostics",
     group: "general",
     label: "Diagnostics",
-    keywords: ["Copy report", "Reveal data folder"],
+    keywords: [
+      "Copy report",
+      "Reveal data folder",
+      "Runtime diagnostics",
+      "Generate preview",
+      "Copy runtime diagnostics",
+    ],
     aliases: ["paths"],
   },
   {
@@ -814,38 +821,41 @@ export function SettingsDialog({
                   ) : null}
 
                   {section === "diagnostics" ? (
-                    <FormSection
-                      title={tr("Diagnostics")}
-                      description={tr(
-                        "Paths and versions only. Prompts and credentials are never included.",
-                      )}
-                    >
-                      <div className="rounded-lg border border-border bg-canvas p-3 font-mono text-micro leading-5 text-subtle">
-                        <div className="truncate">data {diag?.dataDir ?? boot.dataDir}</div>
-                        <div className="truncate">settings {diag?.settings ?? "settings.json"}</div>
-                        {diag?.settingsError ? (
-                          <div className="text-danger">{diag.settingsError}</div>
-                        ) : null}
-                        {diag?.settingsBackup ? (
-                          <div className="truncate">backup {diag.settingsBackup}</div>
-                        ) : null}
-                        {diag?.notes.map((note) => (
-                          <div key={note} className="text-faint">
-                            {note}
+                    <>
+                      <FormSection
+                        title={tr("Diagnostics")}
+                        description={tr("The legacy report includes local paths and versions.")}
+                      >
+                        <div className="rounded-lg border border-border bg-canvas p-3 font-mono text-micro leading-5 text-subtle">
+                          <div className="truncate">data {diag?.dataDir ?? boot.dataDir}</div>
+                          <div className="truncate">
+                            settings {diag?.settings ?? "settings.json"}
                           </div>
-                        ))}
-                      </div>
-                      <div className="mt-2 flex gap-2">
-                        <Button variant="outline" onClick={copyReport}>
-                          <Clipboard className="size-3" />
-                          {tr("Copy report")}
-                        </Button>
-                        <Button variant="outline" onClick={() => void api.reveal(boot.dataDir)}>
-                          <FolderOpen className="size-3" />
-                          {tr("Reveal data folder")}
-                        </Button>
-                      </div>
-                    </FormSection>
+                          {diag?.settingsError ? (
+                            <div className="text-danger">{diag.settingsError}</div>
+                          ) : null}
+                          {diag?.settingsBackup ? (
+                            <div className="truncate">backup {diag.settingsBackup}</div>
+                          ) : null}
+                          {diag?.notes.map((note) => (
+                            <div key={note} className="text-faint">
+                              {note}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-2 flex gap-2">
+                          <Button variant="outline" onClick={copyReport}>
+                            <Clipboard className="size-3" />
+                            {tr("Copy report")}
+                          </Button>
+                          <Button variant="outline" onClick={() => void api.reveal(boot.dataDir)}>
+                            <FolderOpen className="size-3" />
+                            {tr("Reveal data folder")}
+                          </Button>
+                        </div>
+                      </FormSection>
+                      {open ? <RuntimeDiagnosticsPreview /> : null}
+                    </>
                   ) : null}
                 </>
               )}

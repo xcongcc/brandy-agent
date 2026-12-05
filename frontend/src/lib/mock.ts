@@ -545,6 +545,10 @@ export function mockDiagnostics(): Diagnostics {
   };
 }
 
+export function mockRuntimeDiagnostics(): string[] {
+  return ["response_deadline", "malformed_response", "unexpected_exit"];
+}
+
 // Git trust for the preview: atlas is trusted, relay is a linked worktree that
 // still needs trust, and notes is not a repository.
 const mockRepos: Record<string, { root: string; commonDir?: string }> = {

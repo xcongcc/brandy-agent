@@ -170,6 +170,10 @@ export const api = {
     if (!insideShell) return null;
     return Desktop.diagnostics();
   },
+  async runtimeDiagnostics(): Promise<string[]> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRuntimeDiagnostics();
+    return Desktop.runtimeDiagnostics();
+  },
   async openExternal(url: string): Promise<void> {
     if (!insideShell) return;
     await Desktop.openExternal(url);

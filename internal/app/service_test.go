@@ -1,16 +1,66 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"brandy-agent/internal/agent"
 	"brandy-agent/internal/auth"
 	"brandy-agent/internal/permtest"
+	"brandy-agent/internal/pitest"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/workspace"
 )
+
+func TestRuntimeDiagnosticsEmptyArray(t *testing.T) {
+	for _, mgr := range []*agent.Manager{nil, {}} {
+		s := New(nil, "", mgr, nil)
+		got, err := json.Marshal(s.RuntimeDiagnostics())
+		if err != nil || string(got) != "[]" {
+			t.Fatalf("expected empty array, got %s (%v)", got, err)
+		}
+	}
+}
+
+func TestRuntimeDiagnosticsPopulatedSnapshot(t *testing.T) {
+	f := newPiFixture(t)
+	path := f.install("diagnostic-fixture", "1.6.0")
+	program := f.programs[path]
+	// The final get_state response is a barrier: its successful Start proves
+	// that the preceding malformed records were consumed by the owned process.
+	steps := []pitest.Step{pitest.Emit("synthetic discarded diagnostic")}
+	want := make([]string, 0, 128)
+	for range 64 {
+		steps = append(steps, pitest.Step{BadResponse: true}, pitest.Emit("synthetic malformed diagnostic"))
+		want = append(want, "malformed_response", "malformed_record")
+	}
+	steps = append(steps, pitest.Reply(`{"sessionId":"$BRANDY_AGENT_SESSION_ID"}`))
+	program.Rules = []pitest.Rule{pitest.On("get_state", steps...)}
+	f.programs[path] = program
+	pitest.Use(t, pitest.Script{Executables: f.programs})
+	if status := f.setPath(path); !status.Compatible {
+		t.Fatalf("fixture incompatible: %+v", status)
+	}
+	if _, err := f.start(); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got := f.svc.RuntimeDiagnostics()
+		gotJSON, err := json.Marshal(got)
+		if err != nil || string(gotJSON) != string(wantJSON) {
+			t.Fatalf("snapshot = %s (%v), want %s", gotJSON, err, wantJSON)
+		}
+		// Both service reads must be independent of the manager and each other.
+		got[0] = agent.DiagnosticUnexpectedExit
+	}
+}
 
 func TestRecentsDeduplicatesSymlinkedPaths(t *testing.T) {
 	root := t.TempDir()
