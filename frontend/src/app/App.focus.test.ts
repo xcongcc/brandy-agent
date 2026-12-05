@@ -304,6 +304,35 @@ describe("panels and focus", () => {
     expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
   });
 
+  it.each(["scrim", "tab"] as const)(
+    "handles focus on the right panel %s when the sidebar closes by shortcut",
+    async (target) => {
+      const clientWidth = vi
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockReturnValue(1000);
+      onTestFinished(() => clientWidth.mockRestore());
+      overrides.listFiles = async () => [];
+      onTestFinished(() => void delete overrides.listFiles);
+      await mount();
+      const layout = document.querySelector("[data-layout-stage]")!;
+      expect(layout.getAttribute("data-layout-stage")).toBe("1");
+      const changes = document.querySelector<HTMLElement>('[data-panel-toggle="changes"]')!;
+      await act(async () => changes.click());
+      const scrim = document.querySelector<HTMLButtonElement>(".right-scrim")!;
+      const tab = document.querySelector<HTMLElement>(
+        '.right-shell [role="tab"][aria-selected="true"]',
+      )!;
+      const focused = target === "scrim" ? scrim : tab;
+      focused.focus();
+      expect(document.activeElement).toBe(focused);
+      await act(() => userEvent.keyboard("{Meta>}b{/Meta}"));
+      await frame();
+      expect(layout.getAttribute("data-layout-stage")).toBe("0");
+      expect(tab.isConnected).toBe(true);
+      expect(document.activeElement).toBe(target === "scrim" ? changes : tab);
+    },
+  );
+
   it("moves focus to the composer after a choice in the overlay sidebar closes it", async () => {
     const pending = Promise.withResolvers<SessionInfo>();
     overrides.startSession = () => pending.promise;
