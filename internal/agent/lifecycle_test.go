@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"brandy-agent/internal/piinfo"
 	"brandy-agent/internal/pitest"
 )
 
@@ -601,6 +602,77 @@ func TestCloseWhileStreaming(t *testing.T) {
 	}
 	if after := eventsAfter(log, "stream", at); len(after) != 0 {
 		t.Fatalf("events after the sentinel: %+v", after)
+	}
+}
+
+func TestShutdownWhileStartResolvesPi(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	const id = "late-start"
+	const marker = "pi-started"
+	resolve := fakePiProgram(t, pitest.Program{
+		Startup: []pitest.Step{pitest.Marker(marker)},
+		Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
+	})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	m := newTestManager(t, nil, func(ctx context.Context) (piinfo.Executable, error) {
+		close(entered)
+		<-release
+		return resolve(ctx)
+	}, func(Event) {})
+	cwd := workDir(t, m)
+
+	wait := func(what string, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s did not complete within 10s", what)
+		}
+	}
+	var startErr error
+	startDone := make(chan struct{})
+	var shutdownDone chan struct{}
+	t.Cleanup(func() {
+		unblock()
+		wait("Start", startDone)
+		if shutdownDone != nil {
+			wait("Shutdown", shutdownDone)
+		}
+		// A late child in the unfixed manager stays registered after Start.
+		m.mu.Lock()
+		s := m.sessions[id]
+		m.mu.Unlock()
+		if s != nil {
+			exitRan := watchExit(t, s.proc)
+			m.Close(id)
+			waitProcessGone(t, s.proc, exitRan)
+		}
+	})
+	go func() {
+		defer close(startDone)
+		_, startErr = m.Start(t.Context(), StartRequest{ID: id, Cwd: cwd})
+	}()
+	wait("resolver entry", entered)
+	shutdownDone = make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		Shutdown(m)
+	}()
+	wait("Shutdown", shutdownDone)
+	unblock()
+	wait("Start", startDone)
+
+	if !errors.Is(startErr, errQuitting) {
+		t.Errorf("Start error = %v, want %v", startErr, errQuitting)
+	}
+	if fileExists(t, filepath.Join(cwd, marker)) {
+		t.Error("Start launched pi after shutdown")
+	}
+	if m.info(id).ID != "" {
+		t.Error("Start registered a session after shutdown")
 	}
 }
 

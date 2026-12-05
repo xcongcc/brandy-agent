@@ -23,6 +23,8 @@ import (
 	"brandy-agent/internal/trust"
 )
 
+var errQuitting = errors.New("the app is quitting")
+
 type session struct {
 	info SessionInfo
 	proc *process
@@ -32,6 +34,7 @@ type session struct {
 type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*session
+	quit     bool // guarded by mu; once set, no new process may start
 	resolve  func(context.Context) (piinfo.Executable, error)
 	// dataDir holds the bridge extension, which Start writes (when it
 	// differs) before every launch.
@@ -79,7 +82,7 @@ func SetCompanions(m *Manager, store *companions.Store) {
 // bridge extension, which Start writes under dir/extensions.
 func SetDataDir(m *Manager, dir string) { m.setDataDir(dir) }
 
-// Shutdown closes every session.
+// Shutdown prevents further launches and closes every registered session.
 func Shutdown(m *Manager) { m.shutdown() }
 
 // RunningCount reports sessions with active model or tool work.
@@ -111,6 +114,7 @@ func (m *Manager) setDataDir(dir string) {
 
 func (m *Manager) shutdown() {
 	m.mu.Lock()
+	m.quit = true
 	sessions := make([]*session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		sessions = append(sessions, s)
@@ -338,6 +342,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		emit(starting)
 	}
 	m.mu.Lock()
+	if m.quit {
+		m.mu.Unlock()
+		return SessionInfo{}, errQuitting
+	}
 	if m.sessions[id] != nil {
 		m.mu.Unlock()
 		return SessionInfo{}, errors.New("session id is already in use")
