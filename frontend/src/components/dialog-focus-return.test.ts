@@ -50,6 +50,8 @@ const dialogs: Array<[string, FunctionComponent<Props>, Record<string, unknown>]
     ModelPickerDialog as unknown as FunctionComponent<Props>,
     {
       session: null,
+      loginSupported: true,
+      onConnect: () => {},
       onChooseModel: async () => {},
       onChooseThinking: async () => {},
       onToggleAutoCompaction: async () => {},

@@ -393,6 +393,8 @@ export const zh = {
     "此 Windows 版本不支持应用内登录。请在终端中使用 brandy 的档案登录。",
   "Run these commands in PowerShell. Replace <provider> with the provider ID, then refresh the model list.":
     "在 PowerShell 中运行这些命令。将 <provider> 替换为提供商 ID，登录后刷新模型列表。",
+  "Run these commands in PowerShell. Replace <provider> with the provider ID, then open or start a session.":
+    "在 PowerShell 中运行这些命令。将 <provider> 替换为提供商 ID，登录后打开或启动会话。",
   Close: "关闭",
   Appearance: "外观",
   System: "系统",
@@ -524,8 +526,11 @@ export const zh = {
   "Close model picker": "关闭模型选择器",
   "Search models…": "搜索模型…",
   "Refresh models": "刷新模型",
-  "No models available. Sign in with pi or configure a provider, then refresh.":
-    "没有可用模型。请使用 pi 登录或配置提供商，然后刷新。",
+  "Open or start a session to view and select its models. You can connect a provider before starting a session.":
+    "打开或启动会话后，即可查看和选择该会话的模型。你可以在启动会话前连接提供商。",
+  "No models match your search.": "没有符合搜索条件的模型。",
+  "No models to display. Connect or configure a provider, then try refreshing.":
+    "没有模型可显示。请连接或配置提供商，然后尝试刷新。",
   Thinking: "思考",
   "Auto-compact": "自动压缩",
   "Session tree": "会话树",

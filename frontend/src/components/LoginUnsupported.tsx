@@ -4,7 +4,13 @@ import { t } from "../lib/i18n";
 const signInCommand = String.raw`$env:PI_CODING_AGENT_DIR="$env:USERPROFILE\.brandy-agent\agent"
 pi auth login <provider>`;
 
-export function LoginUnsupportedNote({ className }: { className?: string }) {
+export function LoginUnsupportedNote({
+  className,
+  refreshAvailable = true,
+}: {
+  className?: string;
+  refreshAvailable?: boolean;
+}) {
   return (
     <div className={cn("text-micro leading-4 text-faint", className)}>
       <p>
@@ -16,9 +22,13 @@ export function LoginUnsupportedNote({ className }: { className?: string }) {
         <code>{signInCommand}</code>
       </pre>
       <p>
-        {t(
-          "Run these commands in PowerShell. Replace <provider> with the provider ID, then refresh the model list.",
-        )}
+        {refreshAvailable
+          ? t(
+              "Run these commands in PowerShell. Replace <provider> with the provider ID, then refresh the model list.",
+            )
+          : t(
+              "Run these commands in PowerShell. Replace <provider> with the provider ID, then open or start a session.",
+            )}
       </p>
     </div>
   );

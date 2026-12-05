@@ -1,4 +1,5 @@
 import * as Dialog from "@/components/ui/dialog-compat";
+import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/checkbox";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
 import { TextInput } from "@/components/ui/field";
@@ -12,6 +13,7 @@ import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 import type { Model } from "../mygo";
 import type { ChatSession } from "../store/chat";
+import { LoginUnsupportedNote } from "./LoginUnsupported";
 
 export function ModelPickerDialog({
   open,
@@ -21,6 +23,8 @@ export function ModelPickerDialog({
   onChooseThinking,
   onToggleAutoCompaction,
   onRefresh,
+  onConnect,
+  loginSupported,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -29,7 +33,10 @@ export function ModelPickerDialog({
   onChooseThinking: (level: string) => Promise<void>;
   onToggleAutoCompaction: (enabled: boolean) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onConnect: () => void;
+  loginSupported: boolean;
 }) {
+  const started = Boolean(session?.appId);
   const [query, setQuery] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -85,7 +92,7 @@ export function ModelPickerDialog({
             />
             <Tooltip>
               <TooltipTrigger
-                render={<button type="button" disabled={refreshing} />}
+                render={<button type="button" disabled={!started || refreshing} />}
                 onClick={async () => {
                   setRefreshing(true);
                   try {
@@ -106,9 +113,37 @@ export function ModelPickerDialog({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-2 py-1.5">
-            {grouped.length === 0 ? (
-              <div className="px-4 py-12 text-center text-label leading-5 text-faint">
-                {t("No models available. Sign in with pi or configure a provider, then refresh.")}
+            {!started || grouped.length === 0 ? (
+              <div className="flex flex-col items-center gap-3 px-4 py-12 text-center text-label leading-5 text-faint">
+                {!started ? (
+                  <>
+                    <p>
+                      {t(
+                        "Open or start a session to view and select its models. You can connect a provider before starting a session.",
+                      )}
+                    </p>
+                    {loginSupported ? (
+                      <Button onClick={onConnect}>{t("Connect a provider")}</Button>
+                    ) : (
+                      <LoginUnsupportedNote refreshAvailable={false} />
+                    )}
+                  </>
+                ) : session?.models.length ? (
+                  <p>{t("No models match your search.")}</p>
+                ) : (
+                  <>
+                    <p>
+                      {t(
+                        "No models to display. Connect or configure a provider, then try refreshing.",
+                      )}
+                    </p>
+                    {loginSupported ? (
+                      <Button onClick={onConnect}>{t("Connect a provider")}</Button>
+                    ) : (
+                      <LoginUnsupportedNote />
+                    )}
+                  </>
+                )}
               </div>
             ) : (
               grouped.map(([provider, models]) => (
@@ -169,7 +204,7 @@ export function ModelPickerDialog({
                   <button
                     key={level}
                     type="button"
-                    disabled={!session?.model?.reasoning}
+                    disabled={!started || !session?.model?.reasoning}
                     onClick={() => void onChooseThinking(level)}
                     className={cn(
                       "h-6 rounded-md border px-2 text-micro capitalize transition-colors disabled:opacity-40",
@@ -183,6 +218,7 @@ export function ModelPickerDialog({
                 ))}
               </div>
               <CheckboxField
+                disabled={!started}
                 checked={session?.autoCompaction ?? true}
                 onCheckedChange={(checked) => void onToggleAutoCompaction(checked)}
                 className="ml-auto flex items-center gap-1.5 text-micro text-subtle"
