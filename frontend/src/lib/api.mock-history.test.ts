@@ -93,6 +93,65 @@ describe("browser preview session history", () => {
     );
   });
 
+  it("refreshes the selected fixture leaf through the chat store", async () => {
+    const { useChat } = await import("../store/chat");
+    const [source] = await api.listSessions(workspace, 1);
+    if (!source) throw new Error("Missing mock history fixture");
+    await useChat.getState().openSummary(source);
+    const key = useChat.getState().activeKey!;
+    const other = await api.startSession({ cwd: workspace });
+    const newest = await api.readSession(source.path, signal());
+    type Node = { entry: (typeof newest.entries)[number]; children: Node[] };
+    const initialTree = (await api.getTree(key)) as { tree: Node[]; leafId: string };
+    expect(initialTree.leafId).toBe("a3");
+    const flatten = (nodes: Node[]): typeof newest.entries =>
+      nodes.flatMap(({ entry, children }) => [entry, ...flatten(children)]);
+    const allEntries = [...newest.entries];
+    let cursor = newest.earlier;
+    while (cursor) {
+      const page = await api.readSessionEarlier(source.path, cursor, signal());
+      allEntries.unshift(...page.entries);
+      cursor = page.earlier;
+    }
+    expect(flatten(initialTree.tree)).toEqual(allEntries);
+    for (const leaf of ["a1", "p3-a0", "a3"]) {
+      await useChat.getState().navigateTree(key, leaf, false);
+      const expected = await api.readSessionAt(source.path, leaf, signal());
+      expect(useChat.getState().sessions[key]).toMatchObject({ entries: expected.entries });
+      expect(useChat.getState().sessions[key]?.earlier).toEqual(expected.earlier);
+      expect(await api.getEntries(key)).toMatchObject({ leafId: leaf });
+      expect(await api.getTree(key)).toEqual({ ...initialTree, leafId: leaf });
+      expect(await api.getEntries(other.id)).toMatchObject({ leafId: "a3" });
+      expect(await api.getTree(other.id)).toMatchObject({ leafId: "a3" });
+    }
+    await useChat.getState().navigateTree(key, "a1", false);
+    const before = useChat.getState().sessions[key];
+    await expect(useChat.getState().navigateTree(key, "missing", false)).rejects.toThrow(
+      "session leaf is not in the session file",
+    );
+    expect(await api.getEntries(key)).toMatchObject({ leafId: "a1" });
+    expect(await api.getTree(key)).toEqual({ ...initialTree, leafId: "a1" });
+    expect(useChat.getState().sessions[key]).toBe(before);
+    const copy = await api.cloneSession(key);
+    expect(copy.id).toBe(key);
+    expect(await api.getEntries(key)).toMatchObject({ leafId: "a3" });
+    await api.navigateTree(other.id, "a1", false);
+    await api.closeSession(other.id);
+    await expect(api.getEntries(other.id)).rejects.toThrow("Mock session is not open");
+  });
+
+  it("returns an empty tree and leaf for the empty fixture", async () => {
+    const other = (await search()).find((hit) => !hit.title);
+    if (!other) throw new Error("Missing untitled search fixture");
+    const live = await api.startSession({ path: other.path });
+    expect(await api.getTree(live.id)).toEqual({ tree: [], leafId: null });
+    expect(await api.getEntries(live.id)).toMatchObject({ leafId: null });
+    await expect(api.navigateTree(live.id, "a3", false)).rejects.toThrow(
+      "session leaf is not in the session file",
+    );
+    expect(await api.getEntries(live.id)).toMatchObject({ leafId: null });
+  });
+
   it.each(["clone", "fork"])("renames the %s instead of its source history", async (kind) => {
     const [source] = await api.listSessions(workspace, 1);
     if (!source) throw new Error("Missing mock history fixture");
