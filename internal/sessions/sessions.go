@@ -350,7 +350,16 @@ func scanPrefix(ctx context.Context, f io.Reader, path, cwd string, info os.File
 		if err := ctx.Err(); err != nil {
 			return prefixScan{}, err
 		}
-		line, err := reader.ReadBytes('\n')
+		line, err := reader.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			// Own the fragments of records that outlive the reader buffer.
+			owned := append([]byte(nil), line...)
+			for err == bufio.ErrBufferFull {
+				line, err = reader.ReadSlice('\n')
+				owned = append(owned, line...)
+			}
+			line = owned
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return prefixScan{}, ctxErr
 		}

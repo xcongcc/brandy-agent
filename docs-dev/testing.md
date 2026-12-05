@@ -401,6 +401,21 @@ Recorded measurements:
   - Command: `go test -c -o <scratch>/candidate.test ./internal/sessions`. For the baseline, compile with `go test -overlay <scratch>/old-guard-overlay.json -c -o <scratch>/baseline.test ./internal/sessions`. The overlay maps the absolute path of `internal/sessions/sessions.go` to a copy whose prefilter uses ``bytes.Contains(line, []byte(`\u`))`` instead of `mayEscapeMarker(line)`, as on `7a0a6ad`. Both binaries use the same counting fixture. Run each binary with `-test.run '^$' -test.bench '^BenchmarkListCold150$' -test.benchtime=3x` in seven pairs, alternating which variant runs first.
   - Result: sparse escapes, 261–268 → 251–267 ms/op (median 267 → 257), 355 → 351 MB allocated per operation, and 1,184 → 15 full marker decodes. Colored tool output, 322–348 → 256–264 ms/op (median 331 → 262), 428 → 351 MB allocated, and 22,128 → 15 full marker decodes. These times cover backend `List(150)`, not sidebar first paint.
 
+- Cold session list prefix allocations, 2026-12-06.
+  - Baseline: `72f6b09`. Same `BenchmarkListCold150` synthetic fixture, machine, Go version and cache conditions as above. Ordinary complete records borrow the reader buffer; oversized records use owned storage.
+  - Command: compile baseline and candidate separately with `go test -c -o <scratch>/<variant>.test ./internal/sessions`. Run each with `-test.run '^$' -test.bench '^BenchmarkListCold150$' -test.benchtime=3x` in five pairs, alternating run order. Paired times (ms/op, baseline → candidate):
+
+  | Pair | sparseEscapes | coloredToolOutput |
+  | --- | ---: | ---: |
+  | 1 | 332.9 → 298.9 | 368.3 → 307.5 |
+  | 2 | 367.7 → 303.4 | 357.4 → 311.0 |
+  | 3 | 355.4 → 304.5 | 358.0 → 311.0 |
+  | 4 | 372.5 → 307.0 | 375.2 → 307.9 |
+  | 5 | 379.3 → 329.9 | 385.7 → 330.1 |
+
+  - Median times: 367.7 → 304.5 ms (−17.2%) and 368.3 → 311.0 ms (−15.6%). Both workloads allocate about 351 → 12.4 MB/op and 171,000 → 4,100 allocations/op. Marker decodes remain 15/op.
+  - Both variants return the same expected summaries and order across the 150-session fixtures. `TestIndexScanOrdinaryRecordAllocations` measures 4 allocations per in-memory prefix scan of 512 short records against a limit of 64; the baseline allocates 517 and fails. Long records, missing final newline, cancellation and prefix/tail boundaries are covered by session tests. The timings cover backend `List(150)`, not model/network latency, IPC or browser rendering. Allocation totals are not peak or resident memory.
+
 - Earlier history pages (ADR-031, #215), 2026-12-05.
   - Data: `BenchmarkOrdinaryEarlier` generates 650 turns (2,600 messages) with user and assistant text and paired tool calls and results. `scale8` repeats the text and result payloads eight times while keeping the turn count fixed.
   - Machine: macOS arm64, Apple M5 Max, Go 1.27.4. Warm page cache; fixture generation and acquisition of the initial cursor are outside the timer. The timed `ReadEarlier` includes file open, cursor validation, branch traversal, and page construction. The benchmark retains the latest page result.
