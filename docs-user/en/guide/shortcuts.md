@@ -122,7 +122,7 @@ Menu actions match the shortcuts. Some actions have no shortcut:
 - Open pi documentation.
 - Open mygo documentation.
 
-Menu text stays in English. The interface language does not change it.
+Menu text follows the interface language. On macOS, menu items macOS adds itself switch the next time brandy starts.
 
 ## Related pages
 
