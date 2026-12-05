@@ -12,6 +12,7 @@ The entries describe release contents, not whether installers have been publishe
 - Compact hover and keyboard-accessible controls and a single content border for Markdown code blocks, Mermaid diagrams, and tables.
 - Fix an empty fullscreen Mermaid chart on macOS WebKit.
 - Windows project file search accepts backslash-separated relative paths.
+- Truncated UTF-8 file previews omit an incomplete trailing character.
 
 ## 0.1.0
 

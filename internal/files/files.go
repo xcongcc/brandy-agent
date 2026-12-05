@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"brandy-agent/internal/gitx"
 	"brandy-agent/internal/workspace"
@@ -340,6 +341,17 @@ func (s *Service) Read(workspace, rel string, maxBytes int) (FileView, error) {
 	if bytes.IndexByte(data, 0) >= 0 {
 		view.Binary = true
 		return view, nil
+	}
+	if view.Truncated && n == maxBytes {
+		// Drop an incomplete final UTF-8 rune without reading beyond the limit.
+		for i := len(data) - 1; i >= 0 && len(data)-i < utf8.UTFMax; i-- {
+			if utf8.RuneStart(data[i]) {
+				if !utf8.FullRune(data[i:]) {
+					data = data[:i]
+				}
+				break
+			}
+		}
 	}
 	view.Text = string(data)
 	return view, nil
