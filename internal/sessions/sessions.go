@@ -363,8 +363,11 @@ func scanPrefix(ctx context.Context, f io.Reader, path, cwd string, info os.File
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return prefixScan{}, ctxErr
 		}
-		if err != nil {
+		if err == io.EOF {
 			break // An unterminated record is not part of the completed prefix.
+		}
+		if err != nil {
+			return prefixScan{}, err
 		}
 		consumed += int64(len(line))
 		if len(line) > 0 {
