@@ -433,7 +433,7 @@ func (w *walk) visit(re rawEntry, off, size int64) {
 			if ok {
 				w.page = append(w.page, entry)
 				w.track(entry, full)
-				if !w.todosSeen && carriesTodos(entry) {
+				if w.extras && !w.todosSeen && carriesTodos(entry) {
 					w.todosSeen = true
 				}
 			}

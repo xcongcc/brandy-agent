@@ -401,6 +401,13 @@ bun run test:smoke
   - 命令：`go test -c -o <scratch>/candidate.test ./internal/sessions`。对照版用 `go test -overlay <scratch>/old-guard-overlay.json -c -o <scratch>/baseline.test ./internal/sessions` 编译。overlay 将 `internal/sessions/sessions.go` 的绝对路径映射到一个副本，只把预筛中的 `mayEscapeMarker(line)` 换成 `7a0a6ad` 上的 ``bytes.Contains(line, []byte(`\u`))``。两版使用同一个计数夹具。两版二进制均用 `-test.run '^$' -test.bench '^BenchmarkListCold150$' -test.benchtime=3x` 运行，共七对，交替运行顺序。
   - 结果：低转义负载每次耗时 261–268 → 251–267 ms（中位数 267 → 257），分配量 355 → 351 MB，完整标记解码 1,184 → 15 次。带彩色工具输出的负载每次耗时 322–348 → 256–264 ms（中位数 331 → 262），分配量 428 → 351 MB，完整标记解码 22,128 → 15 次。耗时仅覆盖后端 `List(150)`，不代表侧栏首屏。
 
+- 更早的历史分页（ADR-031，#215），2026-12-05。
+  - 数据：`BenchmarkOrdinaryEarlier` 生成 650 轮（2,600 条消息），包含用户和助手文本、配对的工具调用和结果。`scale8` 将文本和结果负载重复八次，轮数不变。
+  - 机器：macOS arm64，Apple M5 Max，Go 1.27.4。页缓存已热。生成夹具和获取初始游标不计时。计时范围为 `ReadEarlier`，包括打开文件、游标验证、分支遍历和构造分页结果。基准保留最近一次分页结果。
+  - 命令：`go test ./internal/sessions -run '^$' -bench 'Benchmark(OrdinaryEarlier|Read1000Messages)$' -benchmem -count=5 -benchtime=300ms`。分别在 `50a6bcc` 和仅在收集额外元数据时解码待办列表的版本上运行同一基准。
+  - 结果：中位数 scale1 为 6.78 → 5.69 ms/op，每次分配量 3.39 → 3.16 MB，分配次数 17,630 → 8,630；scale8 为 13.86 → 11.06 ms/op，7.26 → 7.14 MB，9,416 → 4,626 次。已有的 1,000 条消息首页对照为 4.63 → 4.63 ms/op。按运行顺序记录五次耗时（ms/op）：scale1 7.409/7.344/6.729/6.761/6.782 → 5.892/5.808/5.657/5.684/5.694；scale8 13.924/13.864/13.902/13.748/13.334 → 11.063/11.286/10.984/11.062/10.996；首页 4.133/4.355/4.714/4.630/4.904 → 4.257/4.632/4.598/4.813/4.938。
+  - `TestOrdinaryPageDigest` 在两版上得到相同的首页及更早分页 JSON（包含游标，不含临时路径），SHA-256 为 `81f1ec174659eb1f2f885f804f87de28433e39cfb25dd8e18738f492eaa58b82`。相对分配次数回归测试测得更早分页的单次访问分配 7 次，首页访问 16 次；撤销条件后均为 16 次，测试失败。本测量仅覆盖后端分页，不代表 IPC 或浏览器渲染耗时；分配量不是峰值或驻留内存。
+
 ## CI
 
 `.github/workflows/ci.yml` 运行：
