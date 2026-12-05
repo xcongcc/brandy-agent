@@ -326,7 +326,7 @@ func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
 		return Summary{}, err
 	}
 	defer f.Close()
-	scan, err := scanPrefix(f, path, cwd, info)
+	scan, err := scanPrefix(context.Background(), f, path, cwd, info)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -334,8 +334,11 @@ func scanFile(path, cwd string, info os.FileInfo) (Summary, error) {
 	return sum, err
 }
 
-func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, error) {
+func scanPrefix(ctx context.Context, f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, error) {
 	sum := Summary{Path: path, UpdatedAt: info.ModTime()}
+	if ctx.Done() != nil {
+		f = ctxReader{ctx: ctx, r: f}
+	}
 	prefix := io.LimitedReader{R: f, N: maxIndexBytes}
 	reader := bufio.NewReaderSize(&prefix, 64*1024)
 	var header sessionHeader
@@ -344,7 +347,13 @@ func scanPrefix(f io.Reader, path, cwd string, info os.FileInfo) (prefixScan, er
 	// consumed ends the last line the prefix finished, so it is a line start.
 	var consumed int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return prefixScan{}, err
+		}
 		line, err := reader.ReadBytes('\n')
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return prefixScan{}, ctxErr
+		}
 		if err != nil && prefix.N == 0 {
 			break // Budget exhausted before a line delimiter.
 		}
@@ -662,7 +671,7 @@ func cachedScanContext(ctx context.Context, path, cwd string, info os.FileInfo, 
 	}
 	defer f.Close()
 	if !fresh {
-		scan, err := scanPrefix(f, path, cwd, info)
+		scan, err := scanPrefix(ctx, f, path, cwd, info)
 		if err != nil {
 			return summaryCacheEntry{}, err
 		}

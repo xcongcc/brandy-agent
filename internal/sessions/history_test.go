@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -706,5 +707,99 @@ func TestReadAndReadEarlierOnFile(t *testing.T) {
 	}
 	if _, err := ReadEarlier(t.Context(), filepath.Join(t.TempDir(), "gone.jsonl"), *tr.Earlier); err == nil {
 		t.Fatal("missing file read")
+	}
+}
+
+// metadataReadFile observes only the separate summary scan, not the history page read.
+type metadataReadFile struct {
+	summaryFile
+	onRead   func()
+	onReadAt func()
+}
+
+func (f metadataReadFile) Read(p []byte) (int, error) {
+	n, err := f.summaryFile.Read(p)
+	f.onRead()
+	return n, err
+}
+
+func (f metadataReadFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := f.summaryFile.ReadAt(p, off)
+	f.onReadAt()
+	return n, err
+}
+
+func TestReadAtCancelsMetadataScan(t *testing.T) {
+	for _, phase := range []string{"prefix", "tail"} {
+		t.Run(phase, func(t *testing.T) {
+			cwd, _, path := bigSession(t)
+			appendText(t, path, `{"type":"session_info","id":"d","parentId":"c","name":"new title"}`+"\n")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			open := openSummaryFile
+			t.Cleanup(func() { openSummaryFile = open })
+			var prefixReads, tailReads, readsAfterCancel int
+			openSummaryFile = func(p string) (summaryFile, error) {
+				f, err := open(p)
+				if err != nil || p != path {
+					return f, err
+				}
+				return metadataReadFile{summaryFile: f, onRead: func() {
+					if ctx.Err() != nil {
+						readsAfterCancel++
+					}
+					prefixReads++
+					if phase == "prefix" {
+						cancel()
+					}
+				}, onReadAt: func() {
+					if ctx.Err() != nil {
+						readsAfterCancel++
+					}
+					tailReads++
+					if phase == "tail" {
+						cancel()
+					}
+				}}, nil
+			}
+			tr, err := ReadAt(ctx, path, "a")
+			if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(tr, Transcript{}) {
+				t.Errorf("transcript id = %q, err = %v; want zero transcript and context.Canceled", tr.ID, err)
+			}
+			if readsAfterCancel != 0 || prefixReads == 0 || (phase == "prefix" && (prefixReads != 1 || tailReads != 0)) || (phase == "tail" && tailReads != 1) {
+				t.Errorf("prefix reads = %d, tail reads = %d, after cancel = %d", prefixReads, tailReads, readsAfterCancel)
+			}
+			summaryCache.Lock()
+			_, cached := summaryCache.entries[path+"\x00"+cwd]
+			summaryCache.Unlock()
+			if cached {
+				t.Error("canceled metadata scan published a cache entry")
+			}
+			openSummaryFile = open
+			tr, err = ReadAt(t.Context(), path, "a")
+			if err != nil || tr.LeafID != "a" || tr.Name != "new title" || tr.FirstMessage != "first prompt" {
+				t.Fatalf("retry id = %q, leaf = %q, name = %q, first = %q, err = %v", tr.ID, tr.LeafID, tr.Name, tr.FirstMessage, err)
+			}
+		})
+	}
+}
+
+func TestReadAtMetadataErrorIsBestEffort(t *testing.T) {
+	cwd := t.TempDir()
+	path := writeSession(t, cwd, "small.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "small", "cwd": cwd},
+		msg("a", "", "user", "first prompt"),
+	}, cwd)
+	open := openSummaryFile
+	t.Cleanup(func() { openSummaryFile = open })
+	openSummaryFile = func(p string) (summaryFile, error) {
+		if p == path {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return open(p)
+	}
+	tr, err := ReadAt(t.Context(), path, "a")
+	if err != nil || tr.ID != "small" || tr.LeafID != "a" || len(tr.Entries) != 1 || tr.Name != "" || tr.FirstMessage != "" {
+		t.Fatalf("unexpected transcript metadata or error: %+v, %v", tr, err)
 	}
 }
