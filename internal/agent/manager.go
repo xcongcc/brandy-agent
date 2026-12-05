@@ -37,7 +37,7 @@ type Manager struct {
 	sessions map[string]*session
 	quitting chan struct{} // closed under mu; once closed, no new process may start
 	resuming map[string]chan struct{}
-	closing  map[*process]closingWriter
+	closing  map[*process]closingProcess
 	resolve  func(context.Context) (piinfo.Executable, error)
 	// dataDir holds the bridge extension, which Start writes (when it
 	// differs) before every launch.
@@ -62,7 +62,7 @@ func NewManager(store *settings.Store, resolve func(context.Context) (piinfo.Exe
 		sessions: map[string]*session{},
 		quitting: make(chan struct{}),
 		resuming: map[string]chan struct{}{},
-		closing:  map[*process]closingWriter{},
+		closing:  map[*process]closingProcess{},
 		resolve:  resolve,
 		settings: store,
 	}
@@ -127,8 +127,8 @@ func (m *Manager) shutdown() {
 		close(m.quitting)
 	}
 	closing := make([]<-chan struct{}, 0, len(m.closing))
-	for _, writer := range m.closing {
-		closing = append(closing, writer.finished)
+	for _, detached := range m.closing {
+		closing = append(closing, detached.finished)
 	}
 	sessions := make([]*session, 0, len(m.sessions))
 	for _, s := range m.sessions {
