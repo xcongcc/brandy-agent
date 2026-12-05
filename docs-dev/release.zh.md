@@ -63,7 +63,11 @@ mygo 用包管理器的版本格式命名 Linux 安装包（`brandy-agent_0.1.0~
 
 CI 在每次变更时以 `signing: disposable`、不带任何 secret 为 Windows 和 Linux 调用同一个 `package.yml`（检查名 `package / windows` 和 `package / linux`）。打包任务随即生成一对只存在于该任务中的更新密钥，再运行与发布相同的 `release.sh package` 和 `release-bundles.ts stage`。版本号是 `<VERSION>-ci.<运行编号>`，这是任何发布都不会使用的预发布版本，所以 `CHANGELOG.md` 必须有 `VERSION` 对应的小节（`release.sh publish` 会同时写入两者）。暂存的安装包以 `ci-package-windows` 和 `ci-package-linux` 上传，保留三天。随后 CI 对它们调用 `install.yml`（六个 `install / …` 检查）。
 
-`.github/workflows/install.yml` 在干净的机器上逐个安装 Windows 和 Linux 安装包，检查后再移除：NSIS 安装器在 `windows-latest`（amd64）和 `windows-11-arm`（arm64）上用 `scripts/install-check.ps1` 检查；deb 包在 `ubuntu:24.04` 容器中、rpm 包在 `fedora:45` 容器中用 `scripts/install-check.sh` 检查，两者都分别运行在 `ubuntu-latest`（amd64）和 `ubuntu-24.04-arm`（arm64）上。容器里没有 runner 镜像预装的库。Windows 检查静默安装到带空格的目录，逐字节比对已安装文件与更新归档（外加 `Uninstall.exe`），检查可执行文件的版本资源、「设置 > 应用」条目、开始菜单快捷方式以及静默安装不建桌面快捷方式，然后像「设置 > 应用」那样运行卸载程序（`Uninstall.exe /S`，并等待它从 `%TEMP%` 启动的自身副本结束），确认条目、快捷方式和整个安装目录都已删除。Linux 检查用 `apt-get`（不装推荐包）或 `dnf`（不装弱依赖）安装，所以声明的依赖必须足够；逐字节并连同可执行位比对 `/opt/brandy-agent` 与更新归档；用 `desktop-file-validate` 检查桌面条目，检查图标，确认 `ldd` 找得到每个库；rpm 还运行 `rpm -V`；然后 purge 或移除，确认文件已删除。任何步骤都不启动应用：这证明安装包能安装和卸载，不证明应用能运行。
+`.github/workflows/install.yml` 在干净的机器上逐个安装 Windows 和 Linux 安装包，检查后再移除：NSIS 安装器在 `windows-latest`（amd64）和 `windows-11-arm`（arm64）上用 `scripts/install-check.ps1` 检查；deb 包在 `ubuntu:24.04` 容器中、rpm 包在 `fedora:45` 容器中用 `scripts/install-check.sh` 检查，两者都分别运行在 `ubuntu-latest`（amd64）和 `ubuntu-24.04-arm`（arm64）上。容器里没有 runner 镜像预装的库。
+
+Windows 检查静默安装到带空格的目录，逐字节比对已安装文件与更新归档（外加 `Uninstall.exe`），检查可执行文件的版本资源、「设置 > 应用」条目、开始菜单快捷方式以及静默安装不建桌面快捷方式，然后按「设置 > 应用」启动卸载程序的方式运行 `Uninstall.exe /S`。检查验证启动器的退出码，并给临时 `Un.exe` 两分钟退出。CIM 查询的超时以整秒设置，最后一次查询可能在两分钟后才返回。即使超时返回的结果没有子进程，检查也会失败。Windows 任务另有 15 分钟的超时。检查只跟踪父进程 ID 等于启动器 PID、创建时间在启动器存续期间的子进程。检查用 PID 和创建时间共同识别子进程，排除被复用的 PID，不打开子进程句柄。进程名和父进程 ID 均匹配、但无法读取创建时间时，检查失败。最后确认条目、快捷方式和整个安装目录都已删除。两项 Windows 任务均先运行 `scripts/install-check-uninstall.test.ps1`，用模拟的进程和清理数据验证检查逻辑。
+
+Linux 检查用 `apt-get`（不装推荐包）或 `dnf`（不装弱依赖）安装，所以声明的依赖必须足够；逐字节并连同可执行位比对 `/opt/brandy-agent` 与更新归档；用 `desktop-file-validate` 检查桌面条目，检查图标，确认 `ldd` 找得到每个库；rpm 还运行 `rpm -V`；然后 purge 或移除，确认文件已删除。任何步骤都不启动应用：这证明安装包能安装和卸载，不证明应用能运行。
 
 容器是 `ubuntu:24.04` 和 `fedora:45`，各自固定到其多架构索引的摘要。每次发布前，发布维护者确认两者仍是受支持的版本；有更新的 Ubuntu LTS 或 Fedora 版本，或其中之一到达生命周期终点时，在普通 PR 中更新 `install.yml` 里的标签和摘要（`docker buildx imagetools inspect <镜像>:<标签>` 会打印索引摘要）。发布依赖 GitHub 的 `windows-11-arm` 和 `ubuntu-24.04-arm` runner：其中之一不可用时，发布停在 `install`。
 

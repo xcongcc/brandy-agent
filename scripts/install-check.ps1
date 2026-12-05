@@ -18,9 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-function Fail([string]$Message) {
-  throw "install-check: $Message"
-}
+. "$PSScriptRoot/install-check-uninstall.ps1"
 
 # "<path> <sha256>" for every file under $Root, sorted by path.
 function Get-Listing([string]$Root, [string[]]$Except = @()) {
@@ -92,26 +90,6 @@ if ($target -ne $exe) { Fail "$shortcut points at '$target', expected '$exe'" }
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'brandy.lnk'
 if (Test-Path -LiteralPath $desktopShortcut) { Fail "a silent install created $desktopShortcut" }
 
-# Uninstall as Settings > Apps does: UninstallString with /S. NSIS copies the
-# uninstaller to %TEMP%, starts the copy with _?=<folder> so that it can
-# delete the folder and Uninstall.exe with it, and exits at once. Wait for the
-# copy too, then nothing of the install may be left.
-$uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
-# Holding the handle keeps ExitCode readable after the process exits.
-$null = $uninstall.Handle
-$uninstall.WaitForExit()
-if ($uninstall.ExitCode -ne 0) { Fail "Uninstall.exe exited with $($uninstall.ExitCode)" }
-$children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($uninstall.Id)")
-Write-Host "install-check: Uninstall.exe started: $(($children | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')"
-foreach ($child in $children) {
-  $process = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
-  if ($process) { $process | Wait-Process -Timeout 120 }
-}
-if (Test-Path -LiteralPath $key) { Fail "$key is left after uninstall" }
-if (Test-Path -LiteralPath $shortcut) { Fail "$shortcut is left after uninstall" }
-if (Test-Path -LiteralPath $dir) {
-  $left = @(Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object FullName)
-  Fail "$dir is left after uninstall, with: $($left -join ', ')"
-}
+Invoke-NsisUninstallCheck $uninstaller $key $shortcut $dir
 Remove-Item -LiteralPath $work -Recurse -Force
 Write-Host "install-check: windows $Arch installed, checked, and uninstalled"
