@@ -512,11 +512,12 @@ test("keeps compact Markdown actions usable with long code and narrow zoomed con
     const label = header.locator("span");
     const actions = long.locator('[data-streamdown="code-block-actions"]');
     await expect(page.getByRole("main").getByText("Ready", { exact: true })).toBeVisible();
-    // Wait for the lazy highlighted body, rather than scrolling its replaceable fallback.
-    const highlighted = page
-      .locator('[data-streamdown="code-block"]')
-      .filter({ hasText: "highlightReady" });
-    await expect(highlighted.locator('[style*="--sdm-c:"]').first()).toBeAttached();
+    // The unknown language is highlighted as text; only the raw fallback has --sdm-c: inherit.
+    await expect(
+      body
+        .locator('code > span > span:not([style*="--sdm-c: inherit"])')
+        .filter({ hasText: "line 69:" }),
+    ).toBeVisible();
     await long.hover({ position: { x: 20, y: 20 } });
     await expect(actions).toHaveCSS("opacity", "1");
     await expect(label).toHaveCSS("text-overflow", "ellipsis");
