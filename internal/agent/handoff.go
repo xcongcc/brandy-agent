@@ -12,8 +12,8 @@ type closingWriter struct {
 	finished chan struct{} // the bounded close attempt returned; not proof of exit
 }
 
-// prepareResume reserves an absolute path from predecessor detachment through
-// registration. The caller releases it before waiting for get_state.
+// prepareResume reserves an absolute path and waits for known writers to exit.
+// Start holds it through registration; deletion holds it through the trash callback.
 func (m *Manager) prepareResume(ctx context.Context, path string) (func(), error) {
 	for {
 		m.mu.Lock()
@@ -58,6 +58,20 @@ func (m *Manager) prepareResume(ctx context.Context, path string) (func(), error
 		}
 		return release, nil
 	}
+}
+
+// TrashSessionFile stops known writers and holds the absolute path reservation
+// until trash returns. The caller validates the path and supplies synchronous trash.
+func TrashSessionFile(ctx context.Context, m *Manager, path string, trash func(string) error) error {
+	release, err := m.prepareResume(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := m.startError(ctx); err != nil {
+		return err
+	}
+	return trash(path)
 }
 
 func (m *Manager) startError(ctx context.Context) error {

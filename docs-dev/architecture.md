@@ -84,7 +84,9 @@ Shutdown permanently closes the manager to new launches before it detaches regis
 
 pi does not lock session files and writes to them during startup. Within one manager, a resume reserves the absolute session path while it stops earlier writers, including a child that has not answered `get_state`. It waits for confirmed exit before launching and registering a replacement. The reservation ends at registration, not at `get_state`, so another resume can still stop a child that is starting. Cancellation and shutdown interrupt the handoff wait. A detached writer remains tracked until confirmed exit; if closing it does not confirm exit, a retry cannot launch another writer.
 
-Sessions do not block each other. Each process has its own context and tool state.
+Deletion uses the same path reservation as resume. It waits for confirmed exit of known writers and holds the reservation until the synchronous trash operation returns, whether it succeeds or fails. A resume checks that the file still exists after acquiring the reservation. Cancellation and shutdown interrupt a deletion waiting for the reservation or writer exit, but not a trash operation already in progress.
+
+Sessions on different paths do not block each other. Each process has its own context and tool state.
 
 ```mermaid
 sequenceDiagram
