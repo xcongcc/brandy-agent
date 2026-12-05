@@ -1646,6 +1646,7 @@ export function App() {
                 onStop={stop}
                 disabled={!boot.pi.compatible || active?.status === "loading"}
                 modelLabel={active?.model?.name ?? t("Choose model")}
+                imageInput={active?.model?.input}
                 thinking={active?.thinking}
                 contextUsage={active?.stats?.contextUsage ?? null}
                 contextBreakdown={active?.context ?? null}

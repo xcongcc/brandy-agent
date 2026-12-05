@@ -307,6 +307,7 @@ export function mockPiConfig(workspace: string): PiConfigSnapshot {
             contextWindow: 1000000,
             maxTokens: 393216,
             reasoning: true,
+            input: ["text", "image"],
             thinkingLevelMap: { off: null, high: "reasoning_high", xhigh: "max" },
             samplingParams: { temperature: 0.6, top_p: 0.95 },
             samplingParamsByThinkingLevel: { high: { temperature: 1 } },
@@ -374,8 +375,8 @@ export function mockPiConfig(workspace: string): PiConfigSnapshot {
 
 // Declared parameters of a few mock models: valid, invalid, and partly declared.
 const MOCK_DECLARED: Record<string, Omit<ListedModel, "id">> = {
-  "gpt-5": { contextWindow: 400000, maxTokens: 128000, reasoning: true },
-  "gpt-4.1": { contextWindow: 1047576, maxTokens: 32768 },
+  "gpt-5": { contextWindow: 400000, maxTokens: 128000, reasoning: true, input: ["text", "image"] },
+  "gpt-4.1": { contextWindow: 1047576, maxTokens: 32768, input: ["text"] },
   "deepseek-reasoner": {
     contextWindow: 131072,
     reasoning: true,

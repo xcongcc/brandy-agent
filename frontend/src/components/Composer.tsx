@@ -75,6 +75,7 @@ export function Composer({
   onStop,
   disabled,
   modelLabel,
+  imageInput,
   thinking,
   contextUsage,
   contextBreakdown,
@@ -105,6 +106,8 @@ export function Composer({
   onStop: () => void;
   disabled: boolean;
   modelLabel: string;
+  /** The current model's pi input modalities; absent before a model is known. */
+  imageInput?: string[];
   thinking?: string;
   contextUsage?: {
     tokens: number | null;
@@ -150,6 +153,10 @@ export function Composer({
     uiFontSize,
   );
 
+  // pi returns null when it does not report the field; no hint then.
+  const imagesOmitted =
+    imageInput?.includes("image") === false &&
+    !!attachments?.some((attachment) => attachment.kind === "image");
   const token = useToken(draft, cursor);
   const suggestions: Suggestion[] =
     token?.kind === "command"
@@ -366,6 +373,13 @@ export function Composer({
                 </AttachmentChip>
               ))}
             </div>
+          ) : null}
+          {imagesOmitted ? (
+            <p className="px-3 pt-2 text-micro text-warning">
+              {t(
+                "This model declares text input only; pi will omit attached images. Add image input in Pi configuration.",
+              )}
+            </p>
           ) : null}
           <textarea
             ref={ref}

@@ -87,6 +87,9 @@ type ProviderModel struct {
 	ContextWindow int    `json:"contextWindow,omitempty"`
 	MaxTokens     int    `json:"maxTokens,omitempty"`
 	Reasoning     bool   `json:"reasoning"`
+	// Input is pi's input modalities for the model: "text" and/or "image".
+	// A missing field means pi's default, text only.
+	Input []string `json:"input,omitempty"`
 	// ThinkingLevelMap holds pi's thinkingLevelMap for the seven thinking
 	// levels: a string is the value sent to the provider, nil (JSON null)
 	// hides the level (for "off": thinking cannot be turned off), and a
@@ -334,6 +337,16 @@ func (s *Service) SaveProvider(in ProviderInput) error {
 		if m.ContextWindow < 0 || m.MaxTokens < 0 {
 			return fmt.Errorf("model %q has a negative token count", m.ID)
 		}
+		seenInput := map[string]bool{}
+		for _, input := range m.Input {
+			if input != "text" && input != "image" {
+				return fmt.Errorf("model %q has an invalid input %q", m.ID, input)
+			}
+			if seenInput[input] {
+				return fmt.Errorf("model %q has a duplicate input", m.ID)
+			}
+			seenInput[input] = true
+		}
 		if m.PrevID != "" {
 			if prev[m.PrevID] {
 				return fmt.Errorf("two models were loaded as %q", m.PrevID)
@@ -515,6 +528,13 @@ func editModel(model map[string]any, m ProviderModel) error {
 			delete(model, "reasoning")
 		}
 	}
+	if !slices.Equal(view.Input, m.Input) {
+		if len(m.Input) == 0 {
+			delete(model, "input")
+		} else {
+			model["input"] = m.Input
+		}
+	}
 	return editLevels(model, m.ID, view.ThinkingLevelMap, m.ThinkingLevelMap)
 }
 
@@ -607,11 +627,32 @@ func modelView(m map[string]any) ConfiguredModel {
 			ContextWindow:    max(intValue(m["contextWindow"]), 0),
 			MaxTokens:        max(intValue(m["maxTokens"]), 0),
 			Reasoning:        m["reasoning"] == true,
+			Input:            inputView(m["input"]),
 			ThinkingLevelMap: levelView(m["thinkingLevelMap"]),
 		},
 		SamplingParams:                rawJSON(m["samplingParams"]),
 		SamplingParamsByThinkingLevel: rawJSON(m["samplingParamsByThinkingLevel"]),
 	}
+}
+
+// inputView keeps the input values pi accepts. Another shape is shown as
+// unset and left as written unless the user edits the field.
+func inputView(value any) []string {
+	list, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, entry := range list {
+		name, ok := entry.(string)
+		if !ok || (name != "text" && name != "image") {
+			return nil
+		}
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // levelView keeps the seven thinking levels whose value is a string or null.

@@ -99,6 +99,11 @@ export interface ConfiguredModel {
   maxTokens?: number;
   reasoning: boolean;
   /**
+   * Input is pi's input modalities for the model: "text" and/or "image".
+   * A missing field means pi's default, text only.
+   */
+  input?: string[];
+  /**
    * ThinkingLevelMap holds pi's thinkingLevelMap for the seven thinking
    * levels: a string is the value sent to the provider, nil (JSON null)
    * hides the level (for "off": thinking cannot be turned off), and a
@@ -314,6 +319,8 @@ export interface ListModelsResult {
  * endpoint gives one (Anthropic display_name). ContextWindow, MaxTokens, and
  * Reasoning are the parameters the endpoint declares (listparams.go); zero or
  * false means not declared or invalid, and Issues says which were invalid.
+ * Input is the declared input modalities, empty when the endpoint declares
+ * none.
  */
 export interface ListedModel {
   id: string;
@@ -321,6 +328,7 @@ export interface ListedModel {
   contextWindow?: number;
   maxTokens?: number;
   reasoning?: boolean;
+  input?: string[];
   issues?: ParamIssue[];
 }
 
@@ -491,6 +499,11 @@ export interface ProviderModel {
   contextWindow?: number;
   maxTokens?: number;
   reasoning: boolean;
+  /**
+   * Input is pi's input modalities for the model: "text" and/or "image".
+   * A missing field means pi's default, text only.
+   */
+  input?: string[];
   /**
    * ThinkingLevelMap holds pi's thinkingLevelMap for the seven thinking
    * levels: a string is the value sent to the provider, nil (JSON null)
@@ -915,7 +928,7 @@ export const Agent = {
  * It never writes session content; deletion goes through the system trash.
  */
 export const Sessions = {
-  /** Delete closes a live process for the file, then moves it to the trash. */
+  /** Delete waits for known writers to exit, then moves the file to the trash. */
   delete: bind<[string], void>("Sessions.Delete", (path: string) => [path]),
   /** ExportHtml asks pi to export a session, returning the absolute output path. */
   exportHtml: bind<[string], string>("Sessions.ExportHtml", (path: string) => [path]),

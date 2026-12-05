@@ -26,6 +26,9 @@ export function listedToRow(model: ListedModel): ProviderModel {
   const row: ProviderModel = { id: model.id, name: model.name ?? "", reasoning: !!model.reasoning };
   if (model.contextWindow) row.contextWindow = model.contextWindow;
   if (model.maxTokens) row.maxTokens = model.maxTokens;
+  // Only an image declaration is written; a text-only declaration leaves pi's
+  // default in place.
+  if (model.input?.includes("image")) row.input = ["text", "image"];
   return row;
 }
 
@@ -77,6 +80,7 @@ export function declaredSummary(model: ListedModel): string {
     parts.push(t("{count} context", { count: compact(model.contextWindow) }));
   if (model.maxTokens) parts.push(t("{count} output", { count: compact(model.maxTokens) }));
   if (model.reasoning) parts.push(t("reasoning"));
+  if (model.input?.includes("image")) parts.push(t("images"));
   if (model.issues?.length) parts.push(t("Needs manual check"));
   return parts.join(" · ");
 }

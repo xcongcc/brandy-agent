@@ -196,6 +196,7 @@ describe("ProviderForm thinking levels", () => {
         id: "deep",
         prevId: "deep",
         reasoning: true,
+        input: ["text", "image"],
         thinkingLevelMap: { off: null, high: "reasoning_high", xhigh: "" },
         samplingParams: { temperature: 0.6 },
       },
@@ -265,6 +266,7 @@ describe("ProviderForm thinking levels", () => {
       contextWindow: undefined,
       maxTokens: undefined,
       reasoning: true,
+      input: ["text", "image"],
       thinkingLevelMap: { off: null, high: "reasoning_high", xhigh: "" },
       prevId: "deep",
     });
@@ -281,6 +283,30 @@ describe("ProviderForm thinking levels", () => {
     expect(host.textContent).toContain(
       "Thinking levels are ignored while Reasoning is off and stay in models.json.",
     );
+  });
+
+  it("toggles image input on and off and saves it", async () => {
+    const saved = renderForm();
+    const boxes = [
+      ...host.querySelectorAll<HTMLElement>('[role=checkbox][aria-label="Image input"]'),
+    ];
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]!.getAttribute("aria-checked")).toBe("true");
+    expect(boxes[1]!.getAttribute("aria-checked")).toBe("false");
+    await pressWithMouse(boxes[0]!);
+    await pressWithMouse(boxes[1]!);
+    act(() => saveButton().click());
+    expect(saved[0]!.models[0]!.input).toEqual(["text"]);
+    expect(saved[0]!.models[1]!.input).toEqual(["text", "image"]);
+  });
+
+  it("leaves an unset field unset after toggling image on and off", async () => {
+    const saved = renderForm();
+    const box = host.querySelectorAll<HTMLElement>('[role=checkbox][aria-label="Image input"]')[1]!;
+    await pressWithMouse(box);
+    await pressWithMouse(box);
+    act(() => saveButton().click());
+    expect(saved[0]!.models[1]!.input).toBeUndefined();
   });
 
   it("shows sampling parameters read-only", () => {

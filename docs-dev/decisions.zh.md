@@ -407,6 +407,8 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **修订（#130）：声明的参数。** 列表中的模型还带上条目声明的上下文窗口、输出上限和推理标记（`internal/piconf/listparams.go`），从列表添加的模型因此会预填这些值。已知字段名按固定优先级读取（上下文：`context_length`、`context_window`、`max_context_length`、`max_model_len`、`max_input_tokens`、`top_provider.context_length`；输出：`max_output_tokens`、`max_completion_tokens`、`top_provider.max_completion_tokens`、`max_tokens`）；第一个存在且不为 `null` 的字段就是声明，`null` 表示未声明。推理只由明确的声明打开：`reasoning`、`capabilities.reasoning`/`thinking`（`true` 或 `{"supported": true}`）、列出 `reasoning` 或 `thinking` 的 capabilities 列表，或含 `reasoning`、`reasoning_effort`、`include_reasoning` 的 `supported_parameters`。无效值（不是数字、不是正数、不是整数、超过 100,000,000、不是布尔值的标记、嵌套结构不符）不会被其他字段或默认值替换：该字段留空，模型带一条问题（字段、键路径、代码）；超过声明上下文窗口的输出上限也不预填。读不出的值只丢弃这一项参数，不丢弃模型。凭据边界不变：参数只是整数和布尔值，问题的键路径来自 brandy 自己的表，值只是最多 32 个字符的 JSON 数字文本（更长的文本直接丢弃而不截断，以免截断后的回显密钥躲过检查），包含已解析的密钥时丢弃，因此提供商的字符串不会经由它们到达页面。
 
+**修订（#175）：输入模态。** 列表中的模型还带上条目声明的输入模态，从列表添加的模型因此可以保留图片输入。依次读取 `modalities.input` 和 OpenRouter 的 `architecture.input_modalities`；列表就是最终声明，只保留其中的 `text` 和 `image`。两者都不是列表时，`supports_vision: true` 补上 `image`。其他形状的值忽略。纯文本声明不写入任何内容，因为 pi 默认就是 `text`；只有声明了 `image` 才写 `input`。模型编辑器提供同一字段，输入框在当前模型不含 `image` 且附加图片时提示，这条路径的任何部分都不按模型名推断能力。`input` 只写入 brandy 自己的两个值，提供商的字符串仍不会经由它到达页面。
+
 **替代方案。** 在 webview 中 `fetch`（受 CORS 限制，密钥会出现在开发者工具的网络日志中，已保存的密钥也得交给页面）；bridge（需要正在运行的会话，而对话框不需要）；`pi --list-models`（只列出已配置的模型）；mygo 的系统代理查询（pi 不使用系统代理，列表可能能获取而对话失败）；像 pi 一样运行 `!command` 密钥（由表单获取操作启动命令）。
 
 ## ADR-029 — 伙伴采用 pi 的 agent 文件

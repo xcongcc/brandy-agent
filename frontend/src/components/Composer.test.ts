@@ -2,6 +2,7 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../lib/i18n";
+import type { Attachment } from "../lib/pi-types";
 import { setPlatform } from "../lib/platform";
 import type { PermissionPolicy } from "../lib/types";
 import { COMPOSER_HINT_BELOW, COMPOSER_TOOLS_BELOW, Composer } from "./Composer";
@@ -60,6 +61,8 @@ async function withComposer(
     permissionOff?: PermissionOff;
     onPermissionMode?: (mode: PermissionPolicy) => void;
     contextUsage?: { percent: number; tokens: number; contextWindow: number };
+    imageInput?: string[];
+    attachments?: Attachment[];
   },
   check: (
     input: HTMLTextAreaElement,
@@ -82,6 +85,8 @@ async function withComposer(
       disabled: options.disabled ?? false,
       running: false,
       modelLabel: "Test model",
+      imageInput: options.imageInput,
+      attachments: options.attachments,
       commands: options.builtInPlan ? [] : [{ name: "plan", source: "extension" }],
       planMode,
       onTogglePlan: () => setPlanMode(!planMode),
@@ -148,6 +153,43 @@ describe("the context button", () => {
         const button = contextButton(container);
         expect(button.textContent).toBe("12%");
         expect(button.getAttribute("aria-label")).toBe("12% context used: 1,234 / 200,000 tokens");
+      },
+    ));
+});
+
+describe("image input", () => {
+  const image = {
+    id: "image-1",
+    kind: "image" as const,
+    name: "shot.png",
+    mimeType: "image/png",
+    data: "AA==",
+    size: 1,
+  };
+
+  it("warns when the model declares text input only", () =>
+    withComposer({ imageInput: ["text"], attachments: [image] }, (_input, _onSubmit, container) => {
+      expect(container.textContent).toContain("This model declares text input only");
+    }));
+
+  it("stays quiet for a model with image input", () =>
+    withComposer(
+      { imageInput: ["text", "image"], attachments: [image] },
+      (_input, _onSubmit, container) => {
+        expect(container.textContent).not.toContain("This model declares text input only");
+      },
+    ));
+
+  it("stays quiet before a model is known", () =>
+    withComposer({ attachments: [image] }, (_input, _onSubmit, container) => {
+      expect(container.textContent).not.toContain("This model declares text input only");
+    }));
+
+  it("stays quiet when pi reports no input", () =>
+    withComposer(
+      { imageInput: null as unknown as string[], attachments: [image] },
+      (_input, _onSubmit, container) => {
+        expect(container.textContent).not.toContain("This model declares text input only");
       },
     ));
 });

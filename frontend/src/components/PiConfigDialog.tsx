@@ -116,6 +116,7 @@ export function editProvider(provider: Provider): ProviderInput {
       contextWindow: model.contextWindow,
       maxTokens: model.maxTokens,
       reasoning: model.reasoning,
+      input: model.input,
       thinkingLevelMap: model.thinkingLevelMap ? { ...model.thinkingLevelMap } : undefined,
       prevId: model.prevId,
     })),

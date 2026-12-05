@@ -445,7 +445,10 @@ export const api = {
     return Agent.getThinkingLevels(id);
   },
   async setModel(id: string, provider: string, model: string): Promise<Model> {
-    if (!insideShell && MOCK) return (await loadMock()).mockModels()[0]!;
+    if (!insideShell && MOCK) {
+      const models = (await loadMock()).mockModels();
+      return models.find((m) => m.id === model) ?? models[0]!;
+    }
     return Agent.setModel(id, provider, model);
   },
   async setThinking(id: string, level: string): Promise<void> {

@@ -425,7 +425,7 @@ Go 从不调用模型（只在列出提供商的模型时解析提供商密钥�
 - `urlOrigin`（`httpclient.go`）是唯一的同源规则：协议和主机名转小写，加上端口，缺省时补 443/80。它同时用于已保存密钥的规则和 `checkListRedirect`（最多 3 次重定向、同源、不含用户信息）。带用户信息或片段的基础 URL 返回 `invalid_url`。
 - 代理和 TLS 与 pi 一致，不使用系统设置：`http_proxy`/`HTTP_PROXY`、`https_proxy`/`HTTPS_PROXY`（未设置时退回 http 代理）、`no_proxy`/`NO_PROXY`，大写变量未设置时使用 pi `settings.json` 的 `httpProxy`。Go 从不代理 localhost 和回环地址。根证书为系统根证书加 `NODE_EXTRA_CA_CERTS`；TLS 1.2 及以上。
 - 限制：每次调用 20 秒（页面的中止信号可以更早取消），连接和 TLS 握手各 10 秒，等待响应头 15 秒，所有页面合计读取 16 MiB，Anthropic 最多 10 页，5,000 个 ID（超出时 `truncated`）。ID 去掉首尾空白，不超过 200 字节，不含控制字符，去重并排序；包含解析后的密钥、解析后的请求头值或其中以空格分隔的部分（例如 `Bearer` 后的令牌），且至少 16 字节的 ID 或名称会被丢弃；错误信息也会脱敏这些部分。
-- 声明的参数（`listparams.go`，ADR-028 修订）：每个列出的模型带上条目声明的 `contextWindow`、`maxTokens` 和 `reasoning`，从固定的字段名表读取，第一个存在且不为 `null` 的字段生效。无效值不设置，并在 `issues` 中加一条（字段、键路径、代码、JSON 数字文本）；`maxTokens` 大于 `contextWindow` 时丢弃并记为 `exceeds_context`。条目用 `json.Number` 解码，过大或带小数的数字按原文判断。
+- 声明的参数（`listparams.go`，ADR-028 修订）：每个列出的模型带上条目声明的 `contextWindow`、`maxTokens`、`reasoning` 和输入模态。数字和推理标记取第一个存在且不为 `null` 的字段；无效值不设置，并在 `issues` 中加一条（字段、键路径、代码、JSON 数字文本）；`maxTokens` 大于 `contextWindow` 时丢弃并记为 `exceeds_context`。输入模态依次读 `modalities.input` 和 `architecture.input_modalities`：列表就是最终声明，只保留 `text`/`image`；其他形状跳过；两者都不是列表时 `supports_vision: true` 才生效。条目用 `json.Number` 解码，过大或带小数的数字按原文判断。
 - 结果是问题代码（`ListModelsResult.problem`），附 HTTP 状态、提示和 `detail`：提供商自己的 JSON 错误信息（脱敏并截断到 300 个字符）或变量名。从不返回原始 Go 错误和 URL；这条路径不写日志。
 
 ## 安全边界

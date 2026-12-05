@@ -538,6 +538,14 @@ export function mockModels() {
       provider: "google",
       api: "google-generative-ai",
     },
+    {
+      ...base,
+      id: "qwen3-local",
+      name: "Qwen3 Local",
+      provider: "local",
+      api: "openai-completions",
+      input: ["text"],
+    },
   ];
 }
 

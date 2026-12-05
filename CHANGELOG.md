@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh.md)
 
 The entries describe release contents, not whether installers have been published.
 
+## Unreleased
+
+- Custom models can declare image input. Fetching a provider's models pre-fills
+  it from the modalities the provider declares, and the composer warns when an
+  image is attached to a model that declares text input only.
+
 ## 0.1.0
 
 - Desktop interface for installed pi, with project sessions, approvals, plan mode, and Git worktrees.

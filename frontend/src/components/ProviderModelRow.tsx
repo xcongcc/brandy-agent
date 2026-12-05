@@ -23,8 +23,25 @@ import {
 import type { ConfiguredModel, ProviderModel } from "../mygo";
 
 /**
- * One model of the provider form: id, name, token counts, Reasoning, and the
- * thinking-level editor. `loaded` is the model as models.json held it when
+ * The model's input with image toggled on or off; text is always kept.
+ * Turning off an image the loaded model did not declare restores the loaded
+ * field, so a toggle on and back off writes nothing.
+ */
+function inputWithImage(
+  input: string[] | undefined,
+  image: boolean,
+  loaded: string[] | undefined,
+): string[] | undefined {
+  if (!image && !loaded?.includes("image")) return loaded;
+  const next = (input ?? []).filter((value) => value !== "image");
+  if (image) next.push("image");
+  if (!next.includes("text")) next.unshift("text");
+  return next;
+}
+
+/**
+ * One model of the provider form: id, name, token counts, Reasoning, image
+ * input, and the thinking-level editor. `loaded` is the model as models.json held it when
  * the form opened (matched by `prevId`); it supplies the read-only sampling
  * parameters and the values that are not validated again. `note` is what a
  * fetched list said about a row it added: invalid declared values and token
@@ -115,6 +132,17 @@ export function ProviderModelRow({
           ariaLabel={t("Reasoning")}
         >
           {t("Reasoning")}
+        </CheckboxField>
+        <CheckboxField
+          checked={model.input?.includes("image") ?? false}
+          onCheckedChange={(checked) =>
+            onChange({ input: inputWithImage(model.input, checked, loaded?.input) })
+          }
+          disabled={busy}
+          className="flex items-center gap-1"
+          ariaLabel={t("Image input")}
+        >
+          {t("Image input")}
         </CheckboxField>
       </div>
       {note && note.issues.length > 0 ? (
