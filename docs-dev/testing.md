@@ -308,6 +308,8 @@ The history test renames a saved preview chat, closes and reopens it, answers an
 
 The MCP smoke test opens **Manage MCP servers** to add, disable, re-enable, and remove a personal server, and checks duplicate-name handling. It reopens **Settings → MCP servers** after each edit to verify the summary. Edits survive closing the dialogs; reloading the page restores the fixtures. `frontend/src/lib/api.mock-mcp.test.ts` checks that the summary uses the same listings, the fingerprint tracks personal edits across workspaces, and rejected writes leave the list unchanged. Neither test covers desktop IPC or a live MCP server.
 
+The send-failure smoke test wraps the preview page’s own `api.prompt` to reject the first request for an exact draft and restores the method afterward. It checks that the UI shows the injected error, retains the draft, and adds no matching user message. Retrying without editing clears the draft and adds exactly one matching user message. The test also counts exactly two matching API calls, so a duplicate queued behind the canned reply cannot pass. This test does not exercise desktop IPC or pi.
+
 ```sh
 bun run test:smoke
 ```
