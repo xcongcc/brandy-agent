@@ -301,7 +301,7 @@ After compaction, the transcript shows a summary. brandy keeps the history on sc
 
 The bottom right of the composer shows the context usage percentage. Click it to see the used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and a Compact context button.
 
-The percentage comes from pi session statistics. It includes the system prompt, tool definitions, history, and the current answer.
+The percentage comes from pi session statistics. It includes the system prompt, tool definitions, history, and the current answer. After moving to another point in the session tree, the display refreshes the usage and estimates the split for the selected branch.
 
 When usage is high, you can:
 

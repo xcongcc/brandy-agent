@@ -23,6 +23,7 @@ The entries describe release contents, not whether installers have been publishe
 - Generate and preview recent runtime diagnostic classifications before copying them, without paths or raw error text.
 - Keep sidebar title filtering consistent when a chat opens or closes.
 - Discard obsolete model-fetch indicators, lists, and notices when provider inputs change, including when the previous inputs are restored.
+- Refresh displayed context usage and keep context details on the selected session branch after tree navigation.
 
 ## 0.1.0
 

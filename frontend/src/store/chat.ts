@@ -134,6 +134,13 @@ const droppedEarly = new Map<string, number>();
 // aborts them, which cancels the Go read.
 const historyReads = new Map<string, Set<AbortController>>();
 const modelRefreshes = new Map<string, number>();
+const contextReads = new Map<string, AbortController>();
+const statsRequests = new Map<string, object>();
+
+function invalidateContext(key: string) {
+  contextReads.get(key)?.abort();
+  contextReads.delete(key);
+}
 
 function trackRead(key: string): AbortController {
   const controller = new AbortController();
@@ -151,6 +158,8 @@ function untrackRead(key: string, controller: AbortController) {
 
 function abortReads(key: string) {
   modelRefreshes.delete(key);
+  invalidateContext(key);
+  statsRequests.delete(key);
   for (const controller of historyReads.get(key) ?? []) controller.abort();
   historyReads.delete(key);
 }
@@ -391,7 +400,7 @@ export const useChat = create<Store>((set, get) => ({
       }
       warnDroppedEarly(info.id, dropped);
       void loadModelData(set, info.id);
-      refreshStats(set, info.id, info.id);
+      void refreshStats(set, info.id, info.id);
       void api.getCommands(info.id).then((raw) => {
         const commands = (raw as { commands?: CommandInfo[] } | null)?.commands ?? [];
         set((state) => {
@@ -502,7 +511,7 @@ export const useChat = create<Store>((set, get) => ({
         if (started) saveDraft(started, started.draft);
       }
       void loadModelData(set, info.id);
-      refreshStats(set, info.id, info.id);
+      void refreshStats(set, info.id, info.id);
       void api.getCommands(info.id).then((raw) => {
         const commands = (raw as { commands?: CommandInfo[] } | null)?.commands ?? [];
         set((state) => {
@@ -685,6 +694,7 @@ export const useChat = create<Store>((set, get) => ({
   async refreshTranscript(key, leafId) {
     const s = get().sessions[key];
     if (!s?.path) return;
+    invalidateContext(key);
     let tr: Transcript;
     const read = trackRead(key);
     try {
@@ -705,7 +715,8 @@ export const useChat = create<Store>((set, get) => ({
     }
     set((state) => {
       const cur = state.sessions[key];
-      if (!cur || cur.path !== s.path) return state;
+      if (!cur || cur.path !== s.path || read.signal.aborted) return state;
+      invalidateContext(key);
       return {
         sessions: {
           ...state.sessions,
@@ -756,17 +767,25 @@ export const useChat = create<Store>((set, get) => ({
   async refreshContext(key) {
     const s = get().sessions[key];
     if (!s?.path) return;
+    invalidateContext(key);
     const read = trackRead(key);
-    const tr = await api
-      .readSessionAt(s.path, "", read.signal)
-      .catch(() => null)
-      .finally(() => untrackRead(key, read));
-    if (!tr?.context) return;
-    set((state) => {
-      const cur = state.sessions[key];
-      if (!cur) return state;
-      return { sessions: { ...state.sessions, [key]: { ...cur, context: tr.context } } };
-    });
+    contextReads.set(key, read);
+    try {
+      const raw = s.appId ? ((await api.getEntries(s.appId)) as { leafId?: string } | null) : null;
+      if (read.signal.aborted) return;
+      const tr = await api.readSessionAt(s.path, raw?.leafId ?? "", read.signal);
+      if (read.signal.aborted || !tr.context) return;
+      set((state) => {
+        const cur = state.sessions[key];
+        if (!cur || cur.path !== s.path || cur.appId !== s.appId) return state;
+        return { sessions: { ...state.sessions, [key]: { ...cur, context: tr.context } } };
+      });
+    } catch {
+      // Context details are best-effort display metadata.
+    } finally {
+      untrackRead(key, read);
+      if (contextReads.get(key) === read) contextReads.delete(key);
+    }
   },
 
   async fork(key, entryId) {
@@ -790,8 +809,18 @@ export const useChat = create<Store>((set, get) => ({
     const s = get().sessions[key];
     if (!s?.appId) return;
     await api.navigateTree(s.appId, entryId, summarize);
-    const raw = (await api.getEntries(s.appId)) as { leafId?: string } | null;
-    await get().refreshTranscript(key, raw?.leafId ?? "");
+    const cur = get().sessions[key];
+    if (cur?.appId === s.appId && cur.path === s.path) {
+      invalidateContext(key);
+      statsRequests.delete(key);
+    }
+    try {
+      const raw = (await api.getEntries(s.appId)) as { leafId?: string } | null;
+      await get().refreshTranscript(key, raw?.leafId ?? "");
+    } finally {
+      const latest = get().sessions[key];
+      if (latest?.appId === s.appId && latest.path === s.path) void refreshStats(set, key, s.appId);
+    }
   },
 
   async rename(key, name) {
@@ -1002,7 +1031,7 @@ export const useChat = create<Store>((set, get) => ({
     // An event that changes nothing must not notify subscribers.
     if (next !== cur) set((s) => ({ sessions: { ...s.sessions, [key]: next } }));
     if (event.type === "agent_settled" && cur.appId) {
-      refreshStats(set, key, cur.appId);
+      void refreshStats(set, key, cur.appId);
     }
   },
 
@@ -1331,18 +1360,23 @@ function refreshStats(
   key: string,
   appId: string,
 ) {
-  void api
+  const request = {};
+  statsRequests.set(key, request);
+  return api
     .getStats(appId)
     .then((raw) => {
       const stats = raw as SessionStats | null;
-      if (!stats) return;
+      if (!stats || statsRequests.get(key) !== request) return;
       set((state) => {
         const latest = state.sessions[key];
-        if (!latest) return state;
+        if (latest?.appId !== appId) return state;
         return { sessions: { ...state.sessions, [key]: { ...latest, stats } } };
       });
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      if (statsRequests.get(key) === request) statsRequests.delete(key);
+    });
 }
 
 async function loadModelData(
