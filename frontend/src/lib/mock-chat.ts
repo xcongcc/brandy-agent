@@ -35,6 +35,7 @@ const mockSessions = new Map<string, MockSession>([
   [untitled.path, { summary: untitled, visibility: "search" }],
 ]);
 const mockPaths = new Map<string, string>();
+const mockLeaves = new Map<string, string>();
 let nextSession = 0;
 
 function sessionAt(path: string): MockSession {
@@ -62,6 +63,7 @@ export function mockCloseSession(id: string): void {
   const path = mockSessionPath(id);
   if (path && mockSessions.get(path)?.visibility === "live") mockSessions.delete(path);
   mockPaths.delete(id);
+  mockLeaves.delete(id);
 }
 
 const FIRST_PROMPT =
@@ -470,32 +472,45 @@ export function mockStart(req: StartRequest, appId?: string): SessionInfo {
   };
 }
 
-export function mockTree(): unknown {
-  return {
-    tree: [
-      {
-        entry: {
-          id: "u1",
-          type: "message",
-          message: {
-            role: "user",
-            content: "The cache invalidation is wrong when a file is renamed.",
-          },
-        },
-        children: [
-          {
-            entry: {
-              id: "a1",
-              type: "message",
-              message: { role: "assistant", content: [{ type: "text", text: "I found it." }] },
-            },
-            children: [],
-          },
-        ],
-      },
-    ],
-    leafId: "a3",
-  };
+function openTranscript(id: string): Transcript {
+  const path = mockSessionPath(id);
+  if (!path) throw new Error(`Mock session is not open: ${id}`);
+  return mockTranscript(path);
+}
+
+function fixtureEntries(transcript: Transcript): Entry[] {
+  const entries = [...transcript.entries];
+  let cursor = transcript.earlier;
+  while (cursor) {
+    const page = mockEarlierPage(cursor);
+    entries.unshift(...page.entries);
+    cursor = page.earlier;
+  }
+  return entries;
+}
+
+export function mockEntries(id: string): unknown {
+  const transcript = openTranscript(id);
+  // Only the active leaf is simulated here; readAt supplies the fixture history.
+  return { leafId: mockLeaves.get(id) ?? (transcript.leafId || null), entries: [] };
+}
+
+export function mockNavigateTree(id: string, leafId: string): void {
+  const transcript = openTranscript(id);
+  if (!fixtureEntries(transcript).some((entry) => entry.id === leafId)) {
+    throw new Error("session leaf is not in the session file");
+  }
+  mockLeaves.set(id, leafId);
+}
+
+export function mockTree(id: string): unknown {
+  const transcript = openTranscript(id);
+  type Node = { entry: Entry; children: Node[] };
+  const tree = fixtureEntries(transcript).reduceRight<Node[]>(
+    (children, entry) => [{ entry, children }],
+    [],
+  );
+  return { tree, leafId: mockLeaves.get(id) ?? (transcript.leafId || null) };
 }
 
 export function mockModels() {

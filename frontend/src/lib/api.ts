@@ -229,10 +229,11 @@ export const api = {
     return Sessions.readAt.with({ signal })(path, leafId);
   },
   async getTree(id: string): Promise<unknown> {
-    if (!insideShell && MOCK) return (await loadMock()).mockTree();
+    if (!insideShell && MOCK) return (await loadMock()).mockTree(id);
     return Agent.getTree(id);
   },
   async getEntries(id: string): Promise<unknown> {
+    if (!insideShell && MOCK) return (await loadMock()).mockEntries(id);
     if (!insideShell) return { leafId: "a3", entries: [] };
     return Agent.getEntries(id);
   },
@@ -245,6 +246,7 @@ export const api = {
     return Agent.clone(id);
   },
   async navigateTree(id: string, entryId: string, summarize: boolean): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockNavigateTree(id, entryId);
     if (!insideShell) return;
     await Agent.navigateTree(id, entryId, summarize);
   },
