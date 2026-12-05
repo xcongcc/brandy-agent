@@ -398,8 +398,15 @@ test("shows compact Markdown actions on hover and keyboard focus", async ({ page
   const originalWidth = (await chart.boundingBox())!.width;
   await fullscreen.getByRole("button", { name: "Zoom in" }).click();
   await expect.poll(async () => (await chart.boundingBox())!.width).toBeGreaterThan(originalWidth);
+  await fullscreen.getByRole("button", { name: "Reset zoom and pan" }).click();
+  await expect
+    .poll(async () => Math.round((await chart.boundingBox())!.width))
+    .toBe(Math.round(originalWidth));
   await page.keyboard.press("Escape");
   await expect(fullscreen).toHaveCount(0);
+  await expect(
+    diagramBody.getByRole("img", { name: "Mermaid chart" }).locator("svg"),
+  ).toBeVisible();
 
   const table = main.locator('[data-streamdown="table-wrapper"]');
   await composer(page).focus();

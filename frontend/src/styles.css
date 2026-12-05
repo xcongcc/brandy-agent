@@ -569,6 +569,11 @@
   background: var(--surface);
 }
 
+/* WebKit resolves the fullscreen Mermaid SVG's auto width to zero. */
+[data-streamdown="mermaid-fullscreen"] [data-streamdown="mermaid"] [role="img"] > svg {
+  width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
