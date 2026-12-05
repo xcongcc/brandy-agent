@@ -310,6 +310,8 @@ The MCP smoke test opens **Manage MCP servers** to add, disable, re-enable, and 
 
 The send-failure smoke test wraps the preview page’s own `api.prompt` to reject the first request for an exact draft and restores the method afterward. It checks that the UI shows the injected error, retains the draft, and adds no matching user message. Retrying without editing clears the draft and adds exactly one matching user message. The test also counts exactly two matching API calls, so a duplicate queued behind the canned reply cannot pass. This test does not exercise desktop IPC or pi.
 
+The startup-rejection smoke test sends from the blank composer on a fresh preview page without clicking **New chat**. It rejects the first `api.startSession` call before forwarding it. The error appears, the draft remains, no user message is added, and no session starts or prompt is sent. The test holds the retry’s start call on a page-local promise and checks that the composer is disabled and no prompt is sent while startup is pending. Releasing startup must leave exactly two start attempts, one successful start, and one subsequent prompt with the returned session ID and original draft. Exactly one user message appears and the composer clears. The test restores both API methods and releases the gate even on failure. It does not exercise desktop IPC or pi.
+
 ```sh
 bun run test:smoke
 ```
