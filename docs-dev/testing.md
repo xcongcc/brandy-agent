@@ -416,6 +416,34 @@ Recorded measurements:
   - Median times: 367.7 → 304.5 ms (−17.2%) and 368.3 → 311.0 ms (−15.6%). Both workloads allocate about 351 → 12.4 MB/op and 171,000 → 4,100 allocations/op. Marker decodes remain 15/op.
   - Both variants return the same expected summaries and order across the 150-session fixtures. `TestIndexScanOrdinaryRecordAllocations` measures 4 allocations per in-memory prefix scan of 512 short records against a limit of 64; the baseline allocates 517 and fails. Long records, missing final newline, cancellation and prefix/tail boundaries are covered by session tests. The timings cover backend `List(150)`, not model/network latency, IPC or browser rendering. Allocation totals are not peak or resident memory.
 
+- Warm file search ranking, 2026-12-06.
+  - Baseline: `25cfe246`. `BenchmarkWarmFileSearch` generates 1,000, 10,000 and 50,000 synthetic paths in fixed shuffled order. `component` matches most paths, `RareWidget` matches about 1%, and `zzz` matches none. Both composer and Files tab limits (9 and 50) are covered. The cache is seeded outside the timer; each iteration calls `Service.Search` and retains the latest result.
+  - Machine: macOS arm64, Apple M5 Max, Go 1.27.4. Compile baseline and candidate separately with `go test -c -o <scratch>/<variant>.test ./internal/files` using the same benchmark on both. Run each with `-test.run '^$' -test.bench '^BenchmarkWarmFileSearch$' -test.benchmem -test.benchtime=100ms` in five pairs, alternating run order. Times (ms/op) are listed in pair order; allocation columns are medians.
+
+  | Paths/query/limit | Five samples (baseline → bounded) | Median ms/op | B/op | allocs/op |
+  | --- | --- | ---: | ---: | ---: |
+  | 1000/component/9 | 0.312/0.342/0.361/0.377/0.395 → 0.077/0.072/0.080/0.082/0.080 | 0.361 → 0.080 | 91,283 → 1,752 | 36 → 23 |
+  | 1000/component/50 | 0.305/0.349/0.372/0.382/0.388 → 0.082/0.082/0.088/0.096/0.089 | 0.372 → 0.088 | 92,768 → 4,923 | 36 → 23 |
+  | 1000/RareWidget/9 | 0.109/0.121/0.127/0.129/0.131 → 0.119/0.120/0.129/0.144/0.128 | 0.127 → 0.128 | 18,800 → 17,757 | 1,030 → 1,023 |
+  | 1000/RareWidget/50 | 0.114/0.120/0.128/0.129/0.130 → 0.120/0.128/0.130/0.143/0.129 | 0.128 → 0.129 | 18,800 → 19,416 | 1,030 → 1,023 |
+  | 1000/zzz/9 | 0.086/0.090/0.097/0.098/0.100 → 0.092/0.091/0.099/0.108/0.103 | 0.097 → 0.099 | 1,064 → 1,064 | 21 → 21 |
+  | 1000/zzz/50 | 0.087/0.091/0.092/0.099/0.092 → 0.091/0.091/0.099/0.108/0.098 | 0.092 → 0.098 | 1,064 → 1,064 | 21 → 21 |
+  | 10000/component/9 | 6.269/5.953/6.332/6.483/6.559 → 0.676/0.694/0.760/0.838/0.740 | 6.332 → 0.740 | 1,850,461 → 7,872 | 214 → 193 |
+  | 10000/component/50 | 6.422/5.946/6.386/6.504/5.820 → 0.699/0.709/0.728/0.896/0.716 | 6.386 → 0.716 | 1,851,972 → 11,040 | 214 → 193 |
+  | 10000/RareWidget/9 | 1.345/1.212/1.270/1.297/1.203 → 1.206/1.186/1.177/1.426/1.232 | 1.270 → 1.206 | 179,544 → 167,873 | 10,203 → 10,193 |
+  | 10000/RareWidget/50 | 1.317/1.214/1.240/1.291/1.228 → 1.212/1.198/1.220/1.441/1.233 | 1.240 → 1.220 | 181,048 → 171,040 | 10,203 → 10,193 |
+  | 10000/zzz/9 | 0.987/0.958/0.905/0.973/0.968 → 0.899/0.899/0.910/1.076/0.921 | 0.968 → 0.910 | 7,184 → 7,184 | 191 → 191 |
+  | 10000/zzz/50 | 0.981/0.980/0.906/0.918/0.961 → 0.910/0.899/0.899/0.976/0.907 | 0.961 → 0.907 | 7,200 → 7,200 | 191 → 191 |
+  | 50000/component/9 | 48.795/49.649/51.041/47.645/49.872 → 3.531/3.545/3.564/3.912/3.658 | 49.649 → 3.564 | 11,003,128 → 34,656 | 965 → 937 |
+  | 50000/component/50 | 49.017/49.596/56.113/48.888/49.708 → 3.521/3.584/3.770/3.890/3.718 | 49.596 → 3.718 | 11,004,632 → 37,824 | 965 → 937 |
+  | 50000/RareWidget/9 | 6.811/6.701/7.087/6.666/6.857 → 6.298/6.162/6.436/6.696/6.444 | 6.811 → 6.436 | 883,192 → 834,656 | 50,949 → 50,937 |
+  | 50000/RareWidget/50 | 6.876/6.586/7.171/7.303/6.825 → 6.320/6.221/6.567/6.720/6.632 | 6.876 → 6.567 | 884,696 → 837,824 | 50,949 → 50,937 |
+  | 50000/zzz/9 | 5.030/4.741/5.009/5.047/5.041 → 4.767/4.631/5.525/5.020/4.824 | 5.030 → 4.824 | 33,968 → 33,968 | 935 → 935 |
+  | 50000/zzz/50 | 5.061/4.800/5.374/4.987/5.049 → 4.775/4.628/5.575/5.013/4.846 | 5.049 → 4.846 | 33,984 → 33,984 | 935 → 935 |
+
+  - Bounded sorted retention removes the full match allocation and sort. The 50,000-path broad query falls from about 50 to 3.6–3.7 ms. Selective and no-match queries remain dominated by scoring; the broad query at 1,000 paths saves less than 0.3 ms. Timings exclude indexing, IPC and rendering; allocation totals are not peak or resident memory.
+  - `TestSearchRankingEquivalence` compares complete ordered hits against full sorting, including ties, duplicate paths, case, whitespace, and default or invalid limits. `TestSearchBoundedRankingAllocations` searches 10,000 lowercase matching paths with limits 9 and 50. Its budget is 16 allocations/search, independent of time. The candidate allocates 5 for both limits; restoring the baseline search allocates 27 and 26 and fails.
+
 - Earlier history pages (ADR-031, #215), 2026-12-05.
   - Data: `BenchmarkOrdinaryEarlier` generates 650 turns (2,600 messages) with user and assistant text and paired tool calls and results. `scale8` repeats the text and result payloads eight times while keeping the turn count fixed.
   - Machine: macOS arm64, Apple M5 Max, Go 1.27.4. Warm page cache; fixture generation and acquisition of the initial cursor are outside the timer. The timed `ReadEarlier` includes file open, cursor validation, branch traversal, and page construction. The benchmark retains the latest page result.
