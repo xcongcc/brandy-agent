@@ -293,6 +293,320 @@ test("retries the first send after a rejected preview session start", async ({ p
   }
 });
 
+test("shows compact Markdown actions on hover and keyboard focus", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1101, height: 850 });
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await page.locator('[data-panel-toggle="changes"]').click();
+  const short = page.locator('[data-streamdown="code-block"]').filter({
+    hasText: "invalidate(event.path)",
+  });
+  const shortActions = short.locator('[data-streamdown="code-block-actions"]');
+  const shortBody = short.locator('[data-streamdown="code-block-body"]');
+
+  async function checkOverlay(block: Locator, toolbar: Locator, body: Locator) {
+    await block.scrollIntoViewIfNeeded();
+    await page.mouse.move(1, 1);
+    await expect(toolbar).toHaveCSS("opacity", "0");
+    const before = await body.boundingBox();
+    const blockBefore = await block.boundingBox();
+    const tools = (await toolbar.boundingBox())!;
+    expect(before).not.toBeNull();
+    expect(tools.y).toBeCloseTo(before!.y, 0);
+    expect(tools.x + tools.width).toBeLessThanOrEqual(before!.x + before!.width + 1);
+    expect(
+      await body.evaluate((el, box) => {
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return hit !== null && el.contains(hit);
+      }, tools),
+    ).toBe(true);
+    await block.hover();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await expect(toolbar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(toolbar).toHaveCSS("border-top-width", "0px");
+    expect(await body.boundingBox()).toEqual(before);
+    expect(await block.boundingBox()).toEqual(blockBefore);
+    await page.mouse.move(1, 1);
+    await expect(toolbar).toHaveCSS("opacity", "0");
+  }
+
+  // Wait for real highlighting, not the raw fallback that also renders token spans.
+  await expect(
+    shortBody
+      .locator('code > span:has(> span:not([style*="--sdm-c: inherit"]))')
+      .filter({ hasText: "invalidate(event.path)" }),
+  ).toBeVisible();
+  await checkOverlay(short, shortActions, shortBody);
+  const download = short.getByRole("button", { name: "Download file" });
+  const copy = short.getByRole("button", { name: "Copy code" });
+  await download.focus();
+  await page.keyboard.press("Tab");
+  await expect(copy).toBeFocused();
+  await expect(shortActions).toHaveCSS("opacity", "1");
+  await page.evaluate(() => navigator.clipboard.writeText("before code copy"));
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("invalidate(event.path)");
+  const file = page.waitForEvent("download");
+  await download.click();
+  expect(await (await file).failure()).toBeNull();
+  await composer(page).focus();
+  await page.mouse.move(1, 1);
+  await expect(shortActions).toHaveCSS("opacity", "0");
+
+  const main = page.getByRole("main");
+  await composer(page).fill("Check the rename path again");
+  await composer(page).press("Enter");
+  await expect(main.getByText("Working", { exact: true })).toBeVisible();
+  await expect(
+    main.locator('[data-streamdown="code-block"][data-language="go"][data-incomplete]'),
+  ).toHaveCSS("display", "grid");
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const diagram = main.locator('[data-streamdown="mermaid-block"]');
+  const diagramBody = diagram.locator(":scope > :last-child");
+  await expect(diagramBody.getByRole("img", { name: "Mermaid chart" }).locator("svg")).toBeVisible({
+    timeout: 30_000,
+  });
+  await checkOverlay(
+    diagram,
+    diagram.locator('[data-streamdown="mermaid-block-actions"]'),
+    diagramBody,
+  );
+  await page.evaluate(() => navigator.clipboard.writeText("before diagram copy"));
+  await diagram.getByRole("button", { name: "Download diagram", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(diagram.getByRole("button", { name: "Copy code" })).toBeFocused();
+  await expect(diagram.locator('[data-streamdown="mermaid-block-actions"]')).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("flowchart LR");
+  await diagram.getByRole("button", { name: "Download diagram", exact: true }).click();
+  const diagramFile = page.waitForEvent("download");
+  await diagram.getByRole("button", { name: "Download diagram as MMD" }).click();
+  expect(await (await diagramFile).failure()).toBeNull();
+  await diagram.getByRole("button", { name: "View full screen" }).click();
+  const fullscreen = page.getByRole("dialog", { name: "View full screen" });
+  const chart = fullscreen.getByRole("img", { name: "Mermaid chart" }).locator("svg");
+  await expect(chart).toBeVisible();
+  const originalWidth = (await chart.boundingBox())!.width;
+  await fullscreen.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(async () => (await chart.boundingBox())!.width).toBeGreaterThan(originalWidth);
+  await page.keyboard.press("Escape");
+  await expect(fullscreen).toHaveCount(0);
+
+  const table = main.locator('[data-streamdown="table-wrapper"]');
+  await composer(page).focus();
+  await checkOverlay(
+    table,
+    table.locator(":scope > :first-child"),
+    table.locator(":scope > :last-child"),
+  );
+  await page.evaluate(() => navigator.clipboard.writeText("before table copy"));
+  const tableCopy = table.getByRole("button", { name: "Copy table", exact: true });
+  await tableCopy.focus();
+  await expect(table.locator(":scope > :first-child")).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await table.getByRole("button", { name: "CSV", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("Cache result");
+  await table.getByRole("button", { name: "Download table", exact: true }).click();
+  const tableFile = page.waitForEvent("download");
+  await table.getByRole("button", { name: "CSV", exact: true }).click();
+  expect(await (await tableFile).failure()).toBeNull();
+  await table.getByRole("button", { name: "View full screen" }).click();
+  const fullTable = fullscreen.locator('[data-streamdown="table-wrapper"]');
+  await expect(fullTable).toBeVisible();
+  await expect(fullTable.locator(":scope > :first-child")).toHaveCSS("position", "static");
+  await page.keyboard.press("Escape");
+  await expect(fullscreen).toHaveCount(0);
+  await expect(table.locator(":scope > :first-child")).toHaveCSS("position", "absolute");
+
+  await page.locator('[data-panel-toggle="changes"]').click();
+  await page.locator('[data-panel-toggle="sidebar"]').click();
+  await page.setViewportSize({ width: 344, height: 850 });
+  await composer(page).focus();
+  await checkOverlay(
+    diagram,
+    diagram.locator('[data-streamdown="mermaid-block-actions"]'),
+    diagramBody,
+  );
+  await checkOverlay(
+    table,
+    table.locator(":scope > :first-child"),
+    table.locator(":scope > :last-child"),
+  );
+});
+
+test("keeps compact Markdown actions usable with long code and narrow zoomed content", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 344, height: 850 });
+  await page.goto(`${start}&ui=22`);
+  await expect(composer(page)).toBeVisible();
+  const fixture = [
+    "```ts",
+    "const highlightReady = 1;",
+    "```",
+    "",
+    "```synthetic-long-language-identifier-for-issue-176",
+    ...Array.from({ length: 70 }, (_, i) => `line ${i}: ${"long text ".repeat(20)}`),
+    "```",
+    "",
+    "```",
+    "Plain code without a language",
+    "```",
+    "",
+    "| Long column one | Long column two | Long column three | Long column four |",
+    "| --- | --- | --- | --- |",
+    "| unbreakable-first-column | unbreakable-second-column | unbreakable-third-column | unbreakable-fourth-column |",
+    "",
+    `![Fixture](${new URL("/markdown-fixture.svg", page.url())})`,
+  ].join("\n");
+  await page.route("**/markdown-fixture.svg", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="150" height="100"><rect width="150" height="100" fill="gray"/></svg>',
+    }),
+  );
+  const probe = await page.evaluateHandle(
+    async ({ moduleUrl, fixture }) => {
+      type Api = typeof import("../src/lib/api").api;
+      type AgentMessage = import("../src/lib/pi-types").AgentMessage;
+      const { api } = (await import(moduleUrl)) as { api: Pick<Api, "readSession"> };
+      const { readSession } = api;
+      api.readSession = async (path, signal) => {
+        const transcript = await readSession.call(api, path, signal);
+        // Use the normal preview history and replace only its final answer.
+        return {
+          ...transcript,
+          entries: transcript.entries.map((entry) =>
+            entry.id === transcript.leafId && entry.role === "assistant"
+              ? {
+                  ...entry,
+                  message: {
+                    ...(entry.message as AgentMessage),
+                    content: [{ type: "text", text: fixture }],
+                  },
+                }
+              : entry,
+          ),
+        };
+      };
+      return () => {
+        api.readSession = readSession;
+      };
+    },
+    { moduleUrl: "/src/lib/api.ts", fixture },
+  );
+  try {
+    await page.locator('[data-panel-toggle="sidebar"]').click();
+    await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+    const plain = page
+      .locator('[data-streamdown="code-block"]')
+      .filter({ hasText: "Plain code without a language" });
+    const long = page.locator('[data-streamdown="code-block"]').filter({ hasText: "line 69:" });
+    const body = long.locator('[data-streamdown="code-block-body"]');
+    const header = long.locator('[data-streamdown="code-block-header"]');
+    const label = header.locator("span");
+    const actions = long.locator('[data-streamdown="code-block-actions"]');
+    await expect(page.getByRole("main").getByText("Ready", { exact: true })).toBeVisible();
+    // The unknown language is highlighted as text; only the raw fallback has --sdm-c: inherit.
+    await expect(
+      body
+        .locator('code > span > span:not([style*="--sdm-c: inherit"])')
+        .filter({ hasText: "line 69:" }),
+    ).toBeVisible();
+    await long.hover({ position: { x: 20, y: 20 } });
+    await expect(actions).toHaveCSS("opacity", "1");
+    await expect(label).toHaveCSS("text-overflow", "ellipsis");
+    expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const labelBox = (await header.boundingBox())!;
+    const actionsBox = (await actions.boundingBox())!;
+    const bodyBox = (await body.boundingBox())!;
+    expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(actionsBox.x);
+    expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(bodyBox.x + bodyBox.width + 1);
+    const scroll = await body.evaluate(async (el) => {
+      el.scrollTo({ left: 50, top: 50 });
+      // Let the renderer commit the scrolling before changing hover state.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      return { left: el.scrollLeft, top: el.scrollTop, maxHeight: getComputedStyle(el).maxHeight };
+    });
+    expect(scroll.left).toBeGreaterThan(0);
+    expect(scroll.top).toBeGreaterThan(0);
+    expect(scroll.maxHeight).toBe("420px");
+    await page.mouse.move(1, 1);
+    await expect(actions).toHaveCSS("opacity", "0");
+    expect(await body.evaluate((el) => [el.scrollLeft, el.scrollTop])).toEqual([
+      scroll.left,
+      scroll.top,
+    ]);
+
+    await plain.hover();
+    await expect(plain.locator('[data-streamdown="code-block-actions"]')).toHaveCSS("opacity", "1");
+    const table = page
+      .locator('[data-streamdown="table-wrapper"]')
+      .filter({ hasText: "Long column one" });
+    await table.hover();
+    const tableBody = table.locator(":scope > :last-child");
+    expect(
+      await tableBody.evaluate((el) => {
+        el.scrollLeft = 50;
+        return el.scrollLeft;
+      }),
+    ).toBeGreaterThan(0);
+    const image = page
+      .locator('[data-streamdown="image-wrapper"]')
+      .filter({ has: page.getByRole("img", { name: "Fixture" }) });
+    await image.scrollIntoViewIfNeeded();
+    const imageButton = image.getByRole("button", { name: "Download image" });
+    await expect(imageButton).toHaveCSS("position", "absolute");
+    await image.hover();
+    await expect(imageButton).toHaveCSS("opacity", "1");
+    const imageFile = page.waitForEvent("download");
+    await imageButton.click();
+    expect(await (await imageFile).failure()).toBeNull();
+  } finally {
+    await probe.evaluate((restore) => restore());
+    await probe.dispose();
+  }
+});
+
+test.describe("non-hover Markdown controls", () => {
+  test.use({ hasTouch: true });
+
+  test("keeps code actions visible without a mouse, including Chinese labels", async ({ page }) => {
+    await page.goto("/?platform=linux&lang=zh");
+    await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+    const block = page
+      .locator('[data-streamdown="code-block"]')
+      .filter({ hasText: "invalidate(event.path)" });
+    await block.scrollIntoViewIfNeeded();
+    await expect(block.locator('[data-streamdown="code-block-actions"]')).toHaveCSS("opacity", "1");
+    await expect(block.getByRole("button", { name: "复制代码" })).toBeVisible();
+    await expect(block.getByRole("button", { name: "下载文件" })).toBeVisible();
+    const input = page.getByRole("textbox", { name: "让 pi 检查、修改或解释…" });
+    await input.fill("Check the rename path again");
+    await input.press("Enter");
+    const main = page.getByRole("main");
+    await expect(main.getByText("运行中", { exact: true })).toBeVisible();
+    await expect(main.getByText("就绪", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const diagram = main.locator('[data-streamdown="mermaid-block-actions"]');
+    await expect(diagram).toHaveCSS("opacity", "1");
+    await expect(diagram.getByRole("button", { name: "下载图表" })).toBeVisible();
+    const table = main.locator('[data-streamdown="table-wrapper"] > :first-child');
+    await expect(table).toHaveCSS("opacity", "1");
+    await expect(table.getByRole("button", { name: "复制表格" })).toBeVisible();
+  });
+});
+
 test("renames and deletes a chat in mock history", async ({ page }) => {
   const original = "Fix cache invalidation on rename";
   const renamed = "Review cache history";

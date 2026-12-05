@@ -9,6 +9,7 @@ The entries describe release contents, not whether installers have been publishe
 - Custom models can declare image input. Fetching a provider's models pre-fills
   it from the modalities the provider declares, and the composer warns when an
   image is attached to a model that declares text input only.
+- Compact hover and keyboard-accessible controls for Markdown code blocks, Mermaid diagrams, and tables.
 
 ## 0.1.0
 

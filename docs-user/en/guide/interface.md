@@ -37,7 +37,7 @@ A running session keeps the Working label. A session that waits for an approval 
 The transcript shows the current session.
 
 - User messages appear as bubbles.
-- Assistant messages support Markdown, tables, code blocks, math, and Mermaid diagrams.
+- Assistant messages support Markdown, tables, code blocks, math, and Mermaid diagrams. Hover over a code block, diagram, or table, or move focus into it with Tab, to reveal its actions at the top right. Move the pointer and focus away to read the full content. On devices without hover, the actions stay visible.
 - Thinking blocks are collapsed by default. Click the title to expand one. The
   title shows an approximate duration. Intermediate text that belongs to a tool
   step is inside that thinking block.

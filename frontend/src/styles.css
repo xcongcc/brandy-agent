@@ -455,6 +455,107 @@
   font-size: var(--code-font-size);
 }
 
+/* Overlay the Streamdown header and actions on the body without reserving a row. */
+.streamdown-scope
+  :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]):has(
+    > div > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])
+  ) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(8rem) auto;
+  gap: 0;
+
+  > :first-child {
+    grid-area: 1 / 2;
+    align-self: start;
+    min-width: 0;
+    padding-inline: 0.25rem;
+    z-index: 10;
+    color: var(--faint);
+
+    > span {
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    &:has(> span:empty) {
+      display: none;
+    }
+  }
+
+  > div:has(
+      > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])
+    ) {
+    position: static;
+    grid-area: 1 / 3;
+    align-self: start;
+
+    > div {
+      gap: 0.125rem;
+      padding: 0.25rem;
+      border: 0;
+      background: transparent;
+      backdrop-filter: none;
+    }
+  }
+
+  > :last-child {
+    grid-area: 1 / 1 / 2 / -1;
+    min-width: 0;
+  }
+}
+
+.streamdown-scope [data-streamdown="table-wrapper"]:has(> :first-child + div > table) {
+  position: relative;
+
+  > :first-child {
+    position: absolute;
+    inset-block-start: 0.5rem;
+    inset-inline-end: 0.5rem;
+    z-index: 10;
+    gap: 0.125rem;
+    padding: 0.25rem;
+  }
+}
+
+.streamdown-scope
+  :is(
+    [data-streamdown="code-block-actions"],
+    [data-streamdown="mermaid-block-actions"],
+    [data-streamdown="table-wrapper"]:has(> :first-child + div > table) > :first-child
+  ) {
+  > button,
+  > div > button {
+    border-radius: var(--radius-sm);
+
+    &:hover,
+    &:focus-visible {
+      background: var(--surface-3);
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .streamdown-scope
+    :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]):has(
+      > div > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])
+    ):not(:hover, :focus-within) {
+    > :not(:last-child),
+    > :not(:last-child) > * {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+
+  .streamdown-scope
+    [data-streamdown="table-wrapper"]:has(> :first-child + div > table):not(:hover, :focus-within)
+    > :first-child {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 .code-text {
   font-size: var(--code-font-size);
 }
