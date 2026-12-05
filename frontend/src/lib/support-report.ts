@@ -15,6 +15,7 @@ export function supportReport(diag: Diagnostics | null, errors: UiErrorRecord[])
         `data: ${diag.dataDir}`,
         `settings: ${diag.settings}`,
         `pi: ${diag.pi.path ?? "not found"} ${diag.pi.version ?? ""}`,
+        `pi status: ${diag.pi.checking ? "checking" : !diag.pi.found ? "not found" : diag.pi.compatible ? "compatible" : "incompatible"}`,
         diag.settingsError ? `settings error: ${diag.settingsError}` : "",
         diag.settingsBackup ? `settings backup: ${diag.settingsBackup}` : "",
         ...diag.notes,
