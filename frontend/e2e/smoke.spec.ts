@@ -396,6 +396,12 @@ test("shows compact Markdown actions on hover and keyboard focus", async ({ page
   const diagramFile = page.waitForEvent("download");
   await diagram.getByRole("button", { name: "Download diagram as MMD" }).click();
   expect(await (await diagramFile).failure()).toBeNull();
+  await expect(diagram.getByRole("button", { name: "Download diagram as MMD" })).toBeHidden();
+  await diagram.hover();
+  await expect(diagram.locator('[data-streamdown="mermaid-block-actions"]')).toHaveCSS(
+    "opacity",
+    "1",
+  );
   await diagram.getByRole("button", { name: "View full screen" }).click();
   const fullscreen = page.getByRole("dialog", { name: "View full screen" });
   const chart = fullscreen.getByRole("img", { name: "Mermaid chart" }).locator("svg");
