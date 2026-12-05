@@ -76,7 +76,7 @@ func TestNothingIsDeliveredAfterExit(t *testing.T) {
 	record := func(raw []byte) { delivered = append(delivered, string(raw)) }
 	p := &process{
 		done:    make(chan struct{}),
-		pending: map[string]chan Response{},
+		pending: map[string]pendingResponse{},
 		opts:    processOptions{onRecord: record, onUI: record, onDiagnostic: m.diagnostics.record},
 	}
 	close(p.done)

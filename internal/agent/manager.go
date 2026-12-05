@@ -760,22 +760,38 @@ func (m *Manager) Prompt(ctx context.Context, req PromptRequest) (PromptResult, 
 	if req.Behavior != "" {
 		command["streamingBehavior"] = req.Behavior
 	}
-	resp, err := m.call(ctx, req.SessionID, command, 30*time.Second)
+	m.mu.Lock()
+	s := m.sessions[req.SessionID]
+	m.mu.Unlock()
+	if s == nil {
+		return PromptResult{}, ErrNoSession
+	}
+	command["_timeout"] = 30 * time.Second
+	resp, err := s.proc.callObserved(ctx, command, func(resp Response) {
+		if !resp.Success {
+			return
+		}
+		disposition := promptDisposition(resp)
+		if disposition == "started" || disposition == "queued" {
+			m.mu.Lock()
+			if m.sessions[req.SessionID] == s {
+				s.info.Streaming = true
+			}
+			m.mu.Unlock()
+		}
+	})
 	if err != nil {
 		return PromptResult{}, err
 	}
+	return PromptResult{Disposition: promptDisposition(resp)}, nil
+}
+
+func promptDisposition(resp Response) string {
 	var data struct {
 		Disposition string `json:"disposition"`
 	}
 	_ = json.Unmarshal(resp.Data, &data)
-	if data.Disposition == "started" || data.Disposition == "queued" {
-		m.mu.Lock()
-		if s := m.sessions[req.SessionID]; s != nil {
-			s.info.Streaming = true
-		}
-		m.mu.Unlock()
-	}
-	return PromptResult{Disposition: data.Disposition}, nil
+	return data.Disposition
 }
 
 // Abort stops the current operation.
