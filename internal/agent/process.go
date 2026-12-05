@@ -51,6 +51,11 @@ type processOptions struct {
 	recordLimit int
 }
 
+type pendingResponse struct {
+	ch      chan Response
+	observe func(Response)
+}
+
 type process struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
@@ -68,7 +73,7 @@ type process struct {
 	deliverMu sync.Mutex
 
 	pendingMu sync.Mutex
-	pending   map[string]chan Response
+	pending   map[string]pendingResponse
 	nextID    atomic.Uint64
 
 	done    chan struct{}
@@ -128,7 +133,7 @@ func startProcess(opts processOptions) (*process, error) {
 		stderr:     stderrR,
 		stdoutDone: make(chan struct{}),
 		stderrDone: make(chan struct{}),
-		pending:    map[string]chan Response{},
+		pending:    map[string]pendingResponse{},
 		done:       make(chan struct{}),
 		opts:       opts,
 	}
@@ -269,16 +274,19 @@ func (p *process) dispatch(raw []byte) {
 			return
 		}
 		p.pendingMu.Lock()
-		ch := p.pending[resp.ID]
-		if ch != nil {
+		pending, ok := p.pending[resp.ID]
+		if ok {
 			delete(p.pending, resp.ID)
 		}
 		p.pendingMu.Unlock()
 		if p.opts.onResponse != nil {
 			p.opts.onResponse()
 		}
-		if ch != nil {
-			ch <- resp
+		if ok {
+			if pending.observe != nil {
+				p.deliver(func([]byte) { pending.observe(resp) }, raw)
+			}
+			pending.ch <- resp
 		}
 		return
 	case "extension_ui_request":
@@ -375,6 +383,11 @@ func (p *process) stopCause() error {
 // response, so it measures pi, not the host's encoding work. Its cause names
 // the command and wraps context.DeadlineExceeded.
 func (p *process) call(ctx context.Context, command map[string]any) (Response, error) {
+	return p.callObserved(ctx, command, nil)
+}
+
+// callObserved observes a correlated response in reader order before publishing it.
+func (p *process) callObserved(ctx context.Context, command map[string]any, observe func(Response)) (Response, error) {
 	if _, ok := command["type"]; !ok {
 		return Response{}, errors.New("command has no type")
 	}
@@ -393,7 +406,7 @@ func (p *process) call(ctx context.Context, command map[string]any) (Response, e
 	defer cancel()
 	ch := make(chan Response, 1)
 	p.pendingMu.Lock()
-	p.pending[id] = ch
+	p.pending[id] = pendingResponse{ch: ch, observe: observe}
 	p.pendingMu.Unlock()
 	cleanup := func() {
 		p.pendingMu.Lock()

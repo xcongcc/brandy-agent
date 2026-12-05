@@ -538,6 +538,86 @@ func TestManagerCommandDeadlineStartsAfterEncoding(t *testing.T) {
 	waitProcessGone(t, p, exitRan)
 }
 
+// postForwardWriter holds Write after the complete frame reaches pi.
+type postForwardWriter struct {
+	io.WriteCloser
+	release chan struct{}
+}
+
+func (w *postForwardWriter) Write(b []byte) (int, error) {
+	n, err := w.WriteCloser.Write(b)
+	<-w.release
+	return n, err
+}
+
+func TestPromptResponseReaderOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, disposition string
+		response          pitest.Step
+		settled, rejected bool
+	}{
+		{"started settled", "started", pitest.Reply(`{"disposition":"started"}`), true, false},
+		{"queued settled", "queued", pitest.Reply(`{"disposition":"queued"}`), true, false},
+		{"started", "started", pitest.Reply(`{"disposition":"started"}`), false, false},
+		{"queued", "queued", pitest.Reply(`{"disposition":"queued"}`), false, false},
+		{"rejected", "", pitest.Reject("synthetic rejection"), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const marker = `{"type":"prompt_response_seen"}`
+			steps := []pitest.Step{tc.response}
+			if tc.settled {
+				steps = append(steps, pitest.Emit(`{"type":"agent_settled"}`))
+			}
+			steps = append(steps, pitest.Emit(marker))
+			m, log := newFakeManager(t, pitest.Script{Sequence: []pitest.Program{{Rules: []pitest.Rule{
+				pitest.On("get_state", pitest.Reply(`{}`)),
+				pitest.On("prompt", steps...),
+			}}}})
+			p, exitRan := startSession(t, m, "prompt-order")
+			release := make(chan struct{})
+			p.stdin = &postForwardWriter{WriteCloser: p.stdin, release: release}
+			var once sync.Once
+			open := func() { once.Do(func() { close(release) }) }
+			defer open()
+			var result PromptResult
+			finished := make(chan error, 1)
+			go func() {
+				var err error
+				result, err = m.Prompt(t.Context(), PromptRequest{SessionID: "prompt-order", Message: "synthetic"})
+				finished <- err
+			}()
+			log.waitFor(t, "reader marker", isRecord("prompt-order", marker))
+			select {
+			case err := <-finished:
+				t.Fatalf("Prompt returned before writer released: %v", err)
+			default:
+			}
+			want := 0
+			if !tc.settled && !tc.rejected {
+				want = 1
+			}
+			if got := RunningCount(m); got != want {
+				t.Errorf("RunningCount before Prompt return = %d, want %d", got, want)
+			}
+			open()
+			err := waitResult(t, "Prompt", finished)
+			if tc.rejected {
+				var rejection *ErrCommand
+				if !errors.As(err, &rejection) || rejection.Message != "synthetic rejection" {
+					t.Errorf("Prompt rejection = %v", err)
+				}
+			} else if err != nil || result.Disposition != tc.disposition {
+				t.Errorf("Prompt = %+v, %v", result, err)
+			}
+			if got := RunningCount(m); got != want {
+				t.Errorf("RunningCount after Prompt return = %d, want %d", got, want)
+			}
+			m.Close("prompt-order")
+			waitProcessGone(t, p, exitRan)
+		})
+	}
+}
+
 // streamingPi starts a run on prompt and stays in it.
 var streamingPi = pitest.Program{Rules: []pitest.Rule{
 	pitest.On("get_state", pitest.Reply(`{}`)),
