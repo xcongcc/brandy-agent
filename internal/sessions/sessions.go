@@ -1051,7 +1051,18 @@ func indexRunes(haystack, needle []rune) int {
 	return -1
 }
 
+type pageMessage struct {
+	Role       string          `json:"role"`
+	ToolCallID string          `json:"toolCallId"`
+	Content    json.RawMessage `json:"content"`
+	valid      bool
+}
+
 func displayEntry(re rawEntry) (Entry, bool) {
+	return displayEntryForPage(re, nil)
+}
+
+func displayEntryForPage(re rawEntry, page *pageMessage) (Entry, bool) {
 	e := Entry{ID: re.ID, ParentID: re.ParentID, Type: re.Type, Timestamp: re.Timestamp}
 	switch re.Type {
 	case "message":
@@ -1062,11 +1073,18 @@ func displayEntry(re rawEntry) (Entry, bool) {
 			return Entry{}, false
 		}
 		e.Message = jsonx.RawJSON(wrapper.Message)
-		var msg struct {
-			Role string `json:"role"`
-		}
-		if json.Unmarshal(wrapper.Message, &msg) == nil {
-			e.Role = msg.Role
+		if page != nil && json.Unmarshal(wrapper.Message, page) == nil {
+			page.valid = true
+			e.Role = page.Role
+		} else {
+			// Display only requires the role, even if the other fields cannot
+			// be decoded for page dependency tracking.
+			var msg struct {
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(wrapper.Message, &msg) == nil {
+				e.Role = msg.Role
+			}
 		}
 		if e.Role == "system" {
 			return Entry{}, false

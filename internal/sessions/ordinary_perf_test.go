@@ -51,7 +51,22 @@ func ordinaryFixture(t testing.TB, turns, scale int) string {
 }
 
 func TestOrdinaryPageDigest(t *testing.T) {
-	path := ordinaryFixture(t, 650, 1)
+	for _, tc := range []struct {
+		scale  int
+		digest string
+	}{
+		{1, "81f1ec174659eb1f2f885f804f87de28433e39cfb25dd8e18738f492eaa58b82"},
+		{8, "7b590c95901a1f1c6858b5818253a4e02b6dcb8197bd2562110b2a384ddfbfee"},
+	} {
+		t.Run(fmt.Sprintf("scale%d", tc.scale), func(t *testing.T) {
+			checkOrdinaryPageDigest(t, tc.scale, tc.digest)
+		})
+	}
+}
+
+func checkOrdinaryPageDigest(t *testing.T, scale int, want string) {
+	t.Helper()
+	path := ordinaryFixture(t, 650, scale)
 	tr, err := Read(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +92,9 @@ func TestOrdinaryPageDigest(t *testing.T) {
 	if n != 2600 {
 		t.Fatal(n)
 	}
-	t.Logf("pages digest %x", h.Sum(nil))
+	if got := fmt.Sprintf("%x", h.Sum(nil)); got != want {
+		t.Fatalf("pages digest = %s, want %s", got, want)
+	}
 }
 
 // A walk for an earlier page has no metadata to collect. Compare otherwise
@@ -98,6 +115,60 @@ func TestEarlierPageSkipsTodoDecoding(t *testing.T) {
 	t.Logf("allocations per visit: earlier=%g initial=%g", earlier, initial)
 	if earlier >= initial {
 		t.Fatalf("earlier-page visit did not skip metadata decoding: earlier=%g initial=%g", earlier, initial)
+	}
+}
+
+// Compare the production visit with separate display and tracking decodes of
+// the same ordinary user message. No dependency is open in either walk.
+func TestEarlierPageReusesMessageDecode(t *testing.T) {
+	re := rawEntry{Type: "message", ID: "e1", Raw: json.RawMessage(`{"type":"message","id":"e1","message":{"role":"user","content":"Ordinary synthetic text","toolCallId":""}}`)}
+	visit := func() []Entry {
+		w := walk{limits: pageLimits}
+		w.visit(re, 0, int64(len(re.Raw))+1)
+		return w.entries()
+	}
+	separate := func() []Entry {
+		w := walk{limits: pageLimits}
+		entry, ok := displayEntry(re)
+		if !ok {
+			return nil
+		}
+		var msg struct {
+			Role       string          `json:"role"`
+			ToolCallID string          `json:"toolCallId"`
+			Content    json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(entry.Message, &msg) != nil || msg.Role != "user" {
+			return nil
+		}
+		w.page = append(w.page, entry)
+		return w.entries()
+	}
+	if !reflect.DeepEqual(visit(), separate()) {
+		t.Fatal("shared decode changed the displayed message")
+	}
+	shared := testing.AllocsPerRun(100, func() { visit() })
+	independent := testing.AllocsPerRun(100, func() { separate() })
+	t.Logf("allocations per visit: shared=%g separate=%g", shared, independent)
+	if shared >= independent {
+		t.Fatalf("shared message decoding did not reduce allocations: shared=%g separate=%g", shared, independent)
+	}
+}
+
+func TestEarlierPageLegacyMessageDisplay(t *testing.T) {
+	// Older records may retain a numeric call ID on a user message. The
+	// message is displayed normally, but cannot settle an open dependency.
+	result := rawEntry{Type: "message", ID: "e2", Raw: json.RawMessage(`{"type":"message","id":"e2","message":{"role":"toolResult","toolCallId":"call1","content":"Sample result"}}`)}
+	legacy := rawEntry{Type: "message", ID: "e1", Raw: json.RawMessage(`{"type":"message","id":"e1","message":{"role":"user","toolCallId":1,"content":"Sample request"}}`)}
+	w := walk{limits: limits{entries: 1, bytes: 4096}}
+	w.visit(result, 100, int64(len(result.Raw))+1)
+	w.visit(legacy, 0, int64(len(legacy.Raw))+1)
+	entries := w.entries()
+	if len(entries) != 2 || entries[0].ID != legacy.ID || entries[0].Role != "user" || string(entries[0].Message) != `{"role":"user","toolCallId":1,"content":"Sample request"}` {
+		t.Fatalf("legacy message display changed: %+v", entries)
+	}
+	if !reflect.DeepEqual(w.needed, map[string]bool{"call1": true}) {
+		t.Fatalf("legacy message changed open dependencies: %v", w.needed)
 	}
 }
 

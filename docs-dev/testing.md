@@ -408,6 +408,35 @@ Recorded measurements:
   - Result: median scale1 6.78 → 5.69 ms/op, 3.39 → 3.16 MB allocated per operation, 17,630 → 8,630 allocations/op; scale8 13.86 → 11.06 ms/op, 7.26 → 7.14 MB, 9,416 → 4,626 allocations/op. The existing 1,000-message initial-page control was 4.63 → 4.63 ms/op. Five timing samples in run order (ms/op): scale1 7.409/7.344/6.729/6.761/6.782 → 5.892/5.808/5.657/5.684/5.694; scale8 13.924/13.864/13.902/13.748/13.334 → 11.063/11.286/10.984/11.062/10.996; initial 4.133/4.355/4.714/4.630/4.904 → 4.257/4.632/4.598/4.813/4.938.
   - `TestOrdinaryPageDigest` returned identical first and earlier page JSON (including cursors, excluding the temporary path), with SHA-256 `81f1ec174659eb1f2f885f804f87de28433e39cfb25dd8e18738f492eaa58b82`. The relative allocation regression test measures 7 allocations for an earlier-page visit and 16 for an initial-page visit; reverting the guard gives 16 for both and fails the test. These measurements cover backend pagination, not IPC or browser rendering, and allocation totals are not peak or resident memory.
 
+- Earlier history pages, shared message decoding (#230), 2026-12-05.
+  - Baseline: `cba00747`. Same synthetic 650-turn fixture, scale1/scale8, machine, Go version, and timed endpoint as above. Display and tool dependency tracking share message decoding without changing legacy message display rules.
+  - Command: compile each variant (`go test -c -o <scratch>/<variant>.test ./internal/sessions`) and run with `-test.run '^$' -test.bench '^BenchmarkOrdinaryEarlier$' -test.benchmem -test.benchtime=500ms`. Five paired samples alternate run order. Raw measurements:
+
+  |---|---|---|---:|---:|---:|
+  | 1 | 1 | base | 4583247 | 3160474 | 8629 |
+  | 1 | 1 | candidate | 4599575 | 3144871 | 7630 |
+  | 1 | 2 | candidate | 4163797 | 3144640 | 7629 |
+  | 1 | 2 | base | 5182060 | 3160605 | 8629 |
+  | 1 | 3 | base | 5235841 | 3160749 | 8630 |
+  | 1 | 3 | candidate | 4237873 | 3145171 | 7631 |
+  | 1 | 4 | candidate | 4100841 | 3144874 | 7630 |
+  | 1 | 4 | base | 5090106 | 3160741 | 8630 |
+  | 1 | 5 | base | 5114295 | 3160576 | 8629 |
+  | 1 | 5 | candidate | 4184053 | 3144854 | 7629 |
+  | 8 | 1 | base | 9281167 | 7144483 | 4627 |
+  | 8 | 1 | candidate | 8185974 | 7146662 | 4096 |
+  | 8 | 2 | candidate | 8107477 | 7146680 | 4096 |
+  | 8 | 2 | base | 9519941 | 7144831 | 4628 |
+  | 8 | 3 | base | 10636769 | 7144759 | 4627 |
+  | 8 | 3 | candidate | 7880016 | 7146186 | 4095 |
+  | 8 | 4 | candidate | 7694643 | 7146384 | 4095 |
+  | 8 | 4 | base | 10000045 | 7145026 | 4628 |
+  | 8 | 5 | base | 9970759 | 7144566 | 4627 |
+  | 8 | 5 | candidate | 8065800 | 7147031 | 4097 |
+
+  - Medians: scale1 5,114,295 → 4,184,053 ns/op (−18.2%), 3,160,605 → 3,144,871 B/op, 8,629 → 7,630 allocations/op; scale8 9,970,759 → 8,065,800 ns/op (−19.1%), 7,144,759 → 7,146,662 B/op, 4,627 → 4,096 allocations/op. Allocation totals are not peak or resident memory. IPC, browser, model, and network costs are excluded.
+  - Full page JSON and cursor digests match the baseline at both scales. The shared decode allocates 6 times versus 7 for separate decoding; reverting to the baseline gives 7 for both and fails the test. No timing gate.
+
 ## CI
 
 `.github/workflows/ci.yml` runs:
