@@ -127,7 +127,7 @@ The menu bar provides common actions:
 - Session: Find in chat, Stop run, Compact context, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
 - Help: Check for updates, pi documentation, mygo documentation.
 
-Windows and Linux use a window menu with the same text. Chinese mode does not translate native menus.
+Windows and Linux use a window menu with the same text. The menu bar follows the interface language. On macOS, menu items macOS adds itself (dictation, emoji, Services) switch the next time brandy starts.
 
 ## Next
 
