@@ -1177,3 +1177,12 @@ that covers only loaded entries says so.
 `TestFirstPageReadsSameBytesForAnyHistoryLength`,
 `TestPagesConcatenateToActiveBranch`, and `TestReadEarlierAfterRewrite` pin
 it.
+
+### P-107 — A download can leave the Markdown toolbar hidden
+**Evidence.** #219: the Chrome smoke intermittently failed after a successful
+Mermaid MMD download. When the download menu closed, the toolbar lost hover
+and focus, and the diagram SVG intercepted the full-screen click.
+**Rule.** After the download menu closes, hover the diagram explicitly and
+wait for the toolbar's computed `opacity` to reach `1` before clicking its
+full-screen button normally. Keep the download and full-screen assertions;
+do not force the click, sleep, or retry the test.
