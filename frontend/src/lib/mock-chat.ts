@@ -303,9 +303,31 @@ const EARLIER_TURNS = 8;
  * Reads the mock session like `Sessions.read` and `readAt`: an aborted read
  * rejects with the signal's reason.
  */
-export async function mockRead(path: string, signal: AbortSignal): Promise<Transcript> {
+export async function mockRead(
+  path: string,
+  signal: AbortSignal,
+  leafId = "",
+): Promise<Transcript> {
   if (signal.aborted) throw signal.reason;
-  return mockTranscript(path);
+  const transcript = mockTranscript(path);
+  if (!leafId || leafId === transcript.leafId) return transcript;
+
+  // Preview history uses fixed, linear pages rather than Go's byte/entry limits.
+  let page: Page = transcript;
+  for (;;) {
+    const index = page.entries.findIndex((entry) => entry.id === leafId);
+    if (index !== -1) {
+      return {
+        ...transcript,
+        leafId,
+        entries: page.entries.slice(0, index + 1),
+        earlier: page.earlier,
+      };
+    }
+    if (!page.earlier) break;
+    page = mockEarlierPage(page.earlier);
+  }
+  throw new Error("session leaf is not in the session file");
 }
 
 /**
@@ -322,6 +344,10 @@ export async function mockReadEarlier(
   const { summary, visibility } = sessionAt(path);
   if (visibility === "search" || cursor.header !== summary.id)
     throw new Error("session history changed");
+  return mockEarlierPage(cursor);
+}
+
+function mockEarlierPage(cursor: Cursor): Page {
   const page = cursor.offset;
   const entries: Entry[] = [];
   for (let i = 0; i < EARLIER_TURNS; i++) {

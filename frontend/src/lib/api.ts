@@ -225,7 +225,7 @@ export const api = {
   },
   /** Reads the newest page ending at `leafId`; aborting cancels the Go read. */
   async readSessionAt(path: string, leafId: string, signal: AbortSignal): Promise<Transcript> {
-    if (!insideShell && MOCK) return (await loadMock()).mockRead(path, signal);
+    if (!insideShell && MOCK) return (await loadMock()).mockRead(path, signal, leafId);
     return Sessions.readAt.with({ signal })(path, leafId);
   },
   async getTree(id: string): Promise<unknown> {
