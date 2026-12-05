@@ -50,7 +50,7 @@ Themes:
 - Four palettes ship: Amber (default), Graphite, Teal, and Ink.
 - Amber keeps warm neutral surfaces with an amber brand accent. Graphite uses cool neutrals with a steel blue accent. Teal uses cool neutrals with a deep teal accent. Ink is neutral gray with a near-black accent.
 - Each palette is tuned for light and dark separately. Palettes never invert, and switching one does not change layout.
-- Primary actions use the near-black primary surface, not the brand color. The brand color marks identity, active state, and focus.
+- Primary actions use the primary surface (near-black in light mode, near-white in dark mode), not the brand color. The brand color marks identity, active state, and focus.
 - Status colors (success, warning, danger) are independent of the palette.
 - The palette is stored with the other settings. Existing users keep Amber after an upgrade.
 
