@@ -69,7 +69,7 @@ With a screen reader, each message is announced with its author and time ("You, 
 
 Press `⌘F` (`Ctrl+F` on Windows and Linux), choose Session → Find in Chat… in the menu, or run Find in chat… from the command palette. A find bar opens at the top right of the conversation.
 
-- Search ignores case and covers the whole session, including messages that are scrolled far away.
+- Search ignores case and covers all loaded messages, including those outside the visible area. To search messages that have not yet been loaded, click **Load earlier**.
 - It searches what a message shows without expanding anything: user messages, assistant answers, branch summaries, and extension messages. Thinking blocks, text folded into a thinking block, and tool calls with their output are not searched.
 - Assistant answers are searched as their Markdown source. A word inside formatting such as `**bold**` is found; a search for Markdown syntax can find a message that shows no highlighted text.
 - The counter reads "2 of 5": the result is counted per message. Enter goes to the next message with a result and Shift+Enter to the previous one; both wrap around. The current message gets a tinted background, its first occurrence is scrolled into view (also inside a code block or table that scrolls on its own), and the other occurrences in the visible messages are highlighted.
