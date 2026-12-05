@@ -78,7 +78,10 @@ func ReadAt(ctx context.Context, path, leafID string) (Transcript, error) {
 	}
 	out.Path = abs
 	if out.ID != "" {
-		out.Name, out.FirstMessage = transcriptTitle(abs, out.Cwd, info)
+		out.Name, out.FirstMessage = transcriptTitle(ctx, abs, out.Cwd, info)
+	}
+	if err := ctx.Err(); err != nil {
+		return Transcript{}, err
 	}
 	return out, nil
 }
@@ -100,8 +103,8 @@ func ReadEarlier(ctx context.Context, path string, c Cursor) (Page, error) {
 
 // transcriptTitle returns the latest explicit name and the first user message
 // from the cached summary scan that the session list shares.
-func transcriptTitle(path, cwd string, info os.FileInfo) (name, first string) {
-	entry, err := cachedScan(path, cwd, info, true)
+func transcriptTitle(ctx context.Context, path, cwd string, info os.FileInfo) (name, first string) {
+	entry, err := cachedScanContext(ctx, path, cwd, info, true)
 	if err != nil {
 		return "", ""
 	}
