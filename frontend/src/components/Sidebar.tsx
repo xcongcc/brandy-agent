@@ -44,13 +44,60 @@ type SidebarChat = {
   key: string;
   path?: string;
   title: string;
-  meta: string;
   leading?: ReactNode;
   companion?: Known;
   active: boolean;
-  liveKey?: string;
-  summary?: Summary;
-};
+} & (
+  | { meta: string; liveKey: string; summary?: never }
+  | { summary: Summary; meta?: never; liveKey?: never }
+);
+
+function sidebarSession(session: ChatSession) {
+  return {
+    key: session.key,
+    cwd: session.cwd,
+    path: session.path,
+    name: session.name,
+    firstMessage: session.firstMessage,
+    companionId: session.companionId,
+    replacing: Boolean(session.replacement),
+    hasApp: Boolean(session.appId),
+    needsInput: session.dialogs.length > 0,
+    streaming: session.streaming,
+    status: session.status,
+  };
+}
+
+type SidebarSession = ReturnType<typeof sidebarSession>;
+
+function sameSidebarSession(row: SidebarSession, session: ChatSession) {
+  return (
+    row.key === session.key &&
+    row.cwd === session.cwd &&
+    row.path === session.path &&
+    row.name === session.name &&
+    row.firstMessage === session.firstMessage &&
+    row.companionId === session.companionId &&
+    row.replacing === Boolean(session.replacement) &&
+    row.hasApp === Boolean(session.appId) &&
+    row.needsInput === session.dialogs.length > 0 &&
+    row.streaming === session.streaming &&
+    row.status === session.status
+  );
+}
+
+function useSidebarSessions(sessions: ChatSession[]) {
+  const [rows, setRows] = useState(() => sessions.map(sidebarSession));
+  // React retries this render before its children render. Keep only row inputs,
+  // so a stream neither invalidates the nodes memo nor retains an old transcript.
+  if (
+    rows.length !== sessions.length ||
+    !sessions.every((session, index) => sameSidebarSession(rows[index]!, session))
+  ) {
+    setRows(sessions.map(sidebarSession));
+  }
+  return rows;
+}
 
 export function Sidebar({
   boot,
@@ -90,18 +137,19 @@ export function Sidebar({
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const term = query.trim().toLowerCase();
+  const sidebarSessions = useSidebarSessions(openSessions);
 
   const projects = useMemo(() => {
     const list = [...boot.recents];
     const known = new Set(list.map((project) => project.path));
-    for (const session of openSessions) {
+    for (const session of sidebarSessions) {
       if (!session.cwd || known.has(session.cwd)) continue;
       known.add(session.cwd);
       list.push(workspaceAt(session.cwd));
     }
     if (selected && !known.has(selected.path)) list.unshift(selected);
     return list;
-  }, [boot.recents, openSessions, selected]);
+  }, [boot.recents, sidebarSessions, selected]);
 
   const nodes = useMemo(() => {
     const profiles = new Map(companionProfiles?.map((profile) => [profile.id, profile]));
@@ -111,36 +159,35 @@ export function Sidebar({
       const indexedProfiles = new Map(
         summaries.map(({ path, companionId }) => [path, companionId]),
       );
-      const live = openSessions.filter((session) => session.cwd === project.path);
+      const live = sidebarSessions.filter((session) => session.cwd === project.path);
       const livePaths = new Set(live.map((session) => session.path).filter(Boolean));
       const chats: SidebarChat[] = [
         ...live.map((session) => ({
           key: session.key,
           path: session.path,
           title: sessionTitle(session),
-          companion: session.replacement
+          companion: session.replacing
             ? undefined
             : profileOf(
                 session.companionId ??
-                  (session.status === "loading" && session.path && !session.appId
+                  (session.status === "loading" && session.path && !session.hasApp
                     ? indexedProfiles.get(session.path)
                     : undefined),
               ),
-          meta:
-            session.dialogs.length > 0
-              ? t("Needs input")
-              : session.streaming
-                ? t("Working")
-                : session.status === "loading"
-                  ? t("Starting pi…")
-                  : session.status === "error" || session.status === "exited"
-                    ? t("Stopped")
-                    : t("Open"),
+          meta: session.needsInput
+            ? t("Needs input")
+            : session.streaming
+              ? t("Working")
+              : session.status === "loading"
+                ? t("Starting pi…")
+                : session.status === "error" || session.status === "exited"
+                  ? t("Stopped")
+                  : t("Open"),
           leading: (
             <span
               className={cn(
                 "size-1.5 shrink-0 rounded-full",
-                session.dialogs.length > 0
+                session.needsInput
                   ? "bg-warning pulse-soft"
                   : session.status === "error" || session.status === "exited"
                     ? "bg-danger"
@@ -161,7 +208,6 @@ export function Sidebar({
             key: summary.path,
             path: summary.path,
             title: summaryTitle(summary),
-            meta: relativeTime(summary.updatedAt),
             companion: profileOf(summary.companionId),
             active: false,
             summary,
@@ -169,7 +215,7 @@ export function Sidebar({
       ];
       return { project, chats };
     });
-  }, [activeKey, companionProfiles, openSessions, projectSessions, projects, boot.language]);
+  }, [activeKey, companionProfiles, sidebarSessions, projectSessions, projects, boot.language]);
 
   const visibleNodes = useMemo(() => {
     if (!term) return nodes;
@@ -191,11 +237,11 @@ export function Sidebar({
   const hasChats = allPaths.length > 0;
   const openCwds = useMemo(
     () =>
-      openSessions
+      sidebarSessions
         .map((session) => session.cwd)
         .sort()
         .join("\n"),
-    [openSessions],
+    [sidebarSessions],
   );
 
   useEffect(() => {
@@ -540,6 +586,10 @@ export function Sidebar({
                       <ul id={groupId} role="group" className="flex flex-col gap-0.5 py-0.5">
                         {chats.map((chat) => {
                           const chatKey = chatId(chat);
+                          // Saved ages depend on the clock, not the cached row inputs.
+                          const meta = chat.summary
+                            ? relativeTime(chat.summary.updatedAt)
+                            : chat.meta;
                           return (
                             <ChatRow
                               // A chat keeps its row (and focus) when opening turns
@@ -551,7 +601,7 @@ export function Sidebar({
                               tabStop={roving.tabStop === chatKey}
                               id={chat.path}
                               title={chat.title}
-                              meta={chat.meta}
+                              meta={meta}
                               leading={chat.leading}
                               companion={chat.companion}
                               active={chat.active}

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { mockBootstrap, mockListCompanions } from "../lib/mock";
 import type { SessionInfo } from "../mygo";
 import type { ExtensionDialog } from "../lib/pi-types";
+import * as sessionTitle from "../lib/session-title";
 import { useChat, type ChatSession } from "../store/chat";
 import { renderRoot } from "./root";
 
@@ -355,7 +356,7 @@ describe("panels and focus", () => {
 });
 
 describe("the docked sidebar", () => {
-  it("keeps focus on a chat row when opening the chat gives its session a new key", async () => {
+  beforeEach(() => {
     // A wide window: the sidebar docks and stays open after a choice.
     const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
@@ -366,6 +367,123 @@ describe("the docked sidebar", () => {
       if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
       else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
     });
+  });
+
+  it("keeps Alpha focused while Beta streams in the background", async () => {
+    const saved = {
+      path: "/work/saved.jsonl",
+      id: "saved",
+      title: "Saved chat",
+      cwd: "/work",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    const updatedAt = Date.parse(saved.updatedAt);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(updatedAt + 59_000);
+    onTestFinished(() => clock.mockRestore());
+    const listSessions = overrides.listSessions;
+    overrides.listSessions = async (cwd) => (cwd === saved.cwd ? [saved] : []);
+    onTestFinished(() => {
+      if (listSessions) overrides.listSessions = listSessions;
+      else delete overrides.listSessions;
+    });
+    const container = await mount();
+    const alpha = session("alpha", {
+      path: "/work/alpha.jsonl",
+      name: "Alpha",
+      draft: "Unsent in Alpha",
+    });
+    const beta = session("beta", { path: "/work/beta.jsonl", name: "Beta" });
+    await act(async () => useChat.setState({ activeKey: alpha.key, sessions: { alpha, beta } }));
+
+    const row = (path: string) =>
+      container.querySelector<HTMLElement>(`aside [data-tree-id="chat:${path}"]`)!;
+    const alphaRow = row(alpha.path!);
+    const betaRow = row(beta.path!);
+    const betaMeta = () => betaRow.querySelector('[id$="-meta"]')?.textContent;
+    const alphaComposer = composer();
+    expect(alphaComposer?.value).toBe(alpha.draft);
+    expect(alphaRow.getAttribute("aria-current")).toBe("true");
+    expect(betaMeta()).toBe("Open");
+    await act(async () => alphaRow.focus());
+    expect(document.activeElement).toBe(alphaRow);
+
+    const apply = useChat.getState().applyEvent;
+    const sessionId = beta.appId!;
+    await act(async () => apply({ sessionId, kind: "event", raw: { type: "agent_start" } }));
+    await act(async () =>
+      apply({
+        sessionId,
+        kind: "event",
+        raw: { type: "message_start", message: { role: "assistant", content: [] } },
+      }),
+    );
+    expect(betaMeta()).toBe("Working");
+    const savedRow = row(saved.path);
+    const savedAge = () => savedRow.querySelector('[id$="-meta"]')?.textContent;
+    const savedName = () =>
+      savedRow
+        .getAttribute("aria-labelledby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ");
+    expect(savedAge()).toBe("just now");
+    expect(savedName()).toBe("Saved chat just now");
+    clock.mockReturnValue(updatedAt + 60_000);
+
+    // Sidebar builds the live row with sessionTitle(Beta); App's notification
+    // effect only calls it for Beta if Beta stops running, outside this sample.
+    const title = vi.spyOn(sessionTitle, "sessionTitle");
+    onTestFinished(() => title.mockRestore());
+    const betaRowBuilds: number[] = [];
+    let text = "";
+    for (const delta of ["Found the ", "configuration. ", "Checking it now."]) {
+      title.mockClear();
+      await act(async () => apply({ sessionId, kind: "text", contentIndex: 0, delta }));
+      const { activeKey, sessions } = useChat.getState();
+      const updatedBeta = sessions[beta.key];
+      betaRowBuilds.push(
+        title.mock.calls.filter(
+          ([{ name, firstMessage }]) => name === beta.name && firstMessage === beta.firstMessage,
+        ).length,
+      );
+
+      text += delta;
+      expect(updatedBeta?.live?.blocks).toEqual([{ kind: "text", text }]);
+      expect(activeKey).toBe(alpha.key);
+      expect(row(alpha.path!)).toBe(alphaRow);
+      expect(alphaRow.getAttribute("aria-current")).toBe("true");
+      expect(document.activeElement).toBe(alphaRow);
+      expect(composer()).toBe(alphaComposer);
+      expect(alphaComposer?.value).toBe(alpha.draft);
+      expect(row(beta.path!)).toBe(betaRow);
+      expect(betaRow.getAttribute("aria-current")).toBeNull();
+      expect(betaRow.textContent).toContain(beta.name);
+      expect(betaMeta()).toBe("Working");
+      expect(container.textContent).not.toContain(text.trim());
+    }
+    expect(betaRowBuilds).toEqual([0, 0, 0]);
+    expect(row(saved.path)).toBe(savedRow);
+    expect(savedAge()).toBe("1 minute ago");
+    expect(savedName()).toBe("Saved chat 1 minute ago");
+
+    await act(async () =>
+      apply({
+        sessionId,
+        kind: "event",
+        raw: { type: "session_info_changed", name: "Renamed Beta" },
+      }),
+    );
+    expect(row(beta.path!)).toBe(betaRow);
+    expect(betaRow.textContent).toContain("Renamed Beta");
+    expect(betaMeta()).toBe("Working");
+    await act(async () => apply({ sessionId, kind: "event", raw: { type: "agent_settled" } }));
+    expect(row(beta.path!)).toBe(betaRow);
+    expect(betaMeta()).toBe("Open");
+    expect(document.activeElement).toBe(alphaRow);
+  });
+
+  it("keeps focus on a chat row when opening the chat gives its session a new key", async () => {
     await mount();
     const path = "/work/alpha.jsonl";
     const opening = session("path:/work/alpha.jsonl", {
