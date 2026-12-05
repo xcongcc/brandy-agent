@@ -232,6 +232,7 @@ The diagnostics report in Settings contains:
 - Platform and architecture.
 - brandy profile directory and application settings path.
 - pi executable path and version.
+- pi status (`checking`, `not found`, `incompatible`, or `compatible`), without the raw pi error message.
 - Settings load error.
 - Damaged settings backup path.
 - Recent interface errors, if any (see [Part of the window shows an error](#part-of-the-window-shows-an-error)).

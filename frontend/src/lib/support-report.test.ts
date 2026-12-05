@@ -33,6 +33,7 @@ describe("supportReport", () => {
       "data: /Users/ana/.brandy-agent",
       "settings: /Users/ana/.brandy-agent/settings.json",
       "pi: /usr/bin/pi 1.6.0",
+      "pi status: compatible",
       "settings backup: /Users/ana/.brandy-agent/settings.json.corrupt-1",
       "note one",
       "",
@@ -40,6 +41,18 @@ describe("supportReport", () => {
       "- 2026-12-02T10:00:00.000Z dialog:settings TypeError: x is undefined",
       "  in SettingsDialog < DialogBoundary",
     ]);
+  });
+
+  it.each([
+    { checking: true, found: true, compatible: true, status: "checking" },
+    { checking: false, found: false, compatible: false, status: "not found" },
+    { checking: false, found: true, compatible: false, status: "incompatible" },
+    { checking: false, found: true, compatible: true, status: "compatible" },
+  ])("reports pi status as $status without the raw pi error", ({ status, ...flags }) => {
+    const pi = { ...diag.pi, ...flags, error: "private pi error payload" };
+    const report = supportReport({ ...diag, pi }, []);
+    expect(report.split("\n")).toContain(`pi status: ${status}`);
+    expect(report).not.toContain(pi.error);
   });
 
   it("omits the error section without errors and the diagnostics without them", () => {
