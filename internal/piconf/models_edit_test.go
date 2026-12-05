@@ -1,6 +1,7 @@
 package piconf
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -249,6 +250,106 @@ func editLevelsFixture(t *testing.T, text string, edit func(*ProviderInput)) str
 		in := loadedInput(t, s, "lab")
 		edit(&in)
 		return s.SaveProvider(in)
+	})
+}
+
+func TestModelsInputEdits(t *testing.T) {
+	const inputFixture = `{"providers":{"lab":{"baseUrl":"https://lab.example/v1","models":[
+  {"id":"a","input":["text","image"]},
+  {"id":"b"},
+  {"id":"c","input":"text"}
+]}}}`
+	modelAt := func(t *testing.T, text, id string) map[string]any {
+		t.Helper()
+		var root map[string]any
+		if err := json.Unmarshal([]byte(text), &root); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range root["providers"].(map[string]any)["lab"].(map[string]any)["models"].([]any) {
+			model := item.(map[string]any)
+			if model["id"] == id {
+				return model
+			}
+		}
+		t.Fatalf("model %q missing", id)
+		return nil
+	}
+
+	t.Run("adds image input", func(t *testing.T) {
+		got := editModels(t, inputFixture, func(s *Service) error {
+			in := loadedInput(t, s, "lab")
+			in.Models[1].Input = []string{"text", "image"}
+			return s.SaveProvider(in)
+		})
+		if !reflect.DeepEqual(modelAt(t, got, "b")["input"], []any{"text", "image"}) {
+			t.Fatalf("b = %v", modelAt(t, got, "b"))
+		}
+	})
+	t.Run("removes image input", func(t *testing.T) {
+		got := editModels(t, inputFixture, func(s *Service) error {
+			in := loadedInput(t, s, "lab")
+			in.Models[0].Input = []string{"text"}
+			return s.SaveProvider(in)
+		})
+		if !reflect.DeepEqual(modelAt(t, got, "a")["input"], []any{"text"}) {
+			t.Fatalf("a = %v", modelAt(t, got, "a"))
+		}
+	})
+	t.Run("clears the field", func(t *testing.T) {
+		got := editModels(t, inputFixture, func(s *Service) error {
+			in := loadedInput(t, s, "lab")
+			in.Models[0].Input = nil
+			return s.SaveProvider(in)
+		})
+		if _, ok := modelAt(t, got, "a")["input"]; ok {
+			t.Fatalf("a = %v", modelAt(t, got, "a"))
+		}
+	})
+	t.Run("an unreadable value stays on another edit", func(t *testing.T) {
+		got := editModels(t, inputFixture, func(s *Service) error {
+			in := loadedInput(t, s, "lab")
+			in.Models[2].Name = "C"
+			return s.SaveProvider(in)
+		})
+		if modelAt(t, got, "c")["input"] != "text" {
+			t.Fatalf("c = %v", modelAt(t, got, "c"))
+		}
+	})
+	t.Run("arrays with unknown values and an empty list stay on another edit", func(t *testing.T) {
+		const f = `{"providers":{"lab":{"baseUrl":"https://lab.example/v1","models":[
+  {"id":"a","input":["text","audio"]},
+  {"id":"b","input":[]}
+]}}}`
+		got := editModels(t, f, func(s *Service) error {
+			in := loadedInput(t, s, "lab")
+			in.Models[0].Name = "A"
+			return s.SaveProvider(in)
+		})
+		if !reflect.DeepEqual(modelAt(t, got, "a")["input"], []any{"text", "audio"}) {
+			t.Fatalf("a = %v", modelAt(t, got, "a"))
+		}
+		if !reflect.DeepEqual(modelAt(t, got, "b")["input"], []any{}) {
+			t.Fatalf("b = %v", modelAt(t, got, "b"))
+		}
+	})
+	t.Run("rejects unknown and duplicate inputs", func(t *testing.T) {
+		for name, input := range map[string][]string{
+			"unknown":   {"audio"},
+			"duplicate": {"text", "text"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				agent := setupAgent(t)
+				path := filepath.Join(agent, "models.json")
+				before := writeAged(t, path, inputFixture)
+				svc := New(nil, nil)
+				in := loadedInput(t, svc, "lab")
+				in.Models[1].Input = input
+				if err := svc.SaveProvider(in); err == nil {
+					t.Fatal("expected an error")
+				}
+				assertUntouched(t, path, inputFixture, before)
+			})
+		}
 	})
 }
 

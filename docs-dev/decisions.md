@@ -1224,6 +1224,19 @@ only the JSON number text of at most 32 characters (a longer text is dropped,
 not cut, so a cut copy of an echoed key cannot slip past the check) and is
 dropped when it contains a resolved secret, so no provider string reaches the page through them.
 
+**Amendment (#175): input modalities.** A listed model also carries the input
+modalities its item declares, so a model added from the list can keep image
+input. `modalities.input` and OpenRouter's
+`architecture.input_modalities` are read in that order; a list is the final
+declaration, and only `text` and `image` from it are kept. When neither path
+holds a list, `supports_vision: true` adds `image`. A value of another shape is
+ignored. A text-only declaration writes nothing, because pi already defaults
+to `text`; only a declared `image` writes `input`. The model editor exposes the
+same field, the composer warns when an attached image meets a model without
+`image`, and no part of this path infers capability from a model name. `input`
+is written only from brandy's own two values, so provider strings still never
+reach the page through it.
+
 **Alternatives.** A `fetch` in the webview (CORS, the key in the devtools
 network log, and the stored key would have to reach the page); the bridge
 (needs a running session, and the dialog works without one);

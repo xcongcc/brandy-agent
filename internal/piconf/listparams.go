@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -96,6 +97,51 @@ func declaredParams(item map[string]any) (contextWindow, maxTokens int, reasonin
 		issues = append(issues, *issue)
 	}
 	return contextWindow, maxTokens, reasoning, issues
+}
+
+// modalityPaths are the declared input modalities of a model-list item, in
+// precedence order. The first path that holds a list of names wins.
+var modalityPaths = [][]string{
+	{"modalities", "input"},
+	{"architecture", "input_modalities"},
+}
+
+// declaredInput reads the input modalities a model-list item declares, keeping
+// only the values pi accepts. A list that declares neither "text" nor "image"
+// is still a declaration, so the next source is not consulted; a value of
+// another shape is ignored, and supports_vision is the fallback.
+func declaredInput(item map[string]any) []string {
+	for _, path := range modalityPaths {
+		value, found, _ := lookup(item, path)
+		if !found {
+			continue
+		}
+		if list, ok := knownInputs(value); ok {
+			return list
+		}
+	}
+	if supported, ok := item["supports_vision"].(bool); ok && supported {
+		return []string{"text", "image"}
+	}
+	return nil
+}
+
+// knownInputs keeps the values pi accepts from a declared input list. ok is
+// false when the value is not a list, so the caller can try the next source.
+func knownInputs(value any) ([]string, bool) {
+	list, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	var out []string
+	for _, entry := range list {
+		name, ok := entry.(string)
+		if !ok || (name != "text" && name != "image") || slices.Contains(out, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out, true
 }
 
 // lookup follows path through nested objects. found is false when a key is

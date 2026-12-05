@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { addFetched, issueMessage, listedToRow, noteOf, withoutField } from "./fetched-params";
+import {
+  addFetched,
+  declaredSummary,
+  issueMessage,
+  listedToRow,
+  noteOf,
+  withoutField,
+} from "./fetched-params";
 
 describe("fetched-params", () => {
   it("prefills only declared values", () => {
@@ -8,6 +15,21 @@ describe("fetched-params", () => {
     expect(
       listedToRow({ id: "a", name: "A", contextWindow: 10, maxTokens: 5, reasoning: true }),
     ).toEqual({ id: "a", name: "A", contextWindow: 10, maxTokens: 5, reasoning: true });
+    expect(listedToRow({ id: "v", input: ["text", "image"] })).toEqual({
+      id: "v",
+      name: "",
+      reasoning: false,
+      input: ["text", "image"],
+    });
+    expect(listedToRow({ id: "t", input: ["text"] })).toEqual({
+      id: "t",
+      name: "",
+      reasoning: false,
+    });
+  });
+
+  it("summarizes declared image input", () => {
+    expect(declaredSummary({ id: "v", input: ["text", "image"] })).toContain("images");
   });
 
   it("notes undeclared token fields unless an issue explains them", () => {

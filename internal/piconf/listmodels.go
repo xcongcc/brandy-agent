@@ -81,12 +81,15 @@ type ListModelsRequest struct {
 // endpoint gives one (Anthropic display_name). ContextWindow, MaxTokens, and
 // Reasoning are the parameters the endpoint declares (listparams.go); zero or
 // false means not declared or invalid, and Issues says which were invalid.
+// Input is the declared input modalities, empty when the endpoint declares
+// none.
 type ListedModel struct {
 	ID            string       `json:"id"`
 	Name          string       `json:"name,omitempty"`
 	ContextWindow int          `json:"contextWindow,omitempty"`
 	MaxTokens     int          `json:"maxTokens,omitempty"`
 	Reasoning     bool         `json:"reasoning,omitempty"`
+	Input         []string     `json:"input,omitempty"`
 	Issues        []ParamIssue `json:"issues,omitempty"`
 }
 
@@ -522,6 +525,7 @@ func parseModelList(body []byte, anthropic bool) (models []ListedModel, next str
 		}
 		model := ListedModel{ID: id}
 		model.ContextWindow, model.MaxTokens, model.Reasoning, model.Issues = declaredParams(item)
+		model.Input = declaredInput(item)
 		if anthropic {
 			model.Name, _ = item["display_name"].(string)
 		}

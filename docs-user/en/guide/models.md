@@ -107,8 +107,9 @@ Models and providers:
 
 - The dialog lists the providers in pi's `models.json`.
 - Add provider creates a provider with a base URL, API type, key, and models.
-- Each model has an ID, optional name, context window, maximum output, and a
-  reasoning flag. Models are listed in the order of `models.json`.
+- Each model has an ID, optional name, context window, maximum output, a
+  reasoning flag, and an image input flag. Models are listed in the order of
+  `models.json`.
 - The model picker switches one session. The default affects new sessions.
 
 ### Thinking levels of a custom model {#thinking-levels}
@@ -140,6 +141,29 @@ brandy writes only what you change. Saving without a change leaves
 `models.json` changed after you opened the provider, Save is refused: cancel,
 then edit the provider again.
 
+### Image input of a custom model {#image-input}
+
+pi sends an image only to a model whose `input` includes `image`; for any
+other model it replaces the image with `(image omitted: model does not support
+images)`. A custom model that can see images therefore needs both the model
+itself and that declaration:
+
+- Check **Image input** on the model row. brandy writes
+  `"input": ["text", "image"]`; clear it to keep the model text-only.
+- When you fetch a provider's models, brandy pre-fills the flag from the
+  provider's own declaration (`modalities.input`,
+  `architecture.input_modalities`, or `supports_vision`). It never guesses from
+  the model name. A provider that declares nothing leaves the flag clear, so
+  turn it on yourself when you know the model supports images.
+- If the model comes from pi's built-in catalog rather than `models.json`,
+  brandy cannot edit it. Add a provider entry for that model, or edit pi's
+  configuration directly.
+
+pi reads `models.json` when it starts, so save the provider and then start a
+new session; a session that is already running keeps the model it started
+with. The composer warns when you attach an image to a model that declares
+text input only. It does not block the message; pi still omits the image.
+
 ### Fetch a provider's models {#fetch-models}
 
 Instead of typing each model ID, you can ask the provider which models it has:
@@ -158,8 +182,9 @@ Instead of typing each model ID, you can ask the provider which models it has:
    not change.
 
 A new row is filled with what the provider declares about the model: its
-context window, its maximum output, and reasoning when the provider says the
-model supports it. Fields the provider does not declare stay empty and show
+context window, its maximum output, reasoning when the provider says the model
+supports it, and image input when the provider declares image modalities.
+Fields the provider does not declare stay empty and show
 **Not declared**; pi then uses its default. A line under the list says how
 many added models have such fields. When the provider declares a value
 brandy cannot use, such as a negative number, text, or a maximum output larger

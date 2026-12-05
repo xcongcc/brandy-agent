@@ -146,11 +146,41 @@ func TestDeclaredParams(t *testing.T) {
 	}
 }
 
+func TestDeclaredInput(t *testing.T) {
+	cases := []struct {
+		name string
+		item string
+		want []string
+	}{
+		{"no declaration", `{"id":"m"}`, nil},
+		{"modalities input", `{"modalities":{"input":["text","image"]}}`, []string{"text", "image"}},
+		{"modalities input text only", `{"modalities":{"input":["text"]}}`, []string{"text"}},
+		{"unknown values are dropped", `{"modalities":{"input":["audio","image","image"]}}`, []string{"image"}},
+		{"malformed modalities falls through", `{"modalities":"vision","supports_vision":true}`, []string{"text", "image"}},
+		{"architecture input modalities", `{"architecture":{"input_modalities":["text","image"]}}`, []string{"text", "image"}},
+		{"modalities wins over architecture", `{"modalities":{"input":["text"]},"architecture":{"input_modalities":["text","image"]}}`, []string{"text"}},
+		{"a list without image is final", `{"modalities":{"input":["audio"]},"supports_vision":true}`, nil},
+		{"an empty list is final", `{"modalities":{"input":[]},"supports_vision":true}`, nil},
+		{"a text list is final", `{"modalities":{"input":["text"]},"supports_vision":true}`, []string{"text"}},
+		{"supports vision", `{"supports_vision":true}`, []string{"text", "image"}},
+		{"supports vision false", `{"supports_vision":false}`, nil},
+		{"supports vision of the wrong type", `{"supports_vision":"yes"}`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := declaredInput(decodeItem(t, tc.item)); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("declaredInput = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestListModelsCarriesDeclaredParams(t *testing.T) {
 	setupList(t)
 	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, 200, `{"data":[
 			{"id":"declared","context_length":200000,"top_provider":{"max_completion_tokens":64000},"supported_parameters":["reasoning"]},
+			{"id":"vision","modalities":{"input":["text","image"]},"supports_vision":true},
 			{"id":"invalid","context_length":"lots","capabilities":7},
 			{"id":"plain"}]}`)
 	})
@@ -162,6 +192,7 @@ func TestListModelsCarriesDeclaredParams(t *testing.T) {
 			{Field: FieldReasoning, Source: "capabilities", Code: IssueBadShape},
 		}},
 		{ID: "plain"},
+		{ID: "vision", Input: []string{"text", "image"}},
 	}
 	if got.Problem != "" || !reflect.DeepEqual(got.Models, want) {
 		t.Fatalf("models = %+v", got.Models)
