@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../lib/i18n";
 import { pressWithMouse } from "../lib/test-press";
-import type { Provider, ProviderInput } from "../mygo";
+import type { Provider, ProviderInput, Snapshot } from "../mygo";
+import { toast } from "../lib/toast";
 import { editProvider, PathForm, PiConfigPanel, ProviderForm } from "./PiConfigDialog";
 
 const apiMocks = vi.hoisted(() => ({
@@ -12,8 +13,11 @@ const apiMocks = vi.hoisted(() => ({
   piConfigModels: vi.fn(),
   piConfigSaveProvider: vi.fn(),
   piConfigRemoveProvider: vi.fn(),
+  piConfigRemovePath: vi.fn(),
+  piConfigRemovePackage: vi.fn(),
   setPreferences: vi.fn(),
 }));
+const mocks = apiMocks;
 
 vi.mock("../lib/api", () => ({ api: apiMocks }));
 vi.mock("../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -459,4 +463,254 @@ describe("PiConfigPanel provider refresh notifications", () => {
     expect(apiMocks.piConfigRemoveProvider).toHaveBeenCalledWith("lab");
     expect(onProvidersChanged).toHaveBeenCalledTimes(2);
   });
+});
+
+describe("PiConfigPanel removals", () => {
+  const snapshot: Snapshot = {
+    agentDir: "/synthetic",
+    defaults: {},
+    providers: [{ id: "lab", apiKeySet: false, entryHash: "hash", models: [] }],
+    skills: [
+      {
+        name: "alpha-skill",
+        path: "/tmp/alpha-skill",
+        source: "user",
+        project: false,
+        active: true,
+        userRef: "/tmp/alpha-skill",
+      },
+    ],
+    extensions: [
+      {
+        name: "beta-ext",
+        path: "/tmp/beta-ext",
+        source: "user",
+        project: false,
+        active: true,
+        userRef: "/tmp/beta-ext",
+      },
+    ],
+    mcp: [],
+    userMcp: [],
+    trusted: true,
+    packages: [{ source: "npm:example", project: false, active: true }],
+    fingerprint: "hash",
+  };
+
+  it.each([
+    ["provider", "lab", mocks.piConfigRemoveProvider],
+    ["package", "npm:example", mocks.piConfigRemovePackage],
+  ] as const)(
+    "prevents duplicate pending %s removal and allows retry after rejection",
+    async (kind, id, remove) => {
+      let reject!: (error: Error) => void;
+      let resolve!: () => void;
+      const pending = new Promise<void>((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      vi.mocked(remove).mockReturnValue(pending);
+      vi.mocked(mocks.piConfigInspect).mockResolvedValue(snapshot);
+      vi.mocked(mocks.piConfigModels).mockResolvedValue([]);
+      const onConfirmed = vi.fn();
+      try {
+        await act(async () =>
+          root.render(createElement(PiConfigPanel, { confirmedHash: "hash", onConfirmed })),
+        );
+        const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${id}"]`)!;
+        await act(async () => {
+          trigger.focus();
+          trigger.click();
+        });
+        const dialog = document.querySelector<HTMLElement>("[role=dialog]")!;
+        expect(dialog.textContent).toContain(`Remove ${kind}`);
+        const confirm = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+          (b) => b.textContent === "Remove",
+        )!;
+        const cancel = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+          (b) => b.textContent === "Cancel",
+        )!;
+        await act(async () => {
+          await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+        });
+        expect(document.activeElement).not.toBe(confirm);
+        await act(async () => confirm.click());
+        expect(remove).toHaveBeenCalledWith(id);
+        await act(async () => confirm.click());
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(confirm.disabled).toBe(true);
+        expect(cancel.disabled).toBe(true);
+        expect(
+          dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.disabled,
+        ).toBe(false);
+        await act(async () => reject(new Error("Removal refused")));
+        expect(toast.error).toHaveBeenCalledWith("Removal refused");
+        expect(confirm.disabled).toBe(false);
+        expect(cancel.disabled).toBe(false);
+        expect(onConfirmed).not.toHaveBeenCalled();
+        expect(dialog.isConnected).toBe(true);
+        vi.mocked(remove).mockRejectedValueOnce(new Error("Retry refused"));
+        await act(async () => confirm.click());
+        expect(toast.error).toHaveBeenCalledWith("Retry refused");
+        expect(remove).toHaveBeenCalledTimes(2);
+        expect(remove).toHaveBeenLastCalledWith(id);
+        await act(async () => cancel.click());
+        expect(document.querySelector("[role=dialog]")).toBeNull();
+        await act(async () => {
+          await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+        });
+      } finally {
+        await act(async () => resolve());
+        vi.resetAllMocks();
+      }
+    },
+  );
+
+  it.each([
+    ["provider", "lab", mocks.piConfigRemoveProvider, "Models and providers"],
+    ["package", "npm:example", mocks.piConfigRemovePackage, "Pi packages"],
+  ] as const)(
+    "returns focus safely when %s removal completes or is dismissed",
+    async (kind, id, remove, label) => {
+      for (const dismissPending of [true, false]) {
+        let resolve!: () => void;
+        const pending = new Promise<void>((done) => {
+          resolve = done;
+        });
+        const next = {
+          ...snapshot,
+          fingerprint: "next",
+          ...(kind === "provider" ? { providers: [] } : { packages: [] }),
+        };
+        mocks.piConfigInspect.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(next);
+        mocks.piConfigModels.mockResolvedValue([]);
+        mocks.setPreferences.mockResolvedValue(undefined);
+        remove.mockReturnValue(pending);
+        const onConfirmed = vi.fn();
+        try {
+          await act(async () =>
+            root.render(
+              createElement(PiConfigPanel, {
+                key: String(dismissPending),
+                confirmedHash: "hash",
+                onConfirmed,
+              }),
+            ),
+          );
+          const trigger = host.querySelector<HTMLButtonElement>(
+            `button[aria-label="Remove ${id}"]`,
+          )!;
+          const fallback = host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+          await act(async () => {
+            trigger.focus();
+            trigger.click();
+          });
+          const dialog = document.querySelector<HTMLElement>("[role=dialog]")!;
+          await act(async () => {
+            await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+          });
+          const confirm = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+            (b) => b.textContent === "Remove",
+          )!;
+          await act(async () => confirm.click());
+          expect(remove).toHaveBeenCalledTimes(1);
+          expect(trigger.matches(":disabled")).toBe(true);
+          if (dismissPending) {
+            const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+            await act(async () => close.click());
+            await act(async () => {
+              await vi.waitFor(() => expect(document.activeElement).toBe(fallback));
+            });
+            expect(onConfirmed).not.toHaveBeenCalled();
+          }
+          await act(async () => resolve());
+          expect(onConfirmed).toHaveBeenCalledWith("next");
+          expect(trigger.isConnected).toBe(false);
+          expect(document.querySelector("[role=dialog]")).toBeNull();
+          await act(async () => {
+            await vi.waitFor(() => expect(document.activeElement).toBe(fallback));
+          });
+        } finally {
+          await act(async () => resolve());
+          vi.resetAllMocks();
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["skills", "/tmp/alpha-skill", "Skills", 0],
+    ["extensions", "/tmp/beta-ext", "Extensions", 1],
+  ] as const)(
+    "keeps %s path confirmation busy until settled and returns focus safely",
+    async (kind, path, sectionLabel, triggerIndex) => {
+      for (const dismissPending of [true, false]) {
+        let resolve!: () => void;
+        const pending = new Promise<void>((done) => {
+          resolve = done;
+        });
+        const next: Snapshot = {
+          ...snapshot,
+          fingerprint: "next",
+          ...(kind === "skills" ? { skills: [] } : { extensions: [] }),
+        };
+        mocks.piConfigInspect.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(next);
+        mocks.piConfigModels.mockResolvedValue([]);
+        mocks.setPreferences.mockResolvedValue(undefined);
+        mocks.piConfigRemovePath.mockReturnValue(pending);
+        const onConfirmed = vi.fn();
+        try {
+          await act(async () =>
+            root.render(
+              createElement(PiConfigPanel, {
+                key: `${kind}-${dismissPending}`,
+                confirmedHash: "hash",
+                onConfirmed,
+              }),
+            ),
+          );
+          const triggers = host.querySelectorAll<HTMLButtonElement>(
+            'button[aria-label="Remove path"]',
+          );
+          const trigger = triggers[triggerIndex]!;
+          const fallback = host.querySelector<HTMLElement>(`[aria-label="${sectionLabel}"]`)!;
+          await act(async () => {
+            trigger.focus();
+            trigger.click();
+          });
+          const dialog = document.querySelector<HTMLElement>("[role=dialog]")!;
+          await act(async () => {
+            await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+          });
+          const confirm = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+            (b) => b.textContent === "Remove",
+          )!;
+          await act(async () => confirm.click());
+          expect(mocks.piConfigRemovePath).toHaveBeenCalledWith(kind, path);
+          await act(async () => confirm.click());
+          expect(mocks.piConfigRemovePath).toHaveBeenCalledTimes(1);
+          expect(confirm.disabled).toBe(true);
+          expect(trigger.matches(":disabled")).toBe(true);
+          if (dismissPending) {
+            const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+            await act(async () => close.click());
+            await act(async () => {
+              await vi.waitFor(() => expect(document.activeElement).toBe(fallback));
+            });
+            expect(onConfirmed).not.toHaveBeenCalled();
+          }
+          await act(async () => resolve());
+          expect(onConfirmed).toHaveBeenCalledWith("next");
+          expect(trigger.isConnected).toBe(false);
+          expect(document.querySelector("[role=dialog]")).toBeNull();
+          await act(async () => {
+            await vi.waitFor(() => expect(document.activeElement).toBe(fallback));
+          });
+        } finally {
+          await act(async () => resolve());
+          vi.resetAllMocks();
+        }
+      }
+    },
+  );
 });
