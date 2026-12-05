@@ -103,6 +103,23 @@ func TestSearchUntrustedWalksWithoutGit(t *testing.T) {
 	}
 }
 
+func TestGitFixtureWithCompletion(t *testing.T) {
+	dir, gitPath := gitRepo(t)
+	entry, completion := gittest.OnPathWithCompletion(t, gitPath)
+	cmd := exec.Command("git", "ls-files")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(out)) != ".gitignore\ntracked.txt" {
+		t.Fatalf("forwarded git ls-files = %q, %v", out, err)
+	}
+	if lines := logLines(entry); !slices.Equal(lines, []string{"ls-files"}) {
+		t.Fatalf("Git entry = %q", lines)
+	}
+	if lines := logLines(completion); len(lines) != 1 || !strings.HasPrefix(lines[0], "duration=") || !strings.HasSuffix(lines[0], " outcome=ok") {
+		t.Fatalf("Git completion = %q", lines)
+	}
+}
+
 func TestListCacheKeyedByTrust(t *testing.T) {
 	dir, gitPath := gitRepo(t)
 	entry, completion := gittest.OnPathWithCompletion(t, gitPath)

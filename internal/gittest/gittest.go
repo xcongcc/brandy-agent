@@ -1,4 +1,4 @@
-// Package gittest puts a fake git first on PATH. The fake is a copy of the
+// Package gittest puts a fake git first on PATH. The fake is an installation of the
 // test binary named git (git.exe on Windows, where PATHEXT would never find a
 // shell script): it appends its arguments to a log and then fails, or passes
 // the call on to the real git. The importing package's TestMain calls
@@ -32,8 +32,13 @@ const (
 // output, and exits with its status. The test cannot run in parallel.
 func OnPath(t *testing.T, real string) (log string) {
 	t.Helper()
+	return onPath(t, real, pitest.Copy)
+}
+
+func onPath(t *testing.T, real string, install func(*testing.T, string) string) (log string) {
+	t.Helper()
 	bin := t.TempDir()
-	pitest.Copy(t, filepath.Join(bin, "git"))
+	install(t, filepath.Join(bin, "git"))
 	log = filepath.Join(t.TempDir(), "git.log")
 	t.Setenv(logEnv, log)
 	t.Setenv(realEnv, real)
@@ -42,11 +47,16 @@ func OnPath(t *testing.T, real string) (log string) {
 	return log
 }
 
-// OnPathWithCompletion also returns a sidecar for completed real Git runs.
-// No record means completion was not observed, not that Git never ran.
+// OnPathWithCompletion uses a read-only installation and also returns a
+// sidecar for completed real Git runs. No record means completion was not
+// observed, not that Git never ran.
 func OnPathWithCompletion(t *testing.T, real string) (log, completion string) {
 	t.Helper()
-	log = OnPath(t, real)
+	log = onPath(t, real, func(t *testing.T, path string) string {
+		installed := pitest.InstallReadOnly(t, path)
+		pitest.AssertReadOnlyInstall(t, installed)
+		return installed
+	})
 	completion = log + ".done"
 	t.Setenv(completionEnv, completion)
 	return log, completion

@@ -148,7 +148,7 @@ go test ./internal/...
 
 `agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 中每个假安装都有各自的路径（Windows 上为 `pi.exe`）、版本和 RPC 启动记录。`pitest.RunChild` 按调用路径（`argv[0]`）查找该路径专用的程序。没有 Go 测试使用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
-只有 `app` 的假安装和 `piinfo` 的 Bun 路径夹具使用 `pitest.InstallReadOnly`。在 Darwin 上，它在该测试私有的 `t.TempDir` 中为正在运行的测试二进制建立硬链接，不必为每条路径写入一份可执行文件。测试不得修改硬链接指向的可执行文件或其元数据；清理时只删除链接。只有 `EXDEV`（跨设备）和 `ENOTSUP`（不支持硬链接）才改用独立副本。目标已存在、路径缺失、权限不足或其他意外错误都会使夹具准备失败。其他平台仍沿用原有的独立副本。这些夹具仍启动真实的 `--version` 子进程；涉及 RPC 的测试也仍启动真实的 RPC 子进程。生产代码的发现逻辑和期限不变。
+只有 `app` 的假安装、`piinfo` 的 Bun 路径夹具和 `gittest.OnPathWithCompletion` 使用 `pitest.InstallReadOnly`。在 Darwin 上，它在该测试私有的 `t.TempDir` 中为正在运行的测试二进制建立硬链接，不必为每条路径写入一份可执行文件。测试不得修改硬链接指向的可执行文件或其元数据；清理时只删除链接。只有 `EXDEV`（跨设备）和 `ENOTSUP`（不支持硬链接）才改用独立副本。目标已存在、路径缺失、权限不足或其他意外错误都会使夹具准备失败。其他平台仍沿用原有的独立副本。pi 夹具仍启动真实的 `--version` 子进程；涉及 RPC 的测试也仍启动真实的 RPC 子进程。生产代码的发现逻辑和期限不变。
 
 `TestSwitchingPiRefusesWithoutFallback` 仅为 `good` 和 `old` 可执行文件启用 `--version` 标记。测试失败时，这项诊断只报告清理前观察到了哪些临时空文件。入口标记表明子进程已解码脚本；写入标记表明子进程向 stdout 写入成功。两种标记都不能证明子进程正常退出，也不能证明父进程已收到或解析版本。标记的写入和检查都不保证成功：缺少标记不能证明子进程未启动或未到达对应位置。标记也不能确定超时原因。
 
@@ -158,7 +158,7 @@ Git 测试需要本机安装 `git`。没有 Git 时，测试会跳过。
 
 夹具不假定宿主的目录布局。工作区到达 brandy 时已解析符号链接，所以 `trust`、`mcp`、`piconf` 的测试在 `TestMain` 中调用 `ostest.UseCanonicalTempDir`，此后 `t.TempDir` 返回规范路径（macOS 上不是 `/var`，Windows 上不是 `RUNNER~1` 这类 8.3 短名）。`ostest.SetHome` 设置 `HOME`，在 Windows 上还设置 `os.UserHomeDir` 读取的 `USERPROFILE`。`ostest.JSONPath` 给写入 JSON 夹具的路径加引号并转义，因为 Windows 路径含反斜杠。`agent` 中 pi 的工作目录来自 `workDir`，它在删除目录之前先停止管理器的会话：Windows 无法删除正在运行的进程的工作目录。`gitx` 集成测试使用 `isolatedGit`，Git for Windows 系统配置中的 `core.autocrlf` 就不会改写测试文件。
 
-`internal/permtest` 在测试的剩余时间内收回访问权限：`DenyRead` 让文件不可读，`DenyWrite` 禁止在目录中新建条目。在 Unix 上它修改权限位，以 root 运行时跳过；在 Windows 上它在访问控制列表中为当前用户加一条拒绝项，对 CI 运行器这样的管理员同样生效，并在此期间关闭进程的备份特权（P-101）。两种情况下访问仍然可行时都让测试失败，并在清理时恢复原来的权限位或列表。`internal/gittest.OnPath` 为 `files` 和 `gitx` 的信任测试在 `PATH` 最前面放一个假 git：名为 `git` 的测试二进制副本（Windows 上为 `git.exe`，那里名为 `git` 的 shell 脚本永远不会被找到），它记录参数，然后失败或调用真实的 git。brandy 每条命令都在 `PATH` 上查找 git，所以假 git 能看到每次调用。
+`internal/permtest` 在测试的剩余时间内收回访问权限：`DenyRead` 让文件不可读，`DenyWrite` 禁止在目录中新建条目。在 Unix 上它修改权限位，以 root 运行时跳过；在 Windows 上它在访问控制列表中为当前用户加一条拒绝项，对 CI 运行器这样的管理员同样生效，并在此期间关闭进程的备份特权（P-101）。两种情况下访问仍然可行时都让测试失败，并在清理时恢复原来的权限位或列表。`internal/gittest.OnPath` 为 `files` 和 `gitx` 的信任测试在 `PATH` 最前面放一个假 git：名为 `git` 的测试二进制副本（Windows 上为 `git.exe`，那里名为 `git` 的 shell 脚本永远不会被找到），它记录参数，然后失败或调用真实的 git。brandy 每条命令都在 `PATH` 上查找 git，所以假 git 能看到每次调用。只有 `files` 测试使用的 `OnPathWithCompletion` 采用上文的只读安装方式；普通的 `OnPath` 仍使用副本。带完成记录的夹具核对安装文件与正在运行的测试二进制是否为同一文件：在 Darwin 上通过硬链接能力对照确定预期，其余平台（包括 Windows）必须是不同文件。`TestGitFixtureWithCompletion` 通过 `PATH` 上不带路径的 `git` 启动进程，核对转发的输出、入口记录和完成记录，不断言耗时。托管 Darwin CI 的夹具测试不包含 `files`；本地 Darwin 完整门禁覆盖该包。
 
 ### Windows 上的跳过
 
