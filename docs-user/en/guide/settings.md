@@ -9,9 +9,9 @@ Open Settings:
 
 
 The dialog has a section list on the left. Click a section to show only that
-section. The search field filters sections by their titles and settings. The
-first match opens at once, so you do not need to switch sections or scroll
-through the whole dialog.
+section. The search field filters sections by their titles and settings. If the
+current section does not match, the first matching section opens at once, so
+you do not need to switch sections or scroll through the whole dialog.
 
 ## Appearance
 
