@@ -1,12 +1,15 @@
 import { t } from "./i18n";
 
 /**
- * The start errors Go returns when brandy's bridge cannot run in pi
- * (internal/agent/handshake.go and Manager.Start), shown in the interface
- * language. The parts pi or the system supply (versions, API names, the
- * underlying error) stay as they are; any other text is returned unchanged.
+ * Known errors from starting or resuming a session, shown in the interface
+ * language. Details supplied by pi or the system stay as they are; unknown
+ * errors are returned unchanged.
  */
 const START_ERRORS: [RegExp, (m: RegExpExecArray) => string][] = [
+  [
+    /^the previous pi process has not exited; try opening the session again$/,
+    () => t("The previous pi process has not exited. Try opening the session again."),
+  ],
   [
     /brandy's bridge is not available: (.+)\. Free disk space or fix the permissions of (.+), then start the chat again$/s,
     (m) =>
