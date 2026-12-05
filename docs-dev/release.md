@@ -22,9 +22,13 @@ Updates are off when there is no project public key and update source. For a sig
 
 Use `BRANDY_AGENT_UPDATE_GITHUB` for this project's GitHub release repository or `BRANDY_AGENT_UPDATE_URL` for an explicitly managed feed. The GitHub workflow always uses its own repository. Do not reuse a feed or key from another product. Verify a signed update with a disposable key and a test feed before configuring production. macOS signing and notarization are separate from update signing. Updates download full archives; delta updates are disabled.
 
+## Release scheduling
+
+The maintainer decides when to release ([#86](https://github.com/xcongcc/brandy-agent/issues/86)). No release candidate sequence is currently planned. A green `main` CI does not itself authorize publication. The release checks and manual QA below still apply.
+
 ## Release candidates
 
-A release candidate such as `0.1.0-rc.2` is a draft for testing the final version's installers. It never gets its own changelog section and is never published. Versions are `X.Y.Z` or `X.Y.Z-<prerelease>`; the release script rejects build metadata (`+...`).
+If the maintainer explicitly authorizes a candidate, use the following procedure. A release candidate such as `0.1.0-rc.2` is a draft for testing the final version's installers. It never gets its own changelog section and is never published. Versions are `X.Y.Z` or `X.Y.Z-<prerelease>`; the release script rejects build metadata (`+...`).
 
 1. Add the final version's section (`## 0.1.0`) to both changelogs on `main`.
 2. Push the tag (`git tag v0.1.0-rc.2 && git push origin v0.1.0-rc.2`). The Release workflow builds and verifies a draft for it; check it with `./scripts/release.sh verify 0.1.0-rc.2`.
