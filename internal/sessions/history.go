@@ -422,7 +422,8 @@ func (w *walk) visit(re rawEntry, off, size int64) {
 		w.addContext(re)
 	}
 	if !w.stopped {
-		entry, ok := displayEntry(re)
+		var msg pageMessage
+		entry, ok := displayEntryForPage(re, &msg)
 		n, b := len(w.page), w.bytes+size
 		full := w.limits.full(n, b)
 		if ok && n > 0 && full && (len(w.needed) == 0 || w.limits.over(n, b)) {
@@ -432,7 +433,7 @@ func (w *walk) visit(re rawEntry, off, size int64) {
 		} else {
 			if ok {
 				w.page = append(w.page, entry)
-				w.track(entry, full)
+				w.track(entry, full, &msg)
 				if w.extras && !w.todosSeen && carriesTodos(entry) {
 					w.todosSeen = true
 				}
@@ -453,7 +454,7 @@ func (w *walk) visit(re rawEntry, off, size int64) {
 // track keeps the page from starting with a tool result or approval whose
 // call is on an earlier page: the page extends back to the assistant entry
 // that made the call, or to a user message once the page is full.
-func (w *walk) track(entry Entry, full bool) {
+func (w *walk) track(entry Entry, full bool, msg *pageMessage) {
 	if id := approvalCallID(entry); id != "" {
 		w.need(id)
 		return
@@ -461,12 +462,7 @@ func (w *walk) track(entry Entry, full bool) {
 	if entry.Type != "message" {
 		return
 	}
-	var msg struct {
-		Role       string          `json:"role"`
-		ToolCallID string          `json:"toolCallId"`
-		Content    json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(entry.Message, &msg) != nil {
+	if !msg.valid {
 		return
 	}
 	switch msg.Role {
