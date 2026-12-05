@@ -159,6 +159,57 @@ func testStartSamePathHandoff(t *testing.T, shutdown bool) {
 	}
 }
 
+func TestShutdownWaitsForDetachedFilelessProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(nil, nil, func(Event) {})
+		entered, release := make(chan struct{}), make(chan struct{})
+		open := sync.OnceFunc(func() { close(release) })
+		p := &process{cmd: &exec.Cmd{}, stdin: handoffCloseGate{handoffInput{io.Discard}, func() { close(entered) }, release}, done: make(chan struct{})}
+		s := &session{info: SessionInfo{ID: "fileless"}, proc: p, ready: true}
+		m.sessions[s.info.ID] = s
+		closed, stopped := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(closed)
+			m.Close(s.info.ID)
+		}()
+		<-entered
+		defer func() {
+			open()
+			<-closed
+			<-stopped
+			close(p.done)
+			if m.sessionExited(s.info.ID, s) {
+				t.Error("detached process was still registered on exit")
+			}
+			if _, tracked := m.closing[p]; tracked {
+				t.Error("detached process was still tracked after exit")
+			}
+		}()
+		go func() {
+			defer close(stopped)
+			m.shutdown()
+		}()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("shutdown returned during detached fileless process close")
+		default:
+		}
+		open()
+		// Shutdown waits for the bounded close attempt, not confirmed exit.
+		<-stopped
+		<-closed
+		if _, tracked := m.closing[p]; !tracked {
+			t.Fatal("detached process was forgotten before confirmed exit")
+		}
+		select {
+		case <-p.done:
+			t.Fatal("synthetic process unexpectedly exited")
+		default:
+		}
+	})
+}
+
 type handoffInput struct{ io.Writer }
 
 func (handoffInput) Close() error { return nil }

@@ -7,8 +7,8 @@ import (
 
 var errWriterStillLive = errors.New("the previous pi process has not exited; try opening the session again")
 
-type closingWriter struct {
-	path     string
+type closingProcess struct {
+	path     string        // optional, used only to match session files
 	finished chan struct{} // the bounded close attempt returned; not proof of exit
 }
 
@@ -35,9 +35,9 @@ func (m *Manager) prepareResume(ctx context.Context, path string) (func(), error
 		free := make(chan struct{})
 		m.resuming[path] = free
 		stops := m.detachFileLocked(path)
-		writers := make(map[*process]closingWriter)
+		writers := make(map[*process]closingProcess)
 		for p, writer := range m.closing {
-			if writer.path == path {
+			if writer.path != "" && writer.path == path {
 				writers[p] = writer
 			}
 		}
@@ -83,7 +83,7 @@ func (m *Manager) startError(ctx context.Context) error {
 	}
 }
 
-func (m *Manager) waitForWriters(ctx context.Context, writers map[*process]closingWriter) error {
+func (m *Manager) waitForWriters(ctx context.Context, writers map[*process]closingProcess) error {
 	for p, writer := range writers {
 		select {
 		case <-ctx.Done():
@@ -111,18 +111,15 @@ func (m *Manager) detachFileLocked(path string) (stops []func()) {
 	return stops
 }
 
-// detachLocked removes the session from RPC/event routing but keeps its known
-// file reserved by the process until onExit confirms it is gone. Run the
+// detachLocked removes the session from RPC/event routing but tracks its
+// process until onExit confirms exit, even without a known file. Run the
 // returned stop function after unlocking; it may block.
 func (m *Manager) detachLocked(id string, s *session) func() {
 	delete(m.sessions, id)
-	if s.info.File == "" {
-		return s.proc.close
-	}
-	writer := closingWriter{path: s.info.File, finished: make(chan struct{})}
-	m.closing[s.proc] = writer
+	closing := closingProcess{path: s.info.File, finished: make(chan struct{})}
+	m.closing[s.proc] = closing
 	return func() {
 		s.proc.close()
-		close(writer.finished)
+		close(closing.finished)
 	}
 }
