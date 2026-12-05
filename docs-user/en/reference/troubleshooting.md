@@ -4,14 +4,7 @@ Check pi first. Most problems come from a missing pi, an incompatible version, o
 
 ## pi not found
 
-In a terminal, run:
-
-```sh
-which pi
-pi --version
-```
-
-On Windows, use `where pi` instead of `which pi`.
+In a terminal, run `where.exe pi` on Windows or `which pi` on macOS/Linux. Then run `pi --version`.
 
 Then check pi executable in brandy Settings.
 

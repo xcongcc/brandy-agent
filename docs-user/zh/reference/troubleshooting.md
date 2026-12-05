@@ -4,12 +4,7 @@
 
 ## 找不到 pi
 
-在终端执行：
-
-```sh
-which pi
-pi --version
-```
+在终端中，Windows 上执行 `where.exe pi`，macOS/Linux 上执行 `which pi`。然后执行 `pi --version`。
 
 然后检查 brandy 设置中的「pi 可执行文件」。
 
