@@ -14,13 +14,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"brandy-agent/internal/pitest"
 )
 
 const (
-	logEnv  = "BRANDY_AGENT_TEST_FAKE_GIT_LOG"
-	realEnv = "BRANDY_AGENT_TEST_FAKE_GIT_REAL"
+	logEnv        = "BRANDY_AGENT_TEST_FAKE_GIT_LOG"
+	realEnv       = "BRANDY_AGENT_TEST_FAKE_GIT_REAL"
+	completionEnv = "BRANDY_AGENT_TEST_FAKE_GIT_COMPLETION"
 )
 
 // OnPath puts the fake git first on PATH for the rest of the test and
@@ -38,6 +40,16 @@ func OnPath(t *testing.T, real string) (log string) {
 	t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
+}
+
+// OnPathWithCompletion also returns a sidecar for completed real Git runs.
+// No record means completion was not observed, not that Git never ran.
+func OnPathWithCompletion(t *testing.T, real string) (log, completion string) {
+	t.Helper()
+	log = OnPath(t, real)
+	completion = log + ".done"
+	t.Setenv(completionEnv, completion)
+	return log, completion
 }
 
 // RunChild plays the fake git and exits when this process is the copy OnPath
@@ -61,11 +73,29 @@ func RunChild() {
 	}
 	cmd := exec.Command(real, os.Args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			os.Exit(exit.ExitCode())
+	completion := os.Getenv(completionEnv)
+	var started time.Time
+	if completion == log+".done" {
+		started = time.Now()
+	}
+	err = cmd.Run()
+	var exit *exec.ExitError
+	exited := errors.As(err, &exit)
+	if !started.IsZero() {
+		elapsed := time.Since(started)
+		outcome := "ok"
+		if exited {
+			outcome = fmt.Sprintf("exit=%d", exit.ExitCode())
+		} else if err != nil {
+			outcome = fmt.Sprintf("run-error=%T", err)
 		}
+		// Best effort: never change the forwarded streams or exit status.
+		_ = appendLine(completion, fmt.Sprintf("duration=%s outcome=%s", elapsed, outcome))
+	}
+	if exited {
+		os.Exit(exit.ExitCode())
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "fake git:", err)
 		os.Exit(1)
 	}

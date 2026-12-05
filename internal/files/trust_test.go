@@ -1,12 +1,15 @@
 package files
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"brandy-agent/internal/gittest"
 	"brandy-agent/internal/ostest"
@@ -102,20 +105,50 @@ func TestSearchUntrustedWalksWithoutGit(t *testing.T) {
 
 func TestListCacheKeyedByTrust(t *testing.T) {
 	dir, gitPath := gitRepo(t)
-	log := gittest.OnPath(t, gitPath)
+	entry, completion := gittest.OnPathWithCompletion(t, gitPath)
 	allowed := false
 	svc := New(func(string) bool { return allowed })
 
+	describeLog := func(data []byte, err error) string {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return "absent"
+		case err != nil:
+			return fmt.Sprintf("read error: %v", err)
+		default:
+			return fmt.Sprintf("%q", data)
+		}
+	}
+	// Snapshot the original call before any assertion can stop the test.
+	observe := func(boundary string, started time.Time, hits []Hit, callErr error) ([]string, error) {
+		elapsed := time.Since(started)
+		argv, entryErr := os.ReadFile(entry)
+		done, doneErr := os.ReadFile(completion)
+		t.Logf("%s: duration=%s paths=%q err=%v; Git entry=%s; Git completion=%s",
+			boundary, elapsed, paths(hits), callErr, describeLog(argv, entryErr), describeLog(done, doneErr))
+		if errors.Is(entryErr, os.ErrNotExist) {
+			return nil, nil
+		}
+		if entryErr != nil {
+			return nil, entryErr
+		}
+		return strings.Split(strings.TrimSpace(string(argv)), "\n"), nil
+	}
+
+	started := time.Now()
 	walked, err := svc.List(dir, 50)
+	lines, readErr := observe("denied List", started, walked, err)
 	if err != nil || !slices.Contains(paths(walked), "ignored.txt") {
 		t.Fatalf("untrusted list = %v, %v", paths(walked), err)
 	}
-	if lines := logLines(log); lines != nil {
-		t.Fatalf("git ran before trust: %v", lines)
+	if readErr != nil || lines != nil {
+		t.Fatalf("want no Git entry before trust, got %v, read error: %v", lines, readErr)
 	}
 
 	allowed = true
+	started = time.Now()
 	listed, err := svc.List(dir, 50)
+	observe("trusted List", started, listed, err)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,20 +156,25 @@ func TestListCacheKeyedByTrust(t *testing.T) {
 	if slices.Contains(got, "ignored.txt") || !slices.Contains(got, "new.txt") || !slices.Contains(got, "tracked.txt") {
 		t.Fatalf("trusted list did not come from git: %v", got)
 	}
-	if _, err := svc.Search(dir, "new", 10); err != nil {
+	started = time.Now()
+	found, err := svc.Search(dir, "new", 10)
+	lines, readErr = observe("trusted Search", started, found, err)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := logLines(log); len(lines) != 1 || !strings.Contains(lines[0], "ls-files") {
-		t.Fatalf("want one cached git call, got %v", lines)
+	if readErr != nil || len(lines) != 1 || !strings.Contains(lines[0], "ls-files") {
+		t.Fatalf("want one cached git call, got %v, read error: %v", lines, readErr)
 	}
 
 	allowed = false
+	started = time.Now()
 	again, err := svc.List(dir, 50)
+	lines, readErr = observe("revoked List", started, again, err)
 	if err != nil || !slices.Contains(paths(again), "ignored.txt") {
 		t.Fatalf("a git listing must not be served after trust is withdrawn: %v, %v", paths(again), err)
 	}
-	if lines := logLines(log); len(lines) != 1 {
-		t.Fatalf("git ran after trust was withdrawn: %v", lines)
+	if readErr != nil || len(lines) != 1 {
+		t.Fatalf("want only the prior Git entry after trust is withdrawn, got %v, read error: %v", lines, readErr)
 	}
 }
 
