@@ -483,7 +483,9 @@ export function App() {
         void refreshProjectSessions();
       } catch {
         try {
-          localStorage.removeItem("brandy-agent:last-session");
+          if (localStorage.getItem("brandy-agent:last-session") === last) {
+            localStorage.removeItem("brandy-agent:last-session");
+          }
         } catch {
           // ignore
         }
