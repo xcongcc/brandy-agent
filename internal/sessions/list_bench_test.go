@@ -72,7 +72,7 @@ func benchmarkListCold150(b *testing.B, escapeEvery int) {
 	b.ReportMetric(float64(decodeBytes)/float64(b.N)/mib, "marker-decode-MiB/op")
 }
 
-func writeListBenchmarkSession(b *testing.B, dir, cwd string, i, escapeEvery int) int64 {
+func writeListBenchmarkSession(b testing.TB, dir, cwd string, i, escapeEvery int) int64 {
 	b.Helper()
 	const stamp = "2026-01-01T00:00:00Z"
 	path := filepath.Join(dir, fmt.Sprintf("session-%03d.jsonl", i))

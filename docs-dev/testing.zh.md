@@ -401,6 +401,21 @@ bun run test:smoke
   - 命令：`go test -c -o <scratch>/candidate.test ./internal/sessions`。对照版用 `go test -overlay <scratch>/old-guard-overlay.json -c -o <scratch>/baseline.test ./internal/sessions` 编译。overlay 将 `internal/sessions/sessions.go` 的绝对路径映射到一个副本，只把预筛中的 `mayEscapeMarker(line)` 换成 `7a0a6ad` 上的 ``bytes.Contains(line, []byte(`\u`))``。两版使用同一个计数夹具。两版二进制均用 `-test.run '^$' -test.bench '^BenchmarkListCold150$' -test.benchtime=3x` 运行，共七对，交替运行顺序。
   - 结果：低转义负载每次耗时 261–268 → 251–267 ms（中位数 267 → 257），分配量 355 → 351 MB，完整标记解码 1,184 → 15 次。带彩色工具输出的负载每次耗时 322–348 → 256–264 ms（中位数 331 → 262），分配量 428 → 351 MB，完整标记解码 22,128 → 15 次。耗时仅覆盖后端 `List(150)`，不代表侧栏首屏。
 
+- 冷摘要缓存下会话列表的前缀扫描分配，2026-12-06。
+  - 基线：`72f6b09`。沿用上述 `BenchmarkListCold150` 合成夹具、机器、Go 版本和缓存条件。普通完整记录借用读取缓冲区，超过缓冲区的记录使用独立存储。
+  - 命令：分别用 `go test -c -o <scratch>/<variant>.test ./internal/sessions` 编译基线和候选版本。两版均用 `-test.run '^$' -test.bench '^BenchmarkListCold150$' -test.benchtime=3x` 运行，共五对，交替运行顺序。配对耗时（ms/op，基线 → 候选版本）：
+
+  | 配对 | sparseEscapes | coloredToolOutput |
+  | --- | ---: | ---: |
+  | 1 | 332.9 → 298.9 | 368.3 → 307.5 |
+  | 2 | 367.7 → 303.4 | 357.4 → 311.0 |
+  | 3 | 355.4 → 304.5 | 358.0 → 311.0 |
+  | 4 | 372.5 → 307.0 | 375.2 → 307.9 |
+  | 5 | 379.3 → 329.9 | 385.7 → 330.1 |
+
+  - 耗时中位数分别为 367.7 → 304.5 ms（−17.2%）和 368.3 → 311.0 ms（−15.6%）。两种负载的每次分配量均从约 351 MB 降至 12.4 MB，分配次数从约 171,000 降至 4,100。标记解码仍为每次 15 次。
+  - 两版在 150 个会话的夹具上均返回相同的预期摘要及顺序。`TestIndexScanOrdinaryRecordAllocations` 对 512 条短记录执行内存前缀扫描，测得每次分配 4 次，上限为 64 次；基线分配 517 次，测试失败。会话测试覆盖长记录、末尾缺少换行符、取消及前缀与尾部的边界。耗时仅覆盖后端 `List(150)`，不含模型、网络、IPC 或浏览器渲染；分配量不是峰值或驻留内存。
+
 - 更早的历史分页（ADR-031，#215），2026-12-05。
   - 数据：`BenchmarkOrdinaryEarlier` 生成 650 轮（2,600 条消息），包含用户和助手文本、配对的工具调用和结果。`scale8` 将文本和结果负载重复八次，轮数不变。
   - 机器：macOS arm64，Apple M5 Max，Go 1.27.4。页缓存已热。生成夹具和获取初始游标不计时。计时范围为 `ReadEarlier`，包括打开文件、游标验证、分支遍历和构造分页结果。基准保留最近一次分页结果。
