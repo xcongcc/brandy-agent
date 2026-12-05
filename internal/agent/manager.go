@@ -362,6 +362,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 				release()
 			}
 		}()
+		// A deletion may have completed while Start waited for the path.
+		if _, err := os.Stat(path); err != nil {
+			return SessionInfo{}, fmt.Errorf("session file: %w", err)
+		}
 	}
 	m.mu.Lock()
 	if err := m.startError(ctx); err != nil {

@@ -17,11 +17,12 @@ import (
 // It never writes session content; deletion goes through the system trash.
 type SessionsService struct {
 	agent *agent.Manager
+	trash func(string) error
 }
 
 // NewSessions creates the session service. mgr may be nil in tests.
 func NewSessions(mgr *agent.Manager) *SessionsService {
-	return &SessionsService{agent: mgr}
+	return &SessionsService{agent: mgr, trash: mygo.Shell.TrashItem}
 }
 
 // List returns recent sessions for a workspace.
@@ -74,8 +75,8 @@ func (s *SessionsService) Summary(path string) (sessions.Summary, error) {
 	return sessions.ReadSummary(path)
 }
 
-// Delete closes a live process for the file, then moves it to the trash.
-func (s *SessionsService) Delete(path string) error {
+// Delete waits for known writers to exit, then moves the file to the trash.
+func (s *SessionsService) Delete(ctx context.Context, path string) error {
 	if !sessions.AllowedPath(path) {
 		return errors.New("not a pi session file")
 	}
@@ -84,9 +85,12 @@ func (s *SessionsService) Delete(path string) error {
 		return err
 	}
 	if s.agent != nil {
-		agent.CloseByFile(s.agent, abs)
+		return agent.TrashSessionFile(ctx, s.agent, abs, s.trash)
 	}
-	return mygo.Shell.TrashItem(abs)
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	return s.trash(abs)
 }
 
 // Reveal shows a session file in the file manager.
