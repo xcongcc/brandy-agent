@@ -82,7 +82,7 @@ Shutdown permanently closes the manager to new launches before it detaches regis
 
 `app.PiResolver` decides which pi executable runs. New sessions, resumes, in-app sign-in, and the model list all ask it; none of them looks up pi on its own or falls back to `PATH`. It holds the compatible executable from the latest check, or the reason pi is not ready, and the launch fails with that reason. Before the first check finishes, a launch waits for it, bounded by the caller's context and the probe timeouts. Every check (startup discovery, Check again, or a new path) takes a new generation and snapshots the settings under one lock; a result applies only while its generation is the latest, so a slow probe of an older setting cannot overwrite a newer one. A path change affects new launches only; sessions already running keep their process.
 
-pi does not lock session files and writes to them during startup. Before Go resumes a session file, it closes every process already registered for that file, including one still starting, and waits for it to exit. The earlier start then fails.
+pi does not lock session files and writes to them during startup. Within one manager, a resume reserves the absolute session path while it stops earlier writers, including a child that has not answered `get_state`. It waits for confirmed exit before launching and registering a replacement. The reservation ends at registration, not at `get_state`, so another resume can still stop a child that is starting. Cancellation and shutdown interrupt the handoff wait. A detached writer remains tracked until confirmed exit; if closing it does not confirm exit, a retry cannot launch another writer.
 
 Sessions do not block each other. Each process has its own context and tool state.
 

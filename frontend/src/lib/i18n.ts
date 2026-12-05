@@ -54,6 +54,8 @@ export const zh = {
   "{from} was renamed {to} because another companion uses that name.":
     "{from} 已改名为 {to}，因为另一个伙伴已使用该名称。",
   "Reopen this chat to apply companion {name}": "重新打开此对话后才会应用伙伴 {name}",
+  "The previous pi process has not exited. Try opening the session again.":
+    "之前的 pi 进程尚未退出。请尝试重新打开此对话。",
   "brandy's bridge is not available: {reason}. Free disk space or fix the permissions of {path}, then start the chat again.":
     "brandy 的 bridge 不可用：{reason}。请释放磁盘空间或修复 {path} 的权限，然后重新开始对话。",
   "brandy's bridge did not start in pi {version} (bridge {bridge}): {reason}. Update pi to a supported version or start the chat again; Settings → Diagnostics shows the pi in use.":

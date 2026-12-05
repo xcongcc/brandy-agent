@@ -34,7 +34,9 @@ type session struct {
 type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*session
-	quit     bool // guarded by mu; once set, no new process may start
+	quitting chan struct{} // closed under mu; once closed, no new process may start
+	resuming map[string]chan struct{}
+	closing  map[*process]closingWriter
 	resolve  func(context.Context) (piinfo.Executable, error)
 	// dataDir holds the bridge extension, which Start writes (when it
 	// differs) before every launch.
@@ -56,6 +58,9 @@ type Manager struct {
 func NewManager(store *settings.Store, resolve func(context.Context) (piinfo.Executable, error), emit func(Event)) *Manager {
 	m := &Manager{
 		sessions: map[string]*session{},
+		quitting: make(chan struct{}),
+		resuming: map[string]chan struct{}{},
+		closing:  map[*process]closingWriter{},
 		resolve:  resolve,
 		settings: store,
 	}
@@ -114,7 +119,15 @@ func (m *Manager) setDataDir(dir string) {
 
 func (m *Manager) shutdown() {
 	m.mu.Lock()
-	m.quit = true
+	select {
+	case <-m.quitting:
+	default:
+		close(m.quitting)
+	}
+	closing := make([]<-chan struct{}, 0, len(m.closing))
+	for _, writer := range m.closing {
+		closing = append(closing, writer.finished)
+	}
 	sessions := make([]*session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		sessions = append(sessions, s)
@@ -123,6 +136,9 @@ func (m *Manager) shutdown() {
 	m.mu.Unlock()
 	for _, s := range sessions {
 		s.proc.close()
+	}
+	for _, finished := range closing {
+		<-finished
 	}
 	m.coalesce.Close()
 }
@@ -248,13 +264,6 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		})
 	}
 	projectHashes, _ := json.Marshal(launch.ProjectHashes)
-	if path != "" {
-		// pi does not lock session files and writes them during startup. Stop
-		// any earlier process on this file, including one still starting, so
-		// the file has one writer. That earlier Start then fails.
-		m.closeFile(path)
-	}
-
 	id := strings.TrimSpace(req.ID)
 	if path == "" {
 		if id == "" {
@@ -341,10 +350,22 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		emit = startup.send
 		emit(starting)
 	}
+	var release func()
+	if path != "" {
+		release, err = m.prepareResume(ctx, path)
+		if err != nil {
+			return SessionInfo{}, err
+		}
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
+	}
 	m.mu.Lock()
-	if m.quit {
+	if err := m.startError(ctx); err != nil {
 		m.mu.Unlock()
-		return SessionInfo{}, errQuitting
+		return SessionInfo{}, err
 	}
 	if m.sessions[id] != nil {
 		m.mu.Unlock()
@@ -382,7 +403,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 			emit(Event{SessionID: id, Kind: "extension-ui", Raw: RawJSON(raw)})
 		},
 		onExit: func(err error, tail string) {
-			if !m.removeSession(id, s) {
+			if !m.sessionExited(id, s) {
 				return
 			}
 			msg := ""
@@ -402,6 +423,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	s.proc = proc
 	m.sessions[id] = s
 	m.mu.Unlock()
+	if release != nil {
+		release()
+		release = nil
+	}
 	if startup == nil {
 		emit(starting)
 	}
@@ -423,8 +448,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		}
 		// Remove first, as Close does: the exit callback then finds no
 		// session and reports no exited for a start that failed.
-		m.removeSession(id, s)
-		proc.close()
+		m.closeSession(id, s)
 		return SessionInfo{}, err
 	}
 	m.mu.Lock()
@@ -439,16 +463,16 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	if startup == nil {
 		emit(ready)
 	} else if err := startup.publish(ready); err != nil {
-		m.removeSession(id, s)
-		proc.close()
+		m.closeSession(id, s)
 		return SessionInfo{}, err
 	}
 	return infoOut, nil
 }
 
-func (m *Manager) removeSession(id string, s *session) bool {
+func (m *Manager) sessionExited(id string, s *session) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	delete(m.closing, s.proc)
 	if m.sessions[id] != s {
 		return false
 	}
@@ -879,14 +903,18 @@ func (m *Manager) Compact(ctx context.Context, id string) (RawJSON, error) {
 }
 
 // Close stops one session.
-func (m *Manager) Close(id string) {
+func (m *Manager) Close(id string) { m.closeSession(id, nil) }
+
+func (m *Manager) closeSession(id string, expected *session) {
 	m.mu.Lock()
 	s := m.sessions[id]
-	delete(m.sessions, id)
-	m.mu.Unlock()
-	if s != nil {
-		s.proc.close()
+	if s == nil || (expected != nil && s != expected) {
+		m.mu.Unlock()
+		return
 	}
+	stop := m.detachLocked(id, s)
+	m.mu.Unlock()
+	stop()
 }
 
 // call sends one command to a session's pi. timeout is passed to
@@ -965,20 +993,13 @@ func (m *Manager) closeByFile(path string) {
 	m.closeFile(abs)
 }
 
-// closeFile stops every process registered for an absolute session file and
-// waits for each to exit.
+// closeFile stops every process registered for an absolute session file.
 func (m *Manager) closeFile(abs string) {
-	var procs []*process
 	m.mu.Lock()
-	for id, s := range m.sessions {
-		if s.info.File == abs {
-			delete(m.sessions, id)
-			procs = append(procs, s.proc)
-		}
-	}
+	stops := m.detachFileLocked(abs)
 	m.mu.Unlock()
-	for _, proc := range procs {
-		proc.close()
+	for _, stop := range stops {
+		stop()
 	}
 }
 
