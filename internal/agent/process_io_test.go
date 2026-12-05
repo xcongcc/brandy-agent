@@ -611,7 +611,11 @@ func TestStallKillReportsStallToWriter(t *testing.T) {
 }
 
 func TestOversizedRecordIsSkipped(t *testing.T) {
-	f := startFixture(t, "oversize", func(o *processOptions) { o.recordLimit = oversizeLimit })
+	m := &Manager{}
+	f := startFixture(t, "oversize", func(o *processOptions) {
+		o.recordLimit = oversizeLimit
+		o.onDiagnostic = m.diagnostics.record
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	if _, err := f.proc.call(ctx, map[string]any{"type": "get_state"}); err != nil {
@@ -625,6 +629,9 @@ func TestOversizedRecordIsSkipped(t *testing.T) {
 	}
 	if got := f.log.snapshot(); !slices.Equal(got, want) {
 		t.Fatalf("delivered = %.200q, want %q", got, want)
+	}
+	if got := RuntimeDiagnostics(m); !slices.Equal(got, []RuntimeDiagnostic{DiagnosticOversizedRecord}) {
+		t.Fatalf("diagnostics = %v, want oversized_record", got)
 	}
 	f.proc.close()
 	waitProcessGone(t, f.proc, f.exitRan)

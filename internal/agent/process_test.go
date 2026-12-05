@@ -72,17 +72,22 @@ func TestAwaitPrefersDeliveredResponseOverExit(t *testing.T) {
 
 func TestNothingIsDeliveredAfterExit(t *testing.T) {
 	var delivered []string
+	m := &Manager{}
 	record := func(raw []byte) { delivered = append(delivered, string(raw)) }
 	p := &process{
 		done:    make(chan struct{}),
 		pending: map[string]chan Response{},
-		opts:    processOptions{onRecord: record, onUI: record},
+		opts:    processOptions{onRecord: record, onUI: record, onDiagnostic: m.diagnostics.record},
 	}
 	close(p.done)
 	p.dispatch([]byte(`{"type":"agent_settled"}`))
 	p.dispatch([]byte(`{"type":"extension_ui_request","id":"ui-1"}`))
 	p.dispatch([]byte(`{"type":"cut`))
-	p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))
+	p.dispatch([]byte(`{"type":"response","success":"invalid"}`))
+	p.rejectRecord(DiagnosticOversizedRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))
+	if got := RuntimeDiagnostics(m); len(got) != 0 {
+		t.Fatalf("diagnostics recorded after exit: %v", got)
+	}
 	if len(delivered) != 0 {
 		t.Fatalf("records delivered after exit: %q", delivered)
 	}

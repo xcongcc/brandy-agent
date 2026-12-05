@@ -131,6 +131,17 @@ Calls have timeouts. The deadline covers waiting for the write slot, the write i
 
 When pi exits, Go reaps it, then waits up to 2 seconds for stdout and stderr to reach EOF; a descendant can keep the pipes open. The order is: responses and records pi wrote before exiting, then its stderr diagnostics, then the exit. A waiting call whose response already arrived gets that response; a call with no response gets an exit error that includes the stderr tail. A line cut off by that 2-second limit is dropped, and no record or diagnostic is delivered after the exit.
 
+### Runtime classifications
+
+Each manager retains the most recent 128 RPC failure classifications in memory. The package function `agent.RuntimeDiagnostics` returns an independent oldest-first snapshot (a JSON array of fixed strings, empty when no classifications have been recorded). It does not clear the buffer or expose it to the renderer, write it to disk, or upload it. Its only values are:
+
+- `oversized_record`: the stdout line reader rejected an overlong record.
+- `malformed_record`: the record header could not be decoded.
+- `malformed_response`: the response header decoded but the response itself could not be decoded.
+- `response_deadline`: the context deadline ended a call while waiting for a response after its frame was written (including an earlier caller deadline).
+
+These are observations, not a complete failure history. Ordinary cancellation, command rejections, write failures, and process exits are not classified. Abnormal exits are deferred because existing exit handling also covers deliberate shutdown and startup cleanup. The buffer contains no raw records, paths, commands, error messages, credentials or identifiers; the existing stderr tail used for exit messages is separate.
+
 ### Bridge handshake
 
 Every session loads the bundled bridge, and a session is ready only after the bridge says it started (ADR-030):

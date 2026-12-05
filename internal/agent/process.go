@@ -43,8 +43,9 @@ type processOptions struct {
 	onUI       func(raw []byte)
 	// onResponse runs in the reader for each response, before the waiting
 	// call receives it, so it sees exactly the records that preceded it.
-	onResponse func()
-	onExit     func(error, string)
+	onResponse   func()
+	onDiagnostic func(RuntimeDiagnostic)
+	onExit       func(error, string)
 	// recordLimit bounds one stdout record; zero means maxRecordBytes. Only
 	// tests set it.
 	recordLimit int
@@ -155,7 +156,7 @@ func (p *process) readStdout() {
 	readRecords(p.stdout, limit, func(line []byte) {
 		p.dispatch(line)
 	}, func() {
-		p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))
+		p.rejectRecord(DiagnosticOversizedRecord, []byte(`{"type":"error","error":"pi record exceeded limit"}`))
 	})
 }
 
@@ -234,20 +235,37 @@ func trimLine(b []byte) []byte {
 	return b
 }
 
+func (p *process) recordDiagnostic(kind RuntimeDiagnostic) {
+	if p.opts.onDiagnostic != nil {
+		p.opts.onDiagnostic(kind)
+	}
+}
+
+// rejectRecord orders reader classifications and their error events against
+// exit just like other records, even if no event callback is installed.
+func (p *process) rejectRecord(kind RuntimeDiagnostic, raw []byte) {
+	p.deliver(func(raw []byte) {
+		p.recordDiagnostic(kind)
+		if p.opts.onRecord != nil {
+			p.opts.onRecord(raw)
+		}
+	}, raw)
+}
+
 func (p *process) dispatch(raw []byte) {
 	var head struct {
 		Type string `json:"type"`
 		ID   string `json:"id"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
-		p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"malformed pi record"}`))
+		p.rejectRecord(DiagnosticMalformedRecord, []byte(`{"type":"error","error":"malformed pi record"}`))
 		return
 	}
 	switch head.Type {
 	case "response":
 		var resp Response
 		if err := json.Unmarshal(raw, &resp); err != nil {
-			p.deliver(p.opts.onRecord, []byte(`{"type":"error","error":"malformed pi response"}`))
+			p.rejectRecord(DiagnosticMalformedResponse, []byte(`{"type":"error","error":"malformed pi response"}`))
 			return
 		}
 		p.pendingMu.Lock()
@@ -397,6 +415,9 @@ func (p *process) await(ctx context.Context, ch <-chan Response, cleanup func())
 		return responseResult(resp)
 	case <-ctx.Done():
 		cleanup()
+		if ctx.Err() == context.DeadlineExceeded {
+			p.recordDiagnostic(DiagnosticResponseDeadline)
+		}
 		return Response{}, context.Cause(ctx)
 	case <-p.done:
 		select {

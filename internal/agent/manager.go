@@ -40,11 +40,12 @@ type Manager struct {
 	resolve  func(context.Context) (piinfo.Executable, error)
 	// dataDir holds the bridge extension, which Start writes (when it
 	// differs) before every launch.
-	dataDir    string
-	guardGate  string
-	settings   *settings.Store
-	companions *companions.Store
-	coalesce   *coalescer
+	dataDir     string
+	guardGate   string
+	settings    *settings.Store
+	companions  *companions.Store
+	coalesce    *coalescer
+	diagnostics runtimeDiagnostics
 	// eventCounts, set only by tests, receives the bridge's per-event
 	// delivery counts; while it is set, pi gets BRANDY_AGENT_TEST_EVENTS=1.
 	eventCounts func(sessionID string, counts map[string]int)
@@ -383,7 +384,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 			m.observe(id, raw)
 			emit(Event{SessionID: id, Kind: "event", Raw: RawJSON(raw)})
 		},
-		onResponse: hs.seal,
+		onResponse:   hs.seal,
+		onDiagnostic: m.diagnostics.record,
 		onUI: func(raw []byte) {
 			// The bridge's own status frames are for Go only, at every point
 			// in the session's life (fork, clone, and reload start it again).
