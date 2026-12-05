@@ -78,22 +78,30 @@ func (s *Service) Search(workspace, query string, limit int) ([]Hit, error) {
 		hit   Hit
 		score int
 	}
+	// Keep only the best limit matches, ordered by score then path.
 	var matches []scored
 	for _, path := range files {
 		score := rank(path, query)
 		if score <= 0 {
 			continue
 		}
-		matches = append(matches, scored{Hit{Path: path, Name: filepath.Base(path)}, score})
-	}
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
+		if len(matches) == limit {
+			last := matches[limit-1]
+			if score < last.score || (score == last.score && path >= last.hit.Path) {
+				continue
+			}
+		} else if matches == nil {
+			matches = make([]scored, 0, limit)
 		}
-		return matches[i].hit.Path < matches[j].hit.Path
-	})
-	if len(matches) > limit {
-		matches = matches[:limit]
+		i := sort.Search(len(matches), func(i int) bool {
+			m := matches[i]
+			return score > m.score || (score == m.score && path < m.hit.Path)
+		})
+		if len(matches) < limit {
+			matches = append(matches, scored{})
+		}
+		copy(matches[i+1:], matches[i:])
+		matches[i] = scored{Hit{Path: path, Name: filepath.Base(path)}, score}
 	}
 	out := make([]Hit, len(matches))
 	for i, m := range matches {
