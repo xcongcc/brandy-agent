@@ -69,7 +69,7 @@ func newPiFixture(t *testing.T) *piFixture {
 	return &piFixture{t: t, dir: dir, store: store, pi: pi, mgr: mgr, svc: New(store, dir, mgr, pi), auth: login, programs: programs}
 }
 
-// install copies the fake pi to <name>/pi (pi.exe on Windows) and returns
+// install places the fake pi at <name>/pi (pi.exe on Windows) and returns
 // its path. It reports version and records each RPC launch.
 func (f *piFixture) install(name, version string) string {
 	f.t.Helper()
@@ -77,7 +77,7 @@ func (f *piFixture) install(name, version string) string {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		f.t.Fatal(err)
 	}
-	path := pitest.Copy(f.t, filepath.Join(dir, "pi"))
+	path := pitest.InstallReadOnly(f.t, filepath.Join(dir, "pi"))
 	f.programs[path] = pitest.Program{
 		Version: version,
 		Startup: []pitest.Step{pitest.Append(path+".launches", "launched")},
@@ -131,6 +131,7 @@ func wantNotReady(t *testing.T, err error, reason string) {
 func TestSwitchingPiRefusesWithoutFallback(t *testing.T) {
 	f := newPiFixture(t)
 	good := f.install("good", "1.6.3")
+	pitest.AssertReadOnlyInstall(t, good)
 	old := f.install("old", "0.1.0")
 	// A compatible pi on PATH must not stand in for the configured one.
 	onPath := f.install("on-path", "1.6.3")

@@ -146,9 +146,11 @@ go test ./internal/...
 - 夹具执行：测试二进制自身充当 pi 或登录 shell 的 Go 测试。在 Linux（门禁和 CI）和 macOS（CI）上以 `-race` 运行。Windows 的 CI 以 `-race` 运行整个模块（见 [Windows 上的跳过](#windows-上的跳过)）。
 - 真实 pi：下文的集成测试，需要 `BRANDY_AGENT_INTEGRATION=1`。CI 在 `frontend` 任务中通过 `scripts/test-real-pi.sh` 运行它们。
 
-`agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 测试把测试二进制复制到每个假安装各自的路径（Windows 上为 `pi.exe`），每个路径有自己的版本和启动记录。没有 Go 测试再用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
+`agent` 和 `app` 测试共用一个假 pi：`internal/pitest`（只有测试导入它）。`TestMain` 中的 `pitest.RunChild` 让测试二进制重新运行时充当 pi，`BRANDY_AGENT_TEST_PI_SCRIPT` 中的 JSON 脚本按会话、启动顺序或可执行文件路径规定回答、要输出的记录、要写的 stderr、要记录的内容、`--version` 输出的版本，以及何时退出。`app` 中每个假安装都有各自的路径（Windows 上为 `pi.exe`）、版本和 RPC 启动记录。`pitest.RunChild` 按调用路径（`argv[0]`）查找该路径专用的程序。没有 Go 测试使用 shell 脚本充当 pi，所以这两个包在 Windows 上也能构建和运行。子进程继承 `GORACE=halt_on_error=1`，其中的竞态会让它以退出码 66 退出。
 
-`TestSwitchingPiRefusesWithoutFallback` 仅为复制出的 `good` 和 `old` 可执行文件启用 `--version` 标记。测试失败时，这项诊断只报告清理前观察到了哪些临时空文件。入口标记表明子进程已解码脚本；写入标记表明子进程向 stdout 写入成功。两种标记都不能证明子进程正常退出，也不能证明父进程已收到或解析版本。标记的写入和检查都不保证成功：缺少标记不能证明子进程未启动或未到达对应位置。标记也不能确定超时原因。
+只有 `app` 的假安装和 `piinfo` 的 Bun 路径夹具使用 `pitest.InstallReadOnly`。在 Darwin 上，它在该测试私有的 `t.TempDir` 中为正在运行的测试二进制建立硬链接，不必为每条路径写入一份可执行文件。测试不得修改硬链接指向的可执行文件或其元数据；清理时只删除链接。只有 `EXDEV`（跨设备）和 `ENOTSUP`（不支持硬链接）才改用独立副本。目标已存在、路径缺失、权限不足或其他意外错误都会使夹具准备失败。其他平台仍沿用原有的独立副本。这些夹具仍启动真实的 `--version` 子进程；涉及 RPC 的测试也仍启动真实的 RPC 子进程。生产代码的发现逻辑和期限不变。
+
+`TestSwitchingPiRefusesWithoutFallback` 仅为 `good` 和 `old` 可执行文件启用 `--version` 标记。测试失败时，这项诊断只报告清理前观察到了哪些临时空文件。入口标记表明子进程已解码脚本；写入标记表明子进程向 stdout 写入成功。两种标记都不能证明子进程正常退出，也不能证明父进程已收到或解析版本。标记的写入和检查都不保证成功：缺少标记不能证明子进程未启动或未到达对应位置。标记也不能确定超时原因。
 
 `shellpath`、`auth`、`piinfo`、`agent` 和 `app` 进程测试重新运行各自的 Go 测试二进制，模拟登录 shell 或 pi。这些用例仍启动真实子进程，不依赖宿主的登录脚本或 pi 安装。在 macOS 和 Linux 上，模型列表、版本和登录 shell 探测的夹具把实际的 stdout 描述符交给独立进程。在 Windows 上，假 pi 自己启动这个进程，它继承 pi 的输出句柄，两者都通过回环监听向测试报告；登录 shell 探测在那里不做任何事。测试在释放并回收该进程之前核对探测结果。PTY 测试等待输出和退出事件，也验证子进程等待输入时能被清理。在 Windows 上还会通过目录名含空格的 `pi.cmd` 包装运行；进程树测试检查代替浏览器的 GUI 进程（标记为 GUI 子系统的测试二进制副本）在正常退出、取消和关闭应用后都还在。没有控制台的控制台辅助进程在正常退出后仍在。取消或关闭应用报告退出时，登录的所有控制台进程都已结束：忽略关闭事件的控制台子进程和登录进程、没有控制台的控制台辅助进程，以及以挂起状态创建、直到夹具收到关闭事件才恢复的迟到子进程。迟到子进程可能运行，也可能启动失败，测试记录是哪一种。另一个测试让映像检查失败，要求清理连 GUI 替身也结束（P-090）。
 
