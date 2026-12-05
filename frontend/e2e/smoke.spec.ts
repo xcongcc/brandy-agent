@@ -211,6 +211,88 @@ test("keeps a failed send as a draft and sends it once on retry", async ({ page 
   }
 });
 
+test("retries the first send after a rejected preview session start", async ({ page }) => {
+  const draft = "Check the preview session startup failure path";
+  const failure = "Injected preview session start rejection";
+  const input = composer(page);
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const messages = page.getByRole("main").getByRole("article", { name: /^You(?:,|$)/ });
+  await page.goto(start);
+  await expect(input).toHaveValue("");
+  await expect(messages).toHaveCount(0);
+
+  const probe = await page.evaluateHandle(
+    async ({ moduleUrl, failure }) => {
+      type Api = typeof import("../src/lib/api").api;
+      type Event =
+        | { kind: "start-attempt" }
+        | { kind: "start-success"; sessionId: string }
+        | { kind: "prompt"; sessionId: string; message: string };
+      const { api } = (await import(moduleUrl)) as { api: Pick<Api, "startSession" | "prompt"> };
+      const { startSession, prompt } = api;
+      const retry = Promise.withResolvers<void>();
+      const events: Event[] = [];
+      let attempts = 0;
+      api.startSession = async (request) => {
+        events.push({ kind: "start-attempt" });
+        if (++attempts === 1) throw new Error(failure);
+        if (attempts === 2) await retry.promise;
+        const info = await startSession.call(api, request);
+        events.push({ kind: "start-success", sessionId: info.id });
+        return info;
+      };
+      api.prompt = (request) => {
+        events.push({ kind: "prompt", sessionId: request.sessionId, message: request.message });
+        return prompt.call(api, request);
+      };
+      return {
+        events: () => events,
+        release: () => retry.resolve(),
+        restore() {
+          api.startSession = startSession;
+          api.prompt = prompt;
+          retry.resolve();
+        },
+      };
+    },
+    { moduleUrl: "/src/lib/api.ts", failure },
+  );
+  const events = () => probe.evaluate((probe) => probe.events());
+  const attempt = { kind: "start-attempt" };
+  try {
+    await input.fill(draft);
+    await input.press("Enter");
+    await expect(page.getByText(failure, { exact: true })).toBeVisible();
+    await expect(input).toHaveValue(draft);
+    await expect(messages).toHaveCount(0);
+    expect(await events()).toEqual([attempt]);
+
+    await input.press("Enter");
+    await expect(input).toBeDisabled();
+    await expect(send).toBeDisabled();
+    await expect(input).toHaveValue(draft);
+    await expect(messages).toHaveCount(0);
+    expect(await events()).toEqual([attempt, attempt]);
+
+    await probe.evaluate((probe) => probe.release());
+    await expect(messages).toHaveCount(1);
+    await expect(messages.getByText(draft, { exact: true })).toBeVisible();
+    await expect(input).toHaveValue("");
+    const calls = await events();
+    const sessionId = calls.find((event) => event.kind === "start-success")?.sessionId;
+    expect(sessionId).toBeTruthy();
+    expect(calls).toEqual([
+      attempt,
+      attempt,
+      { kind: "start-success", sessionId },
+      { kind: "prompt", sessionId, message: draft },
+    ]);
+  } finally {
+    await probe.evaluate((probe) => probe.restore());
+    await probe.dispose();
+  }
+});
+
 test("renames and deletes a chat in mock history", async ({ page }) => {
   const original = "Fix cache invalidation on rename";
   const renamed = "Review cache history";
