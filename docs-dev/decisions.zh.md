@@ -245,7 +245,7 @@ Q6 扩展冲突约束适用于 ADR-008、ADR-009 和 ADR-010。
 
 **背景。** Markdown 表面需要语法高亮和 Mermaid 图表。PiS 曾为 Mermaid 包装 Pele，并考虑定制 Shiki 高亮器以减少语言块。Streamdown 已发布受支持的 `@streamdown/code` 和 `@streamdown/mermaid` 插件，带懒加载语法、控件、错误处理和经过测试的集成面。维护自定义渲染器重复这些工作，并在样式和流式行为上漂移。
 
-**决策。** 在 Streamdown 的 `plugins` map 中直接使用 `@streamdown/code` 和 `@streamdown/mermaid`。不要将 Pele 或 Shiki 导入应用代码，也不要维护自定义代码高亮器。只为插件容器保留应用级 token 样式。像以前一样使用 `createMathPlugin({ singleDollarTextMath: true })` 和 `@streamdown/cjk`。
+**决策。** 在 Streamdown 的 `plugins` map 中直接使用 `@streamdown/code` 和 `@streamdown/mermaid`。不要将 Pele 或 Shiki 导入应用代码，也不要维护自定义代码高亮器。应用 CSS 限定在 Markdown 表面内，包括[紧凑悬浮操作栏](ux.zh.md#组件)。像以前一样使用 `createMathPlugin({ singleDollarTextMath: true })` 和 `@streamdown/cjk`。
 
 **后果。** Markdown 依赖是懒加载；代码语法是懒加载块，仅在出现语言时获取，Mermaid 仅在出现图表时加载渲染器。包包含官方插件资源，而不是手工裁剪的语法集；这是受支持的优化边界。不要通过 fork 插件或删除语法块来"优化"，那会破坏任意代码围栏。移除 Pele 也移除了它的主题桥接和自定义错误回退。
 

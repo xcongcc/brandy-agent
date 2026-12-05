@@ -481,9 +481,9 @@ renderers duplicates that work and drifts on styling and streaming behavior.
 
 **Decision.** Use `@streamdown/code` and `@streamdown/mermaid` directly in the
 Streamdown `plugins` map. Do not import Pele or Shiki into application code and
-do not maintain a custom code-highlighter. Keep only app-level token styling for
-the plugin containers. Use `createMathPlugin({ singleDollarTextMath: true })`
-and `@streamdown/cjk` as before.
+do not maintain a custom code-highlighter. App CSS is scoped to the Markdown
+surface, including the [compact control overlays](ux.md#components). Use
+`createMathPlugin({ singleDollarTextMath: true })` and `@streamdown/cjk` as before.
 
 **Consequences.** The Markdown dependency is lazy; code grammars are lazy
 chunks fetched only when a language appears, and Mermaid loads its renderer only
