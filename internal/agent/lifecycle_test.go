@@ -119,6 +119,9 @@ func TestStartFailsWhenPiNeverAnswers(t *testing.T) {
 	log.settle(t, m)
 	// Start returns the failure itself; it removes the session before it
 	// closes pi, so the exit is never reported as exited.
+	if got := RuntimeDiagnostics(m); len(got) != 0 {
+		t.Fatalf("intentional cleanup diagnostics = %v", got)
+	}
 	if statuses := log.statuses(id); !slices.Equal(statuses, []string{"starting"}) {
 		t.Fatalf("statuses = %v, want only starting", statuses)
 	}
@@ -184,6 +187,9 @@ func TestHungPiIgnoringEOFIsKilledOnClose(t *testing.T) {
 		t.Fatal("the closed session is still registered")
 	}
 	log.settle(t, m)
+	if got := RuntimeDiagnostics(m); len(got) != 0 {
+		t.Fatalf("intentional cleanup diagnostics = %v", got)
+	}
 	if n := countStatus(log.statuses("hung"), "exited"); n != 0 {
 		t.Fatalf("a user close reported %d exited statuses", n)
 	}
@@ -206,6 +212,9 @@ func TestExitWhileCallPendingReturnsExitError(t *testing.T) {
 	log.settle(t, m)
 	if n := countStatus(log.statuses("crash"), "exited"); n != 1 {
 		t.Fatalf("%d exited statuses, want 1", n)
+	}
+	if got := RuntimeDiagnostics(m); !slices.Equal(got, []RuntimeDiagnostic{DiagnosticUnexpectedExit}) {
+		t.Fatalf("exit diagnostics = %v", got)
 	}
 	if m.info("crash").ID != "" {
 		t.Fatal("the exited session is still registered")
@@ -806,6 +815,9 @@ func TestShutdownWithSessionsInEveryPhase(t *testing.T) {
 		if m.info(id).ID != "" {
 			t.Fatalf("session %s is still registered", id)
 		}
+	}
+	if got := RuntimeDiagnostics(m); len(got) != 0 {
+		t.Fatalf("intentional cleanup diagnostics = %v", got)
 	}
 	select {
 	case <-m.coalesce.done:

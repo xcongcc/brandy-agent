@@ -20,7 +20,7 @@ func TestTrashSessionFileWaitsForWriter(t *testing.T) {
 		m := NewManager(nil, nil, func(Event) {})
 		defer m.shutdown()
 		p := &process{cmd: &exec.Cmd{}, stdin: handoffInput{io.Discard}, done: make(chan struct{})}
-		s := &session{info: SessionInfo{ID: "previous", File: path}, proc: p}
+		s := &session{info: SessionInfo{ID: "previous", File: path}, proc: p, ready: true}
 		m.mu.Lock()
 		m.sessions[s.info.ID] = s
 		m.mu.Unlock()
@@ -34,6 +34,9 @@ func TestTrashSessionFileWaitsForWriter(t *testing.T) {
 		close(p.done)
 		if m.sessionExited(s.info.ID, s) {
 			t.Fatal("detached writer was still registered on exit")
+		}
+		if got := RuntimeDiagnostics(m); len(got) != 0 {
+			t.Fatalf("delete diagnostics = %v", got)
 		}
 		if err := TrashSessionFile(t.Context(), m, path, trash); err != nil || !called {
 			t.Fatalf("trash after confirmed exit: %v, called=%v", err, called)

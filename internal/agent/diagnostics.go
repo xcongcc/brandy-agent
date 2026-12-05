@@ -10,6 +10,7 @@ const (
 	DiagnosticMalformedRecord   RuntimeDiagnostic = "malformed_record"
 	DiagnosticMalformedResponse RuntimeDiagnostic = "malformed_response"
 	DiagnosticResponseDeadline  RuntimeDiagnostic = "response_deadline"
+	DiagnosticUnexpectedExit    RuntimeDiagnostic = "unexpected_exit"
 )
 
 const diagnosticCapacity = 128
@@ -23,7 +24,7 @@ type runtimeDiagnostics struct {
 
 func (d *runtimeDiagnostics) record(kind RuntimeDiagnostic) {
 	switch kind {
-	case DiagnosticOversizedRecord, DiagnosticMalformedRecord, DiagnosticMalformedResponse, DiagnosticResponseDeadline:
+	case DiagnosticOversizedRecord, DiagnosticMalformedRecord, DiagnosticMalformedResponse, DiagnosticResponseDeadline, DiagnosticUnexpectedExit:
 	default:
 		return
 	}

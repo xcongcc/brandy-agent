@@ -277,6 +277,11 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 		if companionID != "" && failMode != "no-ack" {
 			startup = append(startup, pitest.Emit(`{"type":"extension_ui_request","method":"setStatus","statusKey":"brandy-agent:companion","statusText":"`+companionID+`"}`))
 		}
+		if failMode == "overflow" {
+			for range 256 {
+				startup = append(startup, pitest.Emit(`{"type":"model_select"}`))
+			}
+		}
 		sessionID := "$BRANDY_AGENT_SESSION_ID"
 		if companionID != "" {
 			sessionID = "$BRANDY_AGENT_COMPANION_SESSION_ID"
@@ -286,7 +291,7 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 		}
 		return pitest.Program{
 			Startup: startup,
-			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{"sessionId":"`+sessionID+`"}`))},
+			Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{"sessionId":"`+sessionID+`"}`)), pitest.On("get_tree", pitest.ExitWith(0))},
 			OnEOF:   []pitest.Step{pitest.Marker("process-exited")},
 		}
 	}
@@ -296,6 +301,7 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 	}{
 		{"missing acknowledgement", companion.ID, "no-ack", nil},
 		{"acknowledgement for wrong state", companion.ID, "wrong-state", nil},
+		{"publication overflow", companion.ID, "overflow", nil},
 		{"acknowledged", companion.ID, "", []string{"starting", "notice", "companion", "ready"}},
 		{"ordinary", "", "", []string{"notice", "ready"}},
 	} {
@@ -309,7 +315,11 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 			req := StartRequest{ID: "startup-test", Cwd: cwd, CompanionID: tc.companionID}
 			info, err := m.Start(t.Context(), req)
 			if tc.failMode != "" {
-				if err == nil || !strings.Contains(err.Error(), "could not initialize") {
+				wantError := "could not initialize"
+				if tc.failMode == "overflow" {
+					wantError = "too many startup events"
+				}
+				if err == nil || !strings.Contains(err.Error(), wantError) {
 					t.Fatalf("expected acknowledgement failure, got %v", err)
 				}
 				if _, err := os.Stat(filepath.Join(cwd, "process-exited")); err != nil {
@@ -319,6 +329,9 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 					t.Fatal("failed startup left a registered session")
 				}
 				m.shutdown()
+				if got := RuntimeDiagnostics(m); len(got) != 0 {
+					t.Fatalf("startup failure diagnostics = %v", got)
+				}
 				if len(events) != 0 {
 					t.Fatalf("failed startup emitted %d events", len(events))
 				}
@@ -355,6 +368,15 @@ func TestStartPublishesOnlyVerifiedCompanionStartupEvents(t *testing.T) {
 			}
 			if !slices.Equal(passive, tc.wantPassive) {
 				t.Fatalf("startup passive events = %v, want %v", passive, tc.wantPassive)
+			}
+			p := sessionProcess(t, m, req.ID)
+			exit := watchExit(t, p)
+			if _, err := m.GetTree(t.Context(), req.ID); err == nil {
+				t.Fatal("expected exit while awaiting tree")
+			}
+			waitProcessGone(t, p, exit)
+			if got := RuntimeDiagnostics(m); !slices.Equal(got, []RuntimeDiagnostic{DiagnosticUnexpectedExit}) {
+				t.Fatalf("ready exit diagnostics = %v", got)
 			}
 		})
 	}

@@ -110,3 +110,45 @@ func TestRuntimeDiagnosticsOwnedProcess(t *testing.T) {
 		t.Fatalf("schema: %s, %v", raw, err)
 	}
 }
+
+// Exercise the exit ownership boundary independently of the race between
+// Start cleanup and the process exit callback.
+func TestRuntimeDiagnosticsExitOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		ready, owned bool
+	}{
+		{"starting", false, true},
+		{"detached", true, false},
+		{"ready", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manager{sessions: map[string]*session{}}
+			s := &session{ready: tc.ready}
+			if tc.owned {
+				m.sessions["id"] = s
+			} else {
+				m.sessions["id"] = &session{ready: true}
+			}
+			if got := m.sessionExited("id", s); got != tc.owned {
+				t.Fatalf("owned exit = %v", got)
+			}
+			if m.sessionExited("id", s) {
+				t.Fatal("repeated exit retained ownership")
+			}
+			var want []RuntimeDiagnostic
+			if tc.ready && tc.owned {
+				want = []RuntimeDiagnostic{DiagnosticUnexpectedExit}
+			}
+			got := RuntimeDiagnostics(m)
+			if !slices.Equal(got, want) {
+				t.Fatalf("diagnostics = %v, want %v", got, want)
+			}
+			if tc.ready && tc.owned {
+				if raw, err := json.Marshal(got); err != nil || string(raw) != `["unexpected_exit"]` {
+					t.Fatalf("exit schema: %s, %v", raw, err)
+				}
+			}
+		})
+	}
+}

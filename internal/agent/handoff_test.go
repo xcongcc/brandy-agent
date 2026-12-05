@@ -134,6 +134,9 @@ func testStartSamePathHandoff(t *testing.T, shutdown bool) {
 		open()
 		waitHandoff(t, "shutdown", stopped)
 		waitProcessGone(t, p, exitRan)
+		if got := RuntimeDiagnostics(m); len(got) != 0 {
+			t.Fatalf("handoff shutdown diagnostics = %v", got)
+		}
 		return
 	}
 	cancel()
@@ -151,6 +154,9 @@ func testStartSamePathHandoff(t *testing.T, shutdown bool) {
 	replacementExit := watchExit(t, replacement)
 	m.Close(a.info.ID)
 	waitProcessGone(t, replacement, replacementExit)
+	if got := RuntimeDiagnostics(m); len(got) != 0 {
+		t.Fatalf("handoff diagnostics = %v", got)
+	}
 }
 
 type handoffInput struct{ io.Writer }
