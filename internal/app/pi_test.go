@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -204,48 +206,78 @@ func TestUnresolvedPiRefusesWithoutPathFallback(t *testing.T) {
 	}
 }
 
-func TestStartWaitsForFirstDiscovery(t *testing.T) {
+type doneObservedContext struct {
+	context.Context
+	observeDone func()
+}
+
+func (c doneObservedContext) Done() <-chan struct{} {
+	c.observeDone()
+	return c.Context.Done()
+}
+
+func TestStartCancelsDuringFirstDiscovery(t *testing.T) {
 	f := newPiFixture(t)
-	good := f.install("good", "1.6.3")
+	const version = "1.6.3"
+	good := f.install("good", version)
 	if err := f.store.Update(func(c *settings.Settings) error { c.PiPath = good; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	f.pi.discover = func(ctx context.Context, explicit string) piinfo.Status {
+	releaseDiscovery := sync.OnceFunc(func() { close(release) })
+	defer releaseDiscovery()
+	f.pi.discover = func(_ context.Context, explicit string) piinfo.Status {
 		close(entered)
 		<-release
-		return piinfo.Discover(ctx, explicit)
+		// Keep resolver readiness independent of a --version subprocess.
+		return piinfo.Status{Found: true, Compatible: true, Path: explicit, Version: version, Source: "settings"}
 	}
 
-	// Before discovery finishes, a start bounded by its own context gives up
-	// without launching anything.
-	cancelled, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := f.mgr.Start(cancelled, agent.StartRequest{Cwd: t.TempDir()})
-	wantNotReady(t, err, context.Canceled.Error())
-	receive(t, entered, "first discovery")
-
-	type result struct {
-		info agent.SessionInfo
-		err  error
-	}
-	started := make(chan result, 1)
-	go func() {
-		info, err := f.start()
-		started <- result{info, err}
-	}()
-	close(release)
-	select {
-	case r := <-started:
-		if r.err != nil {
-			t.Fatalf("start did not wait for discovery: %v", r.err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	waiting := make(chan struct{})
+	startCtx := doneObservedContext{Context: ctx, observeDone: sync.OnceFunc(func() { close(waiting) })}
+	req := agent.StartRequest{Cwd: t.TempDir()}
+	returned := make(chan struct{})
+	var startErr error
+	t.Cleanup(func() {
+		if t.Failed() {
+			// The deferred cancellation and gate release run before cleanup.
+			receive(t, returned, "cancelled start to return during cleanup")
+			ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+			defer cancel()
+			if _, err := f.pi.Resolve(ctx); err != nil {
+				t.Errorf("settle discovery during cleanup: %v", err)
+			}
 		}
-	case <-time.After(waitLimit):
-		t.Fatal("start did not finish after discovery")
+	})
+	go func() {
+		defer close(returned)
+		_, startErr = f.mgr.Start(startCtx, req)
+	}()
+	receive(t, entered, "first discovery")
+	// Done is evaluated at the resolver's select boundary; this does not
+	// require Start's goroutine to be parked before we cancel it.
+	receive(t, waiting, "start to reach the resolver's cancellation boundary")
+	cancel()
+	receive(t, returned, "cancelled start to return before discovery completes")
+	if !errors.Is(startErr, context.Canceled) {
+		t.Fatalf("start during first discovery: got %v, want %v", startErr, context.Canceled)
 	}
-	if n := f.launches(good); n != 1 {
-		t.Fatalf("compatible pi launched %d times, want 1", n)
+	if n := f.launches(good); n != 0 {
+		t.Fatalf("cancelled start launched pi %d times, want 0", n)
+	}
+
+	releaseDiscovery()
+	readyCtx, cancelReady := context.WithTimeout(t.Context(), waitLimit)
+	defer cancelReady()
+	got, err := f.pi.Resolve(readyCtx)
+	if err != nil {
+		t.Fatalf("resolve after releasing first discovery: %v", err)
+	}
+	if want := (piinfo.Executable{Path: good, Version: version}); got != want {
+		t.Fatalf("resolve after releasing first discovery: got %+v, want %+v", got, want)
 	}
 }
 
