@@ -332,6 +332,12 @@ test("shows compact Markdown actions on hover and keyboard focus", async ({ page
     await expect(toolbar).toHaveCSS("opacity", "0");
   }
 
+  // Wait for real highlighting, not the raw fallback that also renders token spans.
+  await expect(
+    shortBody
+      .locator('code > span:has(> span:not([style*="--sdm-c: inherit"]))')
+      .filter({ hasText: "invalidate(event.path)" }),
+  ).toBeVisible();
   await checkOverlay(short, shortActions, shortBody);
   const download = short.getByRole("button", { name: "Download file" });
   const copy = short.getByRole("button", { name: "Copy code" });
