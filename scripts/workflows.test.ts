@@ -372,6 +372,16 @@ function runKeyStep(env: Record<string, string | undefined>): {
       cwd: root,
       env: { PATH: process.env.PATH ?? "", PLATFORM: "linux/amd64", ...env },
     });
+    if (result.error) {
+      throw new Error(
+        "code" in result.error && result.error.code === "ETIMEDOUT"
+          ? "Fixture subprocess timed out"
+          : "Fixture subprocess failed",
+      );
+    }
+    if (result.signal !== null || result.status === null) {
+      throw new Error("Fixture subprocess did not exit normally");
+    }
     return { status: result.status, packaged: result.stdout.toString().includes("packaged") };
   } finally {
     rmSync(root, { recursive: true, force: true });
