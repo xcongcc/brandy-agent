@@ -138,6 +138,39 @@ function liveInfo(id: string): SessionInfo {
 }
 const announcer = () => document.querySelector("[data-session-announcer]");
 
+describe("Esc to stop in the App", () => {
+  it.each([{ isComposing: true }, { isComposing: false, keyCode: 229 }])(
+    "leaves IME Esc to the input method (%j), then stops on ordinary Esc",
+    async (init) => {
+      const stop = vi.fn(async () => {});
+      await mount();
+      await act(async () =>
+        useChat.setState({
+          activeKey: "s1",
+          stop,
+          sessions: { s1: session("s1", { streaming: true }) },
+        }),
+      );
+      const input = composer()!;
+      act(() => input.focus());
+      const press = async (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        });
+        await act(async () => input.dispatchEvent(event));
+        return event;
+      };
+      expect((await press(init)).defaultPrevented).toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      expect((await press({})).defaultPrevented).toBe(true);
+      expect(stop).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
 describe("the interaction dock in the App", () => {
   it("leaves the request pending and the run going on Esc, and moves focus to the composer", async () => {
     const stop = vi.fn(async () => {});

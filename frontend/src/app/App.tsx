@@ -71,6 +71,7 @@ import { api, insideShell } from "../lib/api";
 import { crashCheck } from "../lib/crash-switch";
 import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
+import { isImeEnter } from "../lib/ime";
 import { sessionTitle } from "../lib/session-title";
 import { idleChoiceRevision, saveOptimisticChoice } from "../lib/optimistic-choice";
 import { usePanelLayout } from "../lib/panel-layout";
@@ -938,7 +939,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.defaultPrevented) return;
+        if (e.defaultPrevented || isImeEnter({ nativeEvent: e })) return;
         if (
           document.querySelector(
             '[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"], [role="menu"]',
