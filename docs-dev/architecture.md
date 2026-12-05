@@ -141,8 +141,9 @@ Each manager retains the most recent 128 RPC failure classifications in memory. 
 - `malformed_record`: the record header could not be decoded.
 - `malformed_response`: the response header decoded but the response itself could not be decoded.
 - `response_deadline`: the context deadline ended a call while waiting for a response after its frame was written (including an earlier caller deadline).
+- `unexpected_exit`: at exit handling, the manager still owns the session and has marked it ready after successful startup publication (including companion events), regardless of exit status.
 
-These are observations, not a complete failure history. Ordinary cancellation, command rejections, write failures, and process exits are not classified. Abnormal exits are deferred because existing exit handling also covers deliberate shutdown and startup cleanup. The buffer contains no raw records, paths, commands, error messages, credentials or identifiers; the existing stderr tail used for exit messages is separate.
+These are observations, not a complete failure history. Ordinary cancellation, command rejections, and write failures are not classified directly. Exit classification excludes startup failures and sessions detached before exit handling by close, shutdown, handoff, or deletion. The buffer contains no raw records, paths, commands, error messages, credentials or identifiers; the existing stderr tail used for exit messages is separate.
 
 ### Bridge handshake
 

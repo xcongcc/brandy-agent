@@ -26,8 +26,9 @@ import (
 var errQuitting = errors.New("the app is quitting")
 
 type session struct {
-	info SessionInfo
-	proc *process
+	info  SessionInfo
+	proc  *process
+	ready bool // under Manager.mu, after successful startup publication
 }
 
 // Manager owns one pi RPC process per open session.
@@ -472,6 +473,13 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		m.closeSession(id, s)
 		return SessionInfo{}, err
 	}
+	// Publication can fail for companion launches. Commit diagnostic readiness
+	// only after publication, and serialize it with the ownership check on exit.
+	m.mu.Lock()
+	if m.sessions[id] == s {
+		s.ready = true
+	}
+	m.mu.Unlock()
 	return infoOut, nil
 }
 
@@ -483,6 +491,9 @@ func (m *Manager) sessionExited(id string, s *session) bool {
 		return false
 	}
 	delete(m.sessions, id)
+	if s.ready {
+		m.diagnostics.record(DiagnosticUnexpectedExit)
+	}
 	return true
 }
 
