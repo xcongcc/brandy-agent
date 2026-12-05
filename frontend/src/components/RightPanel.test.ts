@@ -560,6 +560,73 @@ describe("file search", () => {
   });
 });
 
+describe("ordinary file preview Copy readiness", () => {
+  async function openPending() {
+    const read = deferred<{
+      path: string;
+      text: string;
+      size: number;
+      truncated: boolean;
+      binary: boolean;
+    }>();
+    api.gitStatus.mockResolvedValue(status());
+    api.listFiles.mockResolvedValue([{ path: "synthetic.txt", name: "synthetic.txt" }]);
+    api.readFile.mockReturnValueOnce(read.promise);
+    render("/synthetic");
+    await flush();
+    click(buttonByText(t("Files")));
+    click(buttonByText("synthetic.txt"));
+    await flush();
+    expect(api.readFile).toHaveBeenCalledWith("/synthetic", "synthetic.txt");
+    expect(document.body.textContent).toContain("Reading file…");
+    return read;
+  }
+
+  it("disables Copy while reading", async () => {
+    const read = await openPending();
+    try {
+      expect(buttonByText("Copy")?.disabled).toBe(true);
+      expect(buttonByText("Reveal")?.disabled).toBe(false);
+    } finally {
+      read.resolve({
+        path: "synthetic.txt",
+        text: "fixture",
+        size: 7,
+        truncated: false,
+        binary: false,
+      });
+      await flush();
+    }
+    expect(buttonByText("Copy")?.disabled).toBe(false);
+  });
+
+  it("disables Copy after a read failure", async () => {
+    const read = await openPending();
+    read.reject(new Error("Synthetic read failure"));
+    await flush();
+    expect(document.body.textContent).toContain("Synthetic read failure");
+    expect(buttonByText("Copy")?.disabled).toBe(true);
+    expect(buttonByText("Reveal")?.disabled).toBe(false);
+  });
+
+  it("enables Copy after a successful empty text read", async () => {
+    const read = await openPending();
+    read.resolve({ path: "synthetic.txt", text: "", size: 0, truncated: false, binary: false });
+    await flush();
+    expect(document.body.textContent).not.toContain("Reading file…");
+    expect(buttonByText("Copy")?.disabled).toBe(false);
+  });
+
+  it("keeps Copy enabled after a successful binary read", async () => {
+    const read = await openPending();
+    read.resolve({ path: "synthetic.txt", text: "", size: 1024, truncated: false, binary: true });
+    await flush();
+    expect(document.body.textContent).toContain("Binary file");
+    expect(buttonByText("Copy")?.disabled).toBe(false);
+    expect(buttonByText("Reveal")?.disabled).toBe(false);
+  });
+});
+
 describe("Reveal", () => {
   async function openPreview() {
     api.gitStatus.mockResolvedValue(status());

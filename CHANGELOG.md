@@ -26,6 +26,7 @@ The entries describe release contents, not whether installers have been publishe
 - Refresh displayed context usage and keep context details on the selected session branch after tree navigation.
 - Remove previous session search results immediately when the command palette's search term or workspace changes.
 - Keep sidebar session lists current when project changes overlap with asynchronous refreshes.
+- Disable Copy in the file preview until the file is read successfully.
 
 ## 0.1.0
 

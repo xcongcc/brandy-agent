@@ -73,7 +73,7 @@ The Files tab lists project files. Each row shows the file name first, followed 
 - The search box at the top searches all project files by path and shows up to 50 best matches, ranked like `@` file suggestions in the composer. A note says when only the top 50 are shown; refine the search to narrow them.
 - Click a file to open a read-only preview.
 
-The preview shows file content. Text files can be copied.
+The preview shows file content. Text files can be copied after the read succeeds. Copy is disabled while reading or if the read fails.
 
 - A file larger than 512 KB is truncated. If the limit falls inside a UTF-8 character, the preview omits that incomplete character.
 - A binary file shows only its size.

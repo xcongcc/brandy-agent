@@ -66,6 +66,7 @@ export function FilePreviewDialog({
                 <Button
                   variant="outline"
                   size="xs"
+                  disabled={loading || error !== null || meta === null}
                   onClick={() => void copyText(text, "File contents copied")}
                 >
                   <Clipboard size={11} />
