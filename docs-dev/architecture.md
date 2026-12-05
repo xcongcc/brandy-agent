@@ -78,6 +78,8 @@ Start arguments:
 
 The agent manager maps a session id to its process. When a session closes, Go closes stdin, waits 3 seconds, then kills the process.
 
+Shutdown permanently closes the manager to new launches before it detaches registered sessions. The same lock protects that transition and the spawn and registration in `Start`. If shutdown wins the lock, a `Start` that later reaches the launch step returns `the app is quitting` without spawning or registering a child. Executable resolution and process teardown stay outside the lock.
+
 `app.PiResolver` decides which pi executable runs. New sessions, resumes, in-app sign-in, and the model list all ask it; none of them looks up pi on its own or falls back to `PATH`. It holds the compatible executable from the latest check, or the reason pi is not ready, and the launch fails with that reason. Before the first check finishes, a launch waits for it, bounded by the caller's context and the probe timeouts. Every check (startup discovery, Check again, or a new path) takes a new generation and snapshots the settings under one lock; a result applies only while its generation is the latest, so a slow probe of an older setting cannot overwrite a newer one. A path change affects new launches only; sessions already running keep their process.
 
 pi does not lock session files and writes to them during startup. Before Go resumes a session file, it closes every process already registered for that file, including one still starting, and waits for it to exit. The earlier start then fails.
