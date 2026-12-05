@@ -455,6 +455,18 @@
   font-size: var(--code-font-size);
 }
 
+.streamdown-scope
+  :is(
+    [data-streamdown="code-block"],
+    [data-streamdown="mermaid-block"],
+    [data-streamdown="table-wrapper"]
+  ) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
 /* Overlay the Streamdown header and actions on the body without reserving a row. */
 .streamdown-scope
   :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]):has(
@@ -511,8 +523,8 @@
 
   > :first-child {
     position: absolute;
-    inset-block-start: 0.5rem;
-    inset-inline-end: 0.5rem;
+    inset-block-start: 0;
+    inset-inline-end: 0;
     z-index: 10;
     gap: 0.125rem;
     padding: 0.25rem;
@@ -562,11 +574,6 @@
 
 .code-text-dense {
   font-size: calc(var(--code-font-size) * 0.85);
-}
-
-.streamdown-scope [data-streamdown="mermaid-block"] {
-  border-color: var(--border);
-  background: var(--surface);
 }
 
 /* WebKit resolves the fullscreen Mermaid SVG's auto width to zero. */

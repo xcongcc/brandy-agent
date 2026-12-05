@@ -310,6 +310,11 @@ test("shows compact Markdown actions on hover and keyboard focus", async ({ page
     await block.scrollIntoViewIfNeeded();
     await page.mouse.move(1, 1);
     await expect(toolbar).toHaveCSS("opacity", "0");
+    await expect(block).toHaveCSS("border-top-width", "0px");
+    await expect(block).toHaveCSS("border-radius", "0px");
+    await expect(block).toHaveCSS("padding", "0px");
+    await expect(block).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(body).toHaveCSS("border-top-width", "1px");
     const before = await body.boundingBox();
     const blockBefore = await block.boundingBox();
     const tools = (await toolbar.boundingBox())!;
