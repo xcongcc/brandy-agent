@@ -160,6 +160,57 @@ test("switches a chat, streams a reply, answers an approval, and opens Settings 
   await expect(page.getByRole("textbox", { name: "让 pi 检查、修改或解释…" })).toBeVisible();
 });
 
+test("keeps a failed send as a draft and sends it once on retry", async ({ page }) => {
+  const draft = "Check the preview send failure path";
+  const failure = "Injected preview prompt rejection";
+  const input = composer(page);
+  const main = page.getByRole("main");
+  const error = main.getByText(failure, { exact: true });
+  const message = main.getByRole("article", { name: /^You(?:,|$)/ }).filter({
+    has: page.getByText(draft, { exact: true }),
+  });
+  await page.goto(start);
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible();
+
+  const probe = await page.evaluateHandle(
+    async ({ moduleUrl, draft, failure }) => {
+      type Prompt = typeof import("../src/lib/api").api.prompt;
+      const { api } = (await import(moduleUrl)) as { api: { prompt: Prompt } };
+      const prompt = api.prompt;
+      let matchingCalls = 0;
+      api.prompt = async (request) => {
+        if (request.message === draft && ++matchingCalls === 1) {
+          throw new Error(failure);
+        }
+        return prompt.call(api, request);
+      };
+      return {
+        count: () => matchingCalls,
+        restore() {
+          api.prompt = prompt;
+        },
+      };
+    },
+    { moduleUrl: "/src/lib/api.ts", draft, failure },
+  );
+  try {
+    await input.fill(draft);
+    await input.press("Enter");
+    await expect(error).toBeVisible();
+    await expect(input).toHaveValue(draft);
+    await expect(message).toHaveCount(0);
+
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await expect(error).toBeHidden();
+    await expect(message).toHaveCount(1);
+    expect(await probe.evaluate((probe) => probe.count())).toBe(2);
+  } finally {
+    await probe.evaluate((probe) => probe.restore());
+  }
+});
+
 test("renames and deletes a chat in mock history", async ({ page }) => {
   const original = "Fix cache invalidation on rename";
   const renamed = "Review cache history";
