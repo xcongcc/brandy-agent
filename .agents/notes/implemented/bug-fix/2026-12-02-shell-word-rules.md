@@ -13,7 +13,11 @@ Status: implemented
 - `git push --delete`/`-d`/`:ref`/`--prune`、`git checkout -f|-m|--patch`、`git restore <文件>` 只在默认权限下询问，不进自动授权底线；`--mirror` 进底线。
 - 冻结对照 `internal/bridge/testdata/policy-<sha>.ts` 只被测试导入，更新方法见 P-081。
 
+## Alternatives considered
+
+**用解析规则替换正则。** 直接替换造成七处回归，因此保留原始正则，由解析器补充。
+
 ## Consequences
 
-- 其他正则规则读取引号中文字的问题由 #75 解决，见 `2026-12-02-text-arguments-all-rules.md`。
+- 其他正则规则读取引号中文字的问题由 #75 解决，见[文字参数证据扩展到其余规则](./2026-12-02-text-arguments-all-rules.md)。
 - 静态分析的局限（变量、别名、函数、`GIT_*` 覆盖等）写在 ADR-026。
