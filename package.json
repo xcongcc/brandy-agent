@@ -11,7 +11,7 @@
     "dev": "go tool mygo dev",
     "dev:web": "vite --config frontend/vite.config.ts",
     "docs:dev": "rspress dev",
-    "docs:build": "rspress build",
+    "docs:build": "rspress build && bun test scripts/docs-home.test.ts",
     "docs:preview": "rspress preview",
     "format": "go fmt ./... && vp fmt",
     "generate": "go tool mygo generate",

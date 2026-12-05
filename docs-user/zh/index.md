@@ -7,10 +7,10 @@ hero:
   actions:
     - theme: brand
       text: 安装 brandy
-      link: /guide/install
+      link: /zh/guide/install
     - theme: alt
       text: 认识界面
-      link: /guide/interface
+      link: /zh/guide/interface
 ---
 
 用 brandy 探索代码、拟定修改计划或处理缺陷。对话、工具输出和代码差异都可以在同一个窗口查看。
