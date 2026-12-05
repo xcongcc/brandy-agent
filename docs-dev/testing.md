@@ -306,7 +306,7 @@ Browser mode uses mock data. It does not replace a real pi test.
 
 `frontend/e2e/smoke.spec.ts` drives the `dev:web` mock page with Playwright in the system Google Chrome (`channel: "chrome"`; Playwright downloads no browser). Config: `frontend/e2e/playwright.config.ts`.
 
-The history test renames a saved preview chat, closes and reopens it, answers an approval, and deletes it. These changes live in the current preview page; a reload restores the fixtures. `frontend/src/lib/api.mock-history.test.ts` checks that list, search, and path-based reads agree after a rename or deletion. Neither test writes real session files or calls desktop IPC.
+The history test renames a saved preview chat, closes and reopens it, answers an approval, and deletes it. These changes live in the current preview page; a reload restores the fixtures. `frontend/src/lib/api.mock-history.test.ts` checks that list, search, and path-based reads agree after a rename or deletion. It also checks that reading at a leaf returns the prefix of its fixed fixture page, preserves the newest page for an empty leaf, and rejects an unknown leaf with the Go error message. Neither test writes real session files or calls desktop IPC.
 
 The MCP smoke test opens **Manage MCP servers** to add, disable, re-enable, and remove a personal server, and checks duplicate-name handling. It reopens **Settings → MCP servers** after each edit to verify the summary. Edits survive closing the dialogs; reloading the page restores the fixtures. `frontend/src/lib/api.mock-mcp.test.ts` checks that the summary uses the same listings, the fingerprint tracks personal edits across workspaces, and rejected writes leave the list unchanged. Neither test covers desktop IPC or a live MCP server.
 

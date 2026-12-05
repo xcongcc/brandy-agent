@@ -47,6 +47,52 @@ describe("browser preview session history", () => {
     expect(reopened.id).not.toBe(first.id);
   });
 
+  it("reads the requested fixture leaf instead of the newest page", async () => {
+    const [original] = await api.listSessions(workspace, 1);
+    if (!original) throw new Error("Missing mock history fixture");
+    const newest = await api.readSession(original.path, signal());
+    expect(await api.readSessionAt(original.path, "", signal())).toEqual(newest);
+    expect(await api.readSessionAt(original.path, "a3", signal())).toEqual(newest);
+    expect(await api.readSessionAt(original.path, "a1", signal())).toEqual({
+      ...newest,
+      leafId: "a1",
+      entries: newest.entries.slice(0, 2),
+    });
+    if (!newest.earlier) throw new Error("Missing earlier fixture page");
+    const older = await api.readSessionEarlier(original.path, newest.earlier, signal());
+    expect(await api.readSessionAt(original.path, "p3-a0", signal())).toEqual({
+      ...newest,
+      ...older,
+      leafId: "p3-a0",
+      entries: older.entries.slice(0, 2),
+    });
+    if (!older.earlier) throw new Error("Missing earlier fixture cursor");
+    const middle = await api.readSessionEarlier(original.path, older.earlier, signal());
+    if (!middle.earlier) throw new Error("Missing root fixture cursor");
+    const root = await api.readSessionEarlier(original.path, middle.earlier, signal());
+    const rootLeaf = await api.readSessionAt(original.path, "p1-u0", signal());
+    expect(rootLeaf.leafId).toBe("p1-u0");
+    expect(rootLeaf.entries).toEqual(root.entries.slice(0, 1));
+    expect(rootLeaf.earlier).toBeUndefined();
+    expect(await api.readSession(original.path, signal())).toEqual(newest);
+  });
+
+  it("rejects leaves absent from the requested fixture", async () => {
+    const [original] = await api.listSessions(workspace, 1);
+    if (!original) throw new Error("Missing mock history fixture");
+    await expect(api.readSessionAt(original.path, "missing", signal())).rejects.toThrow(
+      "session leaf is not in the session file",
+    );
+    const other = (await search()).find((hit) => hit.path !== original.path);
+    if (!other) throw new Error("Missing untitled search fixture");
+    await expect(api.readSessionAt(other.path, "a3", signal())).rejects.toThrow(
+      "session leaf is not in the session file",
+    );
+    expect(await api.readSessionAt(other.path, "", signal())).toEqual(
+      await api.readSession(other.path, signal()),
+    );
+  });
+
   it.each(["clone", "fork"])("renames the %s instead of its source history", async (kind) => {
     const [source] = await api.listSessions(workspace, 1);
     if (!source) throw new Error("Missing mock history fixture");
