@@ -1,9 +1,10 @@
 // Package pitest supplies the scripted fake pi for the tests of packages that
 // start pi. The importing package's TestMain calls RunChild first; a test
-// calls Use with a Script and passes the returned path (or a Copy of the test
-// binary) wherever pi is configured. The child runs the test binary again,
-// finds the script in the environment, and plays the fake pi instead of the
-// tests. Only tests import this package, so it is not linked into the app.
+// calls Use with a Script and passes the returned path (or a path prepared by
+// Copy or InstallReadOnly) wherever pi is configured. The child runs the test
+// binary again, finds the script in the environment, and plays the fake pi
+// instead of the tests. Only tests import this package, so it is not linked
+// into the app.
 //
 // The fake triggers on the script variable alone: a test must not set it for
 // a start that runs another re-executed fixture of the same test binary.
@@ -20,6 +21,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,7 +34,7 @@ const scriptEnv = "BRANDY_AGENT_TEST_PI_SCRIPT"
 // number of fake pi processes started in the same directory before it.
 type Script struct {
 	// Executables is keyed by the path the host started, as passed to
-	// exec.Command; Copy returns such paths.
+	// exec.Command; Copy and InstallReadOnly return such paths.
 	Executables map[string]Program `json:"executables,omitempty"`
 	Sessions    map[string]Program `json:"sessions,omitempty"`
 	Sequence    []Program          `json:"sequence,omitempty"`
@@ -193,23 +195,55 @@ func Copy(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := os.Open(self)
+	if err := copyExecutable(self, path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// InstallReadOnly places the test binary at path inside the caller's private
+// t.TempDir. On Darwin it hard-links the running binary to avoid writing a
+// new executable for each invocation path. Callers must not write, chmod, or
+// otherwise modify the installed file; cleanup may unlink it. Cross-device
+// and unsupported links fall back to Copy's behavior, as do all other hosts.
+func InstallReadOnly(t *testing.T, path string) string {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return Copy(t, path)
+	}
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := linkOrCopyExecutable(self, path, os.Link); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func linkOrCopyExecutable(src, dst string, link func(string, string) error) error {
+	err := link(src, dst)
+	if errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.ENOTSUP) {
+		return copyExecutable(src, dst)
+	}
+	return err
+}
+
+func copyExecutable(source, path string) error {
+	src, err := os.Open(source)
+	if err != nil {
+		return err
 	}
 	defer src.Close()
 	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := io.Copy(dst, src); err != nil {
 		dst.Close()
-		t.Fatal(err)
+		return err
 	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return dst.Close()
 }
 
 // BridgeErrorText is the error the "bridge-error" handshake reports.

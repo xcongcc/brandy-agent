@@ -109,12 +109,13 @@ func TestDiscoverFindsBunInstall(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(bun, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	path := pitest.Copy(t, filepath.Join(bun, "bin", "pi"))
+	path := pitest.InstallReadOnly(t, filepath.Join(bun, "bin", "pi"))
+	pitest.AssertReadOnlyInstall(t, path)
 	t.Setenv("BUN_INSTALL", bun)
 	t.Setenv("BRANDY_AGENT_PI", "")
 	t.Setenv("PATH", t.TempDir())
 	st := Discover(context.Background(), "")
-	if !st.Found || !st.Compatible || st.Path != path || st.Source != "common" {
+	if !st.Found || !st.Compatible || st.Path != path || st.Version != "1.7.0" || st.Source != "common" {
 		t.Fatalf("unexpected status: %+v", st)
 	}
 }
