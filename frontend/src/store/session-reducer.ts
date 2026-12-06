@@ -63,6 +63,8 @@ export type ChatSession = {
   runs: Record<string, ToolRunView>;
   streaming: boolean;
   submitting?: boolean;
+  // Sticky for the lifetime of the open chat, even if its first prompt fails.
+  hasSubmitted?: boolean;
   compacting: boolean;
   status: SessionStatus;
   error?: string;

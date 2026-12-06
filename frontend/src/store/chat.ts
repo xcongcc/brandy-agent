@@ -415,6 +415,30 @@ export const useChat = create<Store>((set, get) => ({
   },
 
   async startNew({ cwd, companionId, draft, attachments, permissionMode }) {
+    if (companionId) {
+      const { sessions, activeKey } = get();
+      const candidates = Object.values(sessions).filter(
+        (s) =>
+          s.cwd === cwd &&
+          s.companionId === companionId &&
+          (s.status === "loading" || s.status === "ready") &&
+          !s.persisted &&
+          !s.hasSubmitted &&
+          !s.submitting &&
+          !s.replacement &&
+          !s.streaming &&
+          !s.live &&
+          !s.firstMessage &&
+          s.entries.length === 0 &&
+          (!s.appId || !closedSessions.has(s.appId)),
+      );
+      const existing = candidates.find((s) => s.key === activeKey) ?? candidates[0];
+      if (existing) {
+        set({ activeKey: existing.key });
+        // A loading placeholder has no live id to return yet.
+        return existing.appId;
+      }
+    }
     const tempKey = `new:${++nextProvisionalSession}`;
     set((state) => ({
       sessions: {
@@ -545,7 +569,10 @@ export const useChat = create<Store>((set, get) => ({
     const message =
       text + textFiles.map((a) => `\n\n<file name="${a.name}">\n${a.text}\n</file>`).join("");
     set((state) => ({
-      sessions: { ...state.sessions, [key]: { ...s, submitting: true, error: undefined } },
+      sessions: {
+        ...state.sessions,
+        [key]: { ...s, hasSubmitted: true, submitting: true, error: undefined },
+      },
     }));
 
     let failure: string | undefined;

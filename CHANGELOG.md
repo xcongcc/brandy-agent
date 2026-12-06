@@ -15,6 +15,7 @@ The entries describe release contents, not whether installers have been publishe
 - Truncated UTF-8 file previews omit an incomplete trailing character.
 - Fix theme and palette choices reverting when a settings refresh overlaps a save.
 - Fix find in chat jumping to a code block's language label instead of matching text in the code.
+- Clicking a companion reopens its unused chat in the current project, keeping drafts and attachments instead of starting another pi process.
 
 ## 0.1.0
 
