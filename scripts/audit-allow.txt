@@ -1,8 +1,11 @@
 # Advisories acknowledged by scripts/audit.sh. One per line:
-# <GO-… or GHSA-… id> <tracking issue URL> <reason>
-# Remove the entry when the fix lands; the scan fails on stale entries.
+# <GO-… or GHSA-… id> [exact pi fixture lockfile] <tracking issue URL> <reason>
+# Existing ID-only entries apply across sources. Use one row per affected
+# fixture lockfile for fixture-only advisories. The scan fails on stale rows.
 GHSA-ghv9-86vm-4v8m https://github.com/xcongcc/brandy-agent/issues/145 cross-spawn 7.0.6 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship (Windows-only batch-file injection)
 GHSA-cf2h-pxjq-68xw https://github.com/xcongcc/brandy-agent/issues/145 minimatch 11.0.3 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship
 GHSA-c859-jr93-m5j4 https://github.com/xcongcc/brandy-agent/issues/145 minimatch 11.0.3 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship
 GHSA-hqmv-qgp3-jx75 https://github.com/xcongcc/brandy-agent/issues/145 minimatch 11.0.3 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship
 GHSA-m6qr-m48x-3xhh https://github.com/xcongcc/brandy-agent/issues/145 cross-spawn 7.0.6 pinned by pi; only in scripts/pi-contract lockfiles, which CI installs on Linux for the real pi tests and brandy does not ship (Windows-only argument injection)
+GHSA-w3gc-668g-rf8f scripts/pi-contract/min/bun.lock https://github.com/xcongcc/brandy-agent/issues/145 cross-spawn 7.0.6 pinned by pi 1.6.0; Windows-only advisory, fixture runs on Linux CI and does not ship with brandy
+GHSA-w3gc-668g-rf8f scripts/pi-contract/latest/bun.lock https://github.com/xcongcc/brandy-agent/issues/145 cross-spawn 7.0.6 pinned by latest tested pi; Windows-only advisory, fixture runs on Linux CI and does not ship with brandy

@@ -327,7 +327,7 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 **背景。** 仓库是 GitHub Free 上的私有仓库。代码扫描、CodeQL、SARIF 上传和 `dependency-review-action` 需要 Advanced Security 或 Code Security，因此不可用。Dependabot 告警和安全更新不覆盖 bun。此前没有依赖更新提议和已知漏洞扫描，`go.sum` 也不整洁。
 
-**决策。** Dependabot（`.github/dependabot.yml`）每周对 Go 模块和 bun、每月对 GitHub Actions 提交分组更新，冷却期七天。mygo 在两个生态中都被忽略，因为 Go 模块和 npm 包同步发布。`scripts/audit.sh` 运行 govulncheck（为主机安装，对 GOOS linux、darwin、windows 分别运行）和覆盖全部依赖的 `bun audit`。符号级 Go 发现和任何 bun 公告都会让扫描失败。暂时无法修复的公告在 `scripts/audit-allow.txt` 中登记并附跟踪 issue；已确认的公告每次运行都打印，过期条目会失败。`security.yml` 在修改依赖的 PR 上、在 `main` 上、每周和手动运行扫描，失败即阻塞。扫描需要网络和在线数据库，所以不放进 `scripts/check.sh`。`go mod tidy -diff` 在 `scripts/check.sh` 和 CI 中运行，`go.mod` 忽略 `node_modules`。
+**决策。** Dependabot（`.github/dependabot.yml`）每周对 Go 模块和 bun、每月对 GitHub Actions 提交分组更新，冷却期七天。mygo 在两个生态中都被忽略，因为 Go 模块和 npm 包同步发布。`scripts/audit.sh` 运行 govulncheck（为主机安装，对 GOOS linux、darwin、windows 分别运行）和覆盖全部依赖的 `bun audit`。未登记确认的符号级 Go 发现和 Bun 公告都会让扫描失败。暂时无法修复的公告在 `scripts/audit-allow.txt` 中登记并附跟踪 issue。只涉及夹具的公告可以按锁文件路径限定范围。扫描每次都打印匹配的条目，遇到过期条目时失败。`security.yml` 在修改依赖的 PR 上、在 `main` 上、每周和手动运行扫描，失败即阻塞。扫描需要网络和在线数据库，所以不放进 `scripts/check.sh`。`go mod tidy -diff` 在 `scripts/check.sh` 和 CI 中运行，`go.mod` 忽略 `node_modules`。
 
 **后果。** 新公告会让 `main`、每周运行和依赖 PR 变红，直到修复或登记确认。Go 工具链、bun、mygo 和 govulncheck 版本需要手动更新。扫描失败的提交仍可能被发布，`scripts/release.sh` 不检查扫描结果。
 
