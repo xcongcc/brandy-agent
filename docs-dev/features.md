@@ -24,7 +24,7 @@ Tests: `internal/agent/manager_integration_test.go` (opt-in real pi), `internal/
 
 `Sidebar` shows projects as expandable tree nodes. Each node lists its live and recent sessions in compact single-line rows, with companion avatars where applicable. A chat row has a trash icon for single deletion; from the keyboard, Delete or Backspace on the focused chat does the same. Select chats turns rows into checkboxes and shows a bulk delete action.
 
-The sidebar search matches project names, project paths, and chat titles. A project match shows all its chats; a chat-only match shows the project with the matching chats. `App.tsx` loads up to 20 sessions per recent project in parallel and refreshes them when the project list or open session paths change.
+The sidebar search matches project names, project paths, and chat titles. A project match shows all its chats; a chat-only match shows the project with the matching chats. `useProjectSessions` loads up to 20 sessions per recent or selected project in parallel. It refreshes when the recent projects, selected project, or open session paths change. Its stable refresh callback reads the latest committed project inputs, including when called after an asynchronous operation. Only the latest refresh may publish results, even when it has no projects to list.
 
 `App.tsx` opens one confirmation for all target paths. It closes each live session with `Agent.Close`, then calls `Sessions.Delete` for the file. `Sessions.Delete` moves the file to the system Trash; project files are untouched.
 

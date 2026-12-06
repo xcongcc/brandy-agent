@@ -88,6 +88,25 @@ it("lists each workspace once per project switch, open, and close", async () => 
   }
 });
 
+it("keeps the refresh callback stable and refreshes when only recents change", async () => {
+  const view = mount();
+  try {
+    await view.render({ recents, selected: "/a", open: "" });
+    const refresh = view.latest.current!.refreshProjectSessions;
+
+    listSessions.mockClear();
+    await view.render({ recents: recents.slice(0, 1), selected: "/a", open: "" });
+    expect(view.latest.current!.refreshProjectSessions).toBe(refresh);
+    expect(callsByPath()).toEqual({ "/a": 1 });
+    expect(view.latest.current?.projectSessions).toEqual({ "/a": [summary("/a#1")] });
+
+    await view.render({ recents, selected: "/b", open: "/sessions/b1.jsonl" });
+    expect(view.latest.current!.refreshProjectSessions).toBe(refresh);
+  } finally {
+    view.unmount();
+  }
+});
+
 it("keeps the newer lists when an earlier request finishes last", async () => {
   let finishFirst!: () => void;
   listSessions.mockImplementation((path: string) =>
@@ -112,6 +131,47 @@ it("keeps the newer lists when an earlier request finishes last", async () => {
       "/c": [summary("/c#fresh")],
     });
   } finally {
+    view.unmount();
+  }
+});
+
+it("refreshes current projects when an earlier callback is invoked", async () => {
+  const view = mount();
+  const operation = Promise.withResolvers<void>();
+  try {
+    await view.render({ recents: [], selected: "/a", open: "" });
+    const refresh = view.latest.current!.refreshProjectSessions;
+    const pending = operation.promise.then(() => refresh());
+    await view.render({ recents: [], selected: "/b", open: "" });
+    expect(view.latest.current?.projectSessions).toEqual({ "/b": [summary("/b#1")] });
+    listSessions.mockClear();
+    listSessions.mockImplementation(async (path: string) => [summary(`${path}#2`)]);
+    await act(async () => {
+      operation.resolve();
+      await pending;
+    });
+    expect(view.latest.current?.projectSessions).toEqual({ "/b": [summary("/b#2")] });
+    expect(callsByPath()).toEqual({ "/b": 1 });
+  } finally {
+    await act(async () => operation.resolve());
+    view.unmount();
+  }
+});
+
+it("does not repopulate an empty project list when an earlier request finishes", async () => {
+  const response = Promise.withResolvers<Summary[]>();
+  listSessions.mockImplementation(() => response.promise);
+  const view = mount();
+  try {
+    await view.render({ recents: [], selected: "/a", open: "" });
+    expect(callsByPath()).toEqual({ "/a": 1 });
+    await view.render({ recents: [], open: "" });
+    expect(view.latest.current?.projectSessions).toEqual({});
+    await act(async () => response.resolve([summary("/a#1")]));
+    expect(view.latest.current?.projectSessions).toEqual({});
+    expect(callsByPath()).toEqual({ "/a": 1 });
+  } finally {
+    await act(async () => response.resolve([]));
     view.unmount();
   }
 });
