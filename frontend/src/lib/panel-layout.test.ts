@@ -206,6 +206,81 @@ describe("usePanelLayout", () => {
     expect(layout.sidebarOpen).toBe(true);
   });
 
+  it("docks the right panel when the sidebar is explicitly closed at a fixed 1000 px", () => {
+    start(1000);
+    const { setSidebarOpen, setRightOpen, toggleSidebar, toggleRight, closeSidebarIfOverlay } =
+      layout;
+    const observerCount = resizeCallbacks.length;
+    act(() => toggleRight());
+    expect(layout.stage).toBe(1);
+    act(() => toggleSidebar());
+    expect(layout.stage).toBe(0);
+    expect(layout.sidebarOpen).toBe(false);
+    expect(layout.rightOpen).toBe(true);
+    expect(host.querySelector("[data-layout-stage]")?.getAttribute("data-layout-stage")).toBe("0");
+    expect(closeSidebarIfOverlay()).toBe(false);
+
+    act(() => toggleRight());
+    expect(layout.rightOpen).toBe(false);
+    expect(layout.stage).toBe(0);
+    act(() => toggleRight());
+    act(() => setSidebarOpen(true));
+    expect(layout.stage).toBe(1);
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.rightOpen).toBe(true);
+    act(() => setSidebarOpen(false));
+    expect(layout.stage).toBe(0);
+    expect(layout.rightOpen).toBe(true);
+    expect(resizeCallbacks).toHaveLength(observerCount);
+    expect(layout.setSidebarOpen).toBe(setSidebarOpen);
+    expect(layout.setRightOpen).toBe(setRightOpen);
+    expect(layout.toggleSidebar).toBe(toggleSidebar);
+    expect(layout.toggleRight).toBe(toggleRight);
+    expect(layout.closeSidebarIfOverlay).toBe(closeSidebarIfOverlay);
+  });
+
+  it("applies the closed-sidebar exception only at measured stage 1", () => {
+    start(1101);
+    act(() => layout.setSidebarOpen(false));
+    act(() => layout.setRightOpen(true));
+    for (const [at, stage] of [
+      [1101, 0],
+      [1100, 0],
+      [901, 0],
+      [900, 2],
+      [901, 0],
+      [1100, 0],
+      [1101, 0],
+    ] as const) {
+      resize(at);
+      expect(layout.stage).toBe(stage);
+      expect(layout.sidebarOpen).toBe(false);
+      expect(layout.rightOpen).toBe(true);
+    }
+    resize(900);
+    act(() => layout.setSidebarOpen(true));
+    expect(layout.stage).toBe(2);
+    expect(layout.rightOpen).toBe(false);
+    resize(901);
+    expect(layout.stage).toBe(1);
+    resize(1100);
+    expect(layout.stage).toBe(1);
+    resize(1101);
+    expect(layout.stage).toBe(0);
+  });
+
+  it("restores an automatically hidden sidebar at measured stage 1 even with the right panel open", () => {
+    start(1000);
+    act(() => layout.setRightOpen(true));
+    resize(900);
+    expect(layout.sidebarOpen).toBe(false);
+    expect(layout.stage).toBe(2);
+    resize(1000);
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.rightOpen).toBe(true);
+    expect(layout.stage).toBe(1);
+  });
+
   it("closes the sidebar after a choice only when it overlays", () => {
     start(1280);
     act(() => {

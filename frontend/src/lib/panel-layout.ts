@@ -30,6 +30,9 @@ type SidebarState = "open" | "closed" | "auto-hidden";
  * by the interface size, so a large interface size overlays the panels the
  * way a narrow window does (P-076). Attach `rootRef` to the App root and set
  * `data-layout-stage` from `stage`; styles.css keys the overlays on it.
+ * When the measured stage is 1 and the user explicitly closes the sidebar,
+ * the right panel has room to dock, so the effective stage is 0. Transitions
+ * continue to use the measured stage.
  *
  * At stage 2 at most one panel is open. Opening or keeping the right panel
  * there, or choosing an item in the sidebar overlay, hides the sidebar
@@ -45,7 +48,7 @@ type SidebarState = "open" | "closed" | "auto-hidden";
  * callbacks do not resubscribe when the stage changes.
  */
 export function usePanelLayout(uiFontSize: number | undefined) {
-  const [rootRef, stage] = useWidthStage<HTMLDivElement, LayoutStage | null>(
+  const [rootRef, measuredStage] = useWidthStage<HTMLDivElement, LayoutStage | null>(
     layoutStage,
     null,
     uiFontSize,
@@ -56,15 +59,15 @@ export function usePanelLayout(uiFontSize: number | undefined) {
   const stageRef = useRef<LayoutStage | null>(null);
 
   useLayoutEffect(() => {
-    stageRef.current = stage;
-    if (stage === null) return;
+    stageRef.current = measuredStage;
+    if (measuredStage === null) return;
     setSidebar((state) => {
-      if (state === null) return stage < 2 ? "open" : "auto-hidden";
-      if (stage === 2 && rightOpen && state === "open") return "auto-hidden";
-      if (stage < 2 && state === "auto-hidden") return "open";
+      if (state === null) return measuredStage < 2 ? "open" : "auto-hidden";
+      if (measuredStage === 2 && rightOpen && state === "open") return "auto-hidden";
+      if (measuredStage < 2 && state === "auto-hidden") return "open";
       return state;
     });
-  }, [stage, rightOpen]);
+  }, [measuredStage, rightOpen]);
 
   const setSidebarOpen = useCallback((open: boolean) => {
     setSidebar(open ? "open" : "closed");
@@ -88,10 +91,10 @@ export function usePanelLayout(uiFontSize: number | undefined) {
 
   return {
     rootRef,
-    stage,
+    stage: measuredStage === 1 && sidebar === "closed" ? 0 : measuredStage,
     // The effect above hides the sidebar after the commit that opens the right
     // panel at stage 2; this keeps that commit to one overlay as well.
-    sidebarOpen: sidebar === "open" && !(stage === 2 && rightOpen),
+    sidebarOpen: sidebar === "open" && !(measuredStage === 2 && rightOpen),
     rightOpen,
     setSidebarOpen,
     setRightOpen,

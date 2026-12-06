@@ -1753,12 +1753,16 @@ export function App() {
                   : undefined
               }
             >
-              <button
-                type="button"
-                className="right-scrim"
-                aria-label={t("Close panel")}
-                onClick={() => setRightOpen(false)}
-              />
+              {layoutStage !== null && layoutStage >= 1 ? (
+                <FocusReturn onLeave={() => returnFocusTo(panelToggle("changes"))}>
+                  <button
+                    type="button"
+                    className="right-scrim"
+                    aria-label={t("Close panel")}
+                    onClick={() => setRightOpen(false)}
+                  />
+                </FocusReturn>
+              ) : null}
               <div className="right-shell">
                 <ErrorBoundary
                   region="right-panel"
