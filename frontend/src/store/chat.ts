@@ -999,7 +999,7 @@ export const useChat = create<Store>((set, get) => ({
         set((s) => ({
           sessions: { ...s.sessions, [key]: reduceExit(cur, ev.error) },
         }));
-      } else if (ev.status === "ready") {
+      } else if (ev.status === "ready" && cur.status !== "exited") {
         set((s) => ({
           sessions: { ...s.sessions, [key]: { ...cur, status: "ready" } },
         }));

@@ -27,6 +27,7 @@ The entries describe release contents, not whether installers have been publishe
 - Remove previous session search results immediately when the command palette's search term or workspace changes.
 - Keep sidebar session lists current when project changes overlap with asynchronous refreshes.
 - Disable Copy in the file preview until the file is read successfully.
+- Keep an exited chat's status visible if a delayed ready notification arrives for the same session.
 
 ## 0.1.0
 

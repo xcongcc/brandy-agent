@@ -1985,6 +1985,31 @@ describe("chat store", () => {
     });
   });
 
+  it("keeps terminal status when a delayed ready arrives for the same session", async () => {
+    mocks.startSession.mockResolvedValue(info("synthetic-terminal"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const apply = (ev: Event) => useChat.getState().applyEvent(ev);
+    apply({ sessionId: "synthetic-terminal", kind: "status", status: "exited" });
+    expect(useChat.getState().sessions["synthetic-terminal"]?.status).toBe("exited");
+    apply({ sessionId: "synthetic-terminal", kind: "status", status: "ready" });
+    expect(useChat.getState().sessions["synthetic-terminal"]?.status).toBe("exited");
+  });
+
+  it("shows ready after reopening an exited chat as a new session", async () => {
+    const path = "/sessions/synthetic-reopened.jsonl";
+    mocks.startSession
+      .mockResolvedValueOnce({ ...info("synthetic-old"), file: path })
+      .mockResolvedValueOnce({ ...info("synthetic-new"), file: path });
+    const open = () => useChat.getState().openSummary({ path, title: "Saved", cwd: "/work" });
+    await open();
+    expect(useChat.getState().sessions["synthetic-old"]?.status).toBe("ready");
+    useChat.getState().applyEvent({ sessionId: "synthetic-old", kind: "status", status: "exited" });
+    await useChat.getState().close("synthetic-old");
+    await open();
+    useChat.getState().applyEvent({ sessionId: "synthetic-new", kind: "status", status: "ready" });
+    expect(useChat.getState().sessions["synthetic-new"]).toMatchObject({ status: "ready", path });
+  });
+
   it("shows text, then the approval, then the exit in the order pi sent them", async () => {
     mocks.startSession.mockResolvedValue(info("ordered"));
     await useChat.getState().startNew({ cwd: "/work" });
