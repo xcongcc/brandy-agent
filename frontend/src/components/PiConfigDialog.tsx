@@ -1185,6 +1185,7 @@ export function ProviderForm({
   // list: a change of the inputs it was fetched with drops them.
   const requestKey = requestKeyOf(input);
   const [fetchNotes, setFetchNotes] = useState<{ key: string; byId: Map<string, FetchNote> }>();
+  if (fetchNotes && fetchNotes.key !== requestKey) setFetchNotes(undefined);
   const notes = fetchNotes?.key === requestKey ? fetchNotes.byId : undefined;
   const patchModel = (index: number, next: Partial<ProviderModel>) => {
     const models = input.models.map((m, i) => (i === index ? { ...m, ...next } : m));

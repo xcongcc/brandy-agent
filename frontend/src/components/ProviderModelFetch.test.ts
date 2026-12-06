@@ -211,6 +211,49 @@ describe("ProviderModelFetch", () => {
     expect(picker()).toBeNull();
   });
 
+  it("does not restore an aborted loading state when returning to previous inputs", async () => {
+    const initial = draft();
+    renderForm(initial);
+    await fetchModels();
+    const pending = calls[0]!;
+    try {
+      expect(buttonNamed("Cancel fetch")).toBeDefined();
+      edit({ baseUrl: "https://other.example/v1" });
+      expect(pending.signal.aborted).toBe(true);
+      expect(buttonNamed("Fetch models")).toBeDefined();
+      edit({ baseUrl: initial.baseUrl });
+      expect(buttonNamed("Fetch models")).toBeDefined();
+      expect(host.textContent).not.toContain("Fetching models…");
+      expect(calls).toHaveLength(1);
+      await fetchModels();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal.aborted).toBe(false);
+    } finally {
+      await answer({ models: [{ id: "late" }] }, pending);
+    }
+    expect(picker()).toBeNull();
+    expect(buttonNamed("Cancel fetch")).toBeDefined();
+    await answer({ models: [{ id: "fresh" }] });
+    expect(options().map((el) => el.textContent)).toEqual(["fresh"]);
+    expect(buttonNamed("Fetch models")).toBeDefined();
+  });
+
+  it.each([{ models: [{ id: "obsolete" }] }, { problem: "empty" }])(
+    "discards completed fetch presentation on returning to previous inputs: %o",
+    async (result) => {
+      const initial = draft();
+      renderForm(initial);
+      await fetchModels();
+      await answer(result);
+      expect(status()).not.toBe("");
+      edit({ baseUrl: "https://other.example/v1" });
+      edit({ baseUrl: initial.baseUrl });
+      expect(status()).toBe("");
+      expect(picker()).toBeNull();
+      expect(calls).toHaveLength(1);
+    },
+  );
+
   it("keeps the list while the id of a new provider is typed", async () => {
     renderForm(draft());
     await fetchModels();
@@ -429,6 +472,11 @@ describe("ProviderModelFetch", () => {
     edit({ baseUrl: "https://other.example/v1" });
     expect(numberInputs(row("d-4"))[0]!.placeholder).toBe("128000");
     expect(numberInputs(row("d-4"))[0]!.getAttribute("aria-description")).toBeNull();
+    edit({ baseUrl: "https://gw.example/v1" });
+    expect(picker()).toBeNull();
+    expect(numberInputs(row("d-4"))[0]!.placeholder).toBe("128000");
+    expect(numberInputs(row("d-4"))[0]!.getAttribute("aria-description")).toBeNull();
+    expect(latest.models.map((m) => m.id)).toEqual(["a-1", "b-2", "c-3", "d-4"]);
   });
 
   it("drops a removed row's note, so the same id typed again has none", async () => {

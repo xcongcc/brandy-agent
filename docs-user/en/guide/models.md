@@ -182,6 +182,11 @@ Instead of typing each model ID, you can ask the provider which models it has:
    **Save provider**. Nothing is saved before that, and the default model does
    not change.
 
+Changing the API type, base URL, or key settings cancels any pending fetch
+and discards its list and notices, even if you restore the previous inputs.
+Model rows already added to the form stay. Click **Fetch models** to get a
+new list.
+
 A new row is filled with what the provider declares about the model: its
 context window, its maximum output, reasoning when the provider says the model
 supports it, and image input when the provider declares image modalities.
