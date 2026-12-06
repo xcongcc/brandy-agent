@@ -23,7 +23,7 @@ A new session uses pi’s personal configuration in the brandy profile. A truste
 A companion is a role prompt you can reuse. Each companion is a Markdown file, so you can also write, copy, or keep companions in version control yourself.
 
 1. Click `+` next to **Companions** in the sidebar. Enter a name, an optional description, and a role prompt, then click **Save**.
-2. Click the companion to start a new chat in the current project. If no project is open, choose one first. brandy does not send a message automatically. The model, project trust, and approval settings stay the same as in a regular chat.
+2. Click the companion to start a chat in the current project. If an unused chat for that companion is already open or starting, brandy selects it instead, keeping its draft and attachments. Once you submit the first message (even if sending fails), clicking the companion starts another chat unless another unused chat is open. If no project is open, choose one first. brandy does not send a message automatically. The model, project trust, and approval settings stay the same as in a regular chat.
 3. To change the role prompt, right-click the companion and choose **Edit companion**, or click the companion button in the chat's top bar. Changes take effect when a chat with that companion next starts a run.
 
 ### Companion files

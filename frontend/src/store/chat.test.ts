@@ -256,6 +256,154 @@ describe("chat store", () => {
     expect(session?.entries).toEqual([]);
   });
 
+  describe("unused companion chats", () => {
+    const companionId = "10c3f39d-a66e-4ea8-a23d-bc4cf9d15081";
+    const request = { cwd: "/work", companionId };
+    const attachment = {
+      id: "reuse-file",
+      kind: "text" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      text: "notes",
+      size: 5,
+    };
+
+    it("reselects a loading chat without returning a provisional id, then preserves its composer", async () => {
+      const start = deferred<SessionInfo>();
+      mocks.startSession.mockReturnValueOnce(start.promise);
+      const chat = useChat.getState();
+      const opening = chat.startNew(request);
+      try {
+        const key = useChat.getState().activeKey!;
+        chat.setDraft(key, "keep me");
+        chat.addAttachment(key, attachment);
+        chat.setActive(null);
+        expect(await chat.startNew(request)).toBeUndefined();
+        expect(useChat.getState().activeKey).toBe(key);
+        expect(mocks.startSession).toHaveBeenCalledTimes(1);
+      } finally {
+        start.resolve(info("reuse-loading"));
+        await opening;
+      }
+      expect(await opening).toBe("reuse-loading");
+      chat.setActive(null);
+      expect(await chat.startNew(request)).toBe("reuse-loading");
+      expect(useChat.getState().activeSession()).toMatchObject({
+        key: "reuse-loading",
+        draft: "keep me",
+        attachments: [attachment],
+      });
+      expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not reuse after valid submission starts or fails without a transcript", async () => {
+      mocks.startSession
+        .mockResolvedValueOnce(info("reuse-submitted"))
+        .mockResolvedValueOnce(info("reuse-after-submit"));
+      const chat = useChat.getState();
+      await chat.startNew(request);
+      await chat.send("reuse-submitted", "   ");
+      expect(mocks.prompt).not.toHaveBeenCalled();
+      expect(await chat.startNew(request)).toBe("reuse-submitted");
+      const prompt = deferred<void>();
+      // Reject through the owned promise without timing assumptions.
+      mocks.prompt.mockReturnValueOnce(
+        prompt.promise.then(() => {
+          throw Error("failed");
+        }),
+      );
+      chat.addAttachment("reuse-submitted", attachment);
+      const sending = chat.send("reuse-submitted", "");
+      try {
+        expect(await chat.startNew(request)).toBe("reuse-after-submit");
+      } finally {
+        // Resolve a void-valued barrier instead of leaving the RPC pending.
+        prompt.resolve();
+        await sending;
+      }
+      expect(useChat.getState().sessions["reuse-submitted"]).toMatchObject({
+        hasSubmitted: true,
+        submitting: false,
+        entries: [],
+        error: "failed",
+      });
+      await chat.close("reuse-after-submit");
+      mocks.startSession.mockResolvedValueOnce(info("reuse-after-failure"));
+      expect(await chat.startNew(request)).toBe("reuse-after-failure");
+    });
+
+    it("excludes a closing chat before its close RPC completes", async () => {
+      const close = deferred<void>();
+      mocks.startSession
+        .mockResolvedValueOnce(info("reuse-closing"))
+        .mockResolvedValueOnce(info("reuse-not-closing"));
+      const chat = useChat.getState();
+      await chat.startNew(request);
+      mocks.closeSession.mockReturnValueOnce(close.promise);
+      const closing = chat.close("reuse-closing");
+      try {
+        expect(await chat.startNew(request)).toBe("reuse-not-closing");
+      } finally {
+        close.resolve();
+        await closing;
+      }
+      expect(useChat.getState().activeKey).toBe("reuse-not-closing");
+    });
+
+    it("prefers the active eligible chat, otherwise the first in stable store order", async () => {
+      const first = chatSession({ ...request, key: "first", appId: "first", streaming: false });
+      const second = chatSession({ ...first, key: "second", appId: "second" });
+      useChat.setState({ sessions: { first, second }, activeKey: "second" });
+      const chat = useChat.getState();
+      expect(await chat.startNew(request)).toBe("second");
+      chat.setActive(null);
+      expect(await chat.startNew(request)).toBe("first");
+      expect(mocks.startSession).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { cwd: "/other" },
+      { companionId: "other" },
+      { persisted: true },
+      { entries: [entry("used")] },
+      { firstMessage: "used" },
+      { streaming: true },
+      { replacement: {} },
+      { status: "error" as const },
+      { status: "exited" as const },
+    ])("does not reuse an ineligible chat: %j", async (extra) => {
+      useChat.setState({
+        sessions: {
+          candidate: chatSession({
+            ...request,
+            key: "candidate",
+            appId: "candidate",
+            streaming: false,
+            ...extra,
+          }),
+        },
+        activeKey: "candidate",
+      });
+      mocks.startSession.mockResolvedValueOnce(info("reuse-eligible"));
+      expect(await useChat.getState().startNew(request)).toBe("reuse-eligible");
+      expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries failed starts and still creates every ordinary new chat", async () => {
+      mocks.startSession
+        .mockRejectedValueOnce(Error("start failed"))
+        .mockResolvedValueOnce(info("reuse-retry"))
+        .mockResolvedValueOnce(info("ordinary-one"))
+        .mockResolvedValueOnce(info("ordinary-two"));
+      const chat = useChat.getState();
+      expect(await chat.startNew(request)).toBeUndefined();
+      expect(await chat.startNew(request)).toBe("reuse-retry");
+      expect(await chat.startNew({ cwd: "/work" })).toBe("ordinary-one");
+      expect(await chat.startNew({ cwd: "/work" })).toBe("ordinary-two");
+      expect(mocks.startSession).toHaveBeenCalledTimes(4);
+    });
+  });
+
   it("returns the initiating chat key even if a companion becomes active first", async () => {
     let finishOrdinary!: (value: SessionInfo) => void;
     mocks.startSession
