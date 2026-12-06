@@ -174,7 +174,7 @@ function mockProjectCompanion(cwd: string): Companion {
     avatar: "",
     scope: "project",
     file: "lint-fixer.md",
-    path: `${cwd}/.brandy-agent/agents/lint-fixer.md`,
+    path: `${cwd}/.pi/agents/lint-fixer.md`,
     revision: "r1",
     hasModel: false,
     hasTools: true,
@@ -196,7 +196,7 @@ export function mockListCompanions(cwd: string): CompanionList {
       { path: `${COMPANION_DIR}/notes.md`, scope: "user", code: "missing-frontmatter" },
     ],
     userDir: COMPANION_DIR,
-    projectDir: cwd ? `${cwd}/.brandy-agent/agents` : undefined,
+    projectDir: cwd ? `${cwd}/.pi/agents` : undefined,
     projectHidden: false,
     renamed: [],
     migrationError:

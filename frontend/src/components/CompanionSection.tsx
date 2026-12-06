@@ -151,7 +151,7 @@ export function CompanionSection({
       ) : null}
       {!compact && list?.projectHidden ? (
         <p className="px-2 pt-1 text-micro text-faint">
-          {t("Project companions in .brandy-agent/agents load after you trust this project.")}
+          {t("Project companions in .pi/agents load after you trust this project.")}
         </p>
       ) : null}
       {!compact

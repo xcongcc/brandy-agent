@@ -99,7 +99,7 @@ describe("companionIdFor", () => {
     avatar: "",
     scope: "project",
     file: "hand.md",
-    path: "/repo/.brandy-agent/agents/hand.md",
+    path: "/repo/.pi/agents/hand.md",
     revision: "r",
     hasModel: false,
     hasTools: false,

@@ -88,7 +88,7 @@ func codes(list List) map[string]string {
 func (f *fixture) project(t *testing.T) (root, agents string) {
 	t.Helper()
 	root = realTempDir(t)
-	agents = filepath.Join(root, ".brandy-agent", "agents")
+	agents = filepath.Join(root, ".pi", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +151,8 @@ func TestProjectCompanionsNeedTrustAndOverrideUserOnes(t *testing.T) {
 	write(t, filepath.Join(agents, "r.md"), agentFile("Reviewer", "project prompt"))
 	// An ancestor directory is not merged with the nearest one.
 	parent := filepath.Dir(root)
-	write(t, filepath.Join(parent, ".brandy-agent", "agents", "far.md"), agentFile("Far", "F"))
-	t.Cleanup(func() { os.RemoveAll(filepath.Join(parent, ".brandy-agent")) })
+	write(t, filepath.Join(parent, ".pi", "agents", "far.md"), agentFile("Far", "F"))
+	t.Cleanup(func() { os.RemoveAll(filepath.Join(parent, ".pi")) })
 
 	list := f.store.List(root)
 	if !list.ProjectHidden || !slices.Equal(names(list), []string{"user:Other", "user:Reviewer"}) {
