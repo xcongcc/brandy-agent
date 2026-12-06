@@ -86,6 +86,17 @@ export function ProviderModelFetch({
   const [bulk, setBulk] = useState<{ added: number; skipped: number } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const [previousKey, setPreviousKey] = useState(requestKey);
+  // Discard presentation before rendering the new inputs, even if they later
+  // return to an earlier key. Keep the heading button mounted for focus.
+  if (previousKey !== requestKey) {
+    setPreviousKey(requestKey);
+    setState(null);
+    setOpen(false);
+    setRevealing(false);
+    setCapHit(false);
+    setBulk(null);
+  }
   const current = state?.key === requestKey ? state : null;
 
   // A change of the request's inputs, or unmounting, aborts the call in flight.
