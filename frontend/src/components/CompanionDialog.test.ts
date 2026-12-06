@@ -100,7 +100,7 @@ describe("CompanionDialog", () => {
   it("names where a project companion is saved", () => {
     render(companion({ scope: "project" }));
     expect(text()).toContain(
-      "Saved in this project's .brandy-agent/agents folder. Only this project uses it.",
+      "Saved in this project's .pi/agents folder. Only this project uses it.",
     );
   });
 

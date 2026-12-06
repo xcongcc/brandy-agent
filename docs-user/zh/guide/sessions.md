@@ -38,7 +38,7 @@ description: Reviews diffs for regressions
 Review the change for correctness first, then style.
 ```
 
-`name` 必填；结束的 `---` 之后的文字是角色提示词。保存时，brandy 保留其他键（如 `model` 和 `tools`）和你的注释，但不应用 `model` 和 `tools`。项目可以在根目录的 `.brandy-agent/agents/` 中放自己的伙伴。信任项目后它们才会出现，带「项目」标记，并在该项目中替换同名的个人伙伴。
+`name` 必填；结束的 `---` 之后的文字是角色提示词。保存时，brandy 保留其他键（如 `model` 和 `tools`）和你的注释，但不应用 `model` 和 `tools`。项目可以在根目录的 `.pi/agents/` 中放自己的伙伴。信任项目后它们才会出现，带「项目」标记，并在该项目中替换同名的个人伙伴。
 
 在 brandy 之外新增或修改的文件，切回窗口时就会出现。无法使用的文件（例如没有 frontmatter，或名称与同一文件夹中的其他文件重复）列在伙伴下方；点击警告可查看文件和原因。在 brandy 之外对项目伙伴文件的修改，要重新打开对话后才生效。
 

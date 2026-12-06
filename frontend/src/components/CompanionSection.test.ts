@@ -106,9 +106,7 @@ describe("CompanionSection", () => {
 
   it("says when an untrusted project's companions are hidden", () => {
     render(list({ projectHidden: true }));
-    expect(text()).toContain(
-      "Project companions in .brandy-agent/agents load after you trust this project.",
-    );
+    expect(text()).toContain("Project companions in .pi/agents load after you trust this project.");
   });
 
   it("lists files that could not be loaded with their reasons", async () => {
@@ -121,8 +119,8 @@ describe("CompanionSection", () => {
             code: "yaml",
             detail: "yaml: line 2: did not find expected key",
           },
-          { path: "/repo/.brandy-agent/agents/twin.md", scope: "project", code: "duplicate-name" },
-          { path: "/repo/.brandy-agent/agents/odd.md", scope: "project", code: "new-code" },
+          { path: "/repo/.pi/agents/twin.md", scope: "project", code: "duplicate-name" },
+          { path: "/repo/.pi/agents/odd.md", scope: "project", code: "new-code" },
         ],
       }),
     );
@@ -136,7 +134,7 @@ describe("CompanionSection", () => {
     expect(popup).toContain("Another file in this folder already uses this name.");
     // An unknown code is shown as is.
     expect(popup).toContain("new-code");
-    expect(popup).toContain("/repo/.brandy-agent/agents/odd.md");
+    expect(popup).toContain("/repo/.pi/agents/odd.md");
   });
 
   it("translates the reasons", async () => {

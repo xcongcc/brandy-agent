@@ -98,7 +98,7 @@ func TestProjectAgentsDirectoryIsAResource(t *testing.T) {
 	home := t.TempDir()
 	ostest.SetHome(t, home)
 	project := t.TempDir()
-	agents := filepath.Join(project, ".brandy-agent", "agents")
+	agents := filepath.Join(project, ".pi", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestProjectAgentsDirectoryIsAResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := Inspect(project, t.TempDir(), settings.Settings{})
-	if !info.RequiresTrust || len(info.Resources) != 1 || info.Resources[0] != ".brandy-agent/agents" {
+	if !info.RequiresTrust || len(info.Resources) != 1 || info.Resources[0] != ".pi/agents" {
 		t.Fatalf("resources = %v", info.Resources)
 	}
 	// A subdirectory uses the nearest ancestor's directory, by absolute path.
@@ -127,7 +127,7 @@ func TestProjectAgentsDirectoryIsAResource(t *testing.T) {
 		t.Fatalf("ancestor resources = %v", info.Resources)
 	}
 	// A nearer directory wins and ancestors are not merged.
-	nearer := filepath.Join(sub, ".brandy-agent", "agents")
+	nearer := filepath.Join(sub, ".pi", "agents")
 	if err := os.MkdirAll(nearer, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestProjectAgentsDirectoryIsAResource(t *testing.T) {
 func TestProfileRootIsNotAProject(t *testing.T) {
 	home := t.TempDir()
 	ostest.SetHome(t, home)
-	agents := filepath.Join(home, ".brandy-agent", "agents")
+	agents := filepath.Join(home, ".pi", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestProjectsWithoutAgentsKeepTheirSnapshot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, ".pi", "skills", "s"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The fingerprint of a project without .brandy-agent/agents is the same
+	// The fingerprint of a project without .pi/agents is the same
 	// as before the resource existed, so trusted projects stay trusted.
 	want := Fingerprint(project, []string{".pi/skills"})
 	if got := Fingerprint(project, resources(project)); got != want {
