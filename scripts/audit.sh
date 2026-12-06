@@ -21,7 +21,7 @@ for goos in linux darwin windows; do
   GOOS=$goos "$tmp/bin/govulncheck" -format json ./... >"$tmp/go-$goos.json"
   # Gate on symbol-level findings: code that calls the vulnerable function.
   jq -r 'select(.finding.trace[0].function? != null)
-    | "\(.finding.osv)\t\(.finding.trace[0].module)@\(.finding.trace[0].version // "") fixed in \(.finding.fixed_version // "none") (GOOS='"$goos"') https://pkg.go.dev/vuln/\(.finding.osv)"' \
+    | [.finding.osv, "go", "\(.finding.trace[0].module)@\(.finding.trace[0].version // "") fixed in \(.finding.fixed_version // "none") (GOOS='"$goos"') https://pkg.go.dev/vuln/\(.finding.osv)"] | @tsv' \
     "$tmp/go-$goos.json" >>"$tmp/found"
 done
 
@@ -31,43 +31,62 @@ for dir in . scripts/pi-contract/min scripts/pi-contract/latest; do
   out="$tmp/bun-$(echo "$dir" | tr ./ __).json"
   status=0
   (cd "$dir" && bun audit --json) >"$out" || status=$?
-  if ! jq -e 'type == "object"' "$out" >/dev/null 2>&1; then
+  # Exit 1 means advisories only when Bun also reports findings.
+  if ! jq -e 'type == "object"' "$out" >/dev/null 2>&1 ||
+    ! findings=$(jq -r --arg lock "$dir/bun.lock" 'to_entries[] | .key as $pkg | .value[]
+      | [(.url | sub(".*/"; "")), $lock, "\($pkg) \(.vulnerable_versions) \(.severity) \(.url) (\($lock))"] | @tsv' "$out") ||
+    { [ "$status" -ne 0 ] && { [ "$status" -ne 1 ] || [ -z "$findings" ]; }; }; then
     cat "$out"
     echo "bun audit failed in $dir (exit $status)"
     exit 1
   fi
-  jq -r --arg dir "$dir" 'to_entries[] | .key as $pkg | .value[]
-    | "\(.url | sub(".*/"; ""))\t\($pkg) \(.vulnerable_versions) \(.severity) \(.url) (\($dir)/bun.lock)"' \
-    "$out" >>"$tmp/found"
+  if [ -n "$findings" ]; then printf '%s\n' "$findings" >>"$tmp/found"; fi
 done
 
-# Compare with the acknowledgements.
-sed -e 's/#.*//' "$allowfile" | awk 'NF' >"$tmp/allow"
-bad=$(awk -v repo="${GITHUB_REPOSITORY:-}" '
-  NF < 3 || $2 !~ /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/brandy-agent\/issues\/[1-9][0-9]*$/ ||
-  (repo != "" && index($2, "https://github.com/" repo "/issues/") != 1)
-' "$tmp/allow")
-if [ -n "$bad" ]; then
-  echo "$bad"
-  echo "each entry in $allowfile needs: <ID> <tracking issue URL> <reason>"
-  exit 1
-fi
-cut -f1 "$tmp/found" | sort -u >"$tmp/found-ids"
-awk '{print $1}' "$tmp/allow" | sort -u >"$tmp/allow-ids"
-fail=0
-for id in $(comm -12 "$tmp/found-ids" "$tmp/allow-ids"); do
-  line=$(grep "^$id[[:space:]]" "$tmp/allow")
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::acknowledged $line"; else echo "acknowledged: $line"; fi
-done
-for id in $(comm -23 "$tmp/found-ids" "$tmp/allow-ids"); do
-  grep "^$id	" "$tmp/found" | sort -u
-  fail=1
-done
-for id in $(comm -13 "$tmp/found-ids" "$tmp/allow-ids"); do
-  echo "$id is no longer reported; remove it from $allowfile"
-  fail=1
-done
-[ "$fail" -eq 0 ] || {
+warning='acknowledged: '
+if [ -n "${GITHUB_ACTIONS:-}" ]; then warning='::warning::acknowledged '; fi
+sort -u "$tmp/found" >"$tmp/unique"
+awk -F '\t' -v repo="${GITHUB_REPOSITORY:-}" -v allowfile="$allowfile" -v warning="$warning" '
+  FILENAME == allowfile {
+    sub(/#.*/, "")
+    if ($0 ~ /^[[:space:]]*$/) next
+    n = split($0, field, " ")
+    issue = 2
+    if (field[2] == "scripts/pi-contract/min/bun.lock" || field[2] == "scripts/pi-contract/latest/bun.lock") issue = 3
+    if (n <= issue || field[issue] !~ /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/brandy-agent\/issues\/[1-9][0-9]*$/ ||
+        (repo != "" && index(field[issue], "https://github.com/" repo "/issues/") != 1)) {
+      print
+      invalid = 1
+      next
+    }
+    key = issue == 3 ? field[1] " " field[2] : field[1]
+    allow[key] = $0
+    next
+  }
+  !invalid {
+    scoped = $1 " " $2
+    if ($1 in allow) seen[$1] = 1
+    if (scoped in allow) seen[scoped] = 1
+    if (!($1 in allow) && !(scoped in allow)) {
+      print $1 "\t" $3
+      fail = 1
+    }
+  }
+  END {
+    if (invalid) {
+      print "each entry in " allowfile " needs: <ID> [exact pi fixture lockfile] <tracking issue URL> <reason>"
+      exit 1
+    }
+    for (key in allow) {
+      if (key in seen) print warning allow[key]
+      else {
+        print key " is no longer reported; remove it from " allowfile
+        fail = 1
+      }
+    }
+    exit fail
+  }
+' "$allowfile" "$tmp/unique" || {
   echo "== vulnerabilities found"
   exit 1
 }

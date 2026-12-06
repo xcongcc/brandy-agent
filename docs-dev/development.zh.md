@@ -62,7 +62,7 @@ bun run dev:web
 1. Go 格式检查。范围是 Git 跟踪的 Go 文件。
 2. Go 模块整洁检查（`go mod tidy -diff`）。
 3. Go build、vet、test。`go.mod` 忽略 `node_modules`，npm 包可能带有 Go 代码。
-4. 发布脚本测试（`scripts/test-release-verify.sh`），然后是发布辅助脚本和工作流的 Bun 测试（`scripts/release-*.test.ts`、`scripts/workflows.test.ts`）。CI 的 `frontend` 任务也运行这些 Bun 测试。
+4. 发布脚本测试（`scripts/test-release-verify.sh`），然后用 Bun 测试发布辅助脚本、工作流、策略差异、Go 测试报告和审计脚本。审计脚本测试（`scripts/audit.test.ts`）使用扫描器替身，不需要联网。CI 的 `frontend` 任务也运行发布辅助脚本、工作流和 Go 测试报告的测试。
 5. Bun 版本固定检查（`scripts/check-bun-version.sh` 及其测试 `scripts/test-bun-version.sh`）。
 6. Vite+ 格式、lint、类型检查。
 7. bridge Bun 测试。
@@ -142,19 +142,19 @@ bun install --minimum-release-age=604800 --ignore-scripts
 
 `bun run audit`（`scripts/audit.sh`）需要联网、Go、bun 和 `jq`，不需要 `node_modules`。它对 GOOS `linux`、`darwin`、`windows` 分别运行 govulncheck，并对全部依赖运行 `bun audit`：根 `bun.lock` 以及 `scripts/pi-contract` 中的两个（CI 为真实 pi 测试安装它们）。以下情况失败：
 
-- 任一 GOOS 上有符号级 govulncheck 发现（代码调用了有漏洞的函数）。模块级和包级发现不报告，由 Dependabot 提出更新；
-- 任何 `bun audit` 公告；
-- `scripts/audit-allow.txt` 中的条目没有跟踪 issue 链接，或对应的公告已不再报告。
+- 任一 GOOS 上出现未登记确认的符号级 govulncheck 发现（代码调用了有漏洞的函数）。模块级和包级发现不报告，由 Dependabot 提出更新；
+- 任何未登记确认的 `bun audit` 公告；
+- `scripts/audit-allow.txt` 中有无效或过期的条目。
 
 扫描依赖网络和在线数据库，所以不在 `scripts/check.sh` 和提交 hook 中。`.github/workflows/security.yml` 在修改 `go.mod`、`go.sum`、`package.json`、`bun.lock`、`scripts/pi-contract/` 或扫描本身的 PR 上运行，在每次推送 `main` 时运行，每周一 01:23 UTC 运行，也可手动运行。PR 触发 `Security` 工作流时，须等它通过再合并。这是项目规则，不是 GitHub 的必需状态检查。新公告会在 `main` 和每周运行中出现，修复它（通常是 Dependabot 安全 PR 或 `bun audit fix`），或登记确认。定时运行失败的通知发给最后修改 cron 行的用户。网络错误会让运行失败，重新运行即可。
 
-只有暂时无法修复的公告才登记确认。在 `scripts/audit-allow.txt` 中加一行：
+只有暂时无法修复的公告才登记确认。如果公告只涉及夹具，在 `scripts/audit-allow.txt` 中为每份受影响的锁文件各加一行：
 
 ```text
-<GO-… 或 GHSA-… 编号> https://github.com/<owner>/brandy-agent/issues/<n> <原因>
+<GHSA-… 编号> <夹具锁文件的完整相对路径> https://github.com/<owner>/brandy-agent/issues/<n> <原因>
 ```
 
-跟踪 issue 记录何时复查。每次运行都会打印已确认的公告（在 Actions 中显示为警告）。修复合入后删除该行。
+范围必须是 `scripts/pi-contract/min/bun.lock` 或 `scripts/pi-contract/latest/bun.lock`。带范围的条目只匹配指定锁文件中的同一公告编号。现有不带范围的条目按编号匹配所有来源，包括根锁文件和 Go 扫描。每条登记都必须有跟踪 issue 和原因。扫描会打印匹配的条目（在 Actions 中显示为警告）。指定锁文件不再报告该公告时，删除对应的条目；不带范围的条目则在所有来源都不再报告该公告时删除。
 
 ## 开发环境变量
 

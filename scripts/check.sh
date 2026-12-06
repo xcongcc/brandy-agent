@@ -21,9 +21,9 @@ go vet ./...
 # -race needs cgo and a C compiler; without one this step fails.
 echo "== go test (race)"
 go test -race ./...
-echo "== release script, license, workflow, policy-diff, and Go test report tests"
+echo "== release script, license, workflow, policy-diff, Go test report, and audit tests"
 sh scripts/test-release-verify.sh
-bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts scripts/policy-diff.test.ts scripts/go-test-report.test.ts
+bun test scripts/release-licenses.test.ts scripts/release-bundles.test.ts scripts/release-notes.test.ts scripts/workflows.test.ts scripts/policy-diff.test.ts scripts/go-test-report.test.ts scripts/audit.test.ts
 echo "== bun version pin"
 sh scripts/check-bun-version.sh
 sh scripts/test-bun-version.sh

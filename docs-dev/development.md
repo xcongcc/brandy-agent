@@ -62,7 +62,7 @@ The full gate `scripts/check.sh` needs Go, bun, and `jq` (the release script tes
 1. Go format check on Git-tracked Go files.
 2. Go module tidiness (`go mod tidy -diff`).
 3. Go build, vet, and test. `go.mod` ignores `node_modules`, where npm packages can ship Go code.
-4. Release script tests (`scripts/test-release-verify.sh`), then the release helper and workflow Bun tests (`scripts/release-*.test.ts`, `scripts/workflows.test.ts`). CI's `frontend` job runs the Bun tests as well.
+4. Release script tests (`scripts/test-release-verify.sh`), then Bun tests for release helpers, workflows, policy diffs, Go test reports, and the audit script (`scripts/audit.test.ts`, which uses stub scanners and needs no network). CI's `frontend` job runs the release helper, workflow, and Go test report tests.
 5. Bun version pin (`scripts/check-bun-version.sh` and its test, `scripts/test-bun-version.sh`).
 6. Vite+ format, lint, and type checks.
 7. bridge Bun tests.
@@ -142,19 +142,19 @@ To add a tested version by hand, change the pin and regenerate the lockfile the 
 
 `bun run audit` (`scripts/audit.sh`) needs network access, Go, bun, and `jq`; it does not need `node_modules`. It runs govulncheck for GOOS `linux`, `darwin`, and `windows`, and `bun audit` on all dependencies: the root `bun.lock` and the two in `scripts/pi-contract`, which CI installs for the real pi tests. It fails on:
 
-- a govulncheck finding at symbol level (the code calls the vulnerable function) on any of the three GOOS. Module- and package-level findings are not reported; Dependabot proposes those updates;
-- any `bun audit` advisory;
-- an entry in `scripts/audit-allow.txt` that has no tracking issue URL, or whose advisory is no longer reported.
+- an unacknowledged govulncheck finding at symbol level (the code calls the vulnerable function) on any of the three GOOS. Module- and package-level findings are not reported; Dependabot proposes those updates;
+- any unacknowledged `bun audit` advisory;
+- an invalid or stale entry in `scripts/audit-allow.txt`.
 
 The scan is not part of `scripts/check.sh` or the pre-commit hook, because it depends on the network and on a live database. `.github/workflows/security.yml` runs it on PRs that change `go.mod`, `go.sum`, `package.json`, `bun.lock`, `scripts/pi-contract/`, or the scan itself, on every push to `main`, weekly on Monday at 01:23 UTC, and on demand. When the `Security` workflow runs on a PR, wait for it to pass before merging. This is a project rule, not a required GitHub status check. A new advisory shows up on `main` and in the weekly run; fix it (usually a Dependabot security PR or `bun audit fix`) or acknowledge it. GitHub sends scheduled-run failure notifications to the user who last changed the cron line. A network error fails the run; re-run it.
 
-Acknowledge an advisory only when it cannot be fixed yet. Add one line to `scripts/audit-allow.txt`:
+Acknowledge an advisory only when it cannot be fixed yet. For a fixture-only advisory, add one row per affected lockfile to `scripts/audit-allow.txt`:
 
 ```text
-<GO-… or GHSA-… id> https://github.com/<owner>/brandy-agent/issues/<n> <reason>
+<GHSA-… id> <exact fixture lockfile> https://github.com/<owner>/brandy-agent/issues/<n> <reason>
 ```
 
-The tracking issue records when to revisit it. Every run prints acknowledged advisories (as warnings in Actions). Remove the line when the fix lands.
+The scope must be `scripts/pi-contract/min/bun.lock` or `scripts/pi-contract/latest/bun.lock`. A scoped row matches only that advisory ID in that lockfile. An existing row without a scope matches its ID across all sources, including the root lockfile and Go scan. Every row needs a tracking issue and a reason. The scan prints each matching row (as a warning in Actions). Remove a scoped row when its lockfile stops reporting the advisory. Remove an ID-only row when all sources stop reporting the advisory.
 
 ## Development environment variables
 

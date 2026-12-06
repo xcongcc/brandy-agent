@@ -730,10 +730,11 @@ for Go modules and bun weekly and for GitHub Actions monthly, with a seven-day
 cooldown. mygo is ignored in both ecosystems because the Go module and the
 npm packages are released together. `scripts/audit.sh` runs govulncheck
 (installed for the host, run for GOOS linux, darwin, and windows) and
-`bun audit` on all dependencies. Symbol-level Go findings and every bun
-advisory fail the scan. An advisory that cannot be fixed yet is acknowledged
-in `scripts/audit-allow.txt` with a tracking issue; acknowledged advisories
-are printed on every run, and stale entries fail. `security.yml` runs the
+`bun audit` on all dependencies. Unacknowledged symbol-level Go findings and
+Bun advisories fail the scan. An advisory that cannot be fixed yet is
+acknowledged in `scripts/audit-allow.txt` with a tracking issue. Fixture-only
+acknowledgements can be limited to exact lockfiles. The scan prints matching
+entries on every run and fails on stale entries. `security.yml` runs the
 scan on PRs that change dependencies, on `main`, weekly, and on demand; it
 blocks. The scan stays out of `scripts/check.sh` because it needs the network
 and a live database. `go mod tidy -diff` runs in `scripts/check.sh` and CI,

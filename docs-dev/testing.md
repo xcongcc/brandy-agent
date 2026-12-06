@@ -31,6 +31,7 @@ bun run test:smoke
 | Release script | `sh scripts/test-release-verify.sh` | Draft asset checks in `scripts/release.sh` against synthetic drafts and a stub `gh`; release candidate versions in `publish` and the suggested version |
 | Release helpers | `bun test scripts/release-*.test.ts` | Packaged notices, installer payloads against the update archive, Debian and rpm metadata, release asset staging and assembly (including the update key check), release candidate update notes |
 | Workflows | `bun test scripts/workflows.test.ts` | Actions pinned to commit SHAs; the release waits for the full CI; the update key only in the npm-free `package.yml` step; CI packages with a disposable key and no secrets; the signing step's script under each mode. Built-in failing examples show each rule catches its regression |
+| Dependency audit | `bun test scripts/audit.test.ts` | The audit script with stub scanner responses: exact lockfile scope, stale rows, root and Go findings, scanner failures |
 | Go test report | `bun test scripts/go-test-report.test.ts` | The Windows skip check: failed test output, unlisted and stale skips, package-level skips ignored, no comparison when a package has no result, subtest names with spaces, the build-tagged file list |
 | Bun version pin | `sh scripts/test-bun-version.sh` | `scripts/check-bun-version.sh` against copies with injected drift in `packageManager`, workflows, and docs |
 | Browser smoke | `bun run test:smoke` | On the mock page in Google Chrome: loads without console errors, switches a chat, sends a message and waits for the streamed reply, runs a palette command by keyboard, an approval takes focus and is answered by keyboard, Settings by shortcut, English to Chinese, and axe on the start page |
@@ -42,7 +43,7 @@ bun run test:smoke
 - Go format check.
 - Go build and vet.
 - Go tests under the race detector (`go test -race`, which needs a C compiler).
-- Release script, release helper, workflow, policy diff, and Go test report tests.
+- Release script, release helper, workflow, policy diff, Go test report, and dependency audit tests.
 - Bun version pin check and its test.
 - Vite+ format, lint, and type checks.
 - Production frontend build.
@@ -183,7 +184,7 @@ The real pi tests are brandy's contract with pi's RPC protocol and extension API
 
 Each directory has its own `bun.lock` and is outside the root lockfile. The script installs it with `bun install --frozen-lockfile --ignore-scripts`, gives pi a temporary `HOME` and `PI_CODING_AGENT_DIR` (the user's pi, settings, and sign-ins are never touched), and runs `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent` with `BRANDY_AGENT_INTEGRATION=1` and `BRANDY_AGENT_PI` set to the installed `cli.js`. Every test that `go test -list` selects must show `--- PASS`; a `--- SKIP`, an empty list, or a test that did not pass fails the script. The tests need Node 22.19 or later and no keys: model calls go to a local fake server. The run takes about 28 seconds in CI.
 
-The tests keep pi's exact dependency pins without overrides, so they run pi as users install it. [`scripts/audit-allow.txt`](../scripts/audit-allow.txt) is the authoritative list of acknowledged advisories. The entries for pi's pinned dependencies cover packages used only in the real pi tests on Linux CI and not shipped with brandy. The audit matches by advisory ID across all three lockfiles, so the same advisory in a shipped dependency would also pass. [#145](https://github.com/xcongcc/brandy-agent/issues/145) tracks removing these entries.
+The tests keep pi's exact dependency pins without overrides, so they run pi as users install it. The fixture dependencies are used on Linux CI and are not shipped with brandy. [`scripts/audit-allow.txt`](../scripts/audit-allow.txt) lists acknowledged advisories. `GHSA-w3gc-668g-rf8f` applies to Windows and is acknowledged separately for each fixture lockfile. The scoped rows do not acknowledge a finding in the root lockfile. See [Security scan](development.md#security-scan) for matching rules. [#145](https://github.com/xcongcc/brandy-agent/issues/145) tracks removing the fixture entries.
 
 Static guards keep the tables in step with the code. They are ordinary Go tests and run in the gate:
 

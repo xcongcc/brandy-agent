@@ -31,6 +31,7 @@ bun run test:smoke
 | 发布脚本 | `sh scripts/test-release-verify.sh` | 用合成 draft 和桩 `gh` 测试 `scripts/release.sh` 的 draft 资产检查；`publish` 和建议版本对候选版本的处理 |
 | 发布辅助脚本 | `bun test scripts/release-*.test.ts` | 包内许可声明、安装包载荷与更新归档的比对、Debian 和 rpm 元数据、发布资产的暂存与汇总（含更新公钥检查）、候选版本的更新说明 |
 | 工作流 | `bun test scripts/workflows.test.ts` | action 固定到提交 SHA；发布等完整 CI 通过；更新私钥只出现在不跑 npm 代码的 `package.yml` 步骤；CI 用一次性密钥、不带 secret 打包；按每种模式运行签名步骤的脚本。内置的失败样例证明每条规则都能拦住对应的回退 |
+| 依赖审计 | `bun test scripts/audit.test.ts` | 用扫描器替身验证审计脚本的锁文件范围匹配、过期条目、根锁文件和 Go 发现、扫描器错误 |
 | Go 测试报告 | `bun test scripts/go-test-report.test.ts` | Windows 跳过检查：失败测试的输出、未登记和已失效的跳过、忽略包级跳过、某个包没有结果时不比较、名称含空格的子测试、构建标签文件清单 |
 | Bun 版本固定 | `sh scripts/test-bun-version.sh` | 在注入了 `packageManager`、工作流或文档版本漂移的副本上测试 `scripts/check-bun-version.sh` |
 | 浏览器冒烟 | `bun run test:smoke` | 在 Google Chrome 里打开 mock 页面：加载时没有控制台错误、切换对话、发送消息并等流式回复结束、用键盘执行命令面板命令、审批请求获得焦点并用键盘作答、用快捷键打开设置、英文切到中文、对起始页运行 axe |
@@ -42,7 +43,7 @@ bun run test:smoke
 - Go 格式检查。
 - Go build 和 vet。
 - 在竞态检测下运行 Go 测试（`go test -race`，需要 C 编译器）。
-- 发布脚本、发布辅助脚本、工作流、策略差异和 Go 测试报告的测试。
+- 发布脚本、发布辅助脚本、工作流、策略差异、Go 测试报告和依赖审计的测试。
 - Bun 版本固定检查及其测试。
 - Vite+ 格式、lint 和类型检查。
 - 生产前端构建。
@@ -183,7 +184,7 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 
 每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。在 CI 中一次运行约 28 秒。
 
-测试保留 pi 固定的依赖版本，不使用 overrides，确保测试运行的 pi 与用户安装的一致。已登记的安全公告以 [`scripts/audit-allow.txt`](../scripts/audit-allow.txt) 为准。白名单中针对 pi 固定依赖的条目只涉及 Linux CI 中运行真实 pi 测试所用的包。这些包不随 brandy 发布。审计按公告 ID 匹配，不区分三个 lockfile，因此随应用发布的依赖如果触发同一公告，也会通过审计。[#145](https://github.com/xcongcc/brandy-agent/issues/145) 跟踪移除这些条目。
+测试保留 pi 固定的依赖版本，不使用 overrides，确保测试运行的 pi 与用户安装的一致。夹具依赖用于 Linux CI，不随 brandy 分发。已登记确认的安全公告列在 [`scripts/audit-allow.txt`](../scripts/audit-allow.txt)。`GHSA-w3gc-668g-rf8f` 适用于 Windows，两份夹具各有一条登记。这些条目不适用于根锁文件中的发现。匹配规则见[安全扫描](development.zh.md#安全扫描)。[#145](https://github.com/xcongcc/brandy-agent/issues/145) 跟踪移除夹具条目。
 
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 

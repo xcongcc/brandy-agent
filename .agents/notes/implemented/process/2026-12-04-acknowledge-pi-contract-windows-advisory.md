@@ -4,11 +4,11 @@ Status: implemented
 
 ## Problem
 
-`GHSA-m6qr-m48x-3xhh` 命中两个 pi 契约夹具锁文件中的 `cross-spawn@7.0.6`，使安全扫描失败。公告适用于 Windows；CI 只在 Linux 安装这两份夹具，brandy 不分发它们。
+`GHSA-m6qr-m48x-3xhh` 和 `GHSA-w3gc-668g-rf8f` 命中两份 pi 契约夹具锁文件中的 `cross-spawn@7.0.6`。这两则公告适用于 Windows。CI 只在 Linux 安装夹具，brandy 不分发夹具。
 
 ## Decision
 
-`scripts/audit-allow.txt` 单独记录此公告并关联 [#145](https://github.com/xcongcc/brandy-agent/issues/145)。审计仍扫描三份锁文件并报告该 ID。未记录的其他公告继续阻断，生产依赖和 pi 夹具版本不变。
+`scripts/audit-allow.txt` 中，两则公告都关联 [#145](https://github.com/xcongcc/brandy-agent/issues/145)。`GHSA-m6qr-m48x-3xhh` 按编号匹配。`GHSA-w3gc-668g-rf8f` 按公告编号和锁文件路径匹配，两份夹具各有一条登记。最低版本夹具保留 pi 1.6.0 的上游依赖版本，不使用 overrides。
 
 ## Alternatives considered
 
@@ -16,4 +16,4 @@ Status: implemented
 
 ## Consequences
 
-登记不修复 Windows 上用户自行安装的 pi。审计按 ID 匹配，并不限制锁文件路径或执行平台。如果根锁文件出现该 ID，或在 Windows 安装夹具，须重新评估，不能以审计通过代替风险检查。两份夹具均不再触发公告后移除这项记录。
+登记不修复 Windows 上用户自行安装的 pi。根锁文件中的 `GHSA-w3gc-668g-rf8f` 仍阻断审计；`GHSA-m6qr-m48x-3xhh` 的编号登记也适用于根锁文件，因此根锁文件命中该编号时须重新评估。锁文件范围不限制执行平台；如果在 Windows 安装夹具，须重新评估。每份夹具不再触发 `GHSA-w3gc-668g-rf8f` 时，移除该夹具的登记；所有来源都不再触发 `GHSA-m6qr-m48x-3xhh` 时，移除按编号匹配的登记。
