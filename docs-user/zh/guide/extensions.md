@@ -108,6 +108,7 @@ brandy 自带一个小的 bridge 扩展，用来补齐 RPC 缺口。
 
 - `/brandy-agent-navigate`：会话树导航。
 - `/brandy-agent-plan`：计划模式。
+- `/brandy-agent-refresh-models`：实时重载模型目录。
 - `brandy-agent:plan` 和 `brandy-agent:guard`：状态键。
 
 它只注册 `brandy-agent-*` 名称，不注册其他扩展常用的通用名称。你安装的扩展不会被它遮蔽。

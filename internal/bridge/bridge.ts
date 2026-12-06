@@ -39,6 +39,8 @@ const PLAN_CANDIDATE_STATUS = "brandy-agent:plan-candidate";
 const GUARD_STATUS = "brandy-agent:guard";
 /** Custom entry holding the session's permission mode. */
 const MODE_KEY = "brandy-agent-permissions";
+/** Command that reloads models.json and auth into the live session registry. */
+const REFRESH_MODELS_KEY = "brandy-agent-refresh-models";
 const MODES = new Set(["smart", "auto", "allow"]);
 /** Custom entry recording an approval made by the AI check (Auto mode). */
 const APPROVAL_KEY = "brandy-agent-approval";
@@ -4887,6 +4889,17 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
         modeSaved = true;
       }
       publishMode(ctx);
+    },
+  });
+
+  // Reloads models.json and credential availability into the live process so
+  // open sessions see newly added or edited providers/models without restart.
+  pi.registerCommand(REFRESH_MODELS_KEY, {
+    description: "Internal: reload models.json into the session registry (used by brandy)",
+    handler: async (_args: string, ctx: any) => {
+      if (typeof ctx?.modelRegistry?.refresh === "function") {
+        await ctx.modelRegistry.refresh({ allowNetwork: false });
+      }
     },
   });
 

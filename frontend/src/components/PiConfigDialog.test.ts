@@ -5,9 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../lib/i18n";
 import { pressWithMouse } from "../lib/test-press";
 import type { Provider, ProviderInput } from "../mygo";
-import { editProvider, PathForm, ProviderForm } from "./PiConfigDialog";
+import { editProvider, PathForm, PiConfigPanel, ProviderForm } from "./PiConfigDialog";
 
-vi.mock("../lib/api", () => ({ api: {} }));
+const apiMocks = vi.hoisted(() => ({
+  piConfigInspect: vi.fn(),
+  piConfigModels: vi.fn(),
+  piConfigSaveProvider: vi.fn(),
+  piConfigRemoveProvider: vi.fn(),
+  setPreferences: vi.fn(),
+}));
+
+vi.mock("../lib/api", () => ({ api: apiMocks }));
 vi.mock("../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 class StubResizeObserver {
@@ -389,5 +397,66 @@ describe("ProviderForm thinking levels", () => {
     expect(host.textContent).toContain("不可关闭");
     expect(host.textContent).toContain("采样参数");
     expect(host.textContent).toContain("推理关闭时思考级别不生效");
+  });
+});
+
+describe("PiConfigPanel provider refresh notifications", () => {
+  it("notifies when saving or removing a provider succeeds", async () => {
+    const provider: Provider = {
+      id: "lab",
+      api: "openai-completions",
+      baseUrl: "https://lab.example/v1",
+      apiKeySet: true,
+      entryHash: "hash-1",
+      models: [{ id: "m1", prevId: "m1", name: "M1", reasoning: false }],
+    };
+    apiMocks.piConfigInspect.mockResolvedValue({
+      agentDir: "/home/user/.brandy-agent/agent",
+      defaults: { provider: "", model: "", thinking: "" },
+      providers: [provider],
+      skills: [],
+      extensions: [],
+      packages: [],
+      mcp: [],
+      userMcp: [],
+      trusted: false,
+      warnings: [],
+      fingerprint: "fp-1",
+    });
+    apiMocks.piConfigModels.mockResolvedValue([]);
+    apiMocks.piConfigSaveProvider.mockResolvedValue(undefined);
+    apiMocks.piConfigRemoveProvider.mockResolvedValue(undefined);
+    apiMocks.setPreferences.mockResolvedValue(undefined);
+
+    const onProvidersChanged = vi.fn();
+    await act(async () => {
+      root.render(
+        createElement(PiConfigPanel, {
+          confirmedHash: "fp-1",
+          onConfirmed: () => {},
+          onProvidersChanged,
+        }),
+      );
+    });
+
+    const button = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes(text),
+      )!;
+
+    await act(async () => button("Edit").click());
+    await act(async () => button("Save provider").click());
+    expect(apiMocks.piConfigSaveProvider).toHaveBeenCalledTimes(1);
+    expect(onProvidersChanged).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Remove lab"]')!.click(),
+    );
+    const confirmRemove = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (b) => b.textContent?.trim() === "Remove",
+    );
+    await act(async () => confirmRemove.at(-1)!.click());
+    expect(apiMocks.piConfigRemoveProvider).toHaveBeenCalledWith("lab");
+    expect(onProvidersChanged).toHaveBeenCalledTimes(2);
   });
 });

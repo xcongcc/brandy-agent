@@ -736,3 +736,199 @@ func TestAutoApprovalRealPi(t *testing.T) {
 		m.Close(info.ID)
 	})
 }
+
+func TestRefreshModelsRealPi(t *testing.T) {
+	if os.Getenv("BRANDY_AGENT_INTEGRATION") != "1" {
+		t.Skip("set BRANDY_AGENT_INTEGRATION=1 to run against the installed pi")
+	}
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	t.Setenv("PI_OFFLINE", "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	c := newContract(t)
+	st := piinfo.Discover(ctx, os.Getenv("BRANDY_AGENT_PI"))
+	if !st.Found || !st.Compatible {
+		t.Fatalf("pi is not usable: %+v", st)
+	}
+
+	streamStarted := make(chan struct{}, 1)
+	releaseStream := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		select {
+		case streamStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-releaseStream:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\n", `{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Done"},"finish_reason":null}]}`)
+		fmt.Fprintf(w, "data: %s\n\n", `{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer func() {
+		select {
+		case <-releaseStream:
+		default:
+			close(releaseStream)
+		}
+		srv.Close()
+	}()
+
+	writeModels := func(providers map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"providers": providers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(agentDir, "models.json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	findModel := func(models []Model, provider, id string) (Model, bool) {
+		for _, m := range models {
+			if m.Provider == provider && m.ID == id {
+				return m, true
+			}
+		}
+		return Model{}, false
+	}
+
+	fakeProvider := map[string]any{
+		"baseUrl": srv.URL + "/v1",
+		"api":     "openai-completions",
+		"apiKey":  "test",
+		"models":  []map[string]any{{"id": "fake-model", "name": "Fake"}},
+	}
+	writeModels(map[string]any{"fake": fakeProvider})
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"defaultProvider":"fake","defaultModel":"fake-model"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dataDir := t.TempDir()
+	store, err := settings.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type piEvent struct {
+		Type string `json:"type"`
+	}
+	events := make(chan piEvent, 128)
+	m := newTestManager(t, store, discovered(st), func(ev Event) {
+		var raw piEvent
+		if ev.Kind == "event" && json.Unmarshal(ev.Raw, &raw) == nil {
+			events <- raw
+		}
+	})
+	t.Cleanup(m.shutdown)
+	m.setDataDir(dataDir)
+
+	info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer m.Close(info.ID)
+
+	// 1. Add a new provider/model after session startup; RefreshModels makes it visible and selectable.
+	writeModels(map[string]any{
+		"fake": fakeProvider,
+		"added": map[string]any{
+			"baseUrl": srv.URL + "/v1",
+			"api":     "openai-completions",
+			"apiKey":  "test",
+			"models":  []map[string]any{{"id": "added-model", "name": "Added"}},
+		},
+	})
+	models, err := m.RefreshModels(ctx, info.ID)
+	if err != nil {
+		t.Fatalf("RefreshModels (add): %v", err)
+	}
+	if _, ok := findModel(models, "added", "added-model"); !ok {
+		t.Fatalf("added/added-model missing after refresh: %+v", models)
+	}
+	selected, err := m.SetModel(ctx, info.ID, "added", "added-model")
+	c.check(t, "set_model", err)
+	if selected.Provider != "added" || selected.ID != "added-model" {
+		t.Fatalf("SetModel = %+v", selected)
+	}
+
+	// 2. Modify an existing model's fields; RefreshModels returns the updated metadata.
+	writeModels(map[string]any{
+		"fake": fakeProvider,
+		"added": map[string]any{
+			"baseUrl": srv.URL + "/v1",
+			"api":     "openai-completions",
+			"apiKey":  "test",
+			"models": []map[string]any{{
+				"id":        "added-model",
+				"name":      "Added Updated",
+				"reasoning": true,
+				"input":     []string{"text", "image"},
+			}},
+		},
+	})
+	models, err = m.RefreshModels(ctx, info.ID)
+	if err != nil {
+		t.Fatalf("RefreshModels (edit): %v", err)
+	}
+	updated, ok := findModel(models, "added", "added-model")
+	if !ok || updated.Name != "Added Updated" || !updated.Reasoning || len(updated.Input) != 2 {
+		t.Fatalf("updated model = %+v, ok=%v", updated, ok)
+	}
+
+	// 3. Remove the added provider; RefreshModels drops it.
+	if _, err := m.SetModel(ctx, info.ID, "fake", "fake-model"); err != nil {
+		t.Fatalf("SetModel back to fake: %v", err)
+	}
+	writeModels(map[string]any{"fake": fakeProvider})
+	models, err = m.RefreshModels(ctx, info.ID)
+	if err != nil {
+		t.Fatalf("RefreshModels (remove): %v", err)
+	}
+	if _, ok := findModel(models, "added", "added-model"); ok {
+		t.Fatalf("added/added-model still present after removal: %+v", models)
+	}
+
+	// 4. Refresh while a turn is actively streaming; it must return before the turn settles.
+	res, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: "hold stream"})
+	if err != nil || res.Disposition != "started" {
+		t.Fatalf("Prompt = %+v, %v", res, err)
+	}
+	select {
+	case <-streamStarted:
+	case <-ctx.Done():
+		t.Fatal("streaming turn never reached server")
+	}
+	writeModels(map[string]any{
+		"fake": fakeProvider,
+		"streamed": map[string]any{
+			"baseUrl": srv.URL + "/v1",
+			"api":     "openai-completions",
+			"apiKey":  "test",
+			"models":  []map[string]any{{"id": "streamed-model", "name": "Streamed"}},
+		},
+	})
+	models, err = m.RefreshModels(ctx, info.ID)
+	if err != nil {
+		t.Fatalf("RefreshModels (streaming): %v", err)
+	}
+	if _, ok := findModel(models, "streamed", "streamed-model"); !ok {
+		t.Fatalf("streamed/streamed-model missing during stream: %+v", models)
+	}
+	close(releaseStream)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type == "agent_settled" {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("streaming run did not settle")
+		}
+	}
+}

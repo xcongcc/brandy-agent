@@ -907,6 +907,11 @@ export const Agent = {
   /** Prompt sends a message and returns pi's disposition. */
   prompt: bind<[PromptRequest], PromptResult>("Agent.Prompt", (req: PromptRequest) => [req]),
   /**
+   * RefreshModels reloads models.json into the live pi session and returns the
+   * updated model list.
+   */
+  refreshModels: bind<[string], Model[]>("Agent.RefreshModels", (id: string) => [id]),
+  /**
    * RespondUI answers an extension dialog. Fire-and-forget requests should not
    * be answered.
    */

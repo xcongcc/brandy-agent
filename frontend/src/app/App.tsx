@@ -1842,6 +1842,7 @@ export function App() {
           workspace={displayWorkspace?.path}
           confirmedHash={piConfigHash}
           onConfirmed={setPiConfigHash}
+          onProvidersChanged={() => void useChat.getState().refreshAllModels()}
         />
       </DialogBoundary>
       <DialogBoundary
@@ -1856,6 +1857,7 @@ export function App() {
           workspace={displayWorkspace?.path}
           confirmedHash={piConfigHash}
           onConfirmed={setPiConfigHash}
+          onProvidersChanged={() => void useChat.getState().refreshAllModels()}
           onOpenMCP={() => {
             setPiConfigOpen(false);
             setMCPOpen(true);
@@ -1897,12 +1899,10 @@ export function App() {
             codeFontSize={boot.settings.codeFontSize}
             onDone={() => {
               void load();
-              const key = useChat.getState().activeKey;
-              if (key)
-                void useChat
-                  .getState()
-                  .refreshModels(key)
-                  .catch(() => {});
+              void useChat
+                .getState()
+                .refreshAllModels()
+                .catch(() => {});
             }}
           />
         </Suspense>

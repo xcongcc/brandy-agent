@@ -155,7 +155,7 @@ Every session loads the bundled bridge, and a session is ready only after the br
 - The version is the one pi's probe reported (`PiResolver.Resolve`). The bridge does not report pi's version.
 - Go consumes `brandy-agent:bridge` at every point of a session's life (fork, clone, and reload run `session_start` again) and never forwards it. A fork or clone is not checked again.
 - `pi.on` and `pi.registerCommand` run while the extension loads; without them the load fails, pi exits or reports `extension_error`, and Start reports that.
-- Two degradations stay: without `ctx.modelRegistry.streamSimple` there are no generated titles and the Auto check asks; without `ctx.navigateTree` the navigate command reports `Tree navigation needs ctx.navigateTree, which this pi does not provide`.
+- Three degradations stay: without `ctx.modelRegistry.streamSimple` there are no generated titles and the Auto check asks; without `ctx.navigateTree` the navigate command reports `Tree navigation needs ctx.navigateTree, which this pi does not provide`; without `ctx.modelRegistry.refresh` refreshing models leaves the session's startup model list unchanged.
 - Tests only: with `BRANDY_AGENT_TEST_EVENTS=1` the bridge counts the pi events it receives and reports them in the status `brandy-agent:bridge-events` (and, during `session_shutdown`, in a session entry of the same type). Go sets the variable empty for every session, overriding the user's environment, and sets it to 1 only through an unexported test hook; it drops the status in every case.
 
 ## Delta coalescing

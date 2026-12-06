@@ -21,7 +21,9 @@ func TestEnsureWritesVersionedExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "brandy-agent-navigate") || !strings.Contains(string(data), "brandy-agent-plan") {
+	if !strings.Contains(string(data), "brandy-agent-navigate") ||
+		!strings.Contains(string(data), "brandy-agent-plan") ||
+		!strings.Contains(string(data), "brandy-agent-refresh-models") {
 		t.Fatal("bridge source missing commands")
 	}
 	if strings.Contains(string(data), "mygo-") {

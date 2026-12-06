@@ -441,6 +441,10 @@ export const api = {
     if (!insideShell && MOCK) return (await loadMock()).mockModels();
     return Agent.getModels(id);
   },
+  async refreshModels(id: string): Promise<Model[]> {
+    if (!insideShell && MOCK) return (await loadMock()).mockModels();
+    return Agent.refreshModels(id);
+  },
   async getThinkingLevels(id: string): Promise<string[]> {
     if (!insideShell) return ["off", "low", "medium", "high"];
     return Agent.getThinkingLevels(id);

@@ -13,7 +13,7 @@ import (
 )
 
 // Version changes whenever the extension source changes.
-const Version = "19"
+const Version = "20"
 
 const (
 	extensionPrefix = "brandy-agent-bridge-"
