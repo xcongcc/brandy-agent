@@ -301,6 +301,37 @@ describe("the project tree", () => {
     expect(host.querySelector('[role="status"]')?.textContent).toBe("No projects or chats match.");
   });
 
+  it.each([
+    { name: "Second  chat", indexedTitle: "Second chat", query: "second chat", matches: true },
+    {
+      name: "a".repeat(90) + " suffix",
+      indexedTitle: "a".repeat(89) + "…",
+      query: "suffix",
+      matches: false,
+    },
+  ])(
+    "keeps a title match consistent when opening and closing: $query",
+    async ({ name, indexedTitle, query, matches }) => {
+      const indexed = { ...second, title: indexedTitle };
+      const p = props({
+        openSessions: [],
+        activeKey: null,
+        projectSessions: { [alpha.path]: [indexed] },
+      });
+      render(p);
+      const search = host.querySelector<HTMLInputElement>(
+        '[aria-label="Search projects and chats…"]',
+      )!;
+      await act(() => userEvent.type(search, query));
+      const expected = matches ? ["alpha", indexedTitle] : [];
+      expect(items().map(titleOf)).toEqual(expected);
+      render({ ...p, openSessions: [{ ...live, name }], activeKey: "live-2" });
+      expect(items().map(titleOf)).toEqual(expected);
+      render(p);
+      expect(items().map(titleOf)).toEqual(expected);
+    },
+  );
+
   it("keeps focus on a chat item when opening it gives the session a new key", async () => {
     const opening = { ...live, key: "path:x", status: "loading" } as unknown as ChatSession;
     const p = props({ openSessions: [opening], activeKey: "path:x" });

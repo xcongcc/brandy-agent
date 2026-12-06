@@ -777,6 +777,23 @@ func TestTranscriptNameIsExplicitAndTrimmed(t *testing.T) {
 	}
 }
 
+func TestExplicitNameSummaryProjection(t *testing.T) {
+	cwd := t.TempDir()
+	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "s-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		msg("a", "", "user", "hello"),
+		{"type": "session_info", "id": "b", "parentId": "a", "name": "Second  chat"},
+	}, cwd)
+	tr, err := Read(t.Context(), path)
+	if err != nil || tr.Name != "Second  chat" {
+		t.Fatalf("transcript name = %q, %v", tr.Name, err)
+	}
+	sum, err := ReadSummary(path)
+	if err != nil || sum.Title != "Second chat" {
+		t.Fatalf("summary title = %q, %v", sum.Title, err)
+	}
+}
+
 func TestSummaryTitleEmptyWithoutNameOrText(t *testing.T) {
 	cwd := t.TempDir()
 	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{

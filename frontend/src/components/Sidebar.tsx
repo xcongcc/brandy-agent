@@ -18,7 +18,7 @@ import { relativeTime } from "../lib/format";
 import { pathName, workspaceAt } from "../lib/paths";
 import { pruneSelection } from "../lib/session-selection";
 import { t } from "../lib/i18n";
-import { sessionTitle, summaryTitle } from "../lib/session-title";
+import { oneLineTitle, sessionTitle, summaryTitle } from "../lib/session-title";
 import { useRovingTree, type TreeNode } from "../lib/use-roving-tree";
 import type { Known, Summary } from "../mygo";
 import type { ChatSession } from "../store/chat";
@@ -165,7 +165,7 @@ export function Sidebar({
         ...live.map((session) => ({
           key: session.key,
           path: session.path,
-          title: sessionTitle(session),
+          title: oneLineTitle(sessionTitle(session)),
           companion: session.replacing
             ? undefined
             : profileOf(
