@@ -1332,6 +1332,138 @@ describe("chat store", () => {
     });
   });
 
+  it("updates displayed context usage to the selected branch after navigation", async () => {
+    const previous = { tokens: 12000, contextWindow: 200000, percent: 6 };
+    const selected = { tokens: 4000, contextWindow: 200000, percent: 2 };
+    mocks.getStats.mockResolvedValue({ contextUsage: previous });
+    await pagedSession("ctx-branch", ["a", "b"]);
+    expect(useChat.getState().sessions["ctx-branch"]?.stats?.contextUsage).toEqual(previous);
+    mocks.navigateTree.mockResolvedValue(undefined);
+    mocks.getEntries.mockResolvedValue({ leafId: "c" });
+    mocks.readSessionAt.mockResolvedValue({ entries: [entry("a"), entry("c")], name: "" });
+    mocks.getStats.mockResolvedValue({ contextUsage: selected });
+
+    await useChat.getState().navigateTree("ctx-branch", "c", false);
+
+    const current = useChat.getState().sessions["ctx-branch"]!;
+    expect(ids(current.entries)).toEqual(["a", "c"]);
+    expect(current.stats?.contextUsage).toEqual(selected);
+  });
+
+  it("retains a pending usage response when navigation fails", async () => {
+    const usage = { tokens: 12000, contextWindow: 200000, percent: 6 };
+    const pending = deferred<{ contextUsage: typeof usage }>();
+    mocks.getStats.mockReturnValueOnce(pending.promise);
+    await pagedSession("ctx-failed", ["a", "b"]);
+    mocks.navigateTree.mockRejectedValueOnce(new Error("Navigation failed"));
+
+    try {
+      await expect(useChat.getState().navigateTree("ctx-failed", "c", false)).rejects.toThrow(
+        "Navigation failed",
+      );
+    } finally {
+      pending.resolve({ contextUsage: usage });
+      await pending.promise;
+    }
+
+    const current = useChat.getState().sessions["ctx-failed"]!;
+    expect(ids(current.entries)).toEqual(["a", "b"]);
+    expect(current.stats?.contextUsage).toEqual(usage);
+    expect(mocks.getStats).toHaveBeenCalledTimes(1);
+  });
+
+  it("completes navigation while the selected branch usage refresh is pending", async () => {
+    const previous = { tokens: 12000, contextWindow: 200000, percent: 6 };
+    const selected = { tokens: 4000, contextWindow: 200000, percent: 2 };
+    mocks.getStats.mockResolvedValueOnce({ contextUsage: previous });
+    await pagedSession("ctx-deferred", ["a", "b"]);
+    mocks.navigateTree.mockResolvedValue(undefined);
+    mocks.getEntries.mockResolvedValue({ leafId: "c" });
+    mocks.readSessionAt.mockResolvedValue({ entries: [entry("a"), entry("c")], name: "" });
+    const pending = deferred<{ contextUsage: typeof selected }>();
+    const refreshStarted = deferred<void>();
+    mocks.getStats.mockImplementationOnce(() => {
+      refreshStarted.resolve();
+      return pending.promise;
+    });
+    const navigation = useChat.getState().navigateTree("ctx-deferred", "c", false);
+    try {
+      await refreshStarted.promise;
+      // The transcript and navigation must settle independently of the usage RPC.
+      const completed = await Promise.race([
+        navigation.then(() => true),
+        new Promise<boolean>((resolve) => setImmediate(() => resolve(false))),
+      ]);
+      expect(completed).toBe(true);
+      expect(ids(useChat.getState().sessions["ctx-deferred"]!.entries)).toEqual(["a", "c"]);
+      expect(useChat.getState().sessions["ctx-deferred"]?.stats?.contextUsage).toEqual(previous);
+    } finally {
+      pending.resolve({ contextUsage: selected });
+      await navigation;
+    }
+    expect(useChat.getState().sessions["ctx-deferred"]?.stats?.contextUsage).toEqual(selected);
+  });
+
+  it("keeps the selected branch context breakdown when opening context details", async () => {
+    const selected = { system: 1, tools: 2, skills: 3, project: 4 };
+    const latest = { system: 5, tools: 6, skills: 7, project: 8 };
+    await pagedSession("ctx-leaf", ["a", "b"]);
+    mocks.navigateTree.mockResolvedValue(undefined);
+    mocks.getEntries.mockResolvedValue({ leafId: "c" });
+    mocks.readSessionAt.mockImplementation(async (_path: string, leaf: string) => ({
+      entries: [entry("a"), entry(leaf || "b")],
+      name: "",
+      context: leaf === "c" ? selected : latest,
+    }));
+
+    await useChat.getState().navigateTree("ctx-leaf", "c", false);
+    expect(useChat.getState().sessions["ctx-leaf"]?.context).toEqual(selected);
+    await useChat.getState().refreshContext("ctx-leaf");
+    expect(ids(useChat.getState().sessions["ctx-leaf"]!.entries)).toEqual(["a", "c"]);
+    expect(useChat.getState().sessions["ctx-leaf"]?.context).toEqual(selected);
+  });
+
+  it("ignores context and usage responses from before branch navigation", async () => {
+    const previous = { system: 1, tools: 2, skills: 3, project: 4 };
+    const selected = { system: 5, tools: 6, skills: 7, project: 8 };
+    const previousUsage = { tokens: 12000, contextWindow: 200000, percent: 6 };
+    const selectedUsage = { tokens: 4000, contextWindow: 200000, percent: 2 };
+    const oldStats = Promise.withResolvers<{ contextUsage: typeof previousUsage }>();
+    mocks.getStats.mockReturnValueOnce(oldStats.promise);
+    await pagedSession("ctx-stale", ["a", "b"]);
+
+    const oldRead = Promise.withResolvers<{
+      entries: [];
+      name: string;
+      context: typeof previous;
+    }>();
+    const readStarted = Promise.withResolvers<void>();
+    mocks.getEntries.mockResolvedValueOnce({ leafId: "b" });
+    mocks.readSessionAt.mockImplementationOnce(() => {
+      readStarted.resolve();
+      return oldRead.promise;
+    });
+    const opening = useChat.getState().refreshContext("ctx-stale");
+    await readStarted.promise;
+
+    mocks.navigateTree.mockResolvedValue(undefined);
+    mocks.getEntries.mockResolvedValue({ leafId: "c" });
+    mocks.readSessionAt.mockResolvedValue({
+      entries: [entry("a"), entry("c")],
+      name: "",
+      context: selected,
+    });
+    mocks.getStats.mockResolvedValue({ contextUsage: selectedUsage });
+    await useChat.getState().navigateTree("ctx-stale", "c", false);
+
+    oldRead.resolve({ entries: [], name: "", context: previous });
+    oldStats.resolve({ contextUsage: previousUsage });
+    await opening;
+    const current = useChat.getState().sessions["ctx-stale"]!;
+    expect(current.context).toEqual(selected);
+    expect(current.stats?.contextUsage).toEqual(selectedUsage);
+  });
+
   it("refreshes the context breakdown on demand", async () => {
     mocks.startSession.mockResolvedValue(info("ctx-2"));
     await useChat.getState().startNew({ cwd: "/work" });
