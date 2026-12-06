@@ -26,6 +26,7 @@ On macOS the shortcuts use `⌘` only. `Ctrl` shortcuts such as `Ctrl+B`, `Ctrl+
 - The current session is running.
 - No inline dialog is open.
 - Focus is not in the find bar.
+- Esc is not used by an input method to cancel composition.
 
 Before it stops the run, `Esc` moves the queued messages back to the composer, so pi does not run them afterwards.
 
