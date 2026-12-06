@@ -300,6 +300,22 @@ func (s *Service) SetDefaults(provider, model, thinking string) error {
 	})
 }
 
+// SetDefaultModel remembers an explicitly selected model without changing the
+// startup thinking level or other personal settings.
+func (s *Service) SetDefaultModel(provider, model string) error {
+	if strings.TrimSpace(provider) == "" || strings.TrimSpace(model) == "" {
+		return errors.New("both provider and model are required")
+	}
+	if len(provider) > 200 || len(model) > 200 {
+		return errors.New("provider or model name is too long")
+	}
+	return s.updateSettings(func(root map[string]any) error {
+		root["defaultProvider"] = provider
+		root["defaultModel"] = model
+		return nil
+	})
+}
+
 // SaveProvider creates or updates a provider in models.json.
 func (s *Service) SaveProvider(in ProviderInput) error {
 	in.ID = strings.TrimSpace(in.ID)

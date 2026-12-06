@@ -110,7 +110,7 @@ Models and providers:
 - Each model has an ID, optional name, context window, maximum output, a
   reasoning flag, and an image input flag. Models are listed in the order of
   `models.json`.
-- The model picker switches one session. The default affects new sessions.
+- A successful explicit selection in the model picker switches the current session and saves the personal default model for new sessions.
 
 ### Thinking levels of a custom model {#thinking-levels}
 
@@ -271,7 +271,7 @@ The model picker shows:
 
 The model list comes from pi configuration and sign-in state. Click the refresh button to read it again.
 
-After you select a model, the switch affects only the current session. New sessions use the pi default model.
+After pi confirms your selection, brandy saves the provider and model ID as the default in its personal pi profile, without changing the default thinking level. This default applies across projects and app restarts; trusted projects can override it. Other open sessions are not switched. If saving fails, brandy reports the error separately and keeps the model selected in the current session.
 
 ## Thinking level
 

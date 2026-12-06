@@ -850,6 +850,14 @@ export const useChat = create<Store>((set, get) => ({
       if (!cur) return state;
       return { sessions: { ...state.sessions, [key]: { ...cur, model: next } } };
     });
+    try {
+      if (next.provider !== model.provider || next.id !== model.id) {
+        throw new Error(t("The selected model was not confirmed"));
+      }
+      await api.piConfigSetDefaultModel(next.provider, next.id);
+    } catch (err) {
+      toast.error(t("Could not remember the default model"), { description: errorText(err) });
+    }
     const levels = await api.getThinkingLevels(s.appId).catch(() => []);
     set((state) => {
       const cur = state.sessions[key];

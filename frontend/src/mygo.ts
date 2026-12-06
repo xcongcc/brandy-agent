@@ -1040,6 +1040,11 @@ export const PiConfig = {
   /** SaveProvider creates or updates a provider in models.json. */
   saveProvider: bind<[ProviderInput], void>("PiConfig.SaveProvider", (in_: ProviderInput) => [in_]),
   /**
+   * SetDefaultModel remembers an explicitly selected model without changing the
+   * startup thinking level or other personal settings.
+   */
+  setDefaultModel: bind<[string, string], void>("PiConfig.SetDefaultModel", (provider: string, model: string) => [provider, model]),
+  /**
    * SetDefaults writes pi's startup model choices. Empty values remove the key
    * so pi falls back to its automatic choice.
    */
