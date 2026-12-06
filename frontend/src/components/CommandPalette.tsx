@@ -50,7 +50,14 @@ export function CommandPalette({
   onOpenSession?: (summary: Summary) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [result, setResult] = useState<{
+    workspace: string;
+    term: string;
+    hits: SearchHit[];
+  } | null>(null);
+  const term = query.trim();
+  const hits =
+    open && result && result.workspace === workspace && result.term === term ? result.hits : null;
   const [searching, setSearching] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -65,7 +72,7 @@ export function CommandPalette({
 
   const sessionActions = useMemo<PaletteAction[]>(
     () =>
-      hits.map((hit) => ({
+      (hits ?? []).map((hit) => ({
         id: `session-hit-${hit.id}`,
         label: summaryTitle(hit),
         translate: false,
@@ -92,14 +99,13 @@ export function CommandPalette({
   useEffect(() => {
     if (open) {
       setQuery("");
-      setHits([]);
+      setResult(null);
     }
   }, [open]);
 
   useEffect(() => {
-    const term = query.trim();
+    setResult(null);
     if (!open || !workspace || term.length < 2) {
-      setHits([]);
       setSearching(false);
       return;
     }
@@ -113,10 +119,10 @@ export function CommandPalette({
       api
         .searchSessions(workspace, term, 8, controller.signal)
         .then((next) => {
-          if (alive) setHits(next);
+          if (alive) setResult({ workspace, term, hits: next });
         })
         .catch(() => {
-          if (alive) setHits([]);
+          if (alive) setResult(null);
         })
         .finally(() => {
           if (alive) setSearching(false);
@@ -127,7 +133,7 @@ export function CommandPalette({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query, workspace]);
+  }, [open, term, workspace]);
 
   // The result count is announced once typing pauses; "Nothing found." is
   // announced by the empty state itself.

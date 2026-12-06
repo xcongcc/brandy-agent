@@ -24,6 +24,7 @@ The entries describe release contents, not whether installers have been publishe
 - Keep sidebar title filtering consistent when a chat opens or closes.
 - Discard obsolete model-fetch indicators, lists, and notices when provider inputs change, including when the previous inputs are restored.
 - Refresh displayed context usage and keep context details on the selected session branch after tree navigation.
+- Remove previous session search results immediately when the command palette's search term or workspace changes.
 
 ## 0.1.0
 
