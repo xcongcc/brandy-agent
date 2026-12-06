@@ -27,8 +27,8 @@ export const zh = {
     "保存后，从使用此伙伴的下一次运行起生效。",
   "The file moves to the Trash, so pi extensions stop seeing it too. Your chats stay in the project list but stop using this role prompt.":
     "文件会移到废纸篓，pi 扩展也不再读取它。对话仍保留在原项目列表中，但之后不再使用此角色提示词。",
-  "Saved in this project's .brandy-agent/agents folder. Only this project uses it.":
-    "保存在此项目的 .brandy-agent/agents 文件夹中，只在这个项目中使用。",
+  "Saved in this project's .pi/agents folder. Only this project uses it.":
+    "保存在此项目的 .pi/agents 文件夹中，只在这个项目中使用。",
   "Saved as a Markdown file in your brandy profile. Use it in any project.":
     "以 Markdown 文件保存在你的 brandy 配置目录中，可在任意项目中使用。",
   Description: "简介",
@@ -49,8 +49,8 @@ export const zh = {
   "Reset index": "重置索引",
   "Fix the file's permissions or remove it, then reopen the window.":
     "请修复该文件的权限或删除它，然后重新打开窗口。",
-  "Project companions in .brandy-agent/agents load after you trust this project.":
-    "信任此项目后，才会加载 .brandy-agent/agents 中的项目伙伴。",
+  "Project companions in .pi/agents load after you trust this project.":
+    "信任此项目后，才会加载 .pi/agents 中的项目伙伴。",
   "{from} was renamed {to} because another companion uses that name.":
     "{from} 已改名为 {to}，因为另一个伙伴已使用该名称。",
   "Reopen this chat to apply companion {name}": "重新打开此对话后才会应用伙伴 {name}",

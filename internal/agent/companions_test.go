@@ -75,7 +75,7 @@ func TestStartValidatesCompanionBeforeSpawning(t *testing.T) {
 
 	// A project companion needs its own project and trust.
 	project := t.TempDir()
-	agents := filepath.Join(project, ".brandy-agent", "agents")
+	agents := filepath.Join(project, ".pi", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestStartPassesCompanionFilesToTheBridge(t *testing.T) {
 	}
 
 	project := workDir(t, m)
-	agents := filepath.Join(project, ".brandy-agent", "agents")
+	agents := filepath.Join(project, ".pi", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}

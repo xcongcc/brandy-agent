@@ -12,7 +12,7 @@
  *   BRANDY_AGENT_PERMISSION_MODE       smart | auto | allow: mode when the session has none saved
  *   BRANDY_AGENT_WORKSPACE             absolute project directory
  *   BRANDY_AGENT_COMPANIONS_INDEX      absolute path to brandy's companions.json
- *   BRANDY_AGENT_PROJECT_AGENTS        trusted project's .brandy-agent/agents, or empty
+ *   BRANDY_AGENT_PROJECT_AGENTS        trusted project's .pi/agents, or empty
  *   BRANDY_AGENT_PROJECT_AGENT_HASHES  JSON {file: sha256} of the session's own project companion file, checked at start
  *   BRANDY_AGENT_COMPANION_ID          initial companion for a new brandy session
  *   BRANDY_AGENT_COMPANION_SESSION_ID  pi session eligible for the initial companion

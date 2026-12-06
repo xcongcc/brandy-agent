@@ -300,10 +300,10 @@ brandy 不写 pi 的 `trust.json`、`auth.json` 或会话内容。自定义提�
 
 一个伙伴就是一个 Markdown agent 文件，格式与 pi 的 agent 类扩展读取的相同（pi 的示例扩展 `subagent`；核心 pi 1.7 本身不读取 agent 文件）：YAML frontmatter 写 `name`（必需）、`description`、`model` 和 `tools`，正文是角色提示词。brandy 读取 `name`、`description` 和正文；`model`、`tools` 和其他键保留在文件中，但不应用。格式、发现、索引、编辑和迁移由 `internal/companions` 负责（[ADR-029](decisions.zh.md)）。
 
-- 文件位置：用户的 `~/.brandy-agent/agent/agents/*.md`（即 `<PI_CODING_AGENT_DIR>/agents`），以及工作目录及其上级中最近的项目 `.brandy-agent/agents/*.md`。只认最近的一个项目目录，`~/.brandy-agent` 本身从不当作项目。只读取平铺的 `*.md`：不进入子目录，跳过点文件和 `SKILL.md`。指向文件的链接会被跟随。项目文件覆盖同名（`name`）的用户文件。不读取终端 pi 的 `~/.pi/agent/agents` 和 `~/.agents/agents`。
+- 文件位置：用户的 `~/.brandy-agent/agent/agents/*.md`（即 `<PI_CODING_AGENT_DIR>/agents`），以及工作目录及其上级中最近的项目 `.pi/agents/*.md`。只认最近的一个项目目录，用户主目录下的 `~/.pi` 本身从不当作项目。只读取平铺的 `*.md`：不进入子目录，跳过点文件和 `SKILL.md`。指向文件的链接会被跟随。项目文件覆盖同名（`name`）的用户文件。不读取终端 pi 的 `~/.pi/agent/agents` 和 `~/.agents/agents`。
 - 读取：按 pi 的规则切分（`Split`，与 `extractFrontmatter` 相同），YAML 用 `go.yaml.in/yaml/v3` 解析，`name` 和 `description` 在 pi 的 YAML 1.2 读法下必须是字符串。文件不超过 256 KiB，名称不超过 80 个字符，简介不超过 1000 个，提示词 1 到 16000 个码点。无法使用的文件连同路径和原因代码一起列出（`ListCompanions` 的 `issues`）；同一目录中名称已被占用的后一个文件报告为 `duplicate-name`。
 - 索引：`~/.brandy-agent/agent/companions.json` 把伙伴 UUID 映射到文件名、项目文件所在的规范化项目 agents 目录，以及头像（不超过 96 KiB、128 × 128 的 PNG data URL）。对话按 UUID 关联，改名不影响历史。手写的文件在第一次使用（`AdoptCompanion`）或保存前没有 UUID。索引不存在时视为空。无法解析的索引会阻止所有伙伴写入，直到用户选择「重置索引」，重置时把它保留为 `companions.json.corrupt-<时间>`；无法读取的索引从不被替换。
-- 项目信任：项目受信任时才加载项目伙伴，`.brandy-agent/agents` 也是信任资源（见[信任](#信任)）。项目未受信任或资源有变化时，项目伙伴不显示，伙伴区会说明原因。
+- 项目信任：项目受信任时才加载项目伙伴，`.pi/agents` 也是信任资源（见[信任](#信任)）。项目未受信任或资源有变化时，项目伙伴不显示，伙伴区会说明原因。
 - 编辑：`Edit` 只改动 `name`、`description` 的值所在的行和正文。注释、空行、未知键、BOM 和 CRLF 换行都保留。结果必须读回新值，其他键必须解码为相同的值，注释行也必须不变；否则不写入，错误以 `edit it by hand` 结尾。保存时附带编辑器读到的文件 sha256，文件在磁盘上已变化时拒绝保存。改名会把文件改为新的文件名（NFC、大小写不敏感的冲突检查、独占创建）；链接文件保留原文件名。新伙伴创建在用户目录中。项目文件在 `trust.AfterAppWrite` 内写入，目标必须在项目内。删除会把文件移到系统废纸篓并删除索引条目。
 - 迁移：设置版本 8 之前，伙伴保存在 `settings.json` 的 `companions` 中。启动时、绑定任何服务之前，`Store.Migrate` 为每个伙伴写一个文件和索引条目，保留 UUID、名称、提示词和有效的头像。名称已被占用的后一个伙伴改名为「名称 (2)」。设置中的列表原样保留，作为原始记录；所有伙伴都进入索引后设置 `companionsMigrated`。失败时保留已写入的内容，不设置标记；伙伴区显示错误和「重试」，重试会从中断处继续。成功之前，恢复伙伴仍只在设置列表中的对话会被拒绝，错误提示使用「重试」。无法解析的 `settings.json` 会被替换为默认值且标记已开启，只存在于该文件中的伙伴留在它的 `.corrupt-<时间>` 副本里。
 
@@ -326,7 +326,7 @@ bridge 使用只含伙伴 ID 的 `brandy-agent:companion` 自定义条目关联�
 - 项目根目录的 `SYSTEM.md` 和 `APPEND_SYSTEM.md`。
 - 项目根目录和所有上级目录的 `.agents/skills`。
 - 用户自己的 `~/.agents/skills` 被排除。
-- brandy 的项目伙伴：项目根目录及其上级中最近的 `.brandy-agent/agents`，档案根目录 `~/.brandy-agent` 除外。pi 不对这个目录做信任检查，由 brandy 检查自己对它的使用。已受信任且含有该目录的项目需要重新审核一次。
+- 项目伙伴：项目根目录及其上级中最近的 `.pi/agents`，用户主目录下的 `~/.pi` 除外。核心 pi 1.7 不对这个目录做信任检查，由 brandy 检查自己对它的使用。已受信任且含有该目录的项目需要重新审核一次。
 
 决定来源优先级：
 

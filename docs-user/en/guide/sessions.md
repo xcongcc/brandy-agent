@@ -38,7 +38,7 @@ description: Reviews diffs for regressions
 Review the change for correctness first, then style.
 ```
 
-`name` is required; the text after the closing `---` is the role prompt. brandy keeps other keys, such as `model` and `tools`, and your comments when it saves the file, but it does not apply `model` or `tools`. A project can have its own companions in `.brandy-agent/agents/` at its root. They appear with a **Project** marker only after you trust the project, and replace a personal companion with the same name in that project.
+`name` is required; the text after the closing `---` is the role prompt. brandy keeps other keys, such as `model` and `tools`, and your comments when it saves the file, but it does not apply `model` or `tools`. A project can have its own companions in `.pi/agents/` at its root. They appear with a **Project** marker only after you trust the project, and replace a personal companion with the same name in that project.
 
 A file you add or change outside brandy appears when you switch back to the window. A file that cannot be used, for example one without frontmatter or with a name another file in the folder already uses, is listed below the companions; click the warning to see the file and the reason. Changes to a project's companion files made outside brandy apply to a chat after it is opened again.
 

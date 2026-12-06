@@ -206,7 +206,7 @@ func (s *Store) locate(cwd, scope string) (dir, project string, err error) {
 	case ScopeProject:
 		dir := ProjectDir(cwd)
 		if dir == "" {
-			return "", "", errors.New("this project has no .brandy-agent/agents directory")
+			return "", "", errors.New("this project has no .pi/agents directory")
 		}
 		if !s.trusted(cwd) {
 			return "", "", ErrProjectUntrusted

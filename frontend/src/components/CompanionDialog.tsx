@@ -104,9 +104,7 @@ export function CompanionDialog({
                     "The file moves to the Trash, so pi extensions stop seeing it too. Your chats stay in the project list but stop using this role prompt.",
                   )
                 : project
-                  ? t(
-                      "Saved in this project's .brandy-agent/agents folder. Only this project uses it.",
-                    )
+                  ? t("Saved in this project's .pi/agents folder. Only this project uses it.")
                   : t("Saved as a Markdown file in your brandy profile. Use it in any project.")
             }
           />

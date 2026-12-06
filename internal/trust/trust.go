@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"brandy-agent/internal/profile"
 	"brandy-agent/internal/settings"
 	"brandy-agent/internal/workspace"
 )
@@ -332,7 +331,8 @@ func resources(dir string) []string {
 			break
 		}
 	}
-	// brandy's own project companions: the nearest .brandy-agent/agents.
+	// Project companions: the nearest .pi/agents. Core pi 1.7 does not gate it
+	// itself, so brandy checks it here.
 	if agents := ProjectAgentsDir(dir); agents != "" && present(agents) {
 		if agents == filepath.Join(dir, projectAgentsRel) {
 			out = append(out, filepath.ToSlash(projectAgentsRel))
@@ -344,23 +344,22 @@ func resources(dir string) []string {
 	return out
 }
 
-// projectAgentsRel is where a project keeps brandy companion files.
-var projectAgentsRel = filepath.Join(profile.DirName, "agents")
+// projectAgentsRel is where a project keeps agent/companion files, matching pi's ecosystem.
+var projectAgentsRel = filepath.Join(".pi", "agents")
 
 // ProjectAgentsDir returns the canonical path of the nearest
-// .brandy-agent/agents directory at or above dir, or "" when there is none.
+// .pi/agents directory at or above dir, or "" when there is none.
 // Only the nearest one counts; ancestors above it are not merged. A
-// .brandy-agent directory that is brandy's own profile root (in the home
-// directory) is never treated as a project.
+// .pi directory in the user's home directory is never treated as a project.
 func ProjectAgentsDir(dir string) string {
-	root := ""
+	homePi := ""
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		root = workspace.Canonical(filepath.Join(home, profile.DirName))
+		homePi = workspace.Canonical(filepath.Join(home, ".pi"))
 	}
 	for current := filepath.Clean(dir); ; {
-		base := filepath.Join(current, profile.DirName)
+		base := filepath.Join(current, ".pi")
 		candidate := filepath.Join(current, projectAgentsRel)
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() && workspace.Canonical(base) != root {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() && workspace.Canonical(base) != homePi {
 			return workspace.Canonical(candidate)
 		}
 		parent := filepath.Dir(current)
