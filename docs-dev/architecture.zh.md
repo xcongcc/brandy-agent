@@ -154,7 +154,7 @@ pi 退出时，Go 先回收进程，再最多等待 2 秒，让 stdout 和 stder
 - 版本取自 pi 探测报告的版本（`PiResolver.Resolve`），bridge 不上报 pi 版本。
 - Go 在会话的整个生命周期内（分叉、克隆和重新加载都会再次运行 `session_start`）消费 `brandy-agent:bridge`，从不转发。分叉和克隆不再检查。
 - `pi.on` 和 `pi.registerCommand` 在扩展加载时运行；缺少它们时加载失败，pi 退出或报告 `extension_error`，Start 报告该错误。
-- 保留两种降级：没有 `ctx.modelRegistry.streamSimple` 时不生成标题，自动授权的 AI 判断改为询问；没有 `ctx.navigateTree` 时导航命令报告 `Tree navigation needs ctx.navigateTree, which this pi does not provide`。
+- 保留三种降级：没有 `ctx.modelRegistry.streamSimple` 时不生成标题，自动授权的 AI 判断改为询问；没有 `ctx.navigateTree` 时导航命令报告 `Tree navigation needs ctx.navigateTree, which this pi does not provide`；没有 `ctx.modelRegistry.refresh` 时刷新模型列表会保留会话启动时的模型快照。
 - 仅测试用：`BRANDY_AGENT_TEST_EVENTS=1` 时 bridge 统计收到的 pi 事件，通过状态 `brandy-agent:bridge-events` 上报（`session_shutdown` 期间还写入同类型的会话条目）。Go 为每个会话把该变量设为空，覆盖用户环境；只有未导出的测试钩子会把它设为 1；该状态在任何情况下都被丢弃。
 
 ## 增量合并

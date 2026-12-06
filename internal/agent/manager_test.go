@@ -412,3 +412,69 @@ func TestExportHtmlReturnsAbsolutePath(t *testing.T) {
 		}
 	}
 }
+
+func TestGetModelsReturnsEmptySliceWithoutData(t *testing.T) {
+	exe := fakePiProgram(t, pitest.Program{Rules: []pitest.Rule{
+		pitest.On("get_available_models", pitest.Reply(`{}`)),
+		pitest.On("get_state", pitest.Reply(`{"sessionId":"m"}`)),
+	}})
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	m := newTestManager(t, nil, exe, func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	models, err := m.GetModels(t.Context(), info.ID)
+	if err != nil {
+		t.Fatalf("GetModels: %v", err)
+	}
+	if models == nil || len(models) != 0 {
+		t.Fatalf("GetModels = %#v; want non-nil empty slice", models)
+	}
+}
+
+func TestRefreshModelsRunsBridgeCommandAndReloads(t *testing.T) {
+	exe := fakePiProgram(t, pitest.Program{
+		Record: "commands",
+		Rules: []pitest.Rule{
+			pitest.On("prompt", pitest.Reply(`{"disposition":"handled"}`)),
+			pitest.On("get_available_models", pitest.Reply(`{"models":[{"id":"fresh","name":"Fresh","provider":"custom","api":"openai-completions"}]}`)),
+			pitest.On("get_state", pitest.Reply(`{"sessionId":"r"}`)),
+		},
+	})
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	m := newTestManager(t, nil, exe, func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	models, err := m.RefreshModels(t.Context(), info.ID)
+	if err != nil {
+		t.Fatalf("RefreshModels: %v", err)
+	}
+	if len(models) != 1 || models[0].Provider != "custom" || models[0].ID != "fresh" {
+		t.Fatalf("RefreshModels = %+v", models)
+	}
+	recorded, err := os.ReadFile(filepath.Join(cwd, "commands"))
+	if err != nil || !strings.Contains(string(recorded), `"message":"/brandy-agent-refresh-models"`) {
+		t.Fatalf("recorded commands = %q, %v", recorded, err)
+	}
+
+	unhandledExe := fakePiProgram(t, pitest.Program{Rules: []pitest.Rule{
+		pitest.On("prompt", pitest.Reply(`{"disposition":"started"}`)),
+		pitest.On("get_state", pitest.Reply(`{"sessionId":"r2"}`)),
+	}})
+	m2 := newTestManager(t, nil, unhandledExe, func(Event) {})
+	t.Cleanup(m2.shutdown)
+	info2, err := m2.Start(t.Context(), StartRequest{Path: writeSessionFile(t, t.TempDir()), Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start 2: %v", err)
+	}
+	if _, err := m2.RefreshModels(t.Context(), info2.ID); err == nil || !strings.Contains(err.Error(), "model refresh command") {
+		t.Fatalf("RefreshModels without handled disposition = %v; want error", err)
+	}
+}

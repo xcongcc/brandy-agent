@@ -19,7 +19,7 @@ import (
 // complete "Agent" binding; anything else must stay unexported.
 var boundAgentMethods = []string{
 	"Abort", "AbortRetry", "ClearQueue", "Clone", "Close", "Compact", "Fork", "GetCommands", "GetEntries", "GetModels", "GetStats",
-	"GetThinkingLevels", "GetTree", "NavigateTree", "Prompt", "RespondUI",
+	"GetThinkingLevels", "GetTree", "NavigateTree", "Prompt", "RefreshModels", "RespondUI",
 	"SetAutoCompaction", "SetModel", "SetName", "SetThinking",
 	"Start",
 }

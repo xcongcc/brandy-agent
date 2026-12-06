@@ -122,6 +122,7 @@ It registers only `brandy-agent-*` names:
 
 - `/brandy-agent-navigate`: session tree navigation.
 - `/brandy-agent-plan`: plan mode.
+- `/brandy-agent-refresh-models`: live model registry reload.
 - `brandy-agent:plan` and `brandy-agent:guard`: status keys.
 
 It registers only `brandy-agent-*` names and does not take common names from other extensions. It will not hide an extension you installed.

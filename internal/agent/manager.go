@@ -852,7 +852,30 @@ func (m *Manager) GetModels(ctx context.Context, id string) ([]Model, error) {
 	if err := json.Unmarshal(resp.Data, &data); err != nil {
 		return nil, err
 	}
+	if data.Models == nil {
+		data.Models = []Model{}
+	}
 	return data.Models, nil
+}
+
+// RefreshModels reloads models.json into the live pi session and returns the
+// updated model list.
+func (m *Manager) RefreshModels(ctx context.Context, id string) ([]Model, error) {
+	resp, err := m.call(ctx, id, map[string]any{
+		"type":    "prompt",
+		"message": "/brandy-agent-refresh-models",
+	}, 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var data struct {
+		Disposition string `json:"disposition"`
+	}
+	_ = json.Unmarshal(resp.Data, &data)
+	if data.Disposition != "handled" {
+		return nil, errors.New("pi did not run brandy's model refresh command")
+	}
+	return m.GetModels(ctx, id)
 }
 
 // GetThinkingLevels returns the levels the current model supports.

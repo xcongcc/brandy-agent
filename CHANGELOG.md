@@ -17,6 +17,7 @@ The entries describe release contents, not whether installers have been publishe
 - Fix find in chat jumping to a code block's language label instead of matching text in the code.
 - Clicking a companion reopens its unused chat in the current project, keeping drafts and attachments instead of starting another pi process.
 - Remember an explicitly selected session model as the personal default for new sessions.
+- Refreshing models or saving/removing a provider in Pi configuration reloads `models.json` into open sessions so newly added or edited models appear and can be selected without restarting.
 
 ## 0.1.0
 

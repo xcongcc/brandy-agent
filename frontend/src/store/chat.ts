@@ -93,6 +93,7 @@ type Store = {
   /** Resolves false without a live pi process; nothing is renamed then. */
   rename: (key: string, name: string) => Promise<boolean>;
   refreshModels: (key: string) => Promise<void>;
+  refreshAllModels: () => Promise<void>;
   chooseModel: (key: string, model: Model) => Promise<void>;
   chooseThinking: (key: string, level: string) => Promise<void>;
   setAutoCompaction: (key: string, enabled: boolean) => Promise<void>;
@@ -132,6 +133,7 @@ const droppedEarly = new Map<string, number>();
 // History reads in flight by session key. Closing or replacing the session
 // aborts them, which cancels the Go read.
 const historyReads = new Map<string, Set<AbortController>>();
+const modelRefreshes = new Map<string, number>();
 
 function trackRead(key: string): AbortController {
   const controller = new AbortController();
@@ -148,6 +150,7 @@ function untrackRead(key: string, controller: AbortController) {
 }
 
 function abortReads(key: string) {
+  modelRefreshes.delete(key);
   for (const controller of historyReads.get(key) ?? []) controller.abort();
   historyReads.delete(key);
 }
@@ -837,8 +840,44 @@ export const useChat = create<Store>((set, get) => ({
 
   async refreshModels(key) {
     const s = get().sessions[key];
-    if (!s?.appId) return;
-    await loadModelData(set, s.appId, key);
+    if (!s?.appId || s.status === "exited") return;
+    const appId = s.appId;
+    const seq = (modelRefreshes.get(key) ?? 0) + 1;
+    modelRefreshes.set(key, seq);
+    const rawModels = await api.refreshModels(appId);
+    const models = Array.isArray(rawModels) ? rawModels : [];
+    const after = get().sessions[key];
+    if (
+      !after ||
+      after.appId !== appId ||
+      after.status === "exited" ||
+      modelRefreshes.get(key) !== seq
+    ) {
+      return;
+    }
+    const rawLevels = await api.getThinkingLevels(appId).catch(() => after.thinkingLevels);
+    const levels = Array.isArray(rawLevels) ? rawLevels : after.thinkingLevels;
+    set((state) => {
+      const cur = state.sessions[key];
+      if (!cur || cur.appId !== appId || cur.status === "exited") return state;
+      if (modelRefreshes.get(key) !== seq) return state;
+      const matched = cur.model
+        ? models.find((m) => m.provider === cur.model!.provider && m.id === cur.model!.id)
+        : undefined;
+      return {
+        sessions: {
+          ...state.sessions,
+          [key]: { ...cur, model: matched ?? cur.model, models, thinkingLevels: levels },
+        },
+      };
+    });
+  },
+
+  async refreshAllModels() {
+    const keys = Object.values(get().sessions)
+      .filter((s) => Boolean(s.appId && s.status === "ready" && !s.replacement))
+      .map((s) => s.key);
+    await Promise.allSettled(keys.map((key) => get().refreshModels(key)));
   },
 
   async chooseModel(key, model) {
@@ -1311,13 +1350,15 @@ async function loadModelData(
   appId: string,
   key = appId,
 ) {
-  const [models, levels] = await Promise.all([
+  const [rawModels, rawLevels] = await Promise.all([
     api.getModels(appId).catch(() => []),
     api.getThinkingLevels(appId).catch(() => []),
   ]);
+  const models = Array.isArray(rawModels) ? rawModels : [];
+  const levels = Array.isArray(rawLevels) ? rawLevels : [];
   set((state) => {
     const cur = state.sessions[key];
-    if (!cur) return state;
+    if (!cur || cur.appId !== appId || cur.status === "exited") return state;
     return { sessions: { ...state.sessions, [key]: { ...cur, models, thinkingLevels: levels } } };
   });
 }

@@ -153,6 +153,7 @@ export function PiConfigPanel({
   workspace,
   confirmedHash,
   onConfirmed,
+  onProvidersChanged,
   onOpenMCP,
   onLogin,
   loginSupported = true,
@@ -163,6 +164,7 @@ export function PiConfigPanel({
   workspace?: string;
   confirmedHash: string;
   onConfirmed: (hash: string) => void;
+  onProvidersChanged?: () => void;
   onOpenMCP?: () => void;
   onLogin?: () => void;
   /** False on platforms where the in-app login terminal cannot run. */
@@ -289,6 +291,7 @@ export function PiConfigPanel({
       setEditing(null);
       setNewProvider(false);
       await reloadAndConfirm();
+      onProvidersChanged?.();
       toast.success(t("Provider saved"));
     } catch (err) {
       toast.error(saveError(err));
@@ -304,6 +307,7 @@ export function PiConfigPanel({
       await api.piConfigRemoveProvider(removingProvider);
       setRemovingProvider(null);
       await reloadAndConfirm();
+      onProvidersChanged?.();
       toast.success(t("Provider removed"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -1067,6 +1071,7 @@ export function PiConfigDialog({
   workspace,
   confirmedHash,
   onConfirmed,
+  onProvidersChanged,
   onOpenMCP,
   onLogin,
   loginSupported,
@@ -1076,6 +1081,7 @@ export function PiConfigDialog({
   workspace?: string;
   confirmedHash: string;
   onConfirmed: (hash: string) => void;
+  onProvidersChanged?: () => void;
   onOpenMCP?: () => void;
   onLogin?: () => void;
   loginSupported?: boolean;
@@ -1097,6 +1103,7 @@ export function PiConfigDialog({
             workspace={workspace}
             confirmedHash={confirmedHash}
             onConfirmed={onConfirmed}
+            onProvidersChanged={onProvidersChanged}
             onOpenMCP={onOpenMCP}
             onLogin={onLogin}
             loginSupported={loginSupported}

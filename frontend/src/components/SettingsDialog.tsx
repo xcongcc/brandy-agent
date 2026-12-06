@@ -185,6 +185,7 @@ export function SettingsDialog({
   workspace,
   confirmedHash,
   onConfirmed,
+  onProvidersChanged,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -199,6 +200,7 @@ export function SettingsDialog({
   workspace?: string;
   confirmedHash: string;
   onConfirmed: (hash: string) => void;
+  onProvidersChanged?: () => void;
 }) {
   if (open) crashCheck("settings");
   // An explicit path wins; otherwise show the pi that discovery found (P-052).
@@ -859,6 +861,7 @@ export function SettingsDialog({
                     workspace={workspace}
                     confirmedHash={confirmedHash}
                     onConfirmed={onConfirmed}
+                    onProvidersChanged={onProvidersChanged}
                     onOpenMCP={onMCP}
                     onLogin={onLogin}
                     loginSupported={boot.loginSupported}

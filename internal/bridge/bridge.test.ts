@@ -3141,4 +3141,25 @@ describe("bridge handshake", () => {
       ["Tree navigation needs ctx.navigateTree, which this pi does not provide", "error"],
     ]);
   });
+
+  it("refreshes the model registry without network and ignores missing refresh", async () => {
+    const { commands } = loadBridge();
+    const calls: unknown[] = [];
+    const ctx = context(() => {}) as any;
+    ctx.modelRegistry = {
+      refresh: async (options: unknown) => {
+        calls.push(options);
+        return { aborted: false, errors: new Map() };
+      },
+    };
+    await commands.get("brandy-agent-refresh-models")!("", ctx);
+    expect(calls).toEqual([{ allowNetwork: false }]);
+
+    const bare = context(() => {}) as any;
+    const bareResult = await (commands.get("brandy-agent-refresh-models")!(
+      "",
+      bare,
+    ) as Promise<unknown>);
+    expect(bareResult).toBeUndefined();
+  });
 });

@@ -159,10 +159,11 @@ itself and that declaration:
   brandy cannot edit it. Add a provider entry for that model, or edit pi's
   configuration directly.
 
-pi reads `models.json` when it starts, so save the provider and then start a
-new session; a session that is already running keeps the model it started
-with. The composer warns when you attach an image to a model that declares
-text input only. It does not block the message; pi still omits the image.
+Saving or removing a provider refreshes open sessions automatically. If you edit
+`models.json` directly on disk, click **Refresh models** in **Model & thinking** to
+reload it into the open session without restarting. The composer warns when you
+attach an image to a model that declares text input only. It does not block the
+message; pi still omits the image.
 
 ### Fetch a provider's models {#fetch-models}
 

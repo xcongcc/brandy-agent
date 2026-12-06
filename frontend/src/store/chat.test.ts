@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   abortRetry: vi.fn(),
   closeSession: vi.fn(),
   getModels: vi.fn(),
+  refreshModels: vi.fn(),
   getThinkingLevels: vi.fn(),
   getCommands: vi.fn(),
   getStats: vi.fn(),
@@ -113,6 +114,7 @@ beforeEach(() => {
   mocks.clearQueue.mockResolvedValue({ steering: [], followUp: [] });
   mocks.abortRetry.mockResolvedValue(undefined);
   mocks.getModels.mockResolvedValue([]);
+  mocks.refreshModels.mockResolvedValue([]);
   mocks.getThinkingLevels.mockResolvedValue([]);
   mocks.getCommands.mockResolvedValue({ commands: [] });
   mocks.getStats.mockResolvedValue(null);
@@ -199,6 +201,90 @@ describe("explicit model selection", () => {
     expect(toast.error).toHaveBeenCalledWith("Could not remember the default model", {
       description: "read-only",
     });
+  });
+
+  it("reloads live models via refreshModels and updates matching active model metadata", async () => {
+    mocks.startSession.mockResolvedValue({ ...info("r1"), model });
+    await useChat.getState().startNew({ cwd: "/work" });
+    const updated = { ...model, name: "Shared Updated", reasoning: true, input: ["text", "image"] };
+    const added = { ...model, id: "added-id", name: "Added" };
+    mocks.refreshModels.mockResolvedValue([updated, added]);
+    mocks.getThinkingLevels.mockResolvedValue(["off", "high"]);
+
+    await useChat.getState().refreshModels("r1");
+
+    expect(mocks.refreshModels).toHaveBeenCalledExactlyOnceWith("r1");
+    expect(mocks.getModels).toHaveBeenCalledTimes(1);
+    expect(useChat.getState().sessions.r1).toMatchObject({
+      model: updated,
+      models: [updated, added],
+      thinkingLevels: ["off", "high"],
+    });
+  });
+
+  it("keeps existing models and rejects when refreshModels fails", async () => {
+    mocks.getModels.mockResolvedValue([model]);
+    mocks.startSession.mockResolvedValue({ ...info("r2"), model });
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.refreshModels.mockRejectedValue(new Error("reload failed"));
+
+    await expect(useChat.getState().refreshModels("r2")).rejects.toThrow("reload failed");
+    expect(useChat.getState().sessions.r2?.models).toEqual([model]);
+  });
+
+  it("drops stale concurrent refreshModels results", async () => {
+    await pagedSession("r3", []);
+    const first = deferred<(typeof model)[]>();
+    const second = deferred<(typeof model)[]>();
+    mocks.refreshModels.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    mocks.getThinkingLevels.mockResolvedValue(["low"]);
+
+    const p1 = useChat.getState().refreshModels("r3");
+    const p2 = useChat.getState().refreshModels("r3");
+    const fresh = { ...model, id: "fresh", name: "Fresh" };
+    second.resolve([fresh]);
+    await p2;
+    first.resolve([{ ...model, id: "stale", name: "Stale" }]);
+    await p1;
+
+    expect(useChat.getState().sessions.r3?.models).toEqual([fresh]);
+  });
+
+  it("refreshAllModels refreshes only ready non-replacement sessions and isolates errors", async () => {
+    mocks.startSession.mockResolvedValue(info("ready-1"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.startSession.mockResolvedValue(info("ready-2"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.setState((state) => ({
+      sessions: {
+        ...state.sessions,
+        loading: {
+          ...state.sessions["ready-1"]!,
+          key: "loading",
+          appId: "loading",
+          status: "loading",
+        },
+        exited: { ...state.sessions["ready-1"]!, key: "exited", appId: "exited", status: "exited" },
+        replacing: {
+          ...state.sessions["ready-1"]!,
+          key: "replacing",
+          appId: "replacing",
+          replacement: { companionId: "c1" },
+        },
+      },
+    }));
+    const fresh = { ...model, id: "new-m", name: "New M" };
+    mocks.refreshModels.mockImplementation(async (id: string) => {
+      if (id === "ready-1") throw new Error("busy");
+      return [fresh];
+    });
+
+    await useChat.getState().refreshAllModels();
+
+    expect(mocks.refreshModels).toHaveBeenCalledTimes(2);
+    expect(mocks.refreshModels).toHaveBeenCalledWith("ready-1");
+    expect(mocks.refreshModels).toHaveBeenCalledWith("ready-2");
+    expect(useChat.getState().sessions["ready-2"]?.models).toEqual([fresh]);
   });
 });
 
