@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Entry, Hit, Info, Status } from "../mygo";
 import { setLocale, t } from "../lib/i18n";
+import { setPlatform } from "../lib/platform";
 import type { ChatSession } from "../store/chat";
 import { RightPanel } from "./RightPanel";
 
@@ -111,7 +112,22 @@ async function flush() {
 }
 
 function byLabel(label: string) {
-  return document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  return (
+    [...document.querySelectorAll<HTMLElement>("[aria-label]")].find(
+      (el) => el.getAttribute("aria-label") === label,
+    ) ?? null
+  );
+}
+
+function fileRow(filePath: string) {
+  const index = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  const expected =
+    index >= 0 ? `${filePath.slice(index + 1)} ${filePath.slice(0, index + 1)}` : filePath;
+  return (
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => !button.hasAttribute("aria-label") && button.textContent === expected,
+    ) ?? null
+  );
 }
 
 function buttonByText(text: string) {
@@ -414,13 +430,64 @@ describe("file search", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
 
+  it.each(["linux", "windows"])(
+    "shows names first and keeps duplicate paths distinct on %s",
+    async (platform) => {
+      setPlatform(platform);
+      try {
+        const separator = platform === "windows" ? "\\" : "/";
+        const dirs = ["src/deep/nested/first/", "src/deep/nested/second/"].map((dir) =>
+          dir.replaceAll("/", separator),
+        );
+        const hits = [
+          ...dirs.map((dir) => ({ path: dir + "index.ts", name: "index.ts" })),
+          { path: "README.md", name: "README.md" },
+        ];
+        api.gitStatus.mockResolvedValue(status());
+        api.listFiles.mockResolvedValue(hits);
+        api.searchFiles.mockResolvedValue(hits.slice(0, 2));
+        api.readFile.mockResolvedValue({
+          path: hits[1]!.path,
+          text: "export {};",
+          size: 10,
+          truncated: false,
+          binary: false,
+        });
+        render("/projects/a");
+        await flush();
+        click(buttonByText("Files"));
+        await flush();
+        const checkRows = () => {
+          for (const [i, dir] of dirs.entries()) {
+            const row = fileRow(hits[i]!.path);
+            expect(row).not.toBeNull();
+            expect(row?.textContent).toBe(`index.ts ${dir}`);
+            expect(row?.querySelector("span span")?.textContent).toBe("index.ts");
+            expect(row?.querySelector("span span + span")?.textContent).toBe(dir);
+          }
+        };
+        checkRows();
+        expect(fileRow("README.md")?.textContent).toBe("README.md");
+        typeQuery("index.ts");
+        await act(() => vi.advanceTimersByTimeAsync(100));
+        checkRows();
+        expect(fileRow("README.md")).toBeNull();
+        click(fileRow(hits[1]!.path));
+        await flush();
+        expect(api.readFile).toHaveBeenCalledWith("/projects/a", hits[1]!.path);
+      } finally {
+        setPlatform("");
+      }
+    },
+  );
+
   it("lists the first 300 files and says the list is longer", async () => {
     await openFilesTab();
     expect(api.listFiles).toHaveBeenCalledWith("/projects/a", 301);
     expect(container.textContent).toContain("First 300 files");
     expect(container.textContent).toContain("Showing the first 300 files. Search to find others.");
-    expect(container.textContent).toContain("src/file-299.ts");
-    expect(container.textContent).not.toContain("src/file-300.ts");
+    expect(fileRow("src/file-299.ts")).not.toBeNull();
+    expect(fileRow("src/file-300.ts")).toBeNull();
   });
 
   it("finds and opens a file beyond the listed ones", async () => {
@@ -442,7 +509,7 @@ describe("file search", () => {
     expect(api.searchFiles).toHaveBeenCalledWith("/projects/a", "file-300", 50);
     expect(container.textContent).toContain("1 match");
     expect(container.textContent).not.toContain("1 matches");
-    click(buttonByText("src/file-300.ts"));
+    click(fileRow("src/file-300.ts"));
     await flush();
     expect(api.readFile).toHaveBeenCalledWith("/projects/a", "src/file-300.ts");
   });
@@ -459,13 +526,13 @@ describe("file search", () => {
 
     first.resolve(projectFiles.slice(1, 2));
     await flush();
-    expect(container.textContent).not.toContain("src/file-001.ts");
+    expect(fileRow("src/file-001.ts")).toBeNull();
     expect(container.textContent).toContain("Searching files…");
 
     second.resolve(projectFiles.slice(2, 3));
     await flush();
-    expect(container.textContent).toContain("src/file-002.ts");
-    expect(container.textContent).not.toContain("src/file-001.ts");
+    expect(fileRow("src/file-002.ts")).not.toBeNull();
+    expect(fileRow("src/file-001.ts")).toBeNull();
   });
 
   it("says when the search shows only the top matches", async () => {
@@ -507,7 +574,7 @@ describe("Reveal", () => {
     render("/projects/a");
     await flush();
     click(buttonByText(t("Files")));
-    click(buttonByText("src/x.ts"));
+    click(fileRow("src/x.ts"));
     await flush();
   }
 

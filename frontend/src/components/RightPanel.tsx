@@ -18,6 +18,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
+import { pathName } from "../lib/paths";
 import { extractSubagents, type SubagentRun } from "../lib/subagents";
 import { extractTodos, type TodoItem } from "../lib/todos";
 import { toast } from "../lib/toast";
@@ -637,18 +638,30 @@ function FileList({
 }) {
   return (
     <ul className="space-y-0.5">
-      {files.map((file) => (
-        <li key={file.path}>
-          <button
-            type="button"
-            onClick={() => onOpen(file.path)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-2"
-          >
-            <FileText size={11} className="shrink-0 text-faint" />
-            <span className="truncate font-mono text-micro text-subtle">{file.path}</span>
-          </button>
-        </li>
-      ))}
+      {files.map((file) => {
+        const name = pathName(file.path);
+        const directory = file.path.slice(0, -name.length);
+        return (
+          <li key={file.path}>
+            <button
+              type="button"
+              onClick={() => onOpen(file.path)}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-2"
+            >
+              <FileText size={11} className="shrink-0 text-faint" />
+              <span className="flex min-w-0 flex-1 overflow-hidden font-mono text-micro">
+                <span className="max-w-full shrink-0 truncate text-subtle">{name}</span>
+                {directory ? (
+                  <>
+                    {" "}
+                    <span className="ml-2 min-w-0 truncate text-faint">{directory}</span>
+                  </>
+                ) : null}
+              </span>
+            </button>
+          </li>
+        );
+      })}
       {note ? <li className="px-2 py-2 text-micro leading-4 text-faint">{note}</li> : null}
     </ul>
   );

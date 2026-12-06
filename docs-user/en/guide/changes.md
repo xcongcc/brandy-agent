@@ -67,7 +67,7 @@ Revert only files you have checked. Revert changes the working tree directly.
 
 ## Files
 
-The Files tab lists project files.
+The Files tab lists project files. Each row shows the file name first, followed by its directory when present.
 
 - Without a search, the tab lists the first 300 files. A larger project shows a note below the list; search to find the other files.
 - The search box at the top searches all project files by path and shows up to 50 best matches, ranked like `@` file suggestions in the composer. A note says when only the top 50 are shown; refine the search to narrow them.
