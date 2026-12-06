@@ -172,6 +172,9 @@ function stubLayout() {
       constructor(...ranges: Range[]) {
         this.ranges = ranges;
       }
+      clear() {
+        this.ranges = [];
+      }
     },
   );
 }
@@ -266,6 +269,22 @@ describe("find in chat", () => {
     expect(input()).toBeNull();
     expect(document.activeElement).toBe(opener);
     expect(highlighted("transcript-find")).toEqual([]);
+  });
+
+  it.each(["absent", "empty", "close"])("empties the registered ranges on %s", async (action) => {
+    const items = transcript(5, { 1: "synthetic needle" });
+    await renderTranscript(items, 0);
+    await renderTranscript(items, 1);
+    await type("needle");
+    const registry = CSS.highlights as unknown as Map<string, { ranges: Range[] }>;
+    const names = ["transcript-find", "transcript-find-current"];
+    const sets = names.map((name) => registry.get(name)!);
+    expect(sets.map((set) => set.ranges.length)).toEqual([1, 1]);
+
+    if (action === "close") await press("Escape");
+    else await type(action === "absent" ? "missing" : "");
+    expect(sets.map((set) => set.ranges.length)).toEqual([0, 0]);
+    expect(names.map((name) => registry.has(name))).toEqual([false, false]);
   });
 
   it("announces the result after a step and once typing pauses, not per keystroke", async () => {

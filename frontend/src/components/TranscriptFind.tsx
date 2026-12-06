@@ -24,6 +24,7 @@ export const FIND_CURRENT = "transcript-find-current";
 
 type HighlightRegistryLike = {
   set(name: string, value: unknown): unknown;
+  get(name: string): { clear(): void } | undefined;
   delete(name: string): unknown;
 };
 
@@ -35,10 +36,17 @@ function highlightRegistry(): HighlightRegistryLike | null {
   return CSS.highlights as HighlightRegistryLike;
 }
 
+function clearHighlight(registry: HighlightRegistryLike, name: string) {
+  // Empty the registered range set before removing its name to invalidate its paint.
+  registry.get(name)?.clear();
+  registry.delete(name);
+}
+
 function clearHighlights() {
   const registry = highlightRegistry();
-  registry?.delete(FIND_MATCH);
-  registry?.delete(FIND_CURRENT);
+  if (!registry) return;
+  clearHighlight(registry, FIND_MATCH);
+  clearHighlight(registry, FIND_CURRENT);
 }
 
 /**
@@ -156,7 +164,7 @@ export function useTranscriptFind({
     if (registry) {
       registry.set(FIND_MATCH, new Highlight(...all));
       if (currentRanges[0]) registry.set(FIND_CURRENT, new Highlight(currentRanges[0]));
-      else registry.delete(FIND_CURRENT);
+      else clearHighlight(registry, FIND_CURRENT);
     }
     const id = state.currentIndex === -1 ? null : state.items[state.currentIndex]?.id;
     if (!currentRow || !pendingReveal.current || pendingReveal.current !== id) return;

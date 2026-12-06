@@ -109,7 +109,8 @@ export function findRanges(root: Element, query: string): Range[] {
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const value = (node as Text).data;
-      if (!value) continue;
+      // The language label is Markdown chrome, not part of the rendered code.
+      if (!value || node.parentElement?.closest('[data-streamdown="code-block-header"]')) continue;
       nodes.push(node as Text);
       starts.push(text.length);
       text += value;

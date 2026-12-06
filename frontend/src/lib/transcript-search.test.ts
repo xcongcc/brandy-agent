@@ -109,6 +109,32 @@ describe("findRanges", () => {
     expect(row.innerHTML).toBe(before);
   });
 
+  it("excludes code language headers regardless of hover styling", () => {
+    const row = document.createElement("div");
+    row.innerHTML =
+      '<div data-find-text><div data-streamdown="code-block-header"><span>javascript</span></div><div data-streamdown="code-block-body"><code>// <span>java</span><span>script</span></code></div></div>';
+    const ranges = findRanges(row, "javascript");
+    expect(ranges.map((range) => range.toString())).toEqual(["javascript"]);
+    expect(
+      ranges[0]!.startContainer.parentElement?.closest('[data-streamdown="code-block-body"]'),
+    ).not.toBeNull();
+    expect(findRanges(row, "javascript//")).toEqual([]);
+    row.querySelector("code")!.textContent = "// no language name";
+    expect(findRanges(row, "javascript")).toEqual([]);
+    expect(
+      findInTranscript(
+        [
+          {
+            kind: "assistant",
+            id: "code",
+            blocks: [{ kind: "text", text: "```javascript\n// no language name\n```" }],
+          },
+        ],
+        "javascript",
+      ),
+    ).toEqual([0]);
+  });
+
   it("returns no ranges for a match only in Markdown syntax", () => {
     const row = document.createElement("div");
     row.innerHTML = "<div data-find-text><p>The <strong>needle</strong></p></div>";
