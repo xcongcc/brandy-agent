@@ -13,6 +13,7 @@ The entries describe release contents, not whether installers have been publishe
 - Fix an empty fullscreen Mermaid chart on macOS WebKit.
 - Windows project file search accepts backslash-separated relative paths.
 - Truncated UTF-8 file previews omit an incomplete trailing character.
+- Fix theme and palette choices reverting when a settings refresh overlaps a save.
 
 ## 0.1.0
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { saveOptimisticChoice } from "./optimistic-choice";
+import { idleChoiceRevision, saveOptimisticChoice } from "./optimistic-choice";
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("./toast", () => ({ toast }));
@@ -129,6 +129,36 @@ it("runs saves of one setting in order, so a newer failure cannot overtake an ol
   expect(committed.current).toBe("teal");
   expect(state.get()).toBe("teal");
   expect(toast.error).toHaveBeenCalledWith("second failed");
+});
+
+it("reports idle revisions only after the current queue tail settles", async () => {
+  const state = store("amber");
+  const committed = { current: "amber" };
+  const first = deferred();
+  const second = deferred();
+  const revision = idleChoiceRevision(committed);
+  expect(revision).toBeDefined();
+  const firstChoice = saveOptimisticChoice({
+    committed,
+    next: "teal",
+    apply: state.apply,
+    save: () => first.promise,
+  });
+  const secondChoice = saveOptimisticChoice({
+    committed,
+    next: "ink",
+    apply: state.apply,
+    save: () => second.promise,
+  });
+  expect(idleChoiceRevision(committed)).toBeUndefined();
+  first.resolve();
+  await firstChoice;
+  expect(idleChoiceRevision(committed)).toBeUndefined();
+  second.reject(new Error("failed"));
+  await secondChoice;
+  expect(idleChoiceRevision(committed)).not.toBeUndefined();
+  expect(idleChoiceRevision(committed)).not.toBe(revision);
+  expect(state.get()).toBe("teal");
 });
 
 it("keeps a repeated choice when its first save fails and a queued one succeeds", async () => {

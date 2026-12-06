@@ -72,7 +72,7 @@ import { crashCheck } from "../lib/crash-switch";
 import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
 import { sessionTitle } from "../lib/session-title";
-import { saveOptimisticChoice } from "../lib/optimistic-choice";
+import { idleChoiceRevision, saveOptimisticChoice } from "../lib/optimistic-choice";
 import { usePanelLayout } from "../lib/panel-layout";
 import { pathName, workspaceAt } from "../lib/paths";
 import { formatShortcut, setPlatform } from "../lib/platform";
@@ -234,9 +234,14 @@ export function App() {
   // streaming delta replaces only the live tail.
   const items = useTranscriptItems(active?.entries, active?.runs, active?.live ?? null);
 
+  const loadRevision = useRef(0);
   const load = useCallback(async () => {
+    const revision = ++loadRevision.current;
+    const themeRevision = idleChoiceRevision(savedTheme);
+    const paletteRevision = idleChoiceRevision(savedPalette);
     try {
       const next = await api.bootstrap();
+      if (revision !== loadRevision.current) return;
       // Before the first render with this boot, so shortcuts and the App root
       // measurement already see the platform and the interface size, and the
       // first frame is in the language the app shows.
@@ -244,10 +249,14 @@ export function App() {
       applyDisplaySettings(next.settings);
       setLocale(next.language);
       setBoot(next);
-      setTheme(next.settings.theme);
-      setColorPalette(paletteOf(next.settings.palette));
-      savedTheme.current = next.settings.theme;
-      savedPalette.current = paletteOf(next.settings.palette);
+      if (themeRevision !== undefined && themeRevision === idleChoiceRevision(savedTheme)) {
+        savedTheme.current = next.settings.theme;
+        setTheme(savedTheme.current);
+      }
+      if (paletteRevision !== undefined && paletteRevision === idleChoiceRevision(savedPalette)) {
+        savedPalette.current = paletteOf(next.settings.palette);
+        setColorPalette(savedPalette.current);
+      }
       setSelected((current) => {
         if (current) {
           return next.recents.find((r) => r.path === current.path) ?? current;
@@ -260,7 +269,9 @@ export function App() {
       });
       setFatal(null);
     } catch (err) {
-      setFatal(err instanceof Error ? err.message : String(err));
+      if (revision === loadRevision.current) {
+        setFatal(err instanceof Error ? err.message : String(err));
+      }
     }
   }, []);
 

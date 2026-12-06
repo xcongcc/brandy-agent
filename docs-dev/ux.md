@@ -53,6 +53,7 @@ Themes:
 - Primary actions use the primary surface (near-black in light mode, near-white in dark mode), not the brand color. The brand color marks identity, active state, and focus.
 - Status colors (success, warning, danger) are independent of the palette.
 - The palette is stored with the other settings. Existing users keep Amber after an upgrade.
+- Mode and palette apply immediately and save in choice order independently. A failed save restores the last confirmed value if no newer choice has replaced it, and shows an error. A settings refresh adopts each appearance field only if it had no pending save or new choice from request start through response; other settings still refresh. Only the latest concurrent refresh can apply its result or error.
 
 Type:
 
