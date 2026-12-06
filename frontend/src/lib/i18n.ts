@@ -740,6 +740,8 @@ export const zh = {
   "Save defaults": "保存默认值",
   "Loading models…": "正在加载模型…",
   "Default model saved": "默认模型已保存",
+  "Could not remember the default model": "无法记住默认模型",
+  "The selected model was not confirmed": "所选模型未得到确认",
   "Models and providers": "模型和提供商",
   "Providers configured in models.json. Built-in providers use pi sign-in.":
     "在 models.json 中配置的提供商。内置提供商使用 pi 登录。",

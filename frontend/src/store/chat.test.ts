@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   readSessionEarlier: vi.fn(),
   setName: vi.fn(),
   setModel: vi.fn(),
+  piConfigSetDefaultModel: vi.fn(),
   setThinking: vi.fn(),
   setAutoCompaction: vi.fn(),
   forkSession: vi.fn(),
@@ -139,6 +140,66 @@ afterEach(() => {
   useChat.setState({ orphan: {} });
   useChat.getState().applyEvent(statusEvent("after-each-probe", "x"));
   expect(useChat.getState().orphan).toEqual({});
+});
+
+describe("explicit model selection", () => {
+  const model = {
+    provider: "other",
+    id: "shared-id",
+    name: "Model",
+    api: "test",
+    contextWindow: 1000,
+    maxTokens: 100,
+    reasoning: true,
+    input: ["text"],
+  };
+
+  it("remembers the confirmed pair only after explicit selection", async () => {
+    mocks.startSession.mockResolvedValue({ ...info("a"), model });
+    await useChat.getState().startNew({ cwd: "/work" });
+    expect(mocks.piConfigSetDefaultModel).not.toHaveBeenCalled();
+    const reply = deferred<typeof model>();
+    mocks.setModel.mockReturnValue(reply.promise);
+    const choice = useChat.getState().chooseModel("a", model);
+    expect(mocks.piConfigSetDefaultModel).not.toHaveBeenCalled();
+    reply.resolve(model);
+    await choice;
+    expect(mocks.piConfigSetDefaultModel).toHaveBeenCalledExactlyOnceWith("other", "shared-id");
+    await useChat.getState().chooseThinking("a", "high");
+    expect(mocks.piConfigSetDefaultModel).toHaveBeenCalledOnce();
+  });
+
+  it("does not remember a rejected selection", async () => {
+    await pagedSession("a", []);
+    mocks.setModel.mockRejectedValue(new Error("unavailable"));
+    await expect(useChat.getState().chooseModel("a", model)).rejects.toThrow("unavailable");
+    expect(mocks.piConfigSetDefaultModel).not.toHaveBeenCalled();
+  });
+
+  it("does not remember a different provider with the same model ID", async () => {
+    await pagedSession("a", []);
+    const returned = { ...model, provider: "different" };
+    mocks.setModel.mockResolvedValue(returned);
+    await useChat.getState().chooseModel("a", model);
+    expect(mocks.piConfigSetDefaultModel).not.toHaveBeenCalled();
+    expect(useChat.getState().sessions.a?.model).toEqual(returned);
+    expect(toast.error).toHaveBeenCalledWith("Could not remember the default model", {
+      description: "The selected model was not confirmed",
+    });
+  });
+
+  it("keeps the applied model and refreshes thinking levels on save failure", async () => {
+    await pagedSession("a", []);
+    mocks.setModel.mockResolvedValue(model);
+    mocks.piConfigSetDefaultModel.mockRejectedValue(new Error("read-only"));
+    mocks.getThinkingLevels.mockResolvedValue(["high"]);
+    await useChat.getState().chooseModel("a", model);
+    expect(useChat.getState().sessions.a?.model).toEqual(model);
+    expect(useChat.getState().sessions.a?.thinkingLevels).toEqual(["high"]);
+    expect(toast.error).toHaveBeenCalledWith("Could not remember the default model", {
+      description: "read-only",
+    });
+  });
 });
 
 describe("chat store", () => {

@@ -47,6 +47,7 @@ import {
   type Workspace,
   type Worktree,
 } from "../mygo";
+import { t } from "./i18n";
 import { pathName } from "./paths";
 import { PLAN_CANDIDATE_STATUS, PLAN_EXECUTE_ENTRY, PLAN_STATUS } from "./plan-approval";
 
@@ -447,7 +448,9 @@ export const api = {
   async setModel(id: string, provider: string, model: string): Promise<Model> {
     if (!insideShell && MOCK) {
       const models = (await loadMock()).mockModels();
-      return models.find((m) => m.id === model) ?? models[0]!;
+      const selected = models.find((m) => m.provider === provider && m.id === model);
+      if (!selected) throw new Error(t("The selected model was not confirmed"));
+      return selected;
     }
     return Agent.setModel(id, provider, model);
   },
@@ -495,6 +498,10 @@ export const api = {
   async piConfigListModels(req: ListModelsRequest, signal: AbortSignal): Promise<ListModelsResult> {
     if (!insideShell && MOCK) return (await loadMock()).mockPiListModels(req, signal);
     return PiConfig.listModels.with({ signal })(req);
+  },
+  async piConfigSetDefaultModel(provider: string, model: string): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.setDefaultModel(provider, model);
   },
   async piConfigSetDefaults(provider: string, model: string, thinking: string): Promise<void> {
     if (!insideShell) return;

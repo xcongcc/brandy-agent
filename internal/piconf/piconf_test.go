@@ -2,6 +2,7 @@ package piconf
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -176,6 +177,33 @@ func TestSaveProviderPreservesUnknownFieldsAndKeys(t *testing.T) {
 	provider = root["providers"].(map[string]any)["lab"].(map[string]any)
 	if _, ok := provider["apiKey"]; ok {
 		t.Fatal("ClearKey must remove the stored key")
+	}
+}
+
+func TestSetDefaultModelPreservesOtherSettings(t *testing.T) {
+	agent := setupAgent(t)
+	path := filepath.Join(agent, "settings.json")
+	writeFile(t, path, `{"defaultProvider":"old","defaultModel":"same","defaultThinkingLevel":"high","unknown":{"number":9007199254740993}}`)
+	svc := New(nil, nil)
+	if err := svc.SetDefaultModel("new", "same"); err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := readObjectStrict(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root["defaultProvider"] != "new" || root["defaultModel"] != "same" || root["defaultThinkingLevel"] != "high" || root["unknown"].(map[string]any)["number"] != json.Number("9007199254740993") {
+		t.Fatalf("settings: %v", root)
+	}
+	if err := svc.SetDefaultModel("", "same"); err == nil {
+		t.Fatal("missing provider accepted")
+	}
+	writeFile(t, path, `{"broken":`)
+	if err := svc.SetDefaultModel("other", "same"); err == nil {
+		t.Fatal("damaged settings accepted")
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != `{"broken":` {
+		t.Fatalf("damaged settings altered: %q, %v", raw, err)
 	}
 }
 
