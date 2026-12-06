@@ -135,7 +135,7 @@ When pi exits, Go reaps it, then waits up to 2 seconds for stdout and stderr to 
 
 ### Runtime classifications
 
-Each manager retains the most recent 128 RPC failure classifications in memory. The package function `agent.RuntimeDiagnostics` returns an independent oldest-first snapshot (a JSON array of fixed strings, empty when no classifications have been recorded). It does not clear the buffer or expose it to the renderer, write it to disk, or upload it. Its only values are:
+Each manager retains the most recent 128 RPC failure classifications in memory. The package function `agent.RuntimeDiagnostics` returns an independent oldest-first snapshot (a JSON array of fixed strings, empty when no classifications have been recorded). It does not clear the buffer, write it to disk, or upload it. `Desktop.RuntimeDiagnostics` exposes only that snapshot to Settings on explicit generation. The preview rejects unknown classifications or arrays longer than 128, shows the codes in their original order and copies the displayed text only on a separate action. Leaving Diagnostics or closing Settings discards the preview. The legacy path-bearing report is separate. Its only values are:
 
 - `oversized_record`: the stdout line reader rejected an overlong record.
 - `malformed_record`: the record header could not be decoded.

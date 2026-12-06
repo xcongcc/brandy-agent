@@ -94,6 +94,14 @@ type Diagnostics struct {
 	Notes          []string `json:"notes"`
 }
 
+// RuntimeDiagnostics returns the bounded fixed classifications without report metadata.
+func (s *Service) RuntimeDiagnostics() []agent.RuntimeDiagnostic {
+	if s.agent == nil {
+		return []agent.RuntimeDiagnostic{}
+	}
+	return agent.RuntimeDiagnostics(s.agent)
+}
+
 // Service is bound to the page. Methods on it are safe from any goroutine;
 // shared mutable state is guarded.
 type Service struct {

@@ -191,6 +191,8 @@ Buttons:
 
 Check the report for private paths before you send it.
 
+The separate **Runtime diagnostics** section has **Generate preview** and **Copy runtime diagnostics**. Generate a snapshot of the latest 128 RPC classifications, then review it before copying. The preview and copied text contain only fixed classification codes, in recorded order, without paths, raw errors, credentials, or conversation data. An empty preview means no classifications were recorded. Generate again to refresh; leaving Diagnostics or closing Settings discards the preview. Records stay in memory for the app's lifetime; brandy does not save or upload them.
+
 ## Data directory
 
 `~/.brandy-agent/` holds the application settings (`settings.json`), pi's personal configuration for brandy (`agent/`), and new sessions (`sessions/`). Terminal pi configuration and session history stay in place and are not imported. Drafts remain in WebView local storage, outside this directory.

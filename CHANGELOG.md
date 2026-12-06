@@ -19,6 +19,7 @@ The entries describe release contents, not whether installers have been publishe
 - Remember an explicitly selected session model as the personal default for new sessions.
 - Refreshing models or saving/removing a provider in Pi configuration reloads `models.json` into open sessions so newly added or edited models appear and can be selected without restarting.
 - Show file names before their directories in the Files panel so long paths do not hide short file names.
+- Generate and preview recent runtime diagnostic classifications before copying them, without paths or raw error text.
 
 ## 0.1.0
 

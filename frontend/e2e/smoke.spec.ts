@@ -704,3 +704,37 @@ test("the start page has no WCAG 2.2 A or AA violations", async ({ page }) => {
   );
   expect(report, report.join("\n")).toEqual([]);
 });
+
+test("previews fixed runtime diagnostics before copying", async ({ page }) => {
+  await page.addInitScript(() => {
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          writes.push(text);
+        },
+      },
+    });
+    Object.defineProperty(window, "runtimeDiagnosticWrites", { value: writes });
+  });
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  const generate = settings.getByRole("button", { name: "Generate preview" });
+  const copy = settings.getByRole("button", { name: "Copy runtime diagnostics" });
+  const preview = settings.getByLabel("Runtime diagnostics preview");
+  await expect(copy).toHaveCount(0);
+  await generate.click();
+  await expect(preview).toHaveText("response_deadline\nmalformed_response\nunexpected_exit");
+  await copy.click();
+  expect(await page.evaluate(() => Reflect.get(window, "runtimeDiagnosticWrites"))).toEqual([
+    await preview.textContent(),
+  ]);
+  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+  await settings.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+});

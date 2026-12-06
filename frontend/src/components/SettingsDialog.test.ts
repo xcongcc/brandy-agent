@@ -10,6 +10,7 @@ import { SettingsDialog } from "./SettingsDialog";
 const mocks = vi.hoisted(() => ({
   api: {
     diagnostics: vi.fn<() => Promise<Diagnostics | null>>(async () => null),
+    runtimeDiagnostics: vi.fn<() => Promise<unknown>>(),
     setPreferences: vi.fn<(patch: unknown) => Promise<void>>(async () => {}),
     setPiPath: vi.fn<(path: string) => Promise<PiStatus>>(),
   },
@@ -148,6 +149,8 @@ afterEach(() => {
   mocks.api.setPreferences.mockReset();
   mocks.api.setPiPath.mockReset();
   mocks.toast.error.mockReset();
+  mocks.toast.success.mockReset();
+  mocks.api.runtimeDiagnostics.mockReset();
   onReload.mockReset();
   setPlatform("");
   setLocale("en");
@@ -563,5 +566,119 @@ describe("diagnostics", () => {
     expect(document.body.textContent).toContain(`backup ${backup}`);
     await click(button("Copy report"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`settings backup: ${backup}`));
+  });
+});
+
+describe("runtime diagnostics preview", () => {
+  const preview = () =>
+    document.body.querySelector('pre[aria-label="Runtime diagnostics preview"]');
+  const copyButton = () =>
+    [...document.body.querySelectorAll("button")].find(
+      (el) => el.textContent?.trim() === "Copy runtime diagnostics",
+    );
+  function clipboard() {
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      Reflect.deleteProperty(navigator, "clipboard");
+    });
+    return writeText;
+  }
+  it("generates explicitly and copies the exact displayed snapshot without refresh", async () => {
+    const writeText = clipboard();
+    mocks.api.runtimeDiagnostics.mockResolvedValueOnce([
+      "unexpected_exit",
+      "response_deadline",
+      "unexpected_exit",
+    ]);
+    render(checking);
+    await click(button("Diagnostics"));
+    expect(mocks.api.runtimeDiagnostics).not.toHaveBeenCalled();
+    expect(copyButton()).toBeUndefined();
+    await click(button("Generate preview"));
+    expect(preview()?.textContent).toBe("unexpected_exit\nresponse_deadline\nunexpected_exit");
+    expect(writeText).not.toHaveBeenCalled();
+    await click(button("Copy runtime diagnostics"));
+    expect(writeText).toHaveBeenCalledWith(preview()?.textContent);
+    expect(mocks.api.runtimeDiagnostics).toHaveBeenCalledTimes(1);
+    await click(button("Appearance"));
+    await click(button("Diagnostics"));
+    expect(preview()).toBeNull();
+    expect(copyButton()).toBeUndefined();
+  });
+  it("accepts empty and clears previous preview on failed regeneration", async () => {
+    const writeText = clipboard();
+    mocks.api.runtimeDiagnostics
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(["/synthetic/private"]);
+    render(checking);
+    await click(button("Diagnostics"));
+    await click(button("Generate preview"));
+    expect(preview()?.textContent).toBe("");
+    expect(document.body.textContent).toContain("No runtime diagnostics recorded");
+    await click(button("Copy runtime diagnostics"));
+    expect(writeText).toHaveBeenCalledWith("");
+    await click(button("Generate preview"));
+    expect(preview()).toBeNull();
+    expect(copyButton()).toBeUndefined();
+    expect(document.body.textContent).toContain("Could not generate runtime diagnostics");
+    expect(document.body.textContent).not.toContain("/synthetic/private");
+    mocks.api.runtimeDiagnostics.mockRejectedValueOnce(new Error("synthetic error detail"));
+    await click(button("Generate preview"));
+    expect(document.body.textContent).not.toContain("synthetic error detail");
+  });
+  it("invalidates pending generation across section changes and dialog closure", async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.api.runtimeDiagnostics.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    render(checking);
+    await click(button("Diagnostics"));
+    await click(button("Generate preview"));
+    expect(button("Generate preview").disabled).toBe(true);
+    await click(button("Generate preview"));
+    expect(mocks.api.runtimeDiagnostics).toHaveBeenCalledTimes(1);
+    await click(button("Appearance"));
+    await click(button("Diagnostics"));
+    await act(async () => resolve(["unexpected_exit"]));
+    expect(preview()).toBeNull();
+    mocks.api.runtimeDiagnostics.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    await click(button("Generate preview"));
+    render(checking, false);
+    expect(preview()).toBeNull();
+    render(checking, true);
+    await click(button("Diagnostics"));
+    await act(async () => resolve(["unexpected_exit"]));
+    expect(preview()).toBeNull();
+  });
+  it("reports clipboard failure generically and suppresses stale feedback after close", async () => {
+    const writeText = clipboard();
+    mocks.api.runtimeDiagnostics.mockResolvedValueOnce(["malformed_record"]);
+    writeText.mockRejectedValueOnce(new Error("synthetic private error"));
+    render(checking);
+    await click(button("Diagnostics"));
+    await click(button("Generate preview"));
+    await click(button("Copy runtime diagnostics"));
+    expect(mocks.toast.error).toHaveBeenCalledWith("Could not access the clipboard");
+    let resolve!: () => void;
+    writeText.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    await click(button("Copy runtime diagnostics"));
+    render(checking, false);
+    expect(preview()).toBeNull();
+    await act(async () => resolve());
+    expect(mocks.toast.success).not.toHaveBeenCalled();
   });
 });
