@@ -58,7 +58,7 @@ Notes:
 - On Windows, cancelling sign-in also ends the command-line processes that sign-in started, including hidden ones. Windows that sign-in opened, such as the browser, stay open. A sign-in that finishes normally ends nothing.
 - If you are not sure of the provider ID, read the [pi provider documentation](https://pi.dev/docs/latest/providers).
 
-After sign-in, brandy refreshes the model list.
+After in-app sign-in, brandy refreshes the model list for the active session if it has started. If it has not started, the session will load its models when it starts.
 
 ## Sign in from a terminal {#sign-in-from-a-terminal}
 
@@ -86,7 +86,7 @@ Add `--api-key` to enter an API key instead of the account sign-in:
 pi auth login <provider> --api-key
 ```
 
-The variable applies only to that terminal window. After sign-in, return to brandy and click the refresh button in the model picker.
+The variable applies only to that terminal window. After sign-in, return to brandy. If the session has started, click the refresh button in the model picker. Otherwise, start or open a session to load its models.
 
 A provider key in an environment variable still works without sign-in. Set the variable for your user account, then restart brandy.
 
@@ -260,7 +260,7 @@ Fix the file by hand, then save again.
 
 ## Model picker
 
-Open a session, then click the model name below the composer.
+Click the model name below the composer or choose Model & thinking from the Session menu. Before a session starts, the picker offers the existing provider connection flow but cannot list or select session models. Open an existing session or start a new one to use the session controls.
 
 The model picker shows:
 
@@ -270,7 +270,7 @@ The model picker shows:
 - The thinking levels for the current model.
 - The automatic context compaction switch.
 
-The model list comes from pi configuration and sign-in state. Click the refresh button to read it again.
+The model list comes from pi configuration and sign-in state. Once the session has started, click the refresh button to read it again. The refresh button is disabled before the session starts.
 
 After pi confirms your selection, brandy saves the provider and model ID as the default in its personal pi profile, without changing the default thinking level. This default applies across projects and app restarts; trusted projects can override it. Other open sessions are not switched. If saving fails, brandy reports the error separately and keeps the model selected in the current session.
 
@@ -312,7 +312,7 @@ Steps:
 
 1. Click Connect or open Settings.
 2. Complete provider sign-in.
-3. Return to the session and click the refresh button in the model picker.
+3. If the session has started, return to it and click the refresh button in the model picker. Otherwise, start or open a session to load its models.
 
 If models are still missing, check pi model configuration and sign-in state. See the [pi documentation](https://pi.dev/docs/latest/models).
 

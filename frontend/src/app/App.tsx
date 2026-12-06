@@ -2028,6 +2028,11 @@ export function App() {
           open={modelPickerOpen}
           onOpenChange={setModelPickerOpen}
           session={active}
+          loginSupported={boot.loginSupported}
+          onConnect={() => {
+            setModelPickerOpen(false);
+            setLoginOpen(true);
+          }}
           onChooseModel={async (model) => {
             const key = useChat.getState().activeKey;
             if (key) await useChat.getState().chooseModel(key, model);

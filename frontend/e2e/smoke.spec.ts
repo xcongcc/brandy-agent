@@ -211,6 +211,24 @@ test("keeps a failed send as a draft and sends it once on retry", async ({ page 
   }
 });
 
+test("connects from the unstarted model picker without consuming the draft", async ({ page }) => {
+  await page.goto(start);
+  const input = composer(page);
+  await input.fill("Keep my unsent draft");
+  await page.keyboard.press("Control+Shift+M");
+  const picker = page.getByRole("dialog", { name: "Model & thinking" });
+  await expect(picker.getByRole("textbox", { name: "Search models…" })).toBeFocused();
+  await expect(picker.getByRole("button", { name: "Refresh models" })).toBeDisabled();
+  await picker.getByRole("button", { name: "Connect a provider" }).click();
+  const login = page.getByRole("dialog", { name: "Connect a provider" });
+  await expect(picker).toBeHidden();
+  await expect(login).toBeVisible();
+  await login.getByRole("button", { name: "Close login" }).click();
+  await expect(login).toBeHidden();
+  await expect(input).toHaveValue("Keep my unsent draft");
+  await expect(input).toBeFocused();
+});
+
 test("retries the first send after a rejected preview session start", async ({ page }) => {
   const draft = "Check the preview session startup failure path";
   const failure = "Injected preview session start rejection";
