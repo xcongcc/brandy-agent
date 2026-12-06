@@ -98,6 +98,7 @@ import {
   type Workspace,
 } from "../lib/types";
 import { shortcutCommand, shortcuts } from "./shortcuts";
+import { useSessionFocus } from "./use-session-focus";
 
 const LoginDialog = lazy(() =>
   import("../components/LoginDialog").then((m) => ({ default: m.LoginDialog })),
@@ -160,15 +161,20 @@ export function App() {
   } = usePanelLayout(boot?.settings.uiFontSize);
   // Where focus goes when the sidebar closes while it holds focus: its top-bar
   // toggle, or the composer after a choice in the overlay closed it.
-  const sidebarLeave = useRef<"toggle" | "composer">("toggle");
-  const closeSidebarIfOverlay = useCallback(() => {
-    if (closeOverlaySidebar()) sidebarLeave.current = "composer";
-  }, [closeOverlaySidebar]);
+  const { begin: beginSessionFocus, restoreOverlay } = useSessionFocus();
+  const sidebarLeave = useRef<"toggle" | "composer" | "session">("toggle");
+  const closeSidebarIfOverlay = useCallback(
+    (sessionChoice = false) => {
+      if (closeOverlaySidebar()) sidebarLeave.current = sessionChoice ? "session" : "composer";
+    },
+    [closeOverlaySidebar],
+  );
   const leaveSidebar = useCallback(() => {
     const target = sidebarLeave.current;
     sidebarLeave.current = "toggle";
-    returnFocusTo(target === "composer" ? composerField : panelToggle("sidebar"));
-  }, []);
+    if (target === "session") restoreOverlay(panelToggle("sidebar"));
+    else returnFocusTo(target === "composer" ? composerField : panelToggle("sidebar"));
+  }, [restoreOverlay]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [companionEditor, setCompanionEditor] = useState<{ companion: Companion | null } | null>(
     null,
@@ -595,24 +601,32 @@ export function App() {
         return;
       }
       if (choosingChatProject.current) return;
+      const focus = beginSessionFocus();
       choosingChatProject.current = true;
       let workspace = selected;
       let decided: boolean;
       try {
         if (!workspace) {
           workspace = await handleOpenProject();
-          if (!workspace || !companion) return;
+          if (!workspace || !companion) {
+            focus.cancel();
+            return;
+          }
         }
         decided = await ensureTrust(workspace);
       } finally {
         choosingChatProject.current = false;
       }
-      if (!decided) return;
+      if (!decided) {
+        focus.cancel();
+        return;
+      }
       let companionId: string | undefined;
       if (companion) {
         try {
           companionId = await companionIdFor(companion, workspace.path);
         } catch (err) {
+          focus.cancel();
           toast.error(err instanceof Error ? err.message : String(err));
           return;
         }
@@ -620,13 +634,16 @@ export function App() {
       }
       setBlankDraft({ text: "", attachments: [] });
       setBlankMode(undefined);
-      await useChat
-        .getState()
-        .startNew({ cwd: workspace.path, companionId, permissionMode: blankMode });
+      await focus.select(() =>
+        useChat
+          .getState()
+          .startNew({ cwd: workspace.path, companionId, permissionMode: blankMode }),
+      );
       void refreshProjectSessions();
     },
     [
       boot?.pi,
+      beginSessionFocus,
       selected,
       blankMode,
       ensureTrust,
@@ -674,15 +691,21 @@ export function App() {
       if (!selected) return;
       const cwd = summary.cwd || selected.path;
       const ws = workspaceAt(cwd, boot?.recents);
-      if (!(await ensureTrust(ws))) return;
+      const focus = beginSessionFocus();
+      if (!(await ensureTrust(ws))) {
+        focus.cancel();
+        return;
+      }
       setSelected(ws);
-      await useChat.getState().openSummary({
-        path: summary.path,
-        title: summary.title,
-        cwd,
-      });
+      await focus.select(() =>
+        useChat.getState().openSummary({
+          path: summary.path,
+          title: summary.title,
+          cwd,
+        }),
+      );
     },
-    [boot?.recents, selected, ensureTrust],
+    [boot?.recents, selected, ensureTrust, beginSessionFocus],
   );
 
   const startingFirstSend = useRef(false);
@@ -1321,7 +1344,7 @@ export function App() {
                   selectWorkspace(ws);
                 }}
                 onNewChat={() => {
-                  closeSidebarIfOverlay();
+                  closeSidebarIfOverlay(true);
                   void handleNewChat();
                 }}
                 onOpenProject={() => {
@@ -1337,7 +1360,7 @@ export function App() {
                     list={companionList}
                     onCreate={() => setCompanionEditor({ companion: null })}
                     onStart={(companion) => {
-                      closeSidebarIfOverlay();
+                      closeSidebarIfOverlay(true);
                       void handleNewChat(companion);
                     }}
                     onEdit={(companion) => setCompanionEditor({ companion })}
@@ -1364,18 +1387,19 @@ export function App() {
                 openSessions={openSessions}
                 activeKey={activeKey}
                 onOpenSummary={(summary) => {
-                  closeSidebarIfOverlay();
+                  closeSidebarIfOverlay(true);
                   void handleOpenSummary(summary);
                 }}
                 onDeleteSession={(path) => setDeleteTargets([path])}
                 onDeleteSessions={(paths) => setDeleteTargets(paths)}
                 onSelectOpen={(key) => {
-                  closeSidebarIfOverlay();
+                  closeSidebarIfOverlay(true);
+                  const focus = beginSessionFocus();
                   const s = useChat.getState().sessions[key];
                   if (s) {
                     setSelected(workspaceAt(s.cwd, boot.recents));
                   }
-                  useChat.getState().setActive(key);
+                  focus.select(() => useChat.getState().setActive(key));
                 }}
               />
             </ErrorBoundary>

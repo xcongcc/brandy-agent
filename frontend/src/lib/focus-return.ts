@@ -19,7 +19,7 @@ export function focusIsLost(): boolean {
   return !active || active === document.body;
 }
 
-function focusComposerNow(): HTMLTextAreaElement | null {
+export function focusComposerNow(): HTMLTextAreaElement | null {
   const el = composerField();
   if (!el) return null;
   el.focus();

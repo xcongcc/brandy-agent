@@ -3,7 +3,8 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { mockBootstrap } from "../lib/mock";
+import { mockBootstrap, mockListCompanions } from "../lib/mock";
+import type { SessionInfo } from "../mygo";
 import type { ExtensionDialog } from "../lib/pi-types";
 import { useChat, type ChatSession } from "../store/chat";
 import { renderRoot } from "./root";
@@ -54,11 +55,17 @@ beforeEach(() => {
   }));
   overrides.bootstrap = async () => mockBootstrap();
   overrides.listSessions = async () => [];
+  overrides.workspaceTrust = async () => ({ requiresTrust: false });
+  overrides.getModels = async () => [];
+  overrides.getThinkingLevels = async () => [];
+  overrides.getCommands = async () => ({ commands: [] });
+  overrides.readSession = async () => ({ entries: [], name: "", firstMessage: "" });
 });
 
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = null;
+  for (const name of Object.keys(overrides)) delete overrides[name];
   useChat.setState(initialChat, true);
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
@@ -113,6 +120,22 @@ const frame = () =>
   act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 const composer = () =>
   document.querySelector<HTMLTextAreaElement>("[data-composer-stage] textarea");
+function liveInfo(id: string): SessionInfo {
+  return {
+    id,
+    piSessionId: id,
+    file: `/sessions/${id}.jsonl`,
+    cwd: "/work",
+    name: "Chat",
+    model: null,
+    thinkingLevel: "medium",
+    streaming: false,
+    compacting: false,
+    autoCompaction: true,
+    messageCount: 0,
+    startedAt: "2026-01-01T00:00:00Z",
+  };
+}
 const announcer = () => document.querySelector("[data-session-announcer]");
 
 describe("the interaction dock in the App", () => {
@@ -249,6 +272,8 @@ describe("panels and focus", () => {
   });
 
   it("moves focus to the composer after a choice in the overlay sidebar closes it", async () => {
+    const pending = Promise.withResolvers<SessionInfo>();
+    overrides.startSession = () => pending.promise;
     await mount();
     await act(async () => toggle().click());
     const newChat = [...sidebar()!.querySelectorAll("button")].find(
@@ -258,6 +283,11 @@ describe("panels and focus", () => {
     await act(async () => newChat.click());
     expect(sidebar()).toBeNull();
     await frame();
+    expect(composer()?.disabled).toBe(true);
+    expect(document.activeElement).toBe(toggle());
+    await act(async () => pending.resolve(liveInfo("new-live")));
+    await frame();
+    expect(useChat.getState().activeKey).toBe("new-live");
     expect(document.activeElement).toBe(composer());
   });
 });
@@ -300,5 +330,168 @@ describe("the docked sidebar", () => {
     );
     expect(row.isConnected).toBe(true);
     expect(document.activeElement).toBe(row);
+  });
+});
+
+describe("explicit session focus", () => {
+  for (const outcome of ["success", "failure", "moved", "closed"] as const) {
+    it(`handles a pending new chat: ${outcome}`, async () => {
+      const pending = Promise.withResolvers<SessionInfo>();
+      overrides.startSession = () => pending.promise;
+      await mount();
+      const toggle = document.querySelector<HTMLElement>('[data-panel-toggle="sidebar"]')!;
+      await act(async () => toggle.click());
+      const button = [...document.querySelectorAll("aside button")].find(
+        (el) => el.textContent?.trim() === "New chat",
+      )! as HTMLElement;
+      await act(async () => {
+        button.focus();
+        button.click();
+      });
+      await frame();
+      const key = useChat.getState().activeKey!;
+      expect(key).toMatch(/^new:/);
+      expect(composer()?.disabled).toBe(true);
+      if (outcome === "moved") {
+        await act(async () =>
+          document.querySelector<HTMLElement>('[data-panel-toggle="changes"]')!.focus(),
+        );
+      } else if (outcome === "closed") {
+        await act(async () => useChat.getState().close(key));
+      }
+      const before = document.activeElement;
+      await act(async () => {
+        if (outcome === "failure") pending.reject(new Error("start failed"));
+        else pending.resolve(liveInfo("new-live"));
+      });
+      await frame();
+      if (outcome === "success") expect(document.activeElement).toBe(composer());
+      else expect(document.activeElement).toBe(before);
+    });
+  }
+});
+
+describe("ordinary session choices", () => {
+  function wide() {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 1400,
+    });
+    onTestFinished(() => {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, "clientWidth", descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    });
+  }
+  const row = (title: string) =>
+    [...document.querySelectorAll<HTMLElement>('aside [role="treeitem"]')].find(
+      (el) => el.getAttribute("aria-level") === "2" && el.textContent?.includes(title),
+    )!;
+  async function choose(el: HTMLElement) {
+    await act(async () => {
+      el.focus();
+      (el.querySelector<HTMLElement>("[data-tree-row]") ?? el).click();
+    });
+    await frame();
+  }
+  it("focuses an open chat, including reselecting it, at the end of its draft", async () => {
+    wide();
+    await mount();
+    await act(async () =>
+      useChat.setState({
+        activeKey: "a",
+        sessions: {
+          a: session("a", { name: "Alpha", draft: "hello" }),
+          b: session("b", { name: "Beta", draft: "world!" }),
+        },
+      }),
+    );
+    const project = document.querySelector<HTMLElement>('aside [aria-level="1"]')!;
+    await choose(project);
+    await choose(row("Beta"));
+    expect(useChat.getState().activeKey).toBe("b");
+    expect(document.activeElement).toBe(composer());
+    expect(composer()?.selectionStart).toBe(6);
+    expect(composer()?.selectionEnd).toBe(6);
+    await choose(row("Beta"));
+    expect(document.activeElement).toBe(composer());
+    expect(composer()?.selectionStart).toBe(6);
+  });
+  for (const layout of ["docked", "overlay"] as const) {
+    it(`respects request focus ownership from the ${layout} sidebar`, async () => {
+      if (layout === "docked") wide();
+      await mount();
+      const cwd = mockBootstrap().recents[0]!.path;
+      await act(async () =>
+        useChat.setState({
+          activeKey: "a",
+          sessions: {
+            a: session("a", { cwd, name: "Alpha" }),
+            b: session("b", { cwd, name: "Beta", draft: "world!", dialogs: [approval] }),
+          },
+        }),
+      );
+      if (layout === "overlay") {
+        await act(async () =>
+          document.querySelector<HTMLElement>('[data-panel-toggle="sidebar"]')!.click(),
+        );
+      }
+      if (!row("Beta"))
+        await choose(document.querySelector<HTMLElement>('aside [aria-level="1"]')!);
+      await choose(row("Beta"));
+      expect(useChat.getState().activeKey).toBe("b");
+      const request = document.querySelector("[data-dock-request]");
+      expect(request).not.toBeNull();
+      if (layout === "overlay") {
+        expect(document.querySelector("aside")).toBeNull();
+        expect(document.activeElement).toBe(request);
+      } else {
+        expect(document.activeElement).toBe(composer());
+        expect(composer()?.selectionStart).toBe(6);
+      }
+      expect(useChat.getState().sessions.b?.dialogs).toEqual([approval]);
+    });
+  }
+  it("opens history and focuses only after its provisional key is adopted", async () => {
+    wide();
+    const cwd = mockBootstrap().recents[0]!.path;
+    const path = "/sessions/history.jsonl";
+    overrides.listSessions = async () => [
+      { id: "history", title: "Historical chat", path, cwd, createdAt: "", updatedAt: "" },
+    ];
+    const pending = Promise.withResolvers<SessionInfo>();
+    overrides.startSession = () => pending.promise;
+    await mount();
+    const project = document.querySelector<HTMLElement>('aside [aria-level="1"]')!;
+    if (!row("Historical chat")) await choose(project);
+    const history = row("Historical chat");
+    await choose(history);
+    expect(useChat.getState().activeKey).toBe(`path:${path}`);
+    expect(composer()?.disabled).toBe(true);
+    expect(document.activeElement).toBe(history);
+    await act(async () => pending.resolve(liveInfo("history")));
+    await frame();
+    expect(useChat.getState().activeKey).toBe("history");
+    expect(document.activeElement).toBe(composer());
+  });
+  it("focuses the synchronously selected companion reuse without relying on a new key", async () => {
+    wide();
+    overrides.listCompanions = async () => mockListCompanions("/work");
+    await mount();
+    await act(async () =>
+      useChat.setState({
+        activeKey: "a",
+        sessions: { a: session("a", { draft: "saved draft" }) },
+        startNew: async () => "a",
+      }),
+    );
+    const companion = [...document.querySelectorAll<HTMLElement>("aside button")].find(
+      (el) =>
+        el.textContent?.includes("Code reviewer") ||
+        el.getAttribute("aria-label") === "New chat with Code reviewer",
+    )!;
+    await choose(companion);
+    expect(document.activeElement).toBe(composer());
+    expect(composer()?.selectionStart).toBe(11);
   });
 });
