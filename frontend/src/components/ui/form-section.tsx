@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { SectionLabel } from "./section-label";
 
@@ -9,12 +9,14 @@ export function FormSection({
   actions,
   divided,
   children,
+  focusRef,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
   divided?: boolean;
   children: ReactNode;
+  focusRef?: RefObject<HTMLDivElement | null>;
 }) {
   return (
     <section
@@ -25,7 +27,12 @@ export function FormSection({
       }
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div
+          className="min-w-0"
+          ref={focusRef}
+          tabIndex={focusRef ? -1 : undefined}
+          aria-label={focusRef ? title : undefined}
+        >
           <SectionLabel>{title}</SectionLabel>
           {description ? (
             <p className="mt-1 max-w-[620px] text-label leading-4 text-faint">{description}</p>

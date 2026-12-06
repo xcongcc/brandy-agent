@@ -1,6 +1,7 @@
 import * as Dialog from "@/components/ui/dialog-compat";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
+import type { ComponentProps } from "react";
 import { DialogHeader, DialogOverlay, DialogSurface } from "@/components/ui/dialog-shell";
 
 import { t } from "../lib/i18n";
@@ -14,6 +15,7 @@ export function ConfirmDialog({
   danger,
   busy,
   onConfirm,
+  finalFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -23,12 +25,13 @@ export function ConfirmDialog({
   danger?: boolean;
   busy?: boolean;
   onConfirm: () => void | Promise<void>;
+  finalFocus?: ComponentProps<typeof DialogSurface>["finalFocus"];
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <DialogOverlay />
-        <DialogSurface width="sm">
+        <DialogSurface width="sm" finalFocus={finalFocus}>
           <DialogHeader title={title} closeLabel={t("Close")} />
           <div className="px-5 py-4">
             <Dialog.Description className="whitespace-pre-wrap text-label leading-5 text-subtle">

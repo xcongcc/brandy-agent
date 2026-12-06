@@ -21,7 +21,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
@@ -149,6 +149,10 @@ function loadedModel(loaded: ConfiguredModel[], model: ProviderModel): Configure
   return model.prevId ? loaded.find((m) => m.prevId === model.prevId) : undefined;
 }
 
+function removalFocus(opener: HTMLElement | null, fallback: HTMLElement | null) {
+  return opener?.isConnected && !opener.matches(":disabled") ? opener : fallback;
+}
+
 export function PiConfigPanel({
   workspace,
   confirmedHash,
@@ -193,6 +197,14 @@ export function PiConfigPanel({
     models: ConfiguredModel[];
   }>({ baseUrl: "", keySet: false, models: [] });
   const [newProvider, setNewProvider] = useState(false);
+  const providerOpener = useRef<HTMLElement>(null);
+  const pathOpener = useRef<HTMLElement>(null);
+  const packageOpener = useRef<HTMLElement>(null);
+  const providerSection = useRef<HTMLDivElement>(null);
+  const skillSection = useRef<HTMLDivElement>(null);
+  const extensionSection = useRef<HTMLDivElement>(null);
+  const pathSection = useRef<HTMLDivElement>(null);
+  const packageSection = useRef<HTMLDivElement>(null);
   const [removingProvider, setRemovingProvider] = useState<string | null>(null);
   const [removingPackage, setRemovingPackage] = useState<string | null>(null);
   const [removingPath, setRemovingPath] = useState<{
@@ -305,8 +317,11 @@ export function PiConfigPanel({
     setBusy(true);
     try {
       await api.piConfigRemoveProvider(removingProvider);
-      setRemovingProvider(null);
-      await reloadAndConfirm();
+      try {
+        await reloadAndConfirm();
+      } finally {
+        setRemovingProvider(null);
+      }
       onProvidersChanged?.();
       toast.success(t("Provider removed"));
     } catch (err) {
@@ -336,8 +351,11 @@ export function PiConfigPanel({
     setBusy(true);
     try {
       await api.piConfigRemovePath(kind, path);
-      setRemovingPath(null);
-      await reloadAndConfirm();
+      try {
+        await reloadAndConfirm();
+      } finally {
+        setRemovingPath(null);
+      }
       toast.success(t("Path removed"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -367,8 +385,11 @@ export function PiConfigPanel({
     setBusy(true);
     try {
       await api.piConfigRemovePackage(removingPackage);
-      setRemovingPackage(null);
-      await reloadAndConfirm();
+      try {
+        await reloadAndConfirm();
+      } finally {
+        setRemovingPackage(null);
+      }
       toast.success(t("Package removed"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -707,6 +728,7 @@ export function PiConfigPanel({
               <FormSection
                 divided={!section}
                 title={t("Models and providers")}
+                focusRef={providerSection}
                 description={t(
                   "Providers configured in models.json. Built-in providers use pi sign-in.",
                 )}
@@ -801,7 +823,10 @@ export function PiConfigPanel({
                           </Button>
                           <Tooltip>
                             <TooltipTrigger
-                              onClick={() => setRemovingProvider(p.id)}
+                              onClick={(event) => {
+                                providerOpener.current = event.currentTarget;
+                                setRemovingProvider(p.id);
+                              }}
                               className="flex size-6 items-center justify-center rounded-md text-faint hover:bg-danger/10 hover:text-danger"
                               aria-label={t("Remove {name}", { name: p.id })}
                             >
@@ -821,6 +846,7 @@ export function PiConfigPanel({
               <FormSection
                 divided={!section}
                 title={t("Skills")}
+                focusRef={skillSection}
                 description={t(
                   "Skills pi discovers in its folders and the paths configured in settings.json.",
                 )}
@@ -866,9 +892,11 @@ export function PiConfigPanel({
                   <ResourceList
                     items={visibleSkills}
                     busy={busy}
-                    onRemove={(path, label, discovered) =>
-                      setRemovingPath({ kind: "skills", path, label, discovered })
-                    }
+                    onRemove={(path, label, discovered, trigger) => {
+                      pathOpener.current = trigger;
+                      pathSection.current = skillSection.current;
+                      setRemovingPath({ kind: "skills", path, label, discovered });
+                    }}
                     empty={skillQuery.trim() ? t("No skills match.") : t("No skills found.")}
                   />
                 </div>
@@ -879,6 +907,7 @@ export function PiConfigPanel({
               <FormSection
                 divided={!section}
                 title={t("Extensions")}
+                focusRef={extensionSection}
                 description={t(
                   "Extension files and folders. Packages are installed by pi at session start.",
                 )}
@@ -896,14 +925,18 @@ export function PiConfigPanel({
                   <ResourceList
                     items={snapshot.extensions}
                     busy={busy}
-                    onRemove={(path, label, discovered) =>
-                      setRemovingPath({ kind: "extensions", path, label, discovered })
-                    }
+                    onRemove={(path, label, discovered, trigger) => {
+                      pathOpener.current = trigger;
+                      pathSection.current = extensionSection.current;
+                      setRemovingPath({ kind: "extensions", path, label, discovered });
+                    }}
                     empty={t("No extensions found.")}
                   />
                 </div>
                 <div className="mt-4 border-t border-border pt-3">
-                  <SectionLabel>{t("Pi packages")}</SectionLabel>
+                  <div ref={packageSection} tabIndex={-1} aria-label={t("Pi packages")}>
+                    <SectionLabel>{t("Pi packages")}</SectionLabel>
+                  </div>
                   <PathForm
                     value={packageSource}
                     onChange={setPackageSource}
@@ -931,7 +964,10 @@ export function PiConfigPanel({
                           {!pkg.project ? (
                             <Tooltip>
                               <TooltipTrigger
-                                onClick={() => setRemovingPackage(pkg.source)}
+                                onClick={(event) => {
+                                  packageOpener.current = event.currentTarget;
+                                  setRemovingPackage(pkg.source);
+                                }}
                                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-faint hover:bg-danger/10 hover:text-danger"
                                 aria-label={t("Remove {name}", { name: pkg.source })}
                               >
@@ -1024,6 +1060,8 @@ export function PiConfigPanel({
         )}
         confirmLabel={t("Remove")}
         danger
+        busy={busy}
+        finalFocus={() => removalFocus(providerOpener.current, providerSection.current)}
         onConfirm={() => void removeProvider()}
       />
       <ConfirmDialog
@@ -1046,6 +1084,7 @@ export function PiConfigPanel({
         confirmLabel={t("Remove")}
         danger
         busy={busy}
+        finalFocus={() => removalFocus(pathOpener.current, pathSection.current)}
         onConfirm={() =>
           removingPath ? void removePath(removingPath.kind, removingPath.path) : undefined
         }
@@ -1059,6 +1098,8 @@ export function PiConfigPanel({
         })}
         confirmLabel={t("Remove")}
         danger
+        busy={busy}
+        finalFocus={() => removalFocus(packageOpener.current, packageSection.current)}
         onConfirm={() => void removePackage()}
       />
     </>
@@ -1323,7 +1364,7 @@ function ResourceList({
   items: Resource[];
   busy: boolean;
   // discovered: removing the declaration keeps the resources loaded.
-  onRemove: (path: string, label: string, discovered: boolean) => void;
+  onRemove: (path: string, label: string, discovered: boolean, trigger: HTMLElement) => void;
   empty: string;
 }) {
   if (items.length === 0) {
@@ -1365,9 +1406,14 @@ function ResourceList({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
+                onClick={(event) => {
                   if (item.userRef)
-                    onRemove(item.userRef, item.userRef, item.stillDiscovered === true);
+                    onRemove(
+                      item.userRef,
+                      item.userRef,
+                      item.stillDiscovered === true,
+                      event.currentTarget,
+                    );
                 }}
                 className="flex size-6 items-center justify-center rounded-md text-faint hover:bg-danger/10 hover:text-danger disabled:opacity-40"
                 aria-label={t("Remove path")}

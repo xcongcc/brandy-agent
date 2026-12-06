@@ -97,6 +97,8 @@ bun run test:smoke
 
 `components/Composer.test.ts` 在 jsdom 中挂载聊天输入框，验证输入法确认用的 Enter 不发送消息、不选中建议。`CommandPalette.test.ts` 和 `PiConfigDialog.test.ts`（路径输入）对对话框字段做同样的检查（命令面板还检查组合框、带标题的分组、不是 Tab 停靠点的选项、`aria-activedescendant` 按显示顺序跟随方向键、点击某行，以及停止输入片刻后播报结果数），`lib/ime.test.ts` 覆盖两种输入法信号。测试派发的是合成事件；原生输入法行为须在桌面窗口验证。
 
+`components/PiConfigDialog.test.ts` 还挂载配置面板，并控制移除请求的完成时机。测试验证移除请求不会重复提交，失败后可以重试，关闭对话框不会取消正在执行的移除请求。焦点返回仍存在且未禁用的发起按钮；按钮被禁用或已移除时，焦点移到对应区块的标题。
+
 ## bridge 测试
 
 文件：`internal/bridge/bridge.test.ts`。

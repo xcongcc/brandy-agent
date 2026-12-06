@@ -97,6 +97,8 @@ When you add a test:
 
 `components/Composer.test.ts` mounts the composer in jsdom and checks that IME confirmation Enter neither submits nor selects a suggestion. `CommandPalette.test.ts` and `PiConfigDialog.test.ts` (path fields) check the same for dialog fields (the palette also checks its combobox, labelled groups, options that are not tab stops, `aria-activedescendant` following the arrows in the rendered order, a clicked row, and the result count announced after typing pauses), and `lib/ime.test.ts` covers both IME signals. The tests dispatch synthetic events; verify native input methods in the desktop window.
 
+`components/PiConfigDialog.test.ts` also mounts the configuration panel with deferred removal responses. It checks duplicate removal prevention, retry after failure, dismissal without cancelling an in-flight removal, and focus return to the enabled initiating button or the stable section heading when the button is disabled or removed.
+
 ## bridge tests
 
 File: `internal/bridge/bridge.test.ts`.
