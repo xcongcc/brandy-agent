@@ -710,6 +710,35 @@ test("shows the full title-only search notice in a narrow preview", async ({ pag
   }
 });
 
+test("scales both font setting label gaps with the interface size", async ({ page }) => {
+  await page.setViewportSize({ width: 1320, height: 860 });
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Text and input", exact: true }).click();
+  const size = dialog.getByRole("combobox", { name: "Interface size" });
+  for (const fontSize of [11, 14, 22]) {
+    const percentage = `${Math.round((fontSize / 14) * 100)}%`;
+    await size.click();
+    await page.getByRole("option", { name: percentage, exact: true }).click();
+    await expect(size).toHaveText(percentage);
+    for (const name of ["Code font size", "Interface size"]) {
+      const control = dialog.getByRole("combobox", { name, exact: true });
+      const label = dialog.getByText(name, { exact: true });
+      await expect
+        .poll(async () => {
+          const text = await label.boundingBox();
+          const button = await control.boundingBox();
+          if (!text || !button) return Infinity;
+          return Math.abs(button.x - (text.x + text.width) - (8 * fontSize) / 14);
+        })
+        .toBeLessThan(0.75);
+      await control.click({ trial: true });
+    }
+  }
+});
+
 test("the start page has no WCAG 2.2 A or AA violations", async ({ page }) => {
   await page.goto(start);
   await expect(composer(page)).toBeVisible();
