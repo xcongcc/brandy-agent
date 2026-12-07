@@ -606,7 +606,7 @@ export function SettingsDialog({
                       )}
                     >
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-label text-subtle">
-                        <label className="flex items-center gap-2">
+                        <label className="flex items-center gap-[8px]">
                           <span>{tr("Code font size")}</span>
                           <Select
                             value={String(boot.settings.codeFontSize)}
@@ -622,7 +622,7 @@ export function SettingsDialog({
                             className="w-24"
                           />
                         </label>
-                        <label className="flex items-center gap-2">
+                        <label className="flex items-center gap-[8px]">
                           <span>{tr("Interface size")}</span>
                           <Select
                             value={String(boot.settings.uiFontSize)}
