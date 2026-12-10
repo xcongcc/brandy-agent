@@ -8,6 +8,7 @@ import type {
   ListModelsRequest,
   ListModelsResult,
   Snapshot as PiConfigSnapshot,
+  ThinkingOffResult,
 } from "../mygo";
 import { localeOf, type Locale } from "./i18n";
 import { mockRenameSession, mockSessionPath } from "./mock-chat";
@@ -640,6 +641,9 @@ export function mockBootstrap(): Bootstrap {
 }
 
 export const mockPiStatus: PiStatus = pi;
+/** Layout preview of the thinking-off check: a short wait, then nothing to change. */
+export const mockPrepareThinkingOff = (): Promise<ThinkingOffResult> =>
+  new Promise((resolve) => setTimeout(() => resolve({ status: "ready" }), 1500));
 export const mockMenuCommand = (): void => {};
 export {
   mockCloseSession,

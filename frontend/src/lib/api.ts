@@ -42,6 +42,7 @@ import {
   type StartRequest,
   type Status,
   type Summary,
+  type ThinkingOffResult,
   type Transcript,
   type UIResponse,
   type Workspace,
@@ -461,6 +462,15 @@ export const api = {
       return selected;
     }
     return Agent.setModel(id, provider, model);
+  },
+  /**
+   * Makes "off" turn thinking off for a models.json model before the session
+   * switches to it; it may write the model's entry (ADR-032).
+   */
+  async prepareThinkingOff(provider: string, model: string): Promise<ThinkingOffResult> {
+    if (!insideShell)
+      return MOCK ? (await loadMock()).mockPrepareThinkingOff() : { status: "ready" };
+    return PiConfig.prepareThinkingOff(provider, model);
   },
   async setThinking(id: string, level: string): Promise<void> {
     if (!insideShell) return;

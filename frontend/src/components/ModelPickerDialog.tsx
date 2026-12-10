@@ -41,6 +41,7 @@ export function ModelPickerDialog({
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [thinkingBusy, setThinkingBusy] = useState<string | null>(null);
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -66,6 +67,17 @@ export function ModelPickerDialog({
       await onChooseModel(model);
     } finally {
       setBusy(null);
+    }
+  };
+
+  const chooseThinking = async (level: string) => {
+    setThinkingBusy(level);
+    try {
+      await onChooseThinking(level);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setThinkingBusy(null);
     }
   };
 
@@ -204,15 +216,19 @@ export function ModelPickerDialog({
                   <button
                     key={level}
                     type="button"
-                    disabled={!started || !session?.model?.reasoning}
-                    onClick={() => void onChooseThinking(level)}
+                    disabled={!started || !session?.model?.reasoning || thinkingBusy !== null}
+                    aria-busy={thinkingBusy === level || undefined}
+                    onClick={() => void chooseThinking(level)}
                     className={cn(
-                      "h-6 rounded-md border px-2 text-micro capitalize transition-colors disabled:opacity-40",
+                      "flex h-6 items-center gap-1 rounded-md border px-2 text-micro capitalize transition-colors disabled:opacity-40",
                       session?.thinking === level
                         ? "border-brand/35 bg-brand-soft text-brand-ink"
                         : "border-border text-subtle hover:bg-surface-2 hover:text-fg",
                     )}
                   >
+                    {thinkingBusy === level ? (
+                      <RefreshCw size={10} className="animate-spin" />
+                    ) : null}
                     {thinkingLevelLabel(level)}
                   </button>
                 ))}
@@ -227,6 +243,11 @@ export function ModelPickerDialog({
                 {t("Auto-compact")}
               </CheckboxField>
             </div>
+            {thinkingBusy === "off" ? (
+              <p role="status" className="mt-2 text-micro text-faint">
+                {t("Checking how to turn thinking off for this model…")}
+              </p>
+            ) : null}
           </div>
         </DialogSurface>
       </Dialog.Portal>

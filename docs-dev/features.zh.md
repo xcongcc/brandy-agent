@@ -197,6 +197,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 项目 `.pi/settings.json` 打开前必须不存在或是普通文件；FIFO 或设备文件作为警告报告，不会阻塞。
 - `Models` 运行 `pi --list-models`，解析提供商和模型列，供默认模型选择器使用。
 - `SetDefaultModel` 只写入个人默认提供商和模型。`chooseModel` 在 `set_model` 确认所请求的组合后调用它，保存失败时单独报告错误，并保留会话返回的模型。启动、恢复会话和思考级别变更不调用它。
+- `chooseThinking` 为 `openai-completions` 推理模型设置**关闭**前先调用 `PrepareThinkingOff`。对 `models.json` 中没有 `thinkingLevelMap.off`、也没有 `compat.thinkingFormat`、端点又不是 pi 能识别的主机的模型，它发送几次流式探测请求，写入能关闭思考的请求字段（`compat.thinkingFormat`，`openai` 另写 `off: "none"`）；模型始终思考时写入 `off: null`。写入后 store 重新加载所有已打开会话的模型，再设置**关闭**或给出提示；检测失败时不写入并保持原级别（ADR-032）。
 - `SetDefaultModel`、`SetDefaults`、`SaveProvider`、`RemoveProvider`、`AddPath`、`RemovePath`、`AddPackage` 和 `RemovePackage` 原子写入 pi 的 `settings.json` 或 `models.json`。每次修改持有该文件的锁（pi 也使用的 `settings.json.lock`，或 `models.json.lock`），两次保存不会丢失其中一次的修改；未知字段、旧版 `skills` 对象字段和模型字段会保留。顶层对象后还有多余数据的文件不会被重写。
 - `settings.json` 重写为纯 JSON：brandy 不编辑的数字保持原文；键顺序和格式会被重写。
 - `models.json` 在原文件上修改（ADR-027）。持锁期间，brandy 只读取一次字节，用自己的 pi 兼容读取器（`jsonx.StripJSONC` + `parseObject`：接受 `//` 注释和尾随逗号，不接受块注释）解码。`jsonx.Patch` 比较解码结果和修改后的值（模型按 `id` 匹配），`jsonx.ApplyPatch` 通过 `github.com/tailscale/hujson` 把这些操作应用到文件上，只重写插入、移动或删除的值周围的空白。改动的值之外，注释、尾随逗号、键顺序和数字原文都保持不变。结果必须用同一个读取器解码回修改后的值，否则不写入；没有改动就不写入。读取器拒绝的文件不会被写入（`parse models.json: …`），hujson 无法应用的修改返回 `edit models.json: …; edit it by hand`。缺失、为空或只含空白的 `models.json` 按 `{}` 读取。

@@ -807,6 +807,18 @@ export const zh = {
   "Remove the control characters.": "请删除控制字符。",
   "Thinking can't be turned off for this model. On the OpenAI Responses APIs, pi then doesn't send the “none” effort.":
     "此模型无法关闭思考。在 OpenAI Responses API 上，pi 因此不会发送“none”推理强度。",
+  "Checking how to turn thinking off for this model…": "正在检测此模型如何关闭思考…",
+  "Couldn't check how to turn thinking off": "无法检测如何关闭思考",
+  "This model can't turn thinking off": "此模型无法关闭思考",
+  "It kept thinking whatever brandy asked, so Off is no longer offered for it.":
+    "无论 brandy 如何请求，它都仍会思考，因此不再为它提供「关闭」。",
+  "The key or a header runs a command, which brandy doesn't run. Turn thinking off in the provider's models.json entry instead.":
+    "密钥或某个请求头需要运行命令，brandy 不会运行它。请在 models.json 中该提供商的条目里配置如何关闭思考。",
+  "This model uses a different host than its provider, so brandy doesn't send the provider's key to it.":
+    "此模型使用的主机与其提供商不同，brandy 不会把提供商的密钥发给它。",
+  "The provider doesn't know this model or address (HTTP {status}).":
+    "提供商无法识别此模型或地址（HTTP {status}）。",
+  "The provider's answer isn't a chat completion.": "提供商的回复不是对话补全结果。",
   "Every level is hidden, so pi has no thinking level to offer for this model.":
     "所有级别都已隐藏，pi 无法为此模型提供任何思考级别。",
   "Thinking levels are ignored while Reasoning is off and stay in models.json.":

@@ -741,6 +741,19 @@ export interface Summary {
 
 export type Theme = string;
 
+/**
+ * ThinkingOffResult is the outcome of PrepareThinkingOff. A problem carries a
+ * ListModelsResult problem code, and for an HTTP answer its status and the
+ * provider's redacted message. It never contains the key or header values.
+ */
+export interface ThinkingOffResult {
+  status: string;
+  format?: string;
+  problem?: string;
+  httpStatus?: number;
+  detail?: string;
+}
+
 export interface Transcript {
   path: string;
   id: string;
@@ -1041,6 +1054,15 @@ export const PiConfig = {
    * includes built-in, configured, and signed-in providers.
    */
   models: bind<[], AvailableModel[]>("PiConfig.Models", () => []),
+  /**
+   * PrepareThinkingOff makes "off" turn thinking off for a models.json model
+   * before the session switches to it. It checks only an openai-completions
+   * reasoning model whose way to turn thinking off is not configured yet and
+   * whose endpoint pi does not recognise; anything else is ready unchanged.
+   * The check sends a few short streamed requests and stops reading each at
+   * the first answer or thinking text. ctx is canceled when the page aborts.
+   */
+  prepareThinkingOff: bind<[string, string], ThinkingOffResult>("PiConfig.PrepareThinkingOff", (provider: string, model: string) => [provider, model]),
   /** RemovePackage removes a package source from pi's user settings. */
   removePackage: bind<[string], void>("PiConfig.RemovePackage", (source: string) => [source]),
   /** RemovePath removes a configured skill or extension path from user settings. */

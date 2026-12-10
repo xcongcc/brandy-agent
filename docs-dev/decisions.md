@@ -1395,3 +1395,62 @@ history); an index sidecar of entry offsets (a second file to keep in step
 with pi's writes, for little gain over a backward read); send the whole
 branch and virtualize only the DOM (the cost is in reading, encoding, and
 parsing, not rendering); compute todos in Go (duplicates `extractTodos`).
+
+## ADR-032 — Find how to turn thinking off on an OpenAI-compatible endpoint
+
+**Context.** Choosing **off** in the model picker did not stop thinking on
+custom OpenAI-compatible providers (#284). Chat Completions has no common
+off switch: endpoints obey `reasoning_effort: "none"`, `enable_thinking:
+false`, `thinking: {type: "disabled"}`, or `chat_template_kwargs.
+enable_thinking: false`. pi sends one of them according to the model's
+`compat.thinkingFormat`, and guesses the format only for a few hosts
+(DeepSeek, Z.ai, Together, OpenRouter, Ant Ling). For any other endpoint the
+format is `"openai"`, and for **off** pi sends nothing unless
+`thinkingLevelMap.off` names a `reasoning_effort` value, yet it still offers
+**off**. A model that thinks by default (Qwen3 and others, on hosted APIs,
+gateways, or vLLM) kept thinking. pi's own catalog avoids this by giving
+each model either a real off value or `off: null`; providers made in brandy
+had neither.
+
+**Decision.** When the user chooses **off** for an `openai-completions`
+reasoning model in `models.json` that has no `thinkingLevelMap.off` and no
+model or provider `compat.thinkingFormat`, on an endpoint pi does not
+recognise, the store first calls `PiConfig.PrepareThinkingOff`. Go sends
+short streamed chat completions to the model's endpoint with the key, stored
+headers, proxy, TLS, and redirect rules of ADR-028, and stops reading each at
+the first thinking or answer text. It tries the four fields in the order
+above, each with its off value and, if that answered without thinking, its on
+value. The first field whose off answers without thinking while its on
+thinks is written to the model entry: `compat.thinkingFormat` (`openai`,
+`qwen`, `deepseek`, or `qwen-chat-template`), plus `supportsReasoningEffort:
+true` and `thinkingLevelMap.off: "none"` for `openai`. If the model thought
+and no off request was answered without thinking, Go writes
+`thinkingLevelMap.off: null`, which pi reads as "cannot turn off" and stops
+offering. The store reloads pi's models in every open session after a write and then sets **off**,
+or warns and keeps the level. A model that never thought gets no write and
+**off** is set as before. A failed check (key, model name, rate limit,
+network, or every body refused) writes nothing, keeps the level, and shows
+the reason. The write holds `models.json.lock`, edits in place (ADR-027), and
+is skipped if the entry changed during the check. Thinking text is either a
+`reasoning_content`, `reasoning`, or `reasoning_text` delta, `reasoning_details`,
+or answer text that opens with `<think>`.
+
+**Consequences.** **off** works on any endpoint that has one of pi's off
+switches, and disappears on one that has none, after one check per model of
+at most eight requests that stop at the first token. The result is ordinary
+`models.json` configuration the user can see and edit; to check again, remove
+the model's `thinkingLevelMap.off` and `compat.thinkingFormat`. The pair test
+means a field the endpoint ignores cannot pass because the model skipped
+thinking once. A model that decides per prompt whether to think and ignores
+every field can still leave **off** unchanged; that is the behavior before
+this change. The list of hosts pi recognises is copied from pi-ai's
+`detectCompat` (same in pi 1.6 and 1.7) and must follow it. Model-level
+`headers` are not sent, and a `!command` key is refused as in ADR-028; the
+check then reports a problem and writes nothing.
+
+**Alternatives.** Send `reasoning_effort: "none"` by default (many endpoints
+reject unknown values, turning extra thinking into failed requests); a table
+of hosts and their formats in brandy (a second copy of pi's knowledge that
+misses gateways and self-hosted servers); a format selector in the provider
+form (every user would have to know their endpoint's switch); hide thinking
+blocks in the transcript (the model still thinks and is billed for it).

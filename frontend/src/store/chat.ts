@@ -7,6 +7,7 @@ import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
 import { localizeNotice } from "../lib/bridge-notices";
 import { PLAN_STATUS } from "../lib/plan-approval";
+import { THINKING_OFF, thinkingOffProblemText } from "../lib/thinking-off";
 import type {
   Attachment,
   CommandInfo,
@@ -937,6 +938,32 @@ export const useChat = create<Store>((set, get) => ({
   async chooseThinking(key, level) {
     const s = get().sessions[key];
     if (!s?.appId) return;
+    // pi sends nothing for "off" on an OpenAI-compatible endpoint it does not
+    // know, so a model that thinks by default keeps thinking. Go first finds
+    // and records the request field that turns it off (ADR-032).
+    const model = s.model;
+    if (level === "off" && model?.reasoning && model.api === "openai-completions") {
+      const prep = await api.prepareThinkingOff(model.provider, model.id);
+      if (prep.status === THINKING_OFF.problem) {
+        toast.error(t("Couldn't check how to turn thinking off"), {
+          description: thinkingOffProblemText(prep),
+        });
+        return;
+      }
+      if (prep.status !== THINKING_OFF.ready) {
+        await get().refreshModels(key);
+        // Other open sessions load models.json only on start or reload.
+        void get().refreshAllModels();
+      }
+      if (prep.status === THINKING_OFF.unsupported) {
+        toast.warning(t("This model can't turn thinking off"), {
+          description: t(
+            "It kept thinking whatever brandy asked, so Off is no longer offered for it.",
+          ),
+        });
+        return;
+      }
+    }
     await api.setThinking(s.appId, level);
     set((state) => {
       const cur = state.sessions[key];

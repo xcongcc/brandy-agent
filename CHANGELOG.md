@@ -14,6 +14,7 @@ The entries describe release contents, not whether installers have been publishe
 - Fix an empty fullscreen Mermaid chart on macOS WebKit.
 - Keep an exited chat's status visible if a delayed ready notification arrives for the same session.
 - Scale the label-to-control gaps of the code font and interface size settings with the interface size.
+- Fix thinking staying on after choosing Off for a custom OpenAI-compatible model: brandy now finds how the provider turns thinking off, saves it in `models.json`, and stops offering Off for a model that can't turn it off.
 
 ## 0.1.0
 
