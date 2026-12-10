@@ -287,6 +287,12 @@ pi provides the available levels. They usually include `off`, `low`, `medium`, a
 
 After a change, the next messages use the new thinking level.
 
+OpenAI-compatible providers turn thinking off in different ways. The first time you choose `off` for a custom OpenAI-compatible model, brandy sends a few short requests to find the setting the provider obeys and saves it in the model's `models.json` entry. This takes a few seconds and happens once per model.
+
+- If the model keeps thinking whatever brandy asks, brandy says so and `off` is no longer offered for it.
+- If the check fails, for example because of the key or the network, brandy shows the reason and keeps the current level.
+- To check again, remove `thinkingLevelMap.off` and `compat.thinkingFormat` from the model in `models.json`.
+
 ## Automatic context compaction
 
 pi can compact the context automatically near the limit.

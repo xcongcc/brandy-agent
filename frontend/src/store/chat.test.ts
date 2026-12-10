@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   navigateTree: vi.fn(),
   getEntries: vi.fn(),
   respondUI: vi.fn(),
+  prepareThinkingOff: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({ api: mocks }));
@@ -285,6 +286,92 @@ describe("explicit model selection", () => {
     expect(mocks.refreshModels).toHaveBeenCalledWith("ready-1");
     expect(mocks.refreshModels).toHaveBeenCalledWith("ready-2");
     expect(useChat.getState().sessions["ready-2"]?.models).toEqual([fresh]);
+  });
+});
+
+describe("turning thinking off", () => {
+  const custom = {
+    provider: "custom",
+    id: "qwen3",
+    name: "Qwen3",
+    api: "openai-completions",
+    contextWindow: 1000,
+    maxTokens: 100,
+    reasoning: true,
+    input: ["text"],
+  };
+
+  async function started(model: typeof custom) {
+    mocks.startSession.mockResolvedValue({ ...info("t"), model });
+    await useChat.getState().startNew({ cwd: "/work" });
+  }
+
+  it("records how to turn thinking off, reloads the models, then sets off", async () => {
+    await started(custom);
+    mocks.prepareThinkingOff.mockResolvedValue({ status: "configured", format: "qwen" });
+    mocks.refreshModels.mockResolvedValue([custom]);
+    await useChat.getState().chooseThinking("t", "off");
+    expect(mocks.prepareThinkingOff).toHaveBeenCalledExactlyOnceWith("custom", "qwen3");
+    expect(mocks.refreshModels.mock.calls[0]).toEqual(["t"]);
+    expect(mocks.refreshModels.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.setThinking.mock.invocationCallOrder[0]!,
+    );
+    expect(mocks.setThinking).toHaveBeenCalledExactlyOnceWith("t", "off");
+    expect(useChat.getState().sessions.t?.thinking).toBe("off");
+  });
+
+  it("reloads the models of the other open sessions after a write", async () => {
+    mocks.startSession.mockResolvedValueOnce({ ...info("other"), model: custom });
+    await useChat.getState().startNew({ cwd: "/work" });
+    await started(custom);
+    mocks.prepareThinkingOff.mockResolvedValue({ status: "configured", format: "qwen" });
+    await useChat.getState().chooseThinking("t", "off");
+    await vi.waitFor(() => expect(mocks.refreshModels).toHaveBeenCalledWith("other"));
+  });
+
+  it("sets off without a reload when nothing changed", async () => {
+    await started(custom);
+    mocks.prepareThinkingOff.mockResolvedValue({ status: "ready" });
+    await useChat.getState().chooseThinking("t", "off");
+    expect(mocks.refreshModels).not.toHaveBeenCalled();
+    expect(mocks.setThinking).toHaveBeenCalledExactlyOnceWith("t", "off");
+  });
+
+  it("reloads the models and keeps the level when the model can't turn thinking off", async () => {
+    await started(custom);
+    mocks.prepareThinkingOff.mockResolvedValue({ status: "unsupported" });
+    mocks.getThinkingLevels.mockResolvedValue(["low", "high"]);
+    await useChat.getState().chooseThinking("t", "off");
+    expect(mocks.refreshModels).toHaveBeenCalledWith("t");
+    expect(mocks.setThinking).not.toHaveBeenCalled();
+    expect(useChat.getState().sessions.t?.thinkingLevels).toEqual(["low", "high"]);
+    expect(toast.warning).toHaveBeenCalledWith("This model can't turn thinking off", {
+      description: "It kept thinking whatever brandy asked, so Off is no longer offered for it.",
+    });
+  });
+
+  it("reports a failed check and does not set off", async () => {
+    await started(custom);
+    mocks.prepareThinkingOff.mockResolvedValue({
+      status: "problem",
+      problem: "unauthorized",
+      httpStatus: 401,
+      detail: "bad key",
+    });
+    await useChat.getState().chooseThinking("t", "off");
+    expect(mocks.setThinking).not.toHaveBeenCalled();
+    expect(mocks.refreshModels).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith("Couldn't check how to turn thinking off", {
+      description: "The provider rejected the key (HTTP 401). bad key",
+    });
+  });
+
+  it("checks only off on an OpenAI-compatible reasoning model", async () => {
+    await started({ ...custom, api: "anthropic-messages" });
+    await useChat.getState().chooseThinking("t", "off");
+    await useChat.getState().chooseThinking("t", "high");
+    expect(mocks.prepareThinkingOff).not.toHaveBeenCalled();
+    expect(mocks.setThinking).toHaveBeenCalledTimes(2);
   });
 });
 

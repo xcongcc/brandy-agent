@@ -450,3 +450,13 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 **后果。** 在同一台主机上，最后 4 MB 内有一次压缩和一个待办列表的 200 MB 会话，第一页读取约 100 ms，内存峰值 18 MB，发送 2 MB（解析 4 ms，折叠 1.4 ms）。成本是这一页加上最近一次压缩和待办列表之后的字节。从未设置待办列表的会话要走到根才能确认，这里约每 MB 4.3 ms（200 MB 时 860 ms），内存不变。在对话中查找和“代理”标签页只覆盖已加载的条目，并会说明这一点，提供“加载更早的消息”操作。叶子移动到尚未写入的条目时报告为找不到，而不是未加载。
 
 **备选方案。** 保留 128 MB 的前向读取（显示的是历史错误的一端）；条目偏移的索引旁路文件（又一个要与 pi 写入保持同步的文件，相比反向读取收益很小）；发送整条分支、只虚拟化 DOM（成本在读取、编码和解析，不在渲染）；在 Go 中计算待办（与 `extractTodos` 重复）。
+
+## ADR-032 — 检测 OpenAI 兼容端点如何关闭思考
+
+**背景。** 在模型选择器中选择**关闭**，并不能让自定义 OpenAI 兼容提供商停止思考（#284）。Chat Completions 没有统一的关闭开关：不同端点分别认 `reasoning_effort: "none"`、`enable_thinking: false`、`thinking: {type: "disabled"}` 或 `chat_template_kwargs.enable_thinking: false`。pi 按模型的 `compat.thinkingFormat` 发送其中一种，只对少数主机（DeepSeek、Z.ai、Together、OpenRouter、Ant Ling）自动判断格式。其他端点的格式都是 `"openai"`；此时除非 `thinkingLevelMap.off` 给出一个 `reasoning_effort` 值，pi 选**关闭**时什么都不发送，却仍然提供**关闭**选项。默认会思考的模型（托管 API、网关或 vLLM 上的 Qwen3 等）于是照样思考。pi 自带的目录为每个模型给出真实的关闭值或 `off: null` 来避免这个问题；在 brandy 中创建的提供商两者都没有。
+
+**决定。** 用户为 `models.json` 中的 `openai-completions` 推理模型选择**关闭**，且该模型没有 `thinkingLevelMap.off`、模型和提供商都没有 `compat.thinkingFormat`、端点也不是 pi 能识别的主机时，store 先调用 `PiConfig.PrepareThinkingOff`。Go 按 ADR-028 的密钥、已存请求头、代理、TLS 和重定向规则，向模型端点发送简短的流式对话请求，读到第一段思考或回答文本就停止。它按上面的顺序尝试四种字段：先发关闭值，如果回答中没有思考，再发开启值。第一个“关闭时不思考、开启时思考”的字段写入模型条目：`compat.thinkingFormat`（`openai`、`qwen`、`deepseek` 或 `qwen-chat-template`），`openai` 另写 `supportsReasoningEffort: true` 和 `thinkingLevelMap.off: "none"`。如果模型思考了、且没有任何关闭请求得到不含思考的回答，Go 写入 `thinkingLevelMap.off: null`，pi 将其视为“无法关闭”并不再提供该选项。写入后 store 在所有已打开会话中重新加载 pi 的模型，再设置**关闭**；或给出提示并保持原级别。从未思考的模型不写入，照旧设置**关闭**。检测失败（密钥、模型名、限流、网络，或所有请求体都被拒绝）时不写入、保持原级别并显示原因。写入持有 `models.json.lock`，原地编辑（ADR-027），检测期间条目若有变化则跳过。思考文本指 `reasoning_content`、`reasoning` 或 `reasoning_text` 增量、`reasoning_details`，或以 `<think>` 开头的回答文本。
+
+**后果。** 只要端点支持 pi 的任一种关闭开关，**关闭**就会生效；不支持时该选项消失。每个模型只检测一次，最多八个请求，每个读到第一个 token 即停止。结果是普通的 `models.json` 配置，用户可以查看和修改；删除模型的 `thinkingLevelMap.off` 和 `compat.thinkingFormat` 即可重新检测。成对检测保证端点忽略的字段不会因为模型某次恰好没思考而通过。按提示词自行决定是否思考、又忽略所有字段的模型，**关闭**的行为可能与改动前相同。pi 能识别的主机列表复制自 pi-ai 的 `detectCompat`（pi 1.6 与 1.7 相同），需要随之更新。不发送模型级 `headers`；与 ADR-028 一样拒绝 `!command` 密钥，此时检测报告问题且不写入。
+
+**备选方案。** 默认发送 `reasoning_effort: "none"`（很多端点拒绝未知取值，会把多余的思考变成请求失败）；在 brandy 中维护主机与格式对照表（重复 pi 的知识，且覆盖不了网关和自建服务）；在提供商表单中加格式选择（要求每个用户了解自己端点的开关）；在对话中隐藏思考块（模型仍在思考并计费）。
