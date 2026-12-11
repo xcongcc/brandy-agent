@@ -12,6 +12,7 @@ function companion(over: Partial<Companion> = {}): Companion {
     description: "Reviews diffs",
     prompt: "Review.",
     avatar: "",
+    hide: [],
     scope: "user",
     file: "code-reviewer.md",
     path: "/home/you/.brandy-agent/agent/agents/code-reviewer.md",
@@ -89,7 +90,31 @@ describe("CompanionDialog", () => {
       description: "Reviews pull requests",
       prompt: "Review.",
       avatar: "",
+      hide: [],
     });
+  });
+
+  it("checks a whole group or single sections to leave out", async () => {
+    const onSave = render(companion({ hide: ["rules"] }));
+    const box = (name: string) =>
+      document.querySelector<HTMLElement>(`[role=checkbox][aria-label="${name}"]`)!;
+    const builtIn = box("pi's built-in prompt");
+    const own = box("Your and the project's content");
+    // One of four sections: the group is neither checked nor empty.
+    expect(builtIn.getAttribute("aria-checked")).toBe("mixed");
+    expect(box("Usage guidelines").getAttribute("aria-checked")).toBe("true");
+    expect(own.getAttribute("aria-checked")).toBe("false");
+    await act(async () => builtIn.click());
+    expect(builtIn.getAttribute("aria-checked")).toBe("true");
+    await act(async () => own.click());
+    await act(async () => box("Skill list").click());
+    expect(own.getAttribute("aria-checked")).toBe("mixed");
+    await submit();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hide: ["preamble", "tools", "rules", "docs", "addendum", "project_context"],
+      }),
+    );
   });
 
   it("notes model and tools that brandy keeps but does not apply", () => {

@@ -15,6 +15,7 @@ function companion(over: Partial<Companion> = {}): Companion {
     description: "Reviews diffs",
     prompt: "Review.",
     avatar: "",
+    hide: [],
     scope: "user",
     file: "code-reviewer.md",
     path: "/home/you/.brandy-agent/agent/agents/code-reviewer.md",

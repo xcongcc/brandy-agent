@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,32 @@ type Entry struct {
 	Project string `json:"project,omitempty"`
 	// Avatar is a PNG data URL, see ValidAvatar.
 	Avatar string `json:"avatar,omitempty"`
+	// Hide lists the pi system prompt sections this companion's chats leave
+	// out, see HideSections.
+	Hide []string `json:"hide,omitempty"`
+}
+
+// HideSections are the pi system prompt sections a companion can leave out
+// of its chats, in pi's order: pi's own text (preamble, tools, rules, docs)
+// and the user's or project's (addendum is APPEND_SYSTEM.md, project_context
+// the AGENTS.md files, skills the skill list). The working directory and the
+// sections extensions add cannot be hidden. The bridge keeps the same list.
+var HideSections = []string{"preamble", "tools", "rules", "docs", "addendum", "project_context", "skills"}
+
+// normalizeHide returns the known names of hide once each, in HideSections
+// order, and whether every name was known. It never returns nil.
+func normalizeHide(hide []string) ([]string, bool) {
+	out := []string{}
+	for _, name := range HideSections {
+		if slices.Contains(hide, name) {
+			out = append(out, name)
+		}
+	}
+	known := true
+	for _, name := range hide {
+		known = known && slices.Contains(HideSections, name)
+	}
+	return out, known
 }
 
 type index struct {
@@ -98,8 +125,10 @@ func readIndex(path string) (index, error) {
 		// An avatar that is not valid is not shown, as before.
 		if ValidAvatar(e.Avatar) != nil {
 			e.Avatar = ""
-			idx.Companions[id] = e
 		}
+		// A section name this version does not know hides nothing.
+		e.Hide, _ = normalizeHide(e.Hide)
+		idx.Companions[id] = e
 	}
 	return idx, nil
 }

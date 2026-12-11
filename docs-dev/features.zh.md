@@ -40,9 +40,9 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 ## 伙伴
 
-`CompanionSection` 以展开列表或紧凑的头像视图显示用户和受信项目的伙伴文件；项目伙伴带「项目」标记。选择伙伴会在项目中新建对话，不会发送消息；手写的文件此时获得 UUID。侧边栏和对话顶栏都能打开伙伴编辑器，可编辑名称、简介、角色提示词和头像，并显示文件路径。无法加载的文件连同原因列在弹出层中。迁移失败时显示错误和「重试」，`companions.json` 损坏时显示「重置索引」。窗口重新获得焦点时重新读取列表。文件格式、索引、提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
+`CompanionSection` 以展开列表或紧凑的头像视图显示用户和受信项目的伙伴文件；项目伙伴带「项目」标记。选择伙伴会在项目中新建对话，不会发送消息；手写的文件此时获得 UUID。侧边栏和对话顶栏都能打开伙伴编辑器，可编辑名称、简介、角色提示词、头像和要去掉的 pi 系统提示词段，并显示文件路径。这些段分成两组复选框：pi 自带提示词，以及用户和项目的内容；组复选框勾选或清除组内各段，只勾选部分时显示半选状态。无法加载的文件连同原因列在弹出层中。迁移失败时显示错误和「重试」，`companions.json` 损坏时显示「重置索引」。窗口重新获得焦点时重新读取列表。文件格式、索引、提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
 
-测试：`internal/companions/*_test.go`、`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/trust/trust_test.go`、`internal/bridge/bridge.test.ts`、`frontend/src/components/CompanionSection.test.ts`、`frontend/src/components/CompanionDialog.test.ts`、`frontend/src/lib/companion-list.test.ts`。
+测试：`internal/companions/*_test.go`、`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/trust/trust_test.go`、`internal/bridge/bridge.test.ts`、`frontend/src/components/CompanionSection.test.ts`、`frontend/src/components/CompanionDialog.test.ts`、`frontend/src/lib/companion-list.test.ts`、`frontend/src/lib/companion-hide.test.ts`；`TestCompanionHiddenSectionsRealPi` 检查真实 pi 发出的请求。
 
 ## 流式输出
 
@@ -126,7 +126,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 停止遵循 pi 文档中的 Esc 行为：会话流式输出期间总是先发 `clear_queue`（本地队列可能落后于 pi 刚排队的 prompt），恢复返回的文字，再发 `abort`；`clear_queue` 失败也照样发 `abort`。不先清队列时，`abort` 之后 pi 会继续运行剩余的排队消息。
 - 「停止重试」调用 `Agent.AbortRetry`（`abort_retry`）。pi 只能取消下一次尝试之前的等待，所以按钮只在倒计时期间显示，等待结束后 store 也不再发送。store 给会话打上标记（`retryCancelling`；等待期间和尝试进行中点停止都会打上，因为 pi 的 abort 在这两种情况下都以「Retry cancelled」结束重试）；pi 结束重试时只有错误为「Retry cancelled」才隐藏，下一次 `auto_retry_start` 会清除标记，之后真实的失败仍会显示。重试期间，模型错误显示在重试行里，不再显示横幅；与重试无关的先前错误仍留在横幅中。倒计时以收到 `auto_retry_start` 的时刻加 `delayMs` 为终点。
 - 删除会话文件时一并删除它保存的草稿（`discardDraft`），之后同一路径出现的新文件从空草稿开始。
-- 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。
+- 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。伙伴对话中，页面用 `sessions.Read` 返回的分段估算减去该伙伴屏蔽的段（`lib/companion-hide.ts`）。
 
 测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`。
 

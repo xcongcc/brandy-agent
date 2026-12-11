@@ -60,20 +60,23 @@ type Companion struct {
 	Description string `json:"description"`
 	Prompt      string `json:"prompt"`
 	Avatar      string `json:"avatar"`
-	Scope       string `json:"scope"`
-	File        string `json:"file"`
-	Path        string `json:"path"`
-	Revision    string `json:"revision"`
-	HasModel    bool   `json:"hasModel"`
-	HasTools    bool   `json:"hasTools"`
+	// Hide lists the pi system prompt sections its chats leave out.
+	Hide     []string `json:"hide"`
+	Scope    string   `json:"scope"`
+	File     string   `json:"file"`
+	Path     string   `json:"path"`
+	Revision string   `json:"revision"`
+	HasModel bool     `json:"hasModel"`
+	HasTools bool     `json:"hasTools"`
 }
 
 // Known names an indexed companion whose file reads, in any project, so
 // chats can show who they were with.
 type Known struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Avatar string `json:"avatar"`
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Avatar string   `json:"avatar"`
+	Hide   []string `json:"hide"`
 }
 
 // Rename is a companion the migration renamed because an earlier one used
@@ -174,7 +177,8 @@ func (s *Store) List(cwd string) List {
 			}
 		}
 		if ok {
-			out.Known = append(out.Known, Known{ID: id, Name: f.Def.Name, Avatar: e.Avatar})
+			hide, _ := normalizeHide(e.Hide)
+			out.Known = append(out.Known, Known{ID: id, Name: f.Def.Name, Avatar: e.Avatar, Hide: hide})
 		}
 	}
 	slices.SortFunc(out.Known, func(a, b Known) int { return strings.Compare(a.ID, b.ID) })
@@ -182,7 +186,9 @@ func (s *Store) List(cwd string) List {
 }
 
 func companionOf(id string, e Entry, scope string, f File) Companion {
+	hide, _ := normalizeHide(e.Hide)
 	return Companion{
+		Hide:        hide,
 		ID:          id,
 		Name:        f.Def.Name,
 		Description: f.Def.Description,
@@ -394,7 +400,10 @@ type SaveRequest struct {
 	Description string `json:"description"`
 	Prompt      string `json:"prompt"`
 	Avatar      string `json:"avatar"`
-	Cwd         string `json:"cwd"`
+	// Hide lists the pi system prompt sections to leave out, see
+	// HideSections. It replaces the saved list.
+	Hide []string `json:"hide"`
+	Cwd  string   `json:"cwd"`
 }
 
 func validateText(text, field string, limit int, required bool) error {
@@ -414,7 +423,8 @@ func normalizeNewlines(s string) string {
 // Save creates or edits a companion file. A new companion is written to the
 // user's directory. An edit changes only the name, description, and prompt
 // in the file (see Edit) and renames the file when the name changes; the
-// UUID and the chats that use it stay. The avatar goes to the index.
+// UUID and the chats that use it stay. The avatar and the hidden system
+// prompt sections go to the index.
 func (s *Store) Save(req SaveRequest) (Companion, error) {
 	name := strings.TrimSpace(req.Name)
 	description := strings.TrimSpace(normalizeNewlines(req.Description))
@@ -434,11 +444,16 @@ func (s *Store) Save(req SaveRequest) (Companion, error) {
 	if err := ValidAvatar(req.Avatar); err != nil {
 		return Companion{}, err
 	}
+	hide, known := normalizeHide(req.Hide)
+	if !known {
+		return Companion{}, errors.New("unknown system prompt section to hide")
+	}
+	req.Hide = hide
 	if req.ID != "" && !settings.ValidCompanionID(req.ID) {
 		return Companion{}, errors.New("invalid companion id")
 	}
 	if req.ID == "" && req.File == "" {
-		return s.create(name, description, prompt, req.Avatar)
+		return s.create(name, description, prompt, req.Avatar, hide)
 	}
 	return s.edit(req, name, description, prompt)
 }
@@ -448,7 +463,7 @@ func sameNameIn(dir, scope, name, except string) bool {
 	return slices.ContainsFunc(files, func(f File) bool { return f.Name != except && f.Def.Name == name })
 }
 
-func (s *Store) create(name, description, prompt, avatar string) (Companion, error) {
+func (s *Store) create(name, description, prompt, avatar string, hide []string) (Companion, error) {
 	dir := s.UserDir()
 	var out Companion
 	err := s.withIndex(func(idx *index, commit func() error) error {
@@ -464,7 +479,7 @@ func (s *Store) create(name, description, prompt, avatar string) (Companion, err
 			return err
 		}
 		id := uniqueID(idx)
-		idx.Companions[id] = Entry{File: file, Avatar: avatar}
+		idx.Companions[id] = Entry{File: file, Avatar: avatar, Hide: hide}
 		if err := commit(); err != nil {
 			_ = os.Remove(filepath.Join(dir, file))
 			return err
@@ -556,7 +571,7 @@ func (s *Store) edit(req SaveRequest, name, description, prompt string) (Compani
 			if id == "" {
 				id = uniqueID(idx)
 			}
-			idx.Companions[id] = Entry{File: newFile, Project: project, Avatar: req.Avatar}
+			idx.Companions[id] = Entry{File: newFile, Project: project, Avatar: req.Avatar, Hide: req.Hide}
 			if err := commit(); err != nil {
 				if newFile != file {
 					_ = os.Remove(filepath.Join(dir, newFile))

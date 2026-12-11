@@ -24,6 +24,7 @@ brandy-agent/internal/agent  TestAutoTitleRealPi  needs BRANDY_AGENT_INTEGRATION
 brandy-agent/internal/agent  TestAutoApprovalRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/agent  TestRefreshModelsRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/agent  TestDefaultModelPersistenceRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
+brandy-agent/internal/agent  TestCompanionHiddenSectionsRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/sessions  TestReadRealSession  needs a real pi session in BRANDY_AGENT_SESSION_FILE; skipped on every OS in CI
 brandy-agent/internal/sessions  TestListRealWorkspace  needs a real project in BRANDY_AGENT_WORKSPACE; skipped on every OS in CI
 

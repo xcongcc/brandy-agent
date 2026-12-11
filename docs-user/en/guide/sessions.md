@@ -48,7 +48,14 @@ To set an avatar, click **Choose avatar…** in the companion editor and select 
 
 Click the **Companions** heading to switch between the full list and compact icons. Companion chats stay in their project's session list alongside regular chats. Deleting a companion moves its file to the system Trash and leaves its chats in place; they stop using its role prompt on the next run.
 
-The role prompt is sent to the model as system context, not as a chat message. The pi session file records the companion ID, not the role prompt. The ID and the avatar are kept in `~/.brandy-agent/agent/companions.json`, so renaming a companion keeps its chats. If that file is damaged, brandy shows **Reset index**: the damaged file is kept as a backup, the companion files stay, and avatars must be chosen again. Outside brandy, pi itself does not load companion prompts; pi extensions that read agent files can use the personal ones.
+By default the role prompt is added after pi's own system prompt. Under **Leave out of the system prompt** in the companion editor you can check what chats with this companion should not send:
+
+- **pi's built-in prompt**: the coding assistant introduction (or your `SYSTEM.md`, which replaces it), the tool descriptions, the usage guidelines, and the pi documentation paths.
+- **Your and the project's content**: `APPEND_SYSTEM.md`, the `AGENTS.md` files, and the skill list.
+
+Check a group to leave out all of it, or single items under it. With the introduction left out, the role prompt takes its place, which suits a companion that is not a coding assistant. Tools and approvals work the same; a companion without the usage guidelines or the skill list only knows what its own role prompt says, and you can still run a skill with `/skill:name`. The choice applies from the companion's next reply, in existing chats too, and is kept on this computer: a project companion shared through version control does not carry it.
+
+The role prompt is sent to the model as system context, not as a chat message. The pi session file records the companion ID, not the role prompt. The ID, the avatar, and the left-out parts are kept in `~/.brandy-agent/agent/companions.json`, so renaming a companion keeps its chats. If that file is damaged, brandy shows **Reset index**: the damaged file is kept as a backup, the companion files stay, and avatars must be chosen again. Outside brandy, pi itself does not load companion prompts; pi extensions that read agent files can use the personal ones.
 
 ## Resume a session
 

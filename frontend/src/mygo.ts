@@ -80,6 +80,7 @@ export interface Companion {
   description: string;
   prompt: string;
   avatar: string;
+  hide: string[];
   scope: string;
   file: string;
   path: string;
@@ -125,6 +126,7 @@ export interface ContextBreakdown {
   tools: number;
   skills: number;
   project: number;
+  sections?: Record<string, number>;
 }
 
 export interface Cursor {
@@ -264,6 +266,7 @@ export interface Known {
   id: string;
   name: string;
   avatar: string;
+  hide: string[];
 }
 
 export type Language = string;
@@ -582,6 +585,7 @@ export interface SaveRequest {
   description: string;
   prompt: string;
   avatar: string;
+  hide: string[];
   cwd: string;
 }
 
