@@ -1,4 +1,4 @@
-import { isMyGo } from "mygo-runtime";
+import { Channel, isMyGo } from "mygo-runtime";
 
 import {
   Agent,
@@ -39,6 +39,10 @@ import {
   type SearchHit,
   type Snapshot as PiConfigSnapshot,
   type SessionInfo,
+  type SpeechChunk,
+  type SpeechRequest,
+  type SpeechResult,
+  type SpeechVoicesResult,
   type StartRequest,
   type Status,
   type Summary,
@@ -516,6 +520,26 @@ export const api = {
   async piConfigListModels(req: ListModelsRequest, signal: AbortSignal): Promise<ListModelsResult> {
     if (!insideShell && MOCK) return (await loadMock()).mockPiListModels(req, signal);
     return PiConfig.listModels.with({ signal })(req);
+  },
+  /**
+   * Speaks a text. Audio parts go to `onChunk` in order, all of them before
+   * the promise settles. Aborting the signal cancels the Go request, and the
+   * promise then rejects.
+   */
+  async speak(
+    req: SpeechRequest,
+    onChunk: (chunk: SpeechChunk) => void,
+    signal: AbortSignal,
+  ): Promise<SpeechResult> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSpeak(req, onChunk, signal);
+    if (!insideShell) return { problem: "network" };
+    return PiConfig.speak.with({ signal })(req, new Channel<SpeechChunk>(onChunk));
+  },
+  /** Lists the voices a speech service reports. Aborting the signal cancels the Go request. */
+  async speechVoices(req: SpeechRequest, signal: AbortSignal): Promise<SpeechVoicesResult> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSpeechVoices(req);
+    if (!insideShell) return { voices: [], problem: "network" };
+    return PiConfig.speechVoices.with({ signal })(req);
   },
   async piConfigSetDefaultModel(provider: string, model: string): Promise<void> {
     if (!insideShell) return;

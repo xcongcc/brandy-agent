@@ -1186,3 +1186,20 @@ and focus, and the diagram SVG intercepted the full-screen click.
 wait for the toolbar's computed `opacity` to reach `1` before clicking its
 full-screen button normally. Keep the download and full-screen assertions;
 do not force the click, sleep, or retry the test.
+
+### P-108 — mygo 0.10 closed a channel from the start when the call carried a signal
+**Evidence.** #288: the voice preview failed in the macOS window with
+`CallError: mygo: channel closed` for PCM and MP3 alike, while the speech
+service answered 200. `api.speak` calls `PiConfig.speak.with({ signal })`
+with a `Channel`. In mygo 0.10.0 a call with a signal got a context derived
+from the page's (`ipc.go`), and `newChannel` (`channel.go`) took any context
+that was not the page's own as a page that navigated away, so the channel
+started closed and the first `Send` failed. mygo 0.11 keeps the page's
+context apart from the call's and tests the combination
+(`TestChannelsOfACancelableCall`); the same change that fixed the preview
+upgraded mygo to 0.11.1. The unit tests mock the IPC boundary and the
+browser preview has no bridge, so only the desktop window showed it.
+**Rule.** A method that streams over a `*mygo.Channel` and is canceled with a
+signal needs mygo 0.11 or later. Check every new channel method in the
+desktop window before calling it done: no test in this repository runs the
+bridge.

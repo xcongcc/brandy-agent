@@ -58,6 +58,19 @@ Notifications controls system notifications when a background run finishes.
 
 **Generate session titles** is on by default. After the first reply in a new chat, the chat's model writes a short title. The first message and reply, up to 1,500 characters each, go to your provider once more, and that usage is not shown in the session's usage. Turn it off to keep the first message as the title. The switch applies to chats started after the change. See [Generated titles](/guide/sessions#generated-titles).
 
+## Voice
+
+Voice sets the speech service brandy uses to turn text into audio, and lets you hear it. Reading replies aloud in a chat is not available yet; this section is its setup.
+
+- **Speech service**: a custom provider from Models and providers that has a base URL, or **Another address** for a service that is not a model provider, such as one running on your computer.
+  - A provider uses its own base URL and key. The key is sent only to that provider's address.
+  - Another address takes a **Base URL** that includes `/v1` and, if the service needs a key, a **Key variable**: the name of an environment variable that holds the key, such as `TTS_API_KEY`. brandy does not store the key. Set the variable before starting brandy. Without a key variable the address must be on this computer (`localhost` or `127.0.0.1`).
+- **Speech model** and **Voice ID**: type them as the service names them. **Load voices** asks the service for its voices; many services have no such list, and you then type the voice ID.
+- **Speed**: 0.25 to 4; 1 is the normal speed.
+- **Preview voice** sends one short sentence with the settings shown, saved or not, and plays the answer. Click again to stop. The service may charge for it.
+- **Save voice settings** stores the section as a whole.
+
+The service must offer the OpenAI speech endpoint, `POST <base URL>/audio/speech`. See [Data, security, and privacy](/reference/data#what-goes-to-your-speech-service) for what is sent.
 ## Text and input
 
 Code font size affects:

@@ -8,6 +8,10 @@ import type {
   ListModelsRequest,
   ListModelsResult,
   Snapshot as PiConfigSnapshot,
+  SpeechChunk,
+  SpeechRequest,
+  SpeechResult,
+  SpeechVoicesResult,
   ThinkingOffResult,
 } from "../mygo";
 import { localeOf, type Locale } from "./i18n";
@@ -54,6 +58,7 @@ let settings: Settings = {
   uiFontSize: 14,
   sendOnEnter: true,
   language: "system",
+  speech: { enabled: false, speed: 1 },
 };
 
 /** What System resolves to in the preview: the browser's languages, as the shell reads the OS's. */
@@ -84,6 +89,7 @@ export function setMockPreferences(p: Preferences): void {
   if (policy) settings.permissions.policy = policy;
   if (typeof p.guardDisabled === "boolean") settings.permissions.disabled = p.guardDisabled;
   if (typeof p.guardForce === "boolean") settings.permissions.force = p.guardForce;
+  if (p.speech) settings.speech = { ...p.speech };
 }
 
 const mockModes = new Map<string, PermissionPolicy>();
@@ -495,6 +501,57 @@ export function mockPiListModels(
     });
   }
   return result({ models: MOCK_OPENAI_MODELS.map((id) => ({ id, ...MOCK_DECLARED[id] })) });
+}
+
+/** Checks a speech draft the way the Go side reports it; undefined when it would be sent. */
+function mockSpeechProblem(req: SpeechRequest): SpeechResult | undefined {
+  if (req.providerId) return undefined;
+  const base = req.baseUrl.trim();
+  if (!/^https?:\/\/[^/]/.test(base)) return { problem: "invalid_url" };
+  if (!req.keyEnv && !/^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(base)) {
+    return { problem: "key_required" };
+  }
+  if (base.includes("fail")) {
+    return { problem: "unauthorized", status: 401, detail: "Incorrect API key provided: •••" };
+  }
+  return undefined;
+}
+
+/** A half-second tone in three PCM parts, so the preview has something to play. */
+export async function mockSpeak(
+  req: SpeechRequest,
+  onChunk: (chunk: SpeechChunk) => void,
+  signal: AbortSignal,
+): Promise<SpeechResult> {
+  const problem = mockSpeechProblem(req);
+  if (problem) return problem;
+  if (!req.model.trim() || !req.voice.trim()) return { problem: "speech_incomplete" };
+  const rate = 24000;
+  const samples = new Int16Array(rate / 2);
+  for (let i = 0; i < samples.length; i++) {
+    const fade = Math.min(1, i / 600, (samples.length - i) / 600);
+    samples[i] = Math.round(Math.sin((i / rate) * 2 * Math.PI * 440) * 6000 * fade);
+  }
+  const bytes = new Uint8Array(samples.buffer);
+  onChunk({ format: "pcm", sampleRate: rate, data: "" });
+  const part = Math.ceil(bytes.length / 3 / 2) * 2;
+  for (let offset = 0; offset < bytes.length; offset += part) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    if (signal.aborted) throw signal.reason;
+    let binary = "";
+    for (const byte of bytes.subarray(offset, offset + part)) binary += String.fromCharCode(byte);
+    onChunk({ data: btoa(binary) });
+  }
+  return {};
+}
+
+export function mockSpeechVoices(req: SpeechRequest): Promise<SpeechVoicesResult> {
+  const problem = mockSpeechProblem(req);
+  if (problem) return Promise.resolve({ voices: [], ...problem });
+  if (req.baseUrl.includes("novoices")) {
+    return Promise.resolve({ voices: [], problem: "not_found", status: 404 });
+  }
+  return Promise.resolve({ voices: ["alloy", "nova", "yj", "bfy"] });
 }
 
 export function mockPiModels(): AvailableModel[] {

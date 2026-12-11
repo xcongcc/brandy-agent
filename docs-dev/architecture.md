@@ -399,7 +399,7 @@ Plan mode is a rule guard. Interpreter commands and unknown extension tools can 
 
 ## One-off model calls
 
-Go never calls a model (it resolves a provider key only to list a provider's models, see [Provider model list](#provider-model-list)) and pi's RPC has no completion command, so the bridge makes one-off model calls itself through `ctx.modelRegistry.streamSimple` (ADR-025). `callModelOnce` in `bridge.ts` is the only entry point:
+Go never calls a model in a conversation (it resolves a provider key only for the model list, the thinking-off check, and speech, see [Provider model list](#provider-model-list) and [Speech](#speech)) and pi's RPC has no completion command, so the bridge makes one-off model calls itself through `ctx.modelRegistry.streamSimple` (ADR-025). `callModelOnce` in `bridge.ts` is the only entry point:
 
 - It uses the session's current model, so the user's provider pays. Without a model or registry it returns `no_model` and makes no call.
 - One attempt, no retry. `cacheRetention: "none"`, a fresh `sessionId`, and for reasoning models `reasoning: "minimal"` with 1,536 extra output tokens.
@@ -429,6 +429,18 @@ The AI check of the Auto permission mode is its second user; see [Approvals and 
 - Declared parameters (`listparams.go`, ADR-028 amendment): each listed model carries the `contextWindow`, `maxTokens`, `reasoning`, and input modalities its item declares. For the numbers and the reasoning flag, the first present, non-`null` name wins; invalid values stay unset and add an `issues` entry (field, key path, code, JSON number text), and `maxTokens` above `contextWindow` is dropped with `exceeds_context`. For input, `modalities.input` and then `architecture.input_modalities` are read: a list is the final declaration and keeps only `text`/`image`, another shape is skipped, and `supports_vision: true` applies only when neither is a list. Items are decoded with `json.Number`, so huge or fractional numbers are judged on their exact text.
 - Answers are problem codes (`ListModelsResult.problem`) with an HTTP status, a hint, and a `detail`: the provider's own JSON error message, redacted and cut to 300 characters, or a variable name. Raw Go errors and URLs are never returned; nothing on this path is logged.
 
+## Speech
+
+Settings → Voice previews a speech service through `PiConfig.Speak` (`internal/piconf/speech.go`, ADR-034). Go sends `POST <base>/audio/speech`; the page gets audio, never the key.
+
+- Connection: a `models.json` provider is planned by `planList` as a model-list request, so the stored key, `headers`, and `authHeader` go only to the stored origin; `anthropic-messages` is `unsupported_api`, a missing entry `provider_missing`. A separate address resolves `${NAME}` for the variable named in the request, and needs one unless its host is `localhost` or a loopback IP (`key_required`). A value that is not a variable name is an error, not a problem code. Proxy, TLS, redirects, and redaction are the model list's.
+- Request: `model`, `voice`, `input`, `response_format: "pcm"`, and `speed` unless it is 1. Text is 1 to 4,096 characters.
+- Audio: `SpeechChunk` values on a `mygo.Channel`; `[]byte` crosses as base64. The first chunk names the format and the sample rate (24 kHz, or the 8 to 48 kHz rate the `Content-Type` declares). PCM chunks hold whole 16-bit samples. MP3 or WAV, recognised by type or by a `RIFF` or `ID3` header, arrives as one chunk of at most 8 MiB.
+- Limits: 30 s to headers, 15 s per read (stopped while a chunk is being sent), ten minutes of PCM. The channel waits while the page holds more than 1 MiB. Closing it or aborting the call cancels the request context; the two together need mygo 0.11 (P-108).
+- Page: `SpeechPlayer` (`frontend/src/lib/speech-player.ts`) is created inside the click, queues PCM parts back to back on one `AudioContext`, and decodes a file with `decodeAudioData`. `playSpeech` (`lib/speech.ts`) feeds it and resolves when the audio has played.
+- `SpeechVoices` reads `GET <base>/audio/voices`: an array, or an object whose `voices`, `custom`, and `data` arrays are joined in that order without repeats (codec.cpp lists built-in speakers in `voices` and registered voices in `custom`, repeated in `data`), of names or objects with `id`, `voice_id`, or `name`; the endpoint is optional and a failure leaves the voice a typed ID.
+- The choices are `speech` in `settings.json` (`settings.Speech`): `providerId` or `baseUrl` with `keyEnv`, `model`, `voice`, `speed` (0.25 to 4), and `enabled`, which nothing reads yet. `Normalize` trims them, refuses a `keyEnv` that is not a variable name, and returns an out-of-range speed to 1.
+
 ## Security boundaries
 
 - Project trust controls whether project resources load and whether brandy runs Git in the project.
@@ -438,7 +450,7 @@ The AI check of the Auto permission mode is its second user; see [Approvals and 
 
 Other facts:
 
-- Only pi stores credentials. Go resolves a custom provider's key in memory only for the model list, on the user's request; besides the update check, that is the only request Go sends.
+- Only pi stores credentials. Go resolves a custom provider's key in memory only for requests the user starts: the model list, the thinking-off check, and speech; besides the update check, Go sends no other request.
 - Diagnostics contains no prompts or session content.
 - File preview and untracked diff resolve symlinks and check the workspace boundary.
 - Markdown remote images load directly. ADR-019 records this tradeoff.

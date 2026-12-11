@@ -398,7 +398,7 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 
 ## 一次性模型调用
 
-Go 从不调用模型（只在列出提供商的模型时解析提供商密钥，见[提供商模型列表](#提供商模型列表)），pi 的 RPC 也没有补全命令，所以一次性模型调用由 bridge 通过 `ctx.modelRegistry.streamSimple` 发起（ADR-025）。`bridge.ts` 的 `callModelOnce` 是唯一入口：
+Go 从不在会话中调用模型（只为模型列表、关闭思考检测和语音合成解析提供商密钥，见[提供商模型列表](#提供商模型列表)和[语音合成](#语音合成)），pi 的 RPC 也没有补全命令，所以一次性模型调用由 bridge 通过 `ctx.modelRegistry.streamSimple` 发起（ADR-025）。`bridge.ts` 的 `callModelOnce` 是唯一入口：
 
 - 使用会话当前的模型，费用由用户的提供商承担。没有模型或模型注册表时返回 `no_model`，不发请求。
 - 只请求一次，不重试。`cacheRetention: "none"`，每次新的 `sessionId`；推理模型用 `reasoning: "minimal"`，并多给 1,536 个输出 token。
@@ -428,6 +428,18 @@ Go 从不调用模型（只在列出提供商的模型时解析提供商密钥�
 - 声明的参数（`listparams.go`，ADR-028 修订）：每个列出的模型带上条目声明的 `contextWindow`、`maxTokens`、`reasoning` 和输入模态。数字和推理标记取第一个存在且不为 `null` 的字段；无效值不设置，并在 `issues` 中加一条（字段、键路径、代码、JSON 数字文本）；`maxTokens` 大于 `contextWindow` 时丢弃并记为 `exceeds_context`。输入模态依次读 `modalities.input` 和 `architecture.input_modalities`：列表就是最终声明，只保留 `text`/`image`；其他形状跳过；两者都不是列表时 `supports_vision: true` 才生效。条目用 `json.Number` 解码，过大或带小数的数字按原文判断。
 - 结果是问题代码（`ListModelsResult.problem`），附 HTTP 状态、提示和 `detail`：提供商自己的 JSON 错误信息（脱敏并截断到 300 个字符）或变量名。从不返回原始 Go 错误和 URL；这条路径不写日志。
 
+## 语音合成
+
+「设置 → 语音」通过 `PiConfig.Speak`（`internal/piconf/speech.go`，ADR-034）试听语音服务。请求由 Go 发往 `POST <base>/audio/speech`；页面只拿到音频，拿不到密钥。
+
+- 连接：`models.json` 中的提供商由 `planList` 按模型列表请求处理，已存的密钥、`headers` 和 `authHeader` 只发往已存的源；`anthropic-messages` 返回 `unsupported_api`，条目不存在返回 `provider_missing`。独立地址按 `${NAME}` 读取请求中指定的变量；除非主机是 `localhost` 或回环 IP，否则必须指定（`key_required`）。不是变量名的值直接报错，不是问题代码。代理、TLS、重定向和脱敏与模型列表相同。
+- 请求：`model`、`voice`、`input`、`response_format: "pcm"`，语速不为 1 时带 `speed`。文字为 1 到 4,096 个字符。
+- 音频：`mygo.Channel` 上的 `SpeechChunk`，`[]byte` 以 base64 传输。第一块给出格式和采样率（24 kHz，或 `Content-Type` 声明的 8 到 48 kHz）。PCM 块都是完整的 16 位采样。按类型或 `RIFF`、`ID3` 文件头识别出的 MP3、WAV 作为一整块到达，最大 8 MiB。
+- 限制：响应头 30 秒，每次读取 15 秒（发送数据块期间暂停），PCM 十分钟。页面积压超过 1 MiB 时通道等待。关闭通道或中止调用会取消请求的 context；两者并用需要 mygo 0.11（P-108）。
+- 页面：`SpeechPlayer`（`frontend/src/lib/speech-player.ts`）在点击事件中创建，在同一个 `AudioContext` 上首尾相接地排入 PCM，并用 `decodeAudioData` 解码文件。`playSpeech`（`lib/speech.ts`）向它供数据，音频播完后完成。
+- `SpeechVoices` 读取 `GET <base>/audio/voices`：数组，或对象中的 `voices`、`custom`、`data` 数组，按此顺序合并并去重（codec.cpp 在 `voices` 中列内置说话人，在 `custom` 中列已注册音色，并在 `data` 中重复后者）；元素为名称，或带 `id`、`voice_id`、`name` 的对象；这个接口是可选的，失败时音色手动输入。
+- 选项存在 `settings.json` 的 `speech` 中（`settings.Speech`）：`providerId`，或 `baseUrl` 加 `keyEnv`，以及 `model`、`voice`、`speed`（0.25 到 4）和目前尚无读取方的 `enabled`。`Normalize` 去除首尾空白，拒绝不是变量名的 `keyEnv`，并把越界的语速恢复为 1。
+
 ## 安全边界
 
 - 项目信任控制项目资源是否加载，以及 brandy 是否在项目中运行 Git。
@@ -437,7 +449,7 @@ Go 从不调用模型（只在列出提供商的模型时解析提供商密钥�
 
 其他事实：
 
-- 凭据只由 pi 保存。Go 只在用户请求获取模型列表时在内存中解析自定义提供商的密钥；除更新检查外，这是 Go 发出的唯一网络请求。
+- 凭据只由 pi 保存。Go 只为用户发起的请求在内存中解析自定义提供商的密钥：获取模型列表、关闭思考检测和语音合成；除更新检查外，Go 不发出其他网络请求。
 - 诊断不包含 prompt 或会话内容。
 - 文件预览和未跟踪 diff 会解析符号链接，并检查工作区边界。
 - Markdown 远程图片会直接加载，ADR-019 记录了这个取舍。

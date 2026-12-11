@@ -29,6 +29,9 @@ In Auto permission mode, each tool call that the built-in checks flag, and that 
 
 When you click **Fetch models** for a custom provider, brandy sends one request from your computer to the provider's model-list address, with the key from the form or the key stored for that host. It sends no conversation content and keeps nothing from the answer except the IDs, names, and declared context window, maximum output, and reasoning of the models you add. See [Fetch a provider's models](/guide/models#fetch-models).
 
+## What goes to your speech service
+
+When you click **Preview voice** in Settings → Voice, brandy sends one request from your computer to the speech service you chose: the sample sentence, the model, the voice, and the speed. No conversation content is sent. A provider's key goes only to that provider's address; for another address, brandy reads the key from the environment variable you named and does not store it. The audio is played and not saved. The service may bill the request, and that usage is not shown in a session's usage. See [Voice](/guide/settings#voice).
 ## Settings file
 
 If the app settings file is malformed, brandy saves its bytes next to it as `settings.json.corrupt-<time>`. At startup it uses defaults; during an open session it keeps the current settings in memory. If the file cannot be read, brandy does not overwrite it. See [Settings](/guide/settings) for reset and restore steps.
