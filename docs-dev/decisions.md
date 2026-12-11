@@ -1485,8 +1485,9 @@ samples. A service that answers with MP3 or WAV instead, by type or by a
 `RIFF` or `ID3` header under a generic type, is read whole and decoded by
 the page. Limits: 4,096 characters of text, 30 s to response headers, 15 s
 for each read (the timer stops while the page takes a chunk), ten minutes
-of PCM, 8 MiB of encoded audio. Closing the channel, aborting the call, or
-closing the window cancels the request. `PiConfig.SpeechVoices` asks `GET
+of PCM, 8 MiB of encoded audio. The page cancels the request by closing
+the channel; closing the window does the same. The call carries no abort
+signal, because mygo 0.10 starts a channel closed when it does (P-108). `PiConfig.SpeechVoices` asks `GET
 <base>/audio/voices`, which is not part of the OpenAI API: any failure
 leaves the voice a typed ID. The non-secret choices (service, model, voice,
 speed) are `speech` in brandy's `settings.json`; they need no schema

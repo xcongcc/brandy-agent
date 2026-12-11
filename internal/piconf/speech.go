@@ -419,10 +419,13 @@ func speechFormat(contentType string) (string, int) {
 	return "", 0
 }
 
-// parseVoices reads a voice list: a top-level array or an object with a
-// "voices" or "data" array, whose items are names or objects with an "id",
-// "voice_id", or "name". Names that are too long, hold control characters,
-// or echo a secret are dropped.
+// parseVoices reads a voice list: a top-level array, or an object whose
+// "voices", "custom", and "data" arrays are read in that order and joined.
+// codec.cpp lists built-in speakers in "voices" and registered ones in
+// "custom", with "data" repeating the latter; other services use one of the
+// three. Items are names or objects with an "id", "voice_id", or "name".
+// Names that are too long, hold control characters, echo a secret, or repeat
+// are dropped. An object with none of the arrays is not a voice list.
 func parseVoices(body []byte, plan *listPlan) ([]string, bool) {
 	var root any
 	if json.Unmarshal(bytes.TrimSpace(body), &root) != nil {
@@ -431,10 +434,14 @@ func parseVoices(body []byte, plan *listPlan) ([]string, bool) {
 	items, ok := root.([]any)
 	if !ok {
 		object, _ := root.(map[string]any)
-		if items, ok = object["voices"].([]any); !ok {
-			if items, ok = object["data"].([]any); !ok {
-				return nil, false
+		for _, key := range []string{"voices", "custom", "data"} {
+			if list, isList := object[key].([]any); isList {
+				items = append(items, list...)
+				ok = true
 			}
+		}
+		if !ok {
+			return nil, false
 		}
 	}
 	voices := []string{}

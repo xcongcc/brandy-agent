@@ -484,3 +484,8 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-107：下载后 Markdown 工具栏可能隐藏
 **证据。** #219：Chrome 冒烟测试偶尔在 Mermaid MMD 文件下载成功后失败。下载菜单关闭时，工具栏失去悬停和焦点，图表 SVG 拦截了全屏点击。
 **规则。** 下载菜单关闭后，显式将鼠标悬停在图表上，等待工具栏计算后的 `opacity` 达到 `1`，再正常点击全屏按钮。保留下载和全屏断言；不得强制点击、固定等待或重试测试。
+
+### P-108：调用带取消信号时，mygo 通道一创建就是关闭的
+**证据。** #288：在 macOS 窗口中试听失败，PCM 和 MP3 都报 `CallError: mygo: channel closed`，而语音服务返回了 200。`api.speak` 用 `PiConfig.speak.with({ signal })` 并传入了 `Channel`。在 mygo 0.10.0 中，带信号的调用会得到一个由页面 context 派生的 context（`ipc.go`），而 `newChannel`（`channel.go`）把任何不是页面自身的 context 都当作页面已导航离开，于是通道一开始就是关闭的，第一次 `Send` 就失败。单元测试模拟了 IPC 边界，浏览器预览没有 bridge，所以只有桌面窗口能暴露这个问题。
+mygo 0.11 把页面的 context 与调用的 context 分开保存，已没有这个问题。
+**规则。** 应用仍在 mygo 0.10 上时，带 `*mygo.Channel` 参数的绑定方法调用时不使用 `.with({ signal })`。取消时关闭通道，这会取消方法的 context。语音调用一旦传入调用选项，`lib/api.speak.test.ts` 就会失败。每个新的通道方法都要在桌面窗口中验证后才算完成。

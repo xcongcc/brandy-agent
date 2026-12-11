@@ -523,7 +523,8 @@ export const api = {
   },
   /**
    * Speaks a text. Audio parts go to `onChunk` in order, all of them before
-   * the promise settles. Aborting the signal cancels the Go request.
+   * the promise settles. Aborting the signal cancels the Go request, and the
+   * promise then rejects.
    */
   async speak(
     req: SpeechRequest,
@@ -532,7 +533,18 @@ export const api = {
   ): Promise<SpeechResult> {
     if (!insideShell && MOCK) return (await loadMock()).mockSpeak(req, onChunk, signal);
     if (!insideShell) return { problem: "network" };
-    return PiConfig.speak.with({ signal })(req, new Channel<SpeechChunk>(onChunk));
+    // A streamed call is canceled by closing its channel, which cancels the
+    // Go context. It must not also carry the signal: mygo 0.10 then starts
+    // the channel closed and every chunk fails (P-108).
+    if (signal.aborted) throw signal.reason;
+    const channel = new Channel<SpeechChunk>(onChunk);
+    const stop = () => channel.close();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await PiConfig.speak(req, channel);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
   },
   /** Lists the voices a speech service reports. Aborting the signal cancels the Go request. */
   async speechVoices(req: SpeechRequest, signal: AbortSignal): Promise<SpeechVoicesResult> {

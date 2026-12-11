@@ -361,6 +361,11 @@ func TestSpeechVoices(t *testing.T) {
 		{"names", `["yj","bfy","yj"," "]`, []string{"yj", "bfy"}},
 		{"voices of objects", `{"voices":[{"id":"alloy"},{"voice_id":"v2"},{"name":"Nova"},{"other":1}]}`, []string{"alloy", "v2", "Nova"}},
 		{"data", `{"data":[{"id":"a"}]}`, []string{"a"}},
+		{"codec.cpp: no built-in speakers, registered voices, and their alias",
+			`{"voices":[],"custom":[{"id":"yj","name":"YJ"},{"id":"bfy"}],"data":[{"id":"yj"},{"id":"bfy"},{"id":"whisper"}]}`,
+			[]string{"yj", "bfy", "whisper"}},
+		{"built-in and registered voices", `{"voices":["alloy"],"custom":[{"id":"mine"}]}`, []string{"alloy", "mine"}},
+		{"an empty list is still a list", `{"voices":[]}`, nil},
 		{"an echoed key is dropped", `["ok","tts-secret-value-0123456789"]`, []string{"ok"}},
 	} {
 		reply = tc.reply
