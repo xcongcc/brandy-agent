@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Speech, SpeechChunk, SpeechRequest, SpeechResult } from "../mygo";
+import type {
+  Speech,
+  SpeechChunk,
+  SpeechRequest,
+  SpeechResult,
+  SpeechSessionResult,
+} from "../mygo";
 import type { SpeechPlayer } from "./speech-player";
 
 type Call = {
@@ -14,6 +20,11 @@ type Call = {
 const mocks = vi.hoisted(() => ({
   calls: [] as Call[],
   toast: { error: vi.fn() },
+  /** What the service answers when asked for a voice session. */
+  session: { id: "", supported: false } as SpeechSessionResult,
+  failOpen: false,
+  opened: [] as SpeechRequest[],
+  closed: [] as SpeechRequest[],
 }));
 vi.mock("./api", () => ({
   api: {
@@ -21,6 +32,14 @@ vi.mock("./api", () => ({
       new Promise<SpeechResult>((resolve, reject) => {
         mocks.calls.push({ req, onChunk, signal, resolve, reject });
       }),
+    speechSessionOpen: (req: SpeechRequest) => {
+      mocks.opened.push(req);
+      return mocks.failOpen ? Promise.reject(new Error("offline")) : Promise.resolve(mocks.session);
+    },
+    speechSessionClose: (req: SpeechRequest) => {
+      mocks.closed.push(req);
+      return Promise.resolve();
+    },
   },
 }));
 vi.mock("./toast", () => ({ toast: mocks.toast }));
@@ -98,7 +117,7 @@ const speech: Speech = {
 const long = `${"a".repeat(499)}. ${"b".repeat(499)}. ${"c".repeat(20)}.`;
 
 const tick = async () => {
-  for (let i = 0; i < 6; i++) await Promise.resolve();
+  for (let i = 0; i < 12; i++) await Promise.resolve();
 };
 
 /** Answers the pending request with two PCM bytes. */
@@ -116,6 +135,10 @@ beforeEach(async () => {
   players = [];
   mocks.calls.length = 0;
   mocks.toast.error.mockReset();
+  mocks.session = { id: "", supported: false };
+  mocks.failOpen = false;
+  mocks.opened.length = 0;
+  mocks.closed.length = 0;
   resetReadAloudForTest(createPlayer);
 });
 
@@ -370,6 +393,168 @@ describe("readAloud", () => {
       await tick();
       expect(players[1]!.queued).toEqual(["file:7,8"]);
       expect(mocks.calls).toHaveLength(0);
+    });
+  });
+
+  describe("voice session", () => {
+    /** Three turns: 80 wide characters fill one. */
+    const reply = `${"\u4e00".repeat(79)}。${"\u4e8c".repeat(79)}。${"\u4e09".repeat(10)}。`;
+    const withSession = () => {
+      mocks.session = { id: "tts_1", supported: true };
+      readAloud.configure(speech);
+    };
+
+    it("reads the parts as turns of one session, sized for a turn, and closes it", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(mocks.opened).toHaveLength(1);
+      expect(mocks.opened[0]!.voice).toBe("v");
+      expect(mocks.calls[0]!.req).toMatchObject({
+        session: "tts_1",
+        text: `${"\u4e00".repeat(79)}。`,
+      });
+      await answer(mocks.calls[0]!, 1);
+      players[0]!.reach[0]!.done();
+      await tick();
+      expect(mocks.calls[1]!.req).toMatchObject({
+        session: "tts_1",
+        text: `${"\u4e8c".repeat(79)}。`,
+      });
+      await answer(mocks.calls[1]!, 2);
+      players[0]!.reach[1]!.done();
+      await tick();
+      await answer(mocks.calls[2]!, 3);
+      expect(mocks.closed).toHaveLength(0);
+      players[0]!.finished!();
+      await tick();
+      expect(mocks.opened).toHaveLength(1);
+      expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
+      expect(readAloud.snapshot().phase).toBe("idle");
+    });
+
+    it("closes the session when the read is stopped", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      readAloud.stop();
+      mocks.calls[0]!.reject(new Error("aborted"));
+      await tick();
+      expect(mocks.calls[0]!.signal.aborted).toBe(true);
+      expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
+      expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    it("closes a session that opened after the read was stopped", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      readAloud.stop();
+      await tick();
+      expect(mocks.calls).toHaveLength(0);
+      expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
+    });
+
+    it("reads statelessly, in the usual parts, when the service has no sessions, and does not ask again", async () => {
+      readAloud.configure(speech);
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(mocks.calls[0]!.req.session).toBeUndefined();
+      expect(mocks.calls[0]!.req.text).toBe(`${"a".repeat(499)}.`);
+      readAloud.stop();
+      await tick();
+      readAloud.toggle("m2", long);
+      await tick();
+      expect(mocks.opened).toHaveLength(1);
+      expect(mocks.closed).toHaveLength(0);
+
+      // Changed settings may name another service.
+      readAloud.configure({ ...speech, baseUrl: "http://127.0.0.1:2/v1" });
+      readAloud.toggle("m3", long);
+      await tick();
+      expect(mocks.opened).toHaveLength(2);
+    });
+
+    it("asks again next time when a session could not be opened", async () => {
+      mocks.failOpen = true;
+      readAloud.configure(speech);
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(mocks.calls[0]!.req.session).toBeUndefined();
+      readAloud.stop();
+      await tick();
+      mocks.session = { id: "", supported: true }; // the limit of sessions was reached
+      mocks.failOpen = false;
+      readAloud.toggle("m2", long);
+      await tick();
+      readAloud.stop();
+      await tick();
+      readAloud.toggle("m3", long);
+      await tick();
+      expect(mocks.opened).toHaveLength(3);
+      expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    it("reads a turn the session refused, and the rest, statelessly", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      mocks.calls[0]!.resolve({ problem: "speech_session", status: 500, detail: "full context" });
+      await tick();
+      expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
+      expect(mocks.calls).toHaveLength(2);
+      expect(mocks.calls[1]!.req.session).toBeUndefined();
+      expect(mocks.calls[1]!.req.text).toBe(mocks.calls[0]!.req.text);
+      await answer(mocks.calls[1]!, 1);
+      players[0]!.reach[0]!.done();
+      await tick();
+      expect(mocks.calls[2]!.req.session).toBeUndefined();
+      expect(mocks.toast.error).not.toHaveBeenCalled();
+      readAloud.stop();
+      await tick();
+      expect(mocks.closed).toHaveLength(1);
+    });
+
+    it("stops with a message when a turn fails after its audio began", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      const call = mocks.calls[0]!;
+      call.onChunk({ format: "pcm", sampleRate: 24000, data: "" });
+      call.onChunk({ data: btoa(String.fromCharCode(1, 0)) });
+      call.resolve({ problem: "speech_session" });
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+      expect(mocks.toast.error).toHaveBeenCalledTimes(1);
+      expect(mocks.toast.error.mock.calls[0]![1]).toEqual({
+        description: "The speech service stopped partway through.",
+      });
+      expect(readAloud.snapshot().phase).toBe("idle");
+      expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
+    });
+
+    it("replays kept turns without a session, and opens one only for a missing turn", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      await answer(mocks.calls[0]!, 1);
+      readAloud.stop();
+      mocks.calls[1]?.reject(new Error("aborted"));
+      await tick();
+      mocks.opened.length = 0;
+      mocks.closed.length = 0;
+      mocks.calls.length = 0;
+
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(players[1]!.queued).toEqual(["pcm:1,0"]);
+      expect(mocks.opened).toHaveLength(0);
+      players[1]!.reach[0]!.done();
+      await tick();
+      expect(mocks.opened).toHaveLength(1);
+      expect(mocks.calls[0]!.req).toMatchObject({
+        session: "tts_1",
+        text: `${"\u4e8c".repeat(79)}。`,
+      });
     });
   });
 

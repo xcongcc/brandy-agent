@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { speechChunks, speechText } from "./speech-text";
+import { SESSION_CHUNK_COST, SESSION_WIDE_COST, speechChunks, speechText } from "./speech-text";
 
 describe("speechText", () => {
   it("keeps prose and drops Markdown marks", () => {
@@ -113,5 +113,29 @@ describe("speechChunks", () => {
       expect(part.length).toBeLessThanOrEqual(5);
       expect(part).not.toMatch(/[\ud800-\udbff]$/);
     }
+  });
+
+  it("counts a wide character as several when given a cost", () => {
+    const cost = (part: string) =>
+      Array.from(part).reduce((sum, ch) => sum + (/[\u4e00-\u9fff。，]/.test(ch) ? 3 : 1), 0);
+    // Wide text: a third as many characters fit.
+    expect(speechChunks("一二三。四五六。七八九。", 24, 3)).toEqual([
+      "一二三。四五六。",
+      "七八九。",
+    ]);
+    // Other text is unchanged by the cost of a wide character.
+    expect(speechChunks("One two. Three four! Five six? Seven.", 22, 3)).toEqual(
+      speechChunks("One two. Three four! Five six? Seven.", 22),
+    );
+    // Mixed, with no place to cut: still within the cost.
+    const parts = speechChunks("中文English混排没有标点".repeat(20), 30, 3);
+    expect(parts.join("")).toBe("中文English混排没有标点".repeat(20));
+    for (const part of parts) expect(cost(part)).toBeLessThanOrEqual(30);
+  });
+
+  it("sizes a session turn at 80 wide characters or 240 others", () => {
+    const turn = (text: string) => speechChunks(text, SESSION_CHUNK_COST, SESSION_WIDE_COST);
+    expect(turn("字".repeat(200)).map((part) => part.length)).toEqual([80, 80, 40]);
+    expect(turn("a".repeat(500)).map((part) => part.length)).toEqual([240, 240, 20]);
   });
 });
