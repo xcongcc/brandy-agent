@@ -1,11 +1,12 @@
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
-import { Check } from "lucide-react";
+import { Check, Minus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
 
 export function Checkbox({
   checked,
+  indeterminate,
   onCheckedChange,
   disabled,
   className,
@@ -13,6 +14,8 @@ export function Checkbox({
   tabIndex,
 }: {
   checked: boolean;
+  /** Some, not all, of the choices it stands for are checked. */
+  indeterminate?: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   className?: string;
@@ -23,17 +26,18 @@ export function Checkbox({
   return (
     <CheckboxPrimitive.Root
       checked={checked}
+      indeterminate={indeterminate}
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       aria-label={ariaLabel}
       {...(tabIndex !== undefined && { tabIndex })}
       className={cn(
-        "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-control bg-canvas text-brand-fg transition-colors data-checked:border-brand data-checked:bg-brand disabled:opacity-40",
+        "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-control bg-canvas text-brand-fg transition-colors data-checked:border-brand data-checked:bg-brand data-indeterminate:border-brand data-indeterminate:bg-brand disabled:opacity-40",
         className,
       )}
     >
       <CheckboxPrimitive.Indicator className="data-unchecked:hidden">
-        <Check size={10} strokeWidth={3} />
+        {indeterminate ? <Minus size={10} strokeWidth={3} /> : <Check size={10} strokeWidth={3} />}
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   );
@@ -42,6 +46,7 @@ export function Checkbox({
 /** A checkbox with its label in one row; a click anywhere in the row toggles it. */
 export function CheckboxField({
   checked,
+  indeterminate,
   onCheckedChange,
   disabled,
   className,
@@ -50,6 +55,7 @@ export function CheckboxField({
   children,
 }: {
   checked: boolean;
+  indeterminate?: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   className?: string;
@@ -69,6 +75,7 @@ export function CheckboxField({
     >
       <Checkbox
         checked={checked}
+        indeterminate={indeterminate}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
         ariaLabel={ariaLabel}

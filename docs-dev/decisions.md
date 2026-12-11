@@ -1268,7 +1268,8 @@ pi's ecosystem and subagent extensions), and load only in a trusted project; the
 directory is a trust resource. brandy does not read terminal pi's `~/.pi/agent/agents` or
 `~/.agents/agents`, in line with not importing terminal pi configuration.
 brandy applies `name`, `description`, and the body; it keeps `model`,
-`tools`, and other keys but does not apply them. It always writes
+`tools`, and other keys but does not apply them (the per-companion choice
+of hidden pi prompt sections is kept in the index, see ADR-033). It always writes
 `description`, empty if needed, so pi's extension does not skip the file.
 The UUID and the avatar stay in brandy's index `companions.json`, because a
 file name and `name` can change. The frontmatter is parsed with
@@ -1454,3 +1455,48 @@ of hosts and their formats in brandy (a second copy of pi's knowledge that
 misses gateways and self-hosted servers); a format selector in the provider
 form (every user would have to know their endpoint's switch); hide thinking
 blocks in the transcript (the model still thinks and is billed for it).
+
+## ADR-033 — A companion can leave pi's prompt sections out
+
+**Context.** A companion's role prompt was only appended after pi's system
+prompt. The model was first told it is a coding assistant running inside pi,
+then given pi's tool notes, rules, and documentation paths, `APPEND_SYSTEM.md`,
+the `AGENTS.md` files, and the skill list. For a companion that is not a
+coding role (a translator, a writing partner) these contradict or dilute the
+role prompt (#287). pi 1.6 and 1.7 build the prompt from named sections, and a
+`context_with_system` handler's result is the request as sent, so sections can
+be removed without a pi change. ADR-029 applied nothing but the name,
+description, and body of a companion file.
+
+**Decision.** A companion's index entry holds `hide`, a list of pi section
+names: `preamble`, `tools`, `rules`, `docs`, `addendum`, `project_context`,
+and `skills`. The editor shows them as two groups, pi's built-in prompt and
+the user's and project's content, each with one checkbox per section. The
+default hides nothing. The bridge reads the list with the role prompt at
+`before_agent_start` and, in `context_with_system`, removes those sections
+from every system message of the request; a hidden `preamble` is replaced by
+the role prompt. Nothing pi persists changes, so the setting applies from the
+next run and can be undone. The working directory, the plan section, and
+sections other extensions add cannot be hidden. The list lives in the index,
+not the file's frontmatter: the bridge already reads the index on every run
+and does not parse YAML, and the index belongs to the user, so a project's
+file cannot switch off the user's own `AGENTS.md` or `APPEND_SYSTEM.md`.
+
+**Consequences.** Tools stay declared to the provider and approvals and plan
+mode are unchanged, but a companion without `rules` or `skills` gets no usage
+guidance and does not know which skills exist unless its own prompt says so;
+`/skill:name` still works. Hiding `preamble` also hides a personal or project
+`SYSTEM.md`, which is that section. A project companion's setting is not
+shared through version control; each user sets it. The session file still
+records every section, so the context panel subtracts the hidden ones from
+its estimate. An extension that replaces the whole system prompt still wins.
+The section names are pi's: a pi release that renames one leaves that
+checkbox without effect until brandy follows, which the real pi test reports.
+
+**Alternatives.** One switch that drops everything (the owner wanted to keep,
+for example, `AGENTS.md` while dropping pi's introduction); a frontmatter key
+(travels with the file, but needs YAML parsing in the bridge, a wider `Edit`,
+and lets a project file hide the user's content); changing
+`before_agent_start` sections (pi would persist the result, and turning the
+setting off could not restore old sessions); a custom `SYSTEM.md` per
+companion (pi reads one per profile and project, not per chat).

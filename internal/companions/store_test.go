@@ -414,3 +414,51 @@ func TestUnreadableIndexIsNeverReset(t *testing.T) {
 		t.Fatalf("newer index: %+v", list)
 	}
 }
+
+func TestSaveKeepsHiddenSectionsInTheIndex(t *testing.T) {
+	f := newFixture(t)
+	created, err := f.store.Save(SaveRequest{Name: "Translator", Prompt: "Translate.", Hide: []string{"skills", "preamble", "skills"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Once each, in pi's order.
+	if want := []string{"preamble", "skills"}; !slices.Equal(created.Hide, want) {
+		t.Fatalf("created hide = %v, want %v", created.Hide, want)
+	}
+	if data := mustRead(t, created.Path); bytes.Contains(data, []byte("hide")) {
+		t.Fatalf("the setting was written to the companion file:\n%s", data)
+	}
+	list := f.store.List("")
+	if !slices.Equal(list.Companions[0].Hide, created.Hide) || !slices.Equal(list.Known[0].Hide, created.Hide) {
+		t.Fatalf("list = %+v, known = %+v", list.Companions[0], list.Known[0])
+	}
+
+	if _, err := f.store.Save(SaveRequest{ID: created.ID, Revision: created.Revision, Name: "Translator", Prompt: "Translate.", Hide: []string{"cwd"}}); err == nil {
+		t.Fatal("a section that cannot be hidden was saved")
+	}
+	// A rename keeps the list it is saved with; an empty list shows every section again.
+	renamed, err := f.store.Save(SaveRequest{ID: created.ID, Revision: created.Revision, Name: "Interpreter", Prompt: "Translate.", Hide: []string{"docs"}})
+	if err != nil || !slices.Equal(renamed.Hide, []string{"docs"}) {
+		t.Fatalf("renamed = %+v, %v", renamed, err)
+	}
+	cleared, err := f.store.Save(SaveRequest{ID: created.ID, Revision: renamed.Revision, Name: "Interpreter", Prompt: "Translate."})
+	if err != nil || cleared.Hide == nil || len(cleared.Hide) != 0 {
+		t.Fatalf("cleared = %+v, %v", cleared, err)
+	}
+	if data := mustRead(t, f.store.IndexPath()); bytes.Contains(data, []byte("hide")) {
+		t.Fatalf("an empty list was written:\n%s", data)
+	}
+}
+
+func TestIndexIgnoresUnknownHiddenSections(t *testing.T) {
+	f := newFixture(t)
+	created, err := f.store.Save(SaveRequest{Name: "Translator", Prompt: "Translate."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.store.IndexPath(), `{"version":1,"companions":{"`+created.ID+`":{"file":"translator.md","hide":["later_section","rules"]}}}`)
+	list := f.store.List("")
+	if list.IndexError != "" || !slices.Equal(list.Companions[0].Hide, []string{"rules"}) {
+		t.Fatalf("list = %+v", list)
+	}
+}

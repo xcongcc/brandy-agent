@@ -15,7 +15,7 @@ vi.mock("./toast", () => ({ toast: { error: vi.fn() } }));
 function list(name: string): List {
   return {
     companions: [],
-    known: [{ id: name, name, avatar: "" }],
+    known: [{ id: name, name, avatar: "", hide: [] }],
     issues: [],
     userDir: "/u",
     projectHidden: false,
@@ -93,6 +93,7 @@ describe("useCompanionList", () => {
 describe("companionIdFor", () => {
   const base: Companion = {
     id: "",
+    hide: [],
     name: "Hand",
     description: "",
     prompt: "p",

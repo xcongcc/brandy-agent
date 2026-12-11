@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -153,8 +154,10 @@ func TestContextBreakdownMergesSystemPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &ContextBreakdown{System: 3, Tools: 2, Skills: 2, Project: 2}
-	if tr.Context == nil || *tr.Context != *want {
+	want := &ContextBreakdown{System: 3, Tools: 2, Skills: 2, Project: 2, Sections: map[string]int{
+		"preamble": 3, "tools": 2, "skills": 2, "project_context": 2,
+	}}
+	if !reflect.DeepEqual(tr.Context, want) {
 		t.Fatalf("context = %+v, want %+v", tr.Context, want)
 	}
 }

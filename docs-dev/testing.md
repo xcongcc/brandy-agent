@@ -207,6 +207,8 @@ The test starts a real pi process under a temporary pi profile and sends every c
 
 `TestAutoApprovalRealPi` uses the same kind of fake server, which also answers with a tool call and with the AI check's reply. In an Auto session, `ls /etc` is flagged, judged once, runs without a dialog, and leaves a `brandy-agent-approval` entry for `call_1`; `sudo ls` asks with the floor code `privilege` and no AI check request, and Deny records no approval.
 
+`TestCompanionHiddenSectionsRealPi` uses the same fake server with an `AGENTS.md` in the working directory and an `APPEND_SYSTEM.md` in the profile. It reads the system prompt of the requests pi sends for a companion chat: every pi section plus the `brandy-agent-companion` section by default; with all seven sections hidden, only the bare role prompt and the working directory, identical in the first and second request, with the `bash` tool still declared; with two sections hidden, the other five.
+
 Read a real session:
 
 ```sh

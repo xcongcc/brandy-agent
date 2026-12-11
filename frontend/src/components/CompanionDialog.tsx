@@ -2,16 +2,25 @@ import { ImagePlus, Sparkles } from "lucide-react";
 import { useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { AvatarError, companionAvatarAccept, readCompanionAvatar } from "../lib/companion-avatar";
+import { HIDE_GROUPS } from "../lib/companion-hide";
 import { t } from "../lib/i18n";
 import type { Companion } from "../mygo";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { Button } from "./ui/button";
+import { CheckboxField } from "./ui/checkbox";
 import * as Dialog from "./ui/dialog-compat";
 import { DialogHeader, DialogOverlay, DialogSurface } from "./ui/dialog-shell";
 import { Field, Textarea, TextInput } from "./ui/field";
 
 /** What the dialog saves; the caller adds the file, revision, and project. */
-export type CompanionForm = { name: string; description: string; prompt: string; avatar: string };
+export type CompanionForm = {
+  name: string;
+  description: string;
+  prompt: string;
+  avatar: string;
+  /** The pi system prompt sections this companion's chats leave out. */
+  hide: string[];
+};
 
 export function CompanionDialog({
   companion,
@@ -29,6 +38,7 @@ export function CompanionDialog({
   const [description, setDescription] = useState(companion?.description ?? "");
   const [prompt, setPrompt] = useState(companion?.prompt ?? "");
   const [avatar, setAvatar] = useState(companion?.avatar ?? "");
+  const [hide, setHide] = useState<string[]>(companion?.hide ?? []);
   const [readingAvatar, setReadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,6 +50,7 @@ export function CompanionDialog({
   const nameId = useId();
   const descriptionId = useId();
   const promptId = useId();
+  const hideId = useId();
   const project = companion?.scope === "project";
 
   async function chooseAvatar(event: ChangeEvent<HTMLInputElement>) {
@@ -59,6 +70,13 @@ export function CompanionDialog({
     }
   }
 
+  function setHidden(names: string[], hidden: boolean) {
+    setHide((current) => {
+      const rest = current.filter((name) => !names.includes(name));
+      return hidden ? [...rest, ...names] : rest;
+    });
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || readingAvatar) return;
@@ -67,7 +85,7 @@ export function CompanionDialog({
     setError("");
     try {
       if (confirmDelete && companion) await onDelete(companion);
-      else await onSave({ name, description, prompt, avatar });
+      else await onSave({ name, description, prompt, avatar, hide });
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -192,6 +210,48 @@ export function CompanionDialog({
                       placeholder={t("Describe how this companion should respond.")}
                     />
                   </Field>
+                  <div role="group" aria-labelledby={hideId} className="flex flex-col gap-2">
+                    <span id={hideId} className="text-label font-medium text-subtle">
+                      {t("Leave out of the system prompt")}
+                    </span>
+                    {HIDE_GROUPS.map((group) => {
+                      const names = group.sections.map((section) => section.name);
+                      const hidden = names.filter((name) => hide.includes(name)).length;
+                      return (
+                        <div key={group.label} className="flex flex-col gap-1.5">
+                          <CheckboxField
+                            checked={hidden === names.length}
+                            indeterminate={hidden > 0 && hidden < names.length}
+                            onCheckedChange={(checked) => setHidden(names, checked)}
+                            disabled={busy}
+                            className="flex items-center gap-2 text-label text-fg"
+                            ariaLabel={t(group.label)}
+                          >
+                            {t(group.label)}
+                          </CheckboxField>
+                          <div className="ml-5.5 flex flex-col gap-1.5">
+                            {group.sections.map((section) => (
+                              <CheckboxField
+                                key={section.name}
+                                checked={hide.includes(section.name)}
+                                onCheckedChange={(checked) => setHidden([section.name], checked)}
+                                disabled={busy}
+                                className="flex items-center gap-2 text-label text-subtle"
+                                ariaLabel={t(section.label)}
+                              >
+                                {t(section.label)}
+                              </CheckboxField>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <p className="text-micro leading-4 text-faint">
+                      {t(
+                        "Chats with this companion send the model everything not checked here. Tools and approvals work the same. With the introduction left out, the role prompt takes its place.",
+                      )}
+                    </p>
+                  </div>
                   {companion?.hasModel || companion?.hasTools ? (
                     <p className="text-micro text-subtle">
                       {t("Model and tools in this file are kept but not applied by brandy.")}
