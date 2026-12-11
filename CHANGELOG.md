@@ -15,6 +15,7 @@ The entries describe release contents, not whether installers have been publishe
 - Keep an exited chat's status visible if a delayed ready notification arrives for the same session.
 - Scale the label-to-control gaps of the code font and interface size settings with the interface size.
 - Fix thinking staying on after choosing Off for a custom OpenAI-compatible model: brandy now finds how the provider turns thinking off, saves it in `models.json`, and stops offering Off for a model that can't turn it off.
+- Settings → Voice: choose an OpenAI-compatible speech service (an existing provider, or another address with its key in an environment variable), a model, a voice, and a speed, and preview the voice. Reading replies aloud in a chat follows in a later change.
 
 ## 0.1.0
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -135,6 +136,72 @@ type Settings struct {
 	// PiConfigHash records the pi configuration the user confirmed. An empty
 	// value means pi's configuration was not reviewed yet.
 	PiConfigHash string `json:"piConfigHash,omitempty"`
+	// Speech is the speech service that reads replies aloud. It holds no
+	// API key: a provider's key stays in pi's models.json, and a separate
+	// address names an environment variable.
+	Speech Speech `json:"speech"`
+}
+
+// Speech limits. The speed bounds are the OpenAI speech API's.
+const (
+	SpeechSpeedMin     = 0.25
+	SpeechSpeedMax     = 4.0
+	SpeechSpeedDefault = 1.0
+	speechFieldMax     = 200
+	speechURLMax       = 2048
+)
+
+// Speech configures reading replies aloud through an OpenAI-compatible
+// speech endpoint (POST <base>/audio/speech).
+type Speech struct {
+	Enabled bool `json:"enabled"`
+	// ProviderID names a provider in pi's models.json whose base URL and key
+	// the request uses. Empty means BaseURL and KeyEnv are used instead.
+	ProviderID string `json:"providerId,omitempty"`
+	// BaseURL is the address of a separate speech service, including /v1.
+	BaseURL string `json:"baseUrl,omitempty"`
+	// KeyEnv is the name of the environment variable that holds the separate
+	// service's key. Empty sends no key.
+	KeyEnv string  `json:"keyEnv,omitempty"`
+	Model  string  `json:"model,omitempty"`
+	Voice  string  `json:"voice,omitempty"`
+	Speed  float64 `json:"speed"`
+}
+
+// Normalize trims the text fields and returns an error for a value that
+// cannot be stored. A speed outside the bounds becomes the default.
+func (s Speech) Normalize() (Speech, error) {
+	s.ProviderID = strings.TrimSpace(s.ProviderID)
+	s.BaseURL = strings.TrimSpace(s.BaseURL)
+	s.KeyEnv = strings.TrimSpace(s.KeyEnv)
+	s.Model = strings.TrimSpace(s.Model)
+	s.Voice = strings.TrimSpace(s.Voice)
+	if len(s.ProviderID) > speechFieldMax || len(s.Model) > speechFieldMax ||
+		len(s.Voice) > speechFieldMax || len(s.BaseURL) > speechURLMax {
+		return Speech{}, errors.New("speech setting is too long")
+	}
+	if s.KeyEnv != "" && !ValidEnvName(s.KeyEnv) {
+		return Speech{}, errors.New("the key must be the name of an environment variable")
+	}
+	if !(s.Speed >= SpeechSpeedMin && s.Speed <= SpeechSpeedMax) {
+		s.Speed = SpeechSpeedDefault
+	}
+	return s, nil
+}
+
+// ValidEnvName reports whether name is an environment variable name: a
+// letter or underscore, then letters, digits, or underscores.
+func ValidEnvName(name string) bool {
+	if name == "" || len(name) > speechFieldMax {
+		return false
+	}
+	for i, r := range name {
+		letter := r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+		if !letter && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // Permissions configures the bundled bridge guard.
@@ -166,6 +233,7 @@ func Defaults() Settings {
 		UIFontSize:         14,
 		SendOnEnter:        true,
 		Language:           LanguageSystem,
+		Speech:             Speech{Speed: SpeechSpeedDefault},
 	}
 }
 
@@ -334,6 +402,14 @@ func merge(def, cfg Settings) Settings {
 	}
 	if !cfg.Language.Valid() {
 		cfg.Language = def.Language
+	}
+	// Files written before speech existed have no speech record; it loads
+	// as off with the default speed. A stored record that cannot be kept
+	// loads as off too.
+	if speech, err := cfg.Speech.Normalize(); err == nil {
+		cfg.Speech = speech
+	} else {
+		cfg.Speech = def.Speech
 	}
 	if cfg.Recents == nil {
 		cfg.Recents = []Recent{}

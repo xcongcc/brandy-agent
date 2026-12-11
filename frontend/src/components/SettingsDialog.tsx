@@ -38,6 +38,7 @@ import {
 import { SectionLabel } from "./ui/section-label";
 import { RuntimeDiagnosticsPreview } from "./RuntimeDiagnosticsPreview";
 import { Select } from "./ui/select";
+import { VoiceSettings } from "./VoiceSettings";
 
 const sizesFrom = (min: number, max: number) =>
   Array.from({ length: max - min + 1 }, (_, i) => min + i);
@@ -86,6 +87,21 @@ const SECTIONS: SettingsSection[] = [
     label: "Sessions",
     keywords: ["Generate session titles"],
     aliases: ["title", "name", "provider"],
+  },
+  {
+    id: "voice",
+    group: "general",
+    label: "Voice",
+    keywords: [
+      "Speech service",
+      "Speech model",
+      "Voice ID",
+      "Speed",
+      "Preview voice",
+      "Key variable",
+      "Base URL",
+    ],
+    aliases: ["TTS", "read aloud", "text to speech", "audio"],
   },
   {
     id: "text",
@@ -596,6 +612,10 @@ export function SettingsDialog({
                         </span>
                       </CheckboxField>
                     </FormSection>
+                  ) : null}
+
+                  {section === "voice" ? (
+                    <VoiceSettings saved={boot.settings.speech} onSaved={onReload} />
                   ) : null}
 
                   {section === "text" ? (

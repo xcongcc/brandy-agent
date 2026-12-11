@@ -3,9 +3,11 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -661,5 +663,81 @@ func TestRecentWithOldNameFieldLoads(t *testing.T) {
 	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	if len(got) != 1 || got[0].Path != "/work" || !got[0].LastOpened.Equal(want) {
 		t.Fatalf("recents = %+v", got)
+	}
+}
+
+func TestSpeechDefaultsAndNormalizesOnLoad(t *testing.T) {
+	off := Speech{Speed: SpeechSpeedDefault}
+	for _, tc := range []struct {
+		name, file string
+		want       Speech
+	}{
+		{"missing file", "", off},
+		{"file without speech", `{"version":8,"theme":"dark"}`, off},
+		{"speed out of range", `{"version":8,"speech":{"enabled":true,"model":"tts-1","voice":"alloy","speed":9}}`,
+			Speech{Enabled: true, Model: "tts-1", Voice: "alloy", Speed: SpeechSpeedDefault}},
+		{"fields are trimmed", `{"version":8,"speech":{"baseUrl":" http://127.0.0.1:18124/v1 ","keyEnv":" TTS_KEY ","speed":1.5}}`,
+			Speech{BaseURL: "http://127.0.0.1:18124/v1", KeyEnv: "TTS_KEY", Speed: 1.5}},
+		{"a literal key is not kept", `{"version":8,"speech":{"enabled":true,"keyEnv":"sk-live-123","speed":1}}`, off},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.Snapshot().Speech; got != tc.want {
+				t.Fatalf("Speech = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSpeechNormalizeRejectsWhatCannotBeStored(t *testing.T) {
+	for _, name := range []string{"sk-live-123", "$TTS_KEY", "1KEY", "A B", "KEY!"} {
+		if _, err := (Speech{KeyEnv: name, Speed: 1}).Normalize(); err == nil {
+			t.Errorf("KeyEnv %q was accepted", name)
+		}
+	}
+	for _, name := range []string{"TTS_KEY", "_key2", "OPENAI_API_KEY"} {
+		if _, err := (Speech{KeyEnv: name, Speed: 1}).Normalize(); err != nil {
+			t.Errorf("KeyEnv %q was refused: %v", name, err)
+		}
+	}
+	if _, err := (Speech{Model: strings.Repeat("m", speechFieldMax+1)}).Normalize(); err == nil {
+		t.Error("an overlong model was accepted")
+	}
+	for _, speed := range []float64{0, 0.1, 4.5, math.NaN()} {
+		got, err := (Speech{Speed: speed}).Normalize()
+		if err != nil || got.Speed != SpeechSpeedDefault {
+			t.Errorf("speed %v became %v, %v", speed, got.Speed, err)
+		}
+	}
+}
+
+func TestSpeechRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Speech{Enabled: true, ProviderID: "my-openai", Model: "tts-1", Voice: "alloy", Speed: 1.25}
+	if err := store.Update(func(c *Settings) error {
+		c.Speech = want
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Snapshot().Speech; got != want {
+		t.Fatalf("Speech = %+v, want %+v", got, want)
 	}
 }

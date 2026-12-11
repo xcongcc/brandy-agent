@@ -321,6 +321,8 @@ type Preferences struct {
 	GuardDisabled *bool   `json:"guardDisabled,omitempty"`
 	GuardForce    *bool   `json:"guardForce,omitempty"`
 	PiConfigHash  *string `json:"piConfigHash,omitempty"`
+	// Speech replaces the whole speech record.
+	Speech *settings.Speech `json:"speech,omitempty"`
 }
 
 // SetPreferences applies non-nil preference fields.
@@ -375,6 +377,13 @@ func (s *Service) SetPreferences(p Preferences) error {
 		}
 		if p.PiConfigHash != nil {
 			c.PiConfigHash = *p.PiConfigHash
+		}
+		if p.Speech != nil {
+			speech, err := p.Speech.Normalize()
+			if err != nil {
+				return err
+			}
+			c.Speech = speech
 		}
 		return nil
 	})

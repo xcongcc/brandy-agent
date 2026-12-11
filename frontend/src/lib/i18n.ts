@@ -998,6 +998,58 @@ export const zh = {
   "After a reload, brandy reopens the last chat from its history.":
     "重新载入后，brandy 会从历史记录重新打开上次的对话。",
   "System ({language})": "跟随系统（{language}）",
+  Voice: "语音",
+  "brandy sends the text to read to the speech service you choose here, at its POST /audio/speech endpoint. No other service receives it.":
+    "brandy 会把要朗读的文字发送到你在这里选择的语音服务（它的 POST /audio/speech 接口），不会发给其他服务。",
+  "Speech service": "语音服务",
+  "Another address": "其他地址",
+  "Uses this provider's base URL and key from models.json. The key is sent only to that address.":
+    "使用 models.json 中该提供商的基础 URL 和密钥。密钥只会发往这个地址。",
+  "Include /v1, for example http://127.0.0.1:18124/v1.":
+    "需包含 /v1，例如 http://127.0.0.1:18124/v1。",
+  "Key variable": "密钥变量",
+  "The name of the environment variable that holds the key, such as TTS_API_KEY. brandy doesn't store the key. Leave it empty for a service on this machine that needs no key.":
+    "填写保存密钥的环境变量名，例如 TTS_API_KEY。brandy 不保存密钥本身。本机上无需密钥的服务可留空。",
+  "Speech model": "语音模型",
+  "Voice ID": "音色 ID",
+  "Load voices": "读取音色",
+  "Choose a listed voice": "从列表中选择音色",
+  "Voices from the service": "服务提供的音色",
+  "This service doesn't list its voices. Type a voice ID.":
+    "这个服务不提供音色列表，请手动输入音色 ID。",
+  "Couldn't load voices. Type a voice ID.": "无法读取音色，请手动输入音色 ID。",
+  Speed: "语速",
+  "From {min} to {max}; 1 is the normal speed.": "范围 {min} 到 {max}，1 为正常语速。",
+  "Preview voice": "试听",
+  "Stop preview": "停止试听",
+  "Save voice settings": "保存语音设置",
+  "The preview sends one short sentence with the settings above, saved or not, and may incur usage charges.":
+    "试听会按上面的设置（无论是否已保存）发送一句短文字，可能产生用量费用。",
+  "Hello, this is the voice brandy reads replies in.": "你好，这是 brandy 朗读回复时使用的声音。",
+  "This window can't play audio.": "当前窗口无法播放音频。",
+  "The preview failed.": "试听失败。",
+  "Enter a model and a voice first.": "请先填写模型和音色。",
+  "This provider is no longer in models.json. Choose another speech service.":
+    "models.json 中已没有这个提供商，请选择其他语音服务。",
+  "A speech service on another machine needs a key. Enter the name of the environment variable that holds it.":
+    "其他机器上的语音服务需要密钥，请填写保存密钥的环境变量名。",
+  "The speech service didn't return audio brandy can play.":
+    "语音服务没有返回 brandy 能播放的音频。",
+  "This provider's API type has no speech endpoint.": "这个提供商的 API 类型没有语音接口。",
+  "This provider's key runs a command. brandy doesn't run it for speech.":
+    "这个提供商的密钥是一条命令，brandy 不会为语音合成执行它。",
+  "The speech service didn't answer in time.": "语音服务没有及时响应。",
+  "Couldn't reach the speech service. Check the address and your network or proxy.":
+    "无法连接语音服务，请检查地址以及网络或代理。",
+  "The speech service's certificate isn't trusted.": "语音服务的证书不受信任。",
+  "The speech service redirected to another address. Use the final URL as the base URL.":
+    "语音服务重定向到了其他地址，请把最终地址填为基础 URL。",
+  "The speech service rejected the key (HTTP {status}).": "语音服务拒绝了密钥（HTTP {status}）。",
+  "No speech endpoint at this address (HTTP {status}). Check the base URL.":
+    "这个地址没有语音接口（HTTP {status}），请检查基础 URL。",
+  "The speech service returned HTTP {status}.": "语音服务返回了 HTTP {status}。",
+  "The speech service sent more audio than brandy plays at once.":
+    "语音服务返回的音频超过了 brandy 单次播放的上限。",
 } satisfies Record<string, string>;
 
 /** An English source string that has a Chinese entry. `t` takes only these. */

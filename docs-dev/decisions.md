@@ -1454,3 +1454,65 @@ of hosts and their formats in brandy (a second copy of pi's knowledge that
 misses gateways and self-hosted servers); a format selector in the provider
 form (every user would have to know their endpoint's switch); hide thinking
 blocks in the transcript (the model still thinks and is billed for it).
+
+---
+
+## ADR-033 — Speech requests from Go
+
+**Context.** Reading a reply aloud needs a text-to-speech service (#286).
+pi has no speech API and its RPC has no command for one, so pi cannot make
+the request. The page must not hold a key, and brandy keeps no credential
+store of its own. Speech services differ in where they run: an existing
+provider that also serves `/audio/speech` (OpenAI and gateways), or a
+separate service, often on the same machine, that is not an LLM provider and
+cannot be a `models.json` entry, because a provider there needs a model.
+
+**Decision.** `PiConfig.Speak` in `internal/piconf/speech.go` sends `POST
+<base>/audio/speech` with `model`, `voice`, `input`, `response_format:
+"pcm"`, and `speed` when it is not 1, and streams the audio to the page
+through a mygo channel; the page plays it with Web Audio. The connection is
+one of two kinds. A provider from `models.json` is planned exactly as a
+model-list request (ADR-028): its stored base URL, key, `headers`, and
+`authHeader`, sent only to the stored origin; an `anthropic-messages`
+provider is refused. A separate address carries no key in brandy: the
+setting names an environment variable, read at request time by pi's
+`${NAME}` rule, and a literal key, a `$` reference, or a `!command` is not
+a name and is refused. Without a variable the address must be `localhost`
+or a loopback IP. Proxy, TLS, redirects, error redaction, and "nothing is
+logged" are ADR-028's. PCM is 16-bit little-endian mono at 24 kHz unless
+the `Content-Type` declares a rate of 8 to 48 kHz; chunks hold whole
+samples. A service that answers with MP3 or WAV instead, by type or by a
+`RIFF` or `ID3` header under a generic type, is read whole and decoded by
+the page. Limits: 4,096 characters of text, 30 s to response headers, 15 s
+for each read (the timer stops while the page takes a chunk), ten minutes
+of PCM, 8 MiB of encoded audio. Closing the channel, aborting the call, or
+closing the window cancels the request. `PiConfig.SpeechVoices` asks `GET
+<base>/audio/voices`, which is not part of the OpenAI API: any failure
+leaves the voice a typed ID. The non-secret choices (service, model, voice,
+speed) are `speech` in brandy's `settings.json`; they need no schema
+version, because a file without them loads as off.
+
+**Consequences.** Go now sends reply text, chosen by the user, to the
+speech service they configured; this is a second request kind beside the
+model list and the thinking-off check (ADR-032), and still not a model call
+in a conversation (ADR-025). A provider's key is resolved in memory for the
+request and never stored, logged, or returned. A remote service with its
+own key needs an environment variable set before brandy starts, which is
+more work than typing a key; in exchange there is no second place where
+keys live. A service on the local network without a key is refused; set
+any variable to use it. The page schedules PCM as it arrives, so a stopped
+playback has already received at most what the service produced. Speech is
+billed by the service and is not shown in a session's usage; the user guide
+says what is sent.
+
+**Alternatives.** Play the audio in Go with mygo's `audio` package (no
+autoplay policy to satisfy, but playback state, pause, and the per-message
+cache would live across IPC, and MP3 needs another dependency); fetch from
+the page (the page would hold the key and meet CORS); a custom protocol
+serving the audio to an `<audio>` element (WebView2 gives the page nothing
+of a custom-scheme response until it is complete, so nothing would play
+while the service still synthesizes); store a speech key in the system
+keychain through `mygo.Secrets` (a second credential store, with its own
+unlock prompts and failure modes, for one optional key); write a speech
+provider into `models.json` (pi requires a model there and would offer it
+in the model picker).
