@@ -55,7 +55,7 @@ type Following = {
   closed: number;
   /** Finished sentences not yet asked for. */
   ready: string;
-  /** The run was seen running, then seen ended. */
+  /** The run was seen: running, or by a message it wrote. It is `done` once it is then seen ended. */
   ran: boolean;
   done: boolean;
   wake: (() => void) | null;
@@ -456,7 +456,11 @@ export const readAloud = {
    */
   setAuto: (on: boolean): void => {
     if (on === state.auto || (on && !state.available)) return;
-    if (!on) disarm();
+    if (!on) {
+      // Also the read of a run that a later message has taken the place of.
+      if (job?.follows) end(job);
+      disarm();
+    }
     set({ auto: on });
   },
 
@@ -524,6 +528,9 @@ export const readAloud = {
       } else {
         continue;
       }
+      // The page shows what was rendered, not every event: a quick run can
+      // be over before it was ever seen running.
+      run.ran = true;
       if (run.job === job && job) {
         job.id = message.id;
         if (state.id !== message.id) set({ id: message.id });
@@ -561,6 +568,11 @@ export const readAloud = {
     } else {
       run.wake?.();
     }
+  },
+
+  /** The message for the chat `key` was not sent after all: nothing is read for it. */
+  unsent: (key: string): void => {
+    if (following?.key === key && !following.job && !following.ran) unfollow();
   },
 
   /** The chat `key` is shown, or none: a reply to a message sent to another chat is not read. */

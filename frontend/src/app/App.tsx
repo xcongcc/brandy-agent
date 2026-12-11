@@ -757,6 +757,7 @@ export function App() {
     if (session) {
       readAloud.arm(session.key);
       await chat.send(session.key, text);
+      if (useChat.getState().sessions[session.key]?.error) readAloud.unsent(session.key);
     } else {
       if (startingFirstSend.current) return;
       startingFirstSend.current = true;
@@ -777,6 +778,7 @@ export function App() {
           current === blankDraft ? { text: "", attachments: [] } : current,
         );
         await chat.send(key, text);
+        if (useChat.getState().sessions[key]?.error) readAloud.unsent(key);
       } finally {
         startingFirstSend.current = false;
       }

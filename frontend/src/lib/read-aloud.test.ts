@@ -961,6 +961,64 @@ describe("reading without a click", () => {
     expect(mocks.calls).toHaveLength(1);
   });
 
+  it("stops the read of the run before when turned off after another message was sent", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    // A second message, whose reply has not begun.
+    setReadAloudClockForTest(() => 2000);
+    readAloud.prime();
+    readAloud.arm("chat");
+    readAloud.setAuto(false);
+    expect(readAloud.snapshot()).toMatchObject({ auto: false, id: null, phase: "idle" });
+    expect(mocks.calls[0]!.signal.aborted).toBe(true);
+    expect(players.every((player) => player.closed)).toBe(true);
+  });
+
+  it("does not stop a reply read by hand when turned off", async () => {
+    on();
+    readAloud.toggle("old", "An earlier reply.");
+    await tick();
+    readAloud.setAuto(false);
+    expect(readAloud.snapshot()).toMatchObject({ id: "old", phase: "preparing" });
+  });
+
+  it("finishes a run that was over before it was seen running", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("e1", 1050, "Hello there.")], false);
+    await tick();
+    expect(mocks.calls[0]!.req.text).toBe("Hello there.");
+    await answer(mocks.calls[0]!, 1);
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(players[0]!.finished).not.toBeNull();
+    players[0]!.finished!();
+    await tick();
+    expect(readAloud.snapshot().phase).toBe("idle");
+    expect(players[0]!.closed).toBe(true);
+  });
+
+  it("reads nothing, and closes the player, for a message that was not sent", async () => {
+    on();
+    send();
+    readAloud.unsent("chat");
+    expect(players[0]!.closed).toBe(true);
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(mocks.calls).toHaveLength(0);
+  });
+
+  it("does not stop a read that has begun when told the message was not sent", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    readAloud.unsent("chat");
+    expect(readAloud.snapshot()).toMatchObject({ id: "live-1", phase: "preparing" });
+  });
+
   it("turns off with read aloud", () => {
     on();
     readAloud.prime();
