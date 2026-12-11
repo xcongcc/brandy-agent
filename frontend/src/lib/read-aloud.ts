@@ -35,13 +35,18 @@ type Cache = {
   key: string;
   texts: string[] | null;
   /**
-   * The parts were turns of a voice session. Such audio is replayed only
-   * when every part is there: a part asked for later would be spoken in a
-   * new session, without the turns before it, and the voice would start
-   * afresh at that join.
+   * Every part is kept and they belong together: all from the stateless
+   * endpoint of a service without sessions, or all turns of one session.
+   * Such audio is replayed with no request.
    */
-  session: boolean;
   complete: boolean;
+  /**
+   * The parts came from a service that has no voice sessions. Only then are
+   * some of the parts replayed and the rest asked for. Anywhere else a part
+   * asked for later could be a turn of a new session, without the parts
+   * before it, and the voice would start afresh at that join.
+   */
+  plain: boolean;
   parts: (SpeechAudio | undefined)[];
   bytes: number;
 };
@@ -138,14 +143,9 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
   let previousStart = -1;
   // In a voice session the parts of the reply are turns of one context, so
   // the voice carries its intonation across them. It is opened for this read
-  // alone, when the first part has to be asked for, and holds only this reply.
+  // alone and holds only this reply.
   let session = "";
-  let asked = false;
   let all = true;
-  const open = async () => {
-    asked = true;
-    session = await openSession(with_);
-  };
   const close = () => {
     if (!session) return;
     void api.speechSessionClose(speechRequest(with_, "", session)).catch(() => {});
@@ -154,20 +154,22 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
   try {
     // An audio context that cannot start would leave the reply "preparing" for ever.
     await player.ready();
-    if (kept.session && !kept.complete) {
-      kept.texts = null;
-      kept.parts = [];
-      kept.bytes = 0;
-    }
-    if (!kept.texts) {
-      await open();
+    if (!kept.complete) {
+      // Something will be asked for, so how to ask is settled before any
+      // kept part plays. For a service known to have no sessions this sends nothing.
+      session = await openSession(with_);
       if (job !== current || !text) return;
-      kept.session = session !== "";
-      kept.texts = session
-        ? text.speechChunks(read, text.SESSION_CHUNK_COST, text.SESSION_WIDE_COST)
-        : text.speechChunks(read);
+      const plain = noSessions === serviceKey(with_);
+      if (!kept.texts || !kept.plain || !plain) {
+        kept.texts = session
+          ? text.speechChunks(read, text.SESSION_CHUNK_COST, text.SESSION_WIDE_COST)
+          : text.speechChunks(read);
+        kept.parts = [];
+        kept.bytes = 0;
+      }
+      kept.plain = plain;
     }
-    const parts = kept.texts;
+    const parts = kept.texts!;
     for (let i = 0; i < parts.length; i++) {
       // At most one part ahead: the next is asked for once the previous has begun to play.
       if (previousStart >= 0) await player.reached(previousStart);
@@ -177,8 +179,6 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
       if (audio) {
         await queueSpeech(audio, player);
       } else {
-        if (!asked) await open();
-        if (job !== current) return;
         const fresh = emptySpeechAudio();
         const ask = () =>
           feedSpeech(speechRequest(with_, parts[i]!, session), player, abort.signal, fresh);
@@ -209,7 +209,9 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
       }
       previousStart = start;
     }
-    if (all) kept.complete = true;
+    // A read that could not use a session, or left it partway, is not kept
+    // as a whole: the next read asks the service again.
+    if (all && (kept.plain || session !== "")) kept.complete = true;
     await player.finish();
   } catch (err) {
     // A stopped request rejects; anything else is a failure worth showing.
@@ -273,7 +275,7 @@ export const readAloud = {
     }
     const key = cacheKey(id, read, speech);
     if (cache?.key !== key) {
-      cache = { key, texts: null, session: false, complete: false, parts: [], bytes: 0 };
+      cache = { key, texts: null, complete: false, plain: false, parts: [], bytes: 0 };
     }
     const current: Job = { id, player, abort: new AbortController() };
     job = current;

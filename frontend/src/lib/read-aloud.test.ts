@@ -601,6 +601,80 @@ describe("readAloud", () => {
       expect(mocks.calls[0]!.req.text).toBe(`${"b".repeat(499)}.`);
     });
 
+    it("reads a reply begun while the service could not say again from the start once it has sessions", async () => {
+      mocks.session = { id: "", supported: true }; // 503 while its model loads
+      readAloud.configure(speech);
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(mocks.calls[0]!.req.session).toBeUndefined();
+      await answer(mocks.calls[0]!, 1);
+      readAloud.stop();
+      mocks.calls[1]?.reject(new Error("aborted"));
+      await tick();
+      mocks.calls.length = 0;
+
+      // The kept stateless part is not played before a session turn, and
+      // the parts are cut again to the size of a turn.
+      mocks.session = { id: "tts_2", supported: true };
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(players[1]!.queued).toEqual([]);
+      expect(mocks.calls).toHaveLength(1);
+      expect(mocks.calls[0]!.req).toMatchObject({
+        session: "tts_2",
+        text: `${"\u4e00".repeat(79)}。`,
+      });
+    });
+
+    it("does not replay a reply finished statelessly while the service could not say", async () => {
+      mocks.session = { id: "", supported: true };
+      readAloud.configure(speech);
+      readAloud.toggle("m1", "Short reply.");
+      await tick();
+      await answer(mocks.calls[0]!, 1);
+      players[0]!.finished!();
+      await tick();
+      mocks.calls.length = 0;
+
+      mocks.session = { id: "tts_2", supported: true };
+      readAloud.toggle("m1", "Short reply.");
+      await tick();
+      expect(players[1]!.queued).toEqual([]);
+      expect(mocks.calls[0]!.req.session).toBe("tts_2");
+    });
+
+    it("does not replay a read that left its session partway", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      await answer(mocks.calls[0]!, 1);
+      players[0]!.reach[0]!.done();
+      await tick();
+      // Turn 2 is refused before audio: it and turn 3 are read statelessly.
+      mocks.calls[1]!.resolve({ problem: "speech_session", status: 500 });
+      await tick();
+      await answer(mocks.calls[2]!, 2);
+      players[0]!.reach[1]!.done();
+      await tick();
+      await answer(mocks.calls[3]!, 3);
+      expect(mocks.calls[3]!.req.session).toBeUndefined();
+      players[0]!.finished!();
+      await tick();
+      expect(readAloud.snapshot().phase).toBe("idle");
+      mocks.calls.length = 0;
+
+      // Every part is kept, but they do not belong together.
+      mocks.session = { id: "tts_2", supported: true };
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(players[1]!.queued).toEqual([]);
+      expect(mocks.calls).toHaveLength(1);
+      expect(mocks.calls[0]!.req).toMatchObject({
+        session: "tts_2",
+        text: `${"\u4e00".repeat(79)}。`,
+      });
+    });
+
     it("asks a service that could not say whether it has sessions again", async () => {
       mocks.session = { id: "", supported: true }; // 503 while its model loads
       readAloud.configure(speech);
