@@ -25,7 +25,7 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./toast", () => ({ toast: mocks.toast }));
 
-import { readAloud, resetReadAloudForTest } from "./read-aloud";
+import { readAloud, readAloudTextLoaded, resetReadAloudForTest } from "./read-aloud";
 
 type FakePlayer = {
   queued: string[];
@@ -35,12 +35,18 @@ type FakePlayer = {
   reach: Array<{ time: number; done: () => void }>;
   finished: (() => void) | null;
   failDecode: boolean;
+  failStart: boolean;
 };
+
+let failCreate = false;
+let failNextStart = false;
 
 let players: FakePlayer[] = [];
 
 function createPlayer(): SpeechPlayer {
+  if (failCreate) throw new Error("no audio device");
   const fake: FakePlayer = {
+    failStart: failNextStart,
     queued: [],
     closed: false,
     end: 0,
@@ -66,6 +72,8 @@ function createPlayer(): SpeechPlayer {
         fake.reach.push({ time, done });
       }),
     flush: () => {},
+    ready: () =>
+      fake.failStart ? Promise.reject(new Error("audio is blocked")) : Promise.resolve(),
     finish: () =>
       new Promise<void>((done) => {
         fake.finished = done;
@@ -101,7 +109,10 @@ async function answer(call: Call, byte: number) {
   await tick();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await readAloudTextLoaded();
+  failCreate = false;
+  failNextStart = false;
   players = [];
   mocks.calls.length = 0;
   mocks.toast.error.mockReset();
@@ -221,6 +232,29 @@ describe("readAloud", () => {
       description: "bridge is gone",
     });
     expect(readAloud.snapshot().phase).toBe("idle");
+  });
+
+  it("says so and stays idle when the audio context cannot be made", () => {
+    readAloud.configure(speech);
+    failCreate = true;
+    expect(() => readAloud.toggle("m1", "Hello.")).not.toThrow();
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't read the reply aloud", {
+      description: "no audio device",
+    });
+    expect(readAloud.snapshot()).toEqual({ available: true, id: null, phase: "idle" });
+  });
+
+  it("says so and asks for nothing when the audio context cannot start", async () => {
+    readAloud.configure(speech);
+    failNextStart = true;
+    readAloud.toggle("m1", "Hello.");
+    await tick();
+    expect(mocks.calls).toHaveLength(0);
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't read the reply aloud", {
+      description: "audio is blocked",
+    });
+    expect(readAloud.snapshot().phase).toBe("idle");
+    expect(players[0]!.closed).toBe(true);
   });
 
   describe("kept audio", () => {

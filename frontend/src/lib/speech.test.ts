@@ -41,6 +41,7 @@ function fakePlayer() {
       calls.push(`file ${Array.from(bytes).join(",")}`);
     }),
     flush: vi.fn(),
+    ready: vi.fn(() => Promise.resolve()),
     finish: vi.fn(async () => {
       calls.push("finish");
     }),
@@ -143,6 +144,15 @@ describe("feedSpeech and queueSpeech", () => {
     const again = fakePlayer();
     await queueSpeech(audio, again.asPlayer);
     expect(again.calls).toEqual(["pcm 1,2 @16000", "pcm 3,4 @16000"]);
+  });
+
+  it("asks for nothing when the player cannot start", async () => {
+    const { player, asPlayer } = fakePlayer();
+    player.ready.mockRejectedValueOnce(new Error("blocked"));
+    await expect(feedSpeech(req, asPlayer, new AbortController().signal)).rejects.toThrow(
+      "blocked",
+    );
+    expect(mocks.speak).not.toHaveBeenCalled();
   });
 
   it("replays a kept file by decoding it whole", async () => {

@@ -122,6 +122,8 @@ export async function feedSpeech(
   signal: AbortSignal,
   audio: SpeechAudio = emptySpeechAudio(),
 ): Promise<SpeechResult> {
+  // Do not ask, or pay, for audio that cannot play.
+  await player.ready();
   const result = await api.speak(
     req,
     (chunk) => {

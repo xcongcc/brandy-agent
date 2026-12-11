@@ -26,6 +26,7 @@ const BUFFER_SECONDS_MAX = 2;
  */
 export class SpeechPlayer {
   private readonly ctx: SpeechAudioContext;
+  private readonly resumed: Promise<void>;
   private readonly sources = new Set<AudioBufferSourceNode>();
   private nextStart = 0;
   /** Parts held back until enough has arrived to play without running dry. */
@@ -42,7 +43,14 @@ export class SpeechPlayer {
 
   constructor(create: () => SpeechAudioContext = () => new AudioContext()) {
     this.ctx = create();
-    void this.ctx.resume().catch(() => {});
+    this.resumed = this.ctx.resume();
+    // Awaited through `ready`; an unread rejection must not be reported as unhandled.
+    this.resumed.catch(() => {});
+  }
+
+  /** Rejects when the audio context could not start: nothing queued would then play. */
+  ready(): Promise<void> {
+    return this.resumed;
   }
 
   /** Queues 16-bit little-endian mono samples. A trailing odd byte is ignored. */
@@ -92,7 +100,10 @@ export class SpeechPlayer {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.ctx.destination);
-    const at = Math.max(this.nextStart, this.ctx.currentTime + LEAD_SECONDS);
+    // Audio still scheduled ahead is continued exactly where it ends: the lead
+    // is for a start from silence, and adding it here would cut a gap.
+    const at =
+      this.nextStart > this.ctx.currentTime ? this.nextStart : this.ctx.currentTime + LEAD_SECONDS;
     this.nextStart = at + buffer.duration;
     this.sources.add(source);
     source.onended = () => {

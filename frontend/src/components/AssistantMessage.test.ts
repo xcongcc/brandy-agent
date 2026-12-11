@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { messageTime } from "../lib/format";
-import { readAloud, resetReadAloudForTest } from "../lib/read-aloud";
+import { readAloud, readAloudTextLoaded, resetReadAloudForTest } from "../lib/read-aloud";
 import { setLocale } from "../lib/i18n";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { clearUiErrors, uiErrors } from "../lib/ui-errors";
@@ -301,7 +301,8 @@ describe("AssistantMessage read aloud", () => {
     );
   let toggle: ReturnType<typeof vi.spyOn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await readAloudTextLoaded();
     resetReadAloudForTest();
     toggle = vi.spyOn(readAloud, "toggle").mockImplementation(() => {});
   });
@@ -352,6 +353,7 @@ describe("AssistantMessage read aloud", () => {
           encoded: async () => {},
           reached: () => new Promise<void>(() => {}),
           flush() {},
+          ready: async () => {},
           finish: () => new Promise<void>(() => {}),
           close() {},
         }) as never,

@@ -25,7 +25,7 @@ describe("speechText", () => {
   it("reads link text, not addresses, and no images or HTML tags", () => {
     expect(
       speechText(
-        "See [the guide](https://example.com/a?b=1) and [ref][1]. ![chart](a.png) <https://example.com> <b>Bold</b><br/> text <!-- hidden -->",
+        "See [the guide](https://example.com/a?b=1) and [ref][1]. ![chart](a.png) <https://example.com> <b>Bold</b><br/> text <!-- hidden -->\n\n[1]: https://example.com/ref",
       ),
     ).toBe("See the guide and ref. Bold text");
   });
@@ -33,6 +33,39 @@ describe("speechText", () => {
   it("reads table cells and skips the rule row and thematic breaks", () => {
     expect(speechText("| Name | Size |\n| --- | :-: |\n| a.ts | 2 kB |\n\n---\n\nEnd")).toBe(
       "Name, Size\na.ts, 2 kB\nEnd",
+    );
+  });
+
+  it("leaves out indented code, and code inside a quote or a list", () => {
+    expect(speechText("    const value = 123;\n    console.log(value);")).toBe("");
+    expect(speechText("> ```js\n> const value = 123;\n> ```")).toBe("");
+    expect(speechText("- Step:\n\n  ```sh\n  rm -rf x\n  ```\n- Done")).toBe("Step:\nDone");
+    expect(speechText("Before\n\n    indented()\n\nAfter")).toBe("Before\nAfter");
+  });
+
+  it("leaves out a comment or an HTML block that spans lines", () => {
+    expect(speechText("Visible\n\n<!-- hidden note\nprivate not shown\n-->\n\nDone")).toBe(
+      "Visible\nDone",
+    );
+    expect(speechText("Visible\n<!-- hidden note\nprivate not shown\n-->\nDone")).not.toContain(
+      "private",
+    );
+    expect(speechText("<details>\n<summary>More</summary>\nsecret\n</details>\n\nShown")).toBe(
+      "Shown",
+    );
+  });
+
+  it("reads no link definition, and a destination with parentheses whole", () => {
+    expect(
+      speechText(
+        "See [example](https://example.com/a_(b)) and [ref][id].\n\n[id]: https://example.com/path",
+      ),
+    ).toBe("See example and ref.");
+  });
+
+  it("does not read a bare address", () => {
+    expect(speechText("Docs: https://example.com/docs and <https://example.org>.")).toBe(
+      "Docs: and .",
     );
   });
 

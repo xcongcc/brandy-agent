@@ -10,7 +10,6 @@ import {
   type SpeechAudio,
 } from "./speech";
 import { SpeechPlayer } from "./speech-player";
-import { speechChunks, speechText } from "./speech-text";
 import { toast } from "./toast";
 
 /** Kept audio stops growing here; later parts are asked for again when replayed. */
@@ -37,16 +36,47 @@ let cache: Cache | null = null;
 let createPlayer = () => new SpeechPlayer();
 const listeners = new Set<() => void>();
 
+// The Markdown parser is large, so it loads only once read aloud is on.
+type TextModule = typeof import("./speech-text");
+let text: TextModule | null = null;
+let textLoading: Promise<void> | null = null;
+
+function loadText(): Promise<void> {
+  textLoading ??= import("./speech-text").then(
+    (module) => {
+      text = module;
+      refresh();
+    },
+    () => {
+      // A failed load leaves read aloud unavailable; turning it on again retries.
+      textLoading = null;
+    },
+  );
+  return textLoading;
+}
+
+/** Read aloud is offered once it is on, the service is set up, and the parser is loaded. */
+function refresh(): void {
+  const wanted = Boolean(speech?.enabled && speechReady(speech));
+  if (wanted && !text) void loadText();
+  const available = wanted && text !== null;
+  if (!wanted) {
+    readAloud.stop();
+    cache = null;
+  }
+  if (available !== state.available) set({ available });
+}
+
 function set(next: Partial<ReadAloudState>): void {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
 }
 
 /** What makes kept audio the same: the reply, its text, and everything the service is asked. */
-function cacheKey(id: string, text: string, with_: Speech): string {
+function cacheKey(id: string, read: string, with_: Speech): string {
   return JSON.stringify([
     id,
-    text,
+    read,
     with_.providerId ?? "",
     with_.baseUrl ?? "",
     with_.keyEnv ?? "",
@@ -68,6 +98,8 @@ async function run(current: Job, with_: Speech, parts: string[], kept: Cache): P
   const { player, abort } = current;
   let previousStart = -1;
   try {
+    // An audio context that cannot start would leave the reply "preparing" for ever.
+    await player.ready();
     for (let i = 0; i < parts.length; i++) {
       // At most one part ahead: the next is asked for once the previous has begun to play.
       if (previousStart >= 0) await player.reached(previousStart);
@@ -130,17 +162,12 @@ export const readAloud = {
   /** Follows the saved speech settings. Turning read aloud off stops it and drops the kept audio. */
   configure: (next: Speech | null): void => {
     speech = next;
-    const available = Boolean(next?.enabled && speechReady(next));
-    if (!available) {
-      readAloud.stop();
-      cache = null;
-    }
-    if (available !== state.available) set({ available });
+    refresh();
   },
 
   /** Whether a reply has text to read once code and marks are left out. */
   readable: (markdown: string): boolean => {
-    return speechText(markdown) !== "";
+    return text !== null && text.speechText(markdown) !== "";
   },
 
   /**
@@ -150,13 +177,22 @@ export const readAloud = {
   toggle: (id: string, markdown: string): void => {
     const same = state.id === id;
     readAloud.stop();
-    if (same || !speech || !state.available) return;
-    const text = speechText(markdown);
-    const parts = speechChunks(text);
+    if (same || !speech || !state.available || !text) return;
+    const read = text.speechText(markdown);
+    const parts = text.speechChunks(read);
     if (parts.length === 0) return;
-    const key = cacheKey(id, text, speech);
+    let player: SpeechPlayer;
+    try {
+      player = createPlayer();
+    } catch (err) {
+      toast.error(t("Couldn't read the reply aloud"), {
+        description: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+    const key = cacheKey(id, read, speech);
     if (cache?.key !== key) cache = { key, parts: [], bytes: 0 };
-    const current: Job = { id, player: createPlayer(), abort: new AbortController() };
+    const current: Job = { id, player, abort: new AbortController() };
     job = current;
     set({ id, phase: "preparing" });
     current.player.onStart = () => {
@@ -176,6 +212,11 @@ export const readAloud = {
     cache = null;
   },
 };
+
+/** Resolves once the text module is loaded. Tests await it; the app does not need to. */
+export function readAloudTextLoaded(): Promise<void> {
+  return loadText();
+}
 
 /** Test seam: replaces how the player is made and clears every state. */
 export function resetReadAloudForTest(create: () => SpeechPlayer = () => new SpeechPlayer()): void {

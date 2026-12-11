@@ -48,6 +48,7 @@ vi.mock("../lib/speech-player", () => ({
     pcm() {}
     async encoded() {}
     flush() {}
+    async ready() {}
     async finish() {}
     close() {
       this.closed = true;

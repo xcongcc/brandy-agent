@@ -168,6 +168,16 @@ describe("SpeechPlayer", () => {
   });
 });
 
+describe("SpeechPlayer start", () => {
+  it("reports through ready that the context could not start", async () => {
+    const { ctx, create } = fakeContext();
+    ctx.resume.mockReturnValueOnce(Promise.reject(new Error("blocked")));
+    const player = new SpeechPlayer(create);
+    await expect(player.ready()).rejects.toThrow("blocked");
+    await expect(new SpeechPlayer(fakeContext().create).ready()).resolves.toBeUndefined();
+  });
+});
+
 describe("SpeechPlayer playback position", () => {
   it("reports where queued audio ends, or now when nothing is queued", () => {
     const { ctx, create } = fakeContext();
@@ -266,6 +276,31 @@ describe("SpeechPlayer buffering", () => {
     player.pcm(part(0.1), 10);
     expect(sources).toHaveLength(2);
     expect(sources[1]!.startedAt).toBeCloseTo(11.08);
+  });
+
+  it("continues scheduled audio exactly where it ends, with no lead added", () => {
+    // Three 0.4 s parts arriving 30 to 50 ms before the one before them ends.
+    const { ctx, sources, create } = fakeContext();
+    ctx.currentTime = 0;
+    const player = new SpeechPlayer(create);
+    player.pcm(part(0.4), 10);
+    ctx.currentTime = 0.45;
+    player.pcm(part(0.4), 10);
+    ctx.currentTime = 0.85;
+    player.pcm(part(0.4), 10);
+    [0.08, 0.48, 0.88].forEach((at, i) => expect(sources[i]!.startedAt).toBeCloseTo(at, 9));
+    for (let i = 1; i < sources.length; i++) {
+      expect(sources[i]!.startedAt).toBeCloseTo(
+        sources[i - 1]!.startedAt! + sources[i - 1]!.buffer!.duration,
+        9,
+      );
+    }
+    // Nothing ran dry, so the buffer did not grow: a later dry spell needs 0.8 s, not more.
+    ctx.currentTime = 5;
+    player.pcm(part(0.7), 10);
+    expect(sources).toHaveLength(3);
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(5);
   });
 
   it("buffers again after running dry, twice as much each time up to 2 s", () => {

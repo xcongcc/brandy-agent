@@ -1,54 +1,74 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+
 /** One request reads about this much text; Go refuses more than 4096 characters. */
 export const SPEECH_CHUNK_CHARS = 500;
 
+type Node = { type: string; value?: string; url?: string; children?: Node[] };
+
+/** Blocks that are shown but not read: code, raw HTML and comments, link definitions, rules. */
+const SKIPPED = new Set([
+  "code",
+  "html",
+  "definition",
+  "footnoteDefinition",
+  "footnoteReference",
+  "image",
+  "imageReference",
+  "thematicBreak",
+  "yaml",
+]);
+
+/** The text of an inline run. A link reads as its text, unless that is only its address. */
+function inline(node: Node): string {
+  if (SKIPPED.has(node.type)) return "";
+  if (node.type === "break") return "\n";
+  if (node.type === "text" || node.type === "inlineCode") return node.value ?? "";
+  const text = (node.children ?? []).map(inline).join("");
+  if (node.type === "link" && (text === node.url || /^[a-z][a-z0-9+.-]*:\/\//i.test(text))) {
+    return "";
+  }
+  return text;
+}
+
+/** One line of read text per paragraph, heading, list item, and table row. */
+function blocks(node: Node, out: string[]): void {
+  if (SKIPPED.has(node.type)) return;
+  if (node.type === "paragraph" || node.type === "heading") {
+    out.push(inline(node));
+    return;
+  }
+  if (node.type === "tableRow") {
+    out.push((node.children ?? []).map(inline).join(", "));
+    return;
+  }
+  for (const child of node.children ?? []) blocks(child, out);
+}
+
 /**
- * The text of a Markdown reply as it is read aloud: no code blocks, images,
- * link addresses, HTML tags, or Markdown marks. Link text and inline code
- * stay. Empty when nothing is left to read.
+ * The text of a Markdown reply as it is read aloud, taken from the parsed
+ * document: no code blocks (fenced or indented, quoted or in a list), raw
+ * HTML, comments, images, link addresses, link definitions, or Markdown
+ * marks. Link text and inline code stay. Empty when nothing is left to read.
  */
 export function speechText(markdown: string): string {
+  const tree = fromMarkdown(markdown, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  }) as Node;
   const lines: string[] = [];
-  let fence = "";
-  for (const raw of markdown.replaceAll("\r\n", "\n").split("\n")) {
-    const open = /^\s{0,3}(`{3,}|~{3,})/.exec(raw);
-    if (fence) {
-      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length) fence = "";
-      continue;
-    }
-    if (open) {
-      fence = open[1]!;
-      continue;
-    }
-    // Table rules and thematic breaks say nothing.
-    if (raw.includes("|") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(raw)) continue;
-    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(raw)) continue;
-    let line = raw
-      .replace(/^\s{0,3}#{1,6}\s+/, "")
-      .replace(/^(\s*>)+\s?/, "")
-      .replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "");
-    line = line
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-      .replace(/!\[[^\]]*\]\[[^\]]*\]/g, "")
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-      .replace(/<(https?:\/\/[^>\s]+)>/g, "")
-      .replace(/<\/?[A-Za-z][^>]*>/g, "")
-      .replace(/<!--.*?-->/g, "")
-      .replace(/`+([^`]*)`+/g, "$1")
-      .replace(/(\*\*\*|___|\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/g, "$2")
-      .replace(/(^|[^\w*])[*_](?=\S)([^*_]+?)(?<=\S)[*_](?![\w*])/g, "$1$2");
-    if (line.includes("|")) {
-      line = line
-        .replace(/^\s*\|/, "")
-        .replace(/\|\s*$/, "")
-        .replace(/\s*\|\s*/g, ", ");
-    }
-    lines.push(line.replace(/[ \t]+/g, " ").trim());
-  }
+  blocks(tree, lines);
   return lines
-    .join("\n")
-    .replace(/\n{2,}/g, "\n")
-    .trim();
+    .map((line) =>
+      line
+        .split("\n")
+        .map((part) => part.replace(/[ \t]+/g, " ").trim())
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .filter(Boolean)
+    .join("\n");
 }
 
 const SENTENCE_END = /[。！？!?；;…\n]|\.(?=\s|$)/;
