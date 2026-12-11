@@ -12,6 +12,46 @@ export function foldsSteps(blocks: AssistantBlock[]): boolean {
   );
 }
 
+/** The Markdown of an assistant message's answer: "" while it is changing or when its text is a preamble. */
+export function answerMarkdown(item: Extract<ChatItem, { kind: "assistant" }>): string {
+  if (item.live || foldsSteps(item.blocks)) return "";
+  return item.blocks
+    .filter((block) => block.kind === "text")
+    .map((block) => block.text)
+    .join("\n\n");
+}
+
+/**
+ * The assistant messages after the last message from the user, oldest
+ * first, with all of their text: a preamble to tool steps is part of what
+ * the assistant wrote. `liveStarted` is when the message still being written
+ * began. `stopped` says the last one was stopped or failed.
+ */
+export function runMessages(
+  items: ChatItem[],
+  liveStarted?: number,
+): {
+  messages: { id: string; stamp: number; markdown: string; live: boolean }[];
+  stopped: boolean;
+} {
+  const messages = [];
+  let stopped = false;
+  let from = items.length;
+  while (from > 0 && items[from - 1]!.kind !== "user") from--;
+  for (const item of items.slice(from)) {
+    if (item.kind !== "assistant") continue;
+    const stamp = item.live ? liveStarted : item.timestamp ? Date.parse(item.timestamp) : NaN;
+    stopped = item.stopReason === "aborted" || item.stopReason === "error" || Boolean(item.error);
+    if (stamp === undefined || Number.isNaN(stamp)) continue;
+    const markdown = item.blocks
+      .filter((block) => block.kind === "text")
+      .map((block) => block.text)
+      .join("\n\n");
+    messages.push({ id: item.id, stamp, markdown, live: Boolean(item.live) });
+  }
+  return { messages, stopped };
+}
+
 /**
  * The text that find in chat matches for a transcript row: what the row shows
  * without expanding anything. Assistant text is the raw Markdown source, so a

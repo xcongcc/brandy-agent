@@ -30,7 +30,7 @@ import { crashCheck } from "../lib/crash-switch";
 import { messageTime } from "../lib/format";
 import { readAloud } from "../lib/read-aloud";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
-import { foldsSteps as foldsToolSteps } from "../lib/transcript-search";
+import { answerMarkdown, foldsSteps as foldsToolSteps } from "../lib/transcript-search";
 import { getLocale, t } from "../lib/i18n";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { ToolCard } from "./ToolCard";
@@ -74,7 +74,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
   const stepText = foldsSteps ? text : "";
   // Copy takes the Markdown source of the answer. A folded message shows no
   // answer, and a live one is still changing, so neither offers it.
-  const markdown = item.live || foldsSteps ? "" : text;
+  const markdown = answerMarkdown(item);
   const canCopy = markdown.trim() !== "";
   // Read aloud takes the same answer, and only when something in it can be read.
   const reading = useSyncExternalStore(readAloud.subscribe, readAloud.snapshot);

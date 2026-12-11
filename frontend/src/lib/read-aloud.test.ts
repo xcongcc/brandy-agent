@@ -44,7 +44,13 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./toast", () => ({ toast: mocks.toast }));
 
-import { readAloud, readAloudTextLoaded, resetReadAloudForTest } from "./read-aloud";
+import {
+  readAloud,
+  readAloudTextLoaded,
+  resetReadAloudForTest,
+  setReadAloudClockForTest,
+  type RunMessage,
+} from "./read-aloud";
 
 type FakePlayer = {
   queued: string[];
@@ -169,7 +175,7 @@ describe("readAloud", () => {
     const seen: string[] = [];
     readAloud.subscribe(() => seen.push(readAloud.snapshot().phase));
     readAloud.toggle("m1", "**Hello** [there](https://example.com).");
-    expect(readAloud.snapshot()).toEqual({ available: true, id: "m1", phase: "preparing" });
+    expect(readAloud.snapshot()).toMatchObject({ available: true, id: "m1", phase: "preparing" });
     await tick();
     expect(mocks.calls[0]!.req).toMatchObject({ text: "Hello there.", model: "m", voice: "v" });
 
@@ -177,7 +183,7 @@ describe("readAloud", () => {
     expect(readAloud.snapshot().phase).toBe("playing");
     players[0]!.finished!();
     await tick();
-    expect(readAloud.snapshot()).toEqual({ available: true, id: null, phase: "idle" });
+    expect(readAloud.snapshot()).toMatchObject({ available: true, id: null, phase: "idle" });
     expect(players[0]!.closed).toBe(true);
     expect(seen).toEqual(["preparing", "playing", "idle"]);
   });
@@ -264,7 +270,7 @@ describe("readAloud", () => {
     expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't read the reply aloud", {
       description: "no audio device",
     });
-    expect(readAloud.snapshot()).toEqual({ available: true, id: null, phase: "idle" });
+    expect(readAloud.snapshot()).toMatchObject({ available: true, id: null, phase: "idle" });
   });
 
   it("says so and asks for nothing when the audio context cannot start", async () => {
@@ -698,7 +704,362 @@ describe("readAloud", () => {
     readAloud.toggle("m1", "Hello.");
     await tick();
     readAloud.configure({ ...speech, enabled: false });
-    expect(readAloud.snapshot()).toEqual({ available: false, id: null, phase: "idle" });
+    expect(readAloud.snapshot()).toMatchObject({ available: false, id: null, phase: "idle" });
     expect(mocks.calls[0]!.signal.aborted).toBe(true);
+  });
+});
+
+describe("reading without a click", () => {
+  const msg = (id: string, stamp: number, markdown: string, live = false): RunMessage => ({
+    id,
+    stamp,
+    markdown,
+    live,
+  });
+  /** Turns it on and sends a message at time 1000. */
+  const send = (key = "chat") => {
+    setReadAloudClockForTest(() => 1000);
+    readAloud.prime();
+    readAloud.arm(key);
+  };
+  const on = () => {
+    readAloud.configure(speech);
+    readAloud.setAuto(true);
+  };
+
+  it("is off at first, and cannot be turned on while read aloud is unavailable", () => {
+    expect(readAloud.snapshot().auto).toBe(false);
+    readAloud.setAuto(true);
+    expect(readAloud.snapshot().auto).toBe(false);
+    readAloud.configure(speech);
+    readAloud.setAuto(true);
+    expect(readAloud.snapshot().auto).toBe(true);
+  });
+
+  it("reads finished sentences while the reply is written, and the rest when it ends", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [], true);
+    readAloud.follow(
+      "chat",
+      [msg("live-1", 1100, "Hello there. And this sentence is not fini", true)],
+      true,
+    );
+    await tick();
+    expect(players).toHaveLength(1);
+    expect(mocks.calls[0]!.req.text).toBe("Hello there.");
+    expect(readAloud.snapshot()).toMatchObject({ id: "live-1", phase: "preparing" });
+    await answer(mocks.calls[0]!, 1);
+    expect(mocks.calls).toHaveLength(1); // nothing else is finished
+
+    readAloud.follow(
+      "chat",
+      [msg("e1", 1050, "Hello there. And this sentence is not finished yet")],
+      false,
+    );
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(mocks.calls[1]!.req.text).toBe("And this sentence is not finished yet");
+    expect(readAloud.snapshot().id).toBe("e1");
+    await answer(mocks.calls[1]!, 2);
+    players[0]!.reach[1]?.done();
+    await tick();
+    players[0]!.finished!();
+    await tick();
+    expect(readAloud.snapshot().phase).toBe("idle");
+    expect(mocks.calls).toHaveLength(2);
+  });
+
+  it("reads every message of the run in order, preambles included, as one read", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Let me look at the file.\n", true)], true);
+    await tick();
+    await answer(mocks.calls[0]!, 1);
+    readAloud.follow("chat", [msg("e1", 1050, "Let me look at the file.")], true);
+    readAloud.follow(
+      "chat",
+      [msg("e1", 1050, "Let me look at the file."), msg("live-2", 1300, "Fixed it. More to", true)],
+      true,
+    );
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(mocks.calls.map((call) => call.req.text)).toEqual([
+      "Let me look at the file.",
+      "Fixed it.",
+    ]);
+    expect(players).toHaveLength(1);
+  });
+
+  it("joins the sentences that became ready while a part was asked for into one part", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "One. ", true)], true);
+    await tick();
+    readAloud.follow(
+      "chat",
+      [msg("live-1", 1100, "One. Two is here now. Three is here as well. Fo", true)],
+      true,
+    );
+    await answer(mocks.calls[0]!, 1);
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(mocks.calls[1]!.req.text).toBe("Two is here now. Three is here as well.");
+  });
+
+  it("reads nothing written before the message was sent, and nothing without a message sent", async () => {
+    on();
+    readAloud.follow("chat", [msg("e0", 900, "An earlier reply.")], false);
+    send();
+    readAloud.follow("chat", [msg("e0", 900, "An earlier reply.")], false);
+    readAloud.follow("chat", [msg("live-0", 950, "Still writing the earlier one. ", true)], true);
+    await tick();
+    expect(mocks.calls).toHaveLength(0);
+  });
+
+  it("reads nothing for a message sent before it was turned on", async () => {
+    readAloud.configure(speech);
+    send();
+    readAloud.setAuto(true);
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(mocks.calls).toHaveLength(0);
+    expect(players).toHaveLength(0);
+  });
+
+  it("does not read a run twice, nor what the same transcript shows again", async () => {
+    on();
+    send();
+    const done = [msg("e1", 1050, "Hello there.")];
+    readAloud.follow("chat", done, true);
+    readAloud.follow("chat", done, true);
+    readAloud.follow("chat", done, false);
+    await tick();
+    await answer(mocks.calls[0]!, 1);
+    players[0]!.reach[0]!.done();
+    await tick();
+    players[0]!.finished!();
+    await tick();
+    readAloud.follow("chat", done, false);
+    await tick();
+    expect(mocks.calls).toHaveLength(1);
+    expect(readAloud.snapshot().phase).toBe("idle");
+  });
+
+  it("goes on at the next sentence when what it read is no longer how the text begins", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Fixed **the bug. And then", true)], true);
+    await tick();
+    await answer(mocks.calls[0]!, 1);
+    readAloud.follow(
+      "chat",
+      [msg("e1", 1050, "Fixed **the bug. And then** some. Last one.")],
+      false,
+    );
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(mocks.calls).toHaveLength(2);
+    expect(mocks.calls[1]!.req.text).toBe("Last one.");
+  });
+
+  it("ends the read when the run is stopped or fails", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    readAloud.follow("chat", [msg("e1", 1050, "Hello there. Half")], false, true);
+    await tick();
+    expect(readAloud.snapshot().phase).toBe("idle");
+    expect(players[0]!.closed).toBe(true);
+    expect(mocks.calls[0]!.signal.aborted).toBe(true);
+  });
+
+  it("closes the player of a run that wrote nothing to read", () => {
+    on();
+    send();
+    readAloud.follow("chat", [], true);
+    readAloud.follow("chat", [msg("e1", 1050, "```\ncode\n```")], false);
+    expect(players[0]!.closed).toBe(true);
+    expect(readAloud.snapshot().phase).toBe("idle");
+  });
+
+  it("does not read a reply to a message sent to a chat no longer shown", async () => {
+    on();
+    send("a");
+    readAloud.show("a");
+    expect(players[0]!.closed).toBe(false);
+    readAloud.show("b");
+    expect(players[0]!.closed).toBe(true);
+    readAloud.follow("a", [msg("live-1", 1100, "Hello there. ", true)], true);
+    readAloud.follow("b", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(mocks.calls).toHaveLength(0);
+  });
+
+  it("keeps the player of a first message through the new chat being shown", async () => {
+    on();
+    setReadAloudClockForTest(() => 1000);
+    readAloud.prime(); // in the gesture, before the chat has a key
+    readAloud.reset();
+    readAloud.show("new");
+    readAloud.arm("new");
+    readAloud.follow("new", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(players).toHaveLength(1);
+    expect(players[0]!.closed).toBe(false);
+    expect(mocks.calls).toHaveLength(1);
+  });
+
+  it("takes over from a reply being read by hand, and from the run before", async () => {
+    on();
+    readAloud.toggle("old", "An earlier reply.");
+    await tick();
+    send();
+    expect(readAloud.snapshot().id).toBe("old");
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(players[0]!.closed).toBe(true);
+    expect(readAloud.snapshot().id).toBe("live-1");
+
+    setReadAloudClockForTest(() => 2000);
+    readAloud.prime();
+    readAloud.arm("chat");
+    readAloud.follow("chat", [msg("live-2", 2100, "Next reply. ", true)], true);
+    await tick();
+    expect(players[1]!.closed).toBe(true);
+    expect(readAloud.snapshot().id).toBe("live-2");
+  });
+
+  it("stops for good when the reply being read is clicked or reading is stopped", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    readAloud.toggle("live-1", "");
+    readAloud.follow(
+      "chat",
+      [msg("live-1", 1100, "Hello there. And another sentence. ", true)],
+      true,
+    );
+    await tick();
+    expect(readAloud.snapshot().phase).toBe("idle");
+    expect(mocks.calls).toHaveLength(1);
+  });
+
+  it("stops, and reads no reply still to come, when turned off", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    readAloud.prime();
+    readAloud.setAuto(false);
+    expect(readAloud.snapshot()).toMatchObject({ auto: false, phase: "idle" });
+    expect(players.every((player) => player.closed)).toBe(true);
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. More. ", true)], true);
+    await tick();
+    expect(mocks.calls).toHaveLength(1);
+  });
+
+  it("stops the read of the run before when turned off after another message was sent", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    // A second message, whose reply has not begun.
+    setReadAloudClockForTest(() => 2000);
+    readAloud.prime();
+    readAloud.arm("chat");
+    readAloud.setAuto(false);
+    expect(readAloud.snapshot()).toMatchObject({ auto: false, id: null, phase: "idle" });
+    expect(mocks.calls[0]!.signal.aborted).toBe(true);
+    expect(players.every((player) => player.closed)).toBe(true);
+  });
+
+  it("does not stop a reply read by hand when turned off", async () => {
+    on();
+    readAloud.toggle("old", "An earlier reply.");
+    await tick();
+    readAloud.setAuto(false);
+    expect(readAloud.snapshot()).toMatchObject({ id: "old", phase: "preparing" });
+  });
+
+  it("finishes a run that was over before it was seen running", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("e1", 1050, "Hello there.")], false);
+    await tick();
+    expect(mocks.calls[0]!.req.text).toBe("Hello there.");
+    await answer(mocks.calls[0]!, 1);
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(players[0]!.finished).not.toBeNull();
+    players[0]!.finished!();
+    await tick();
+    expect(readAloud.snapshot().phase).toBe("idle");
+    expect(players[0]!.closed).toBe(true);
+  });
+
+  it("reads nothing, and closes the player, for a message that was not sent", async () => {
+    on();
+    send();
+    readAloud.unsent("chat");
+    expect(players[0]!.closed).toBe(true);
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(mocks.calls).toHaveLength(0);
+  });
+
+  it("does not stop a read that has begun when told the message was not sent", async () => {
+    on();
+    send();
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    readAloud.unsent("chat");
+    expect(readAloud.snapshot()).toMatchObject({ id: "live-1", phase: "preparing" });
+  });
+
+  it("turns off with read aloud", () => {
+    on();
+    readAloud.prime();
+    readAloud.configure({ ...speech, enabled: false });
+    expect(readAloud.snapshot()).toMatchObject({ auto: false, available: false });
+    expect(players[0]!.closed).toBe(true);
+  });
+
+  it("makes a player when the reply begins if none could be made when sending", async () => {
+    on();
+    failCreate = true;
+    send();
+    failCreate = false;
+    readAloud.follow("chat", [msg("live-1", 1100, "Hello there. ", true)], true);
+    await tick();
+    expect(players).toHaveLength(1);
+    expect(mocks.calls).toHaveLength(1);
+  });
+
+  it("reads the run in one voice session, in turns sized for it", async () => {
+    mocks.session = { id: "tts_1", supported: true };
+    on();
+    send();
+    readAloud.follow(
+      "chat",
+      [msg("live-1", 1100, `${"\u4e00".repeat(79)}。${"\u4e8c".repeat(79)}。`, true)],
+      true,
+    );
+    await tick();
+    expect(mocks.opened).toHaveLength(1);
+    expect(mocks.calls[0]!.req).toMatchObject({
+      session: "tts_1",
+      text: `${"\u4e00".repeat(79)}。`,
+    });
+    await answer(mocks.calls[0]!, 1);
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(mocks.calls[1]!.req.session).toBe("tts_1");
+    readAloud.stop();
+    mocks.calls[1]!.reject(new Error("aborted"));
+    await tick();
+    expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
   });
 });

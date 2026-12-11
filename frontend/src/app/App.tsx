@@ -28,6 +28,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
   useState,
 } from "react";
 import { Toaster, toast } from "../lib/toast";
@@ -69,6 +70,7 @@ import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
 import { readAloud } from "../lib/read-aloud";
+import { runMessages } from "../lib/transcript-search";
 import { crashCheck } from "../lib/crash-switch";
 import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
@@ -300,6 +302,18 @@ export function App() {
   }, [speechSettings]);
   const shownSession = active?.appId;
   useEffect(() => () => readAloud.reset(), [shownSession]);
+  // Reading without a click: the reply that ends the run of a message sent
+  // while it was on is read, in the chat shown. Replies that were there
+  // before, or that arrive in a chat not shown, are not.
+  useEffect(() => readAloud.show(activeKey ?? null), [activeKey]);
+  const reading = useSyncExternalStore(readAloud.subscribe, readAloud.snapshot);
+  const runningNow = Boolean(active?.streaming);
+  const liveStarted = active?.live?.startedAt;
+  useEffect(() => {
+    if (!activeKey || !reading.auto) return;
+    const run = runMessages(items, liveStarted);
+    readAloud.follow(activeKey, run.messages, runningNow, run.stopped);
+  }, [activeKey, reading.auto, items, liveStarted, runningNow]);
 
   // The preview's crash probe. load() applies the language before setBoot, so
   // the fallback is in the language the app shows.
@@ -738,8 +752,12 @@ export function App() {
       toast.error(t("Open a project first"));
       return;
     }
+    // Still inside the gesture that sends: the reply's player is made here.
+    readAloud.prime();
     if (session) {
+      readAloud.arm(session.key);
       await chat.send(session.key, text);
+      if (useChat.getState().sessions[session.key]?.error) readAloud.unsent(session.key);
     } else {
       if (startingFirstSend.current) return;
       startingFirstSend.current = true;
@@ -754,11 +772,13 @@ export function App() {
           permissionMode: blankMode,
         });
         if (!key) return;
+        readAloud.arm(key);
         setBlankMode(undefined);
         setBlankDraft((current) =>
           current === blankDraft ? { text: "", attachments: [] } : current,
         );
         await chat.send(key, text);
+        if (useChat.getState().sessions[key]?.error) readAloud.unsent(key);
       } finally {
         startingFirstSend.current = false;
       }
@@ -1733,6 +1753,8 @@ export function App() {
                       attachments: current.attachments.filter((item) => item.id !== id),
                     }));
                 }}
+                autoRead={reading.available ? reading.auto : undefined}
+                onAutoRead={readAloud.setAuto}
                 planMode={active?.statuses[PLAN_STATUS] === "plan"}
                 permissionMode={permission.mode}
                 permissionOff={permission.off}
