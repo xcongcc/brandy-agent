@@ -31,7 +31,13 @@ When you click **Fetch models** for a custom provider, brandy sends one request 
 
 ## What goes to your speech service
 
-When you click **Preview voice** in Settings → Voice, brandy sends one request from your computer to the speech service you chose: the sample sentence, the model, the voice, and the speed. No conversation content is sent. A provider's key goes only to that provider's address; for another address, brandy reads the key from the environment variable you named and does not store it. The audio is played and not saved. The service may bill the request, and that usage is not shown in a session's usage. See [Voice](/guide/settings#voice).
+brandy sends a request from your computer to the speech service you chose in two cases:
+
+- **Preview voice** in Settings → Voice sends a sample sentence. No conversation content is sent.
+- **Read aloud** on a reply sends that reply's text, without code blocks, images, or link addresses, in parts of about 500 characters. Nothing is sent until you click the button, and nothing else from the session is sent.
+
+Each request also carries the model, the voice, and the speed. A provider's key goes only to that provider's address; for another address, brandy reads the key from the environment variable you named and does not store it. The audio of the reply read last stays in memory so it can be replayed, and is dropped when you read another reply, open another session, or close the window. It is never written to disk. The service may bill each request, and that usage is not shown in a session's usage. See [Voice](/guide/settings#voice).
+
 ## Settings file
 
 If the app settings file is malformed, brandy saves its bytes next to it as `settings.json.corrupt-<time>`. At startup it uses defaults; during an open session it keeps the current settings in memory. If the file cannot be read, brandy does not overwrite it. See [Settings](/guide/settings) for reset and restore steps.

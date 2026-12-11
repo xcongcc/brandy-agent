@@ -88,14 +88,21 @@ type SpeechResult struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
+// SpeechVoice is one voice of a service. ID is what a speech request sends;
+// Name is what the service calls it, when that differs.
+type SpeechVoice struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
 // SpeechVoicesResult lists the voices a service reports at GET
 // <base>/audio/voices. The endpoint is not part of the OpenAI API, so a
 // problem here does not mean speech is unavailable.
 type SpeechVoicesResult struct {
-	Voices  []string `json:"voices"`
-	Problem string   `json:"problem,omitempty"`
-	Status  int      `json:"status,omitempty"`
-	Detail  string   `json:"detail,omitempty"`
+	Voices  []SpeechVoice `json:"voices"`
+	Problem string        `json:"problem,omitempty"`
+	Status  int           `json:"status,omitempty"`
+	Detail  string        `json:"detail,omitempty"`
 }
 
 // Speak sends req.Text to the speech endpoint and streams the audio to the
@@ -151,7 +158,7 @@ func (s *Service) SpeechVoices(ctx context.Context, req SpeechRequest) (SpeechVo
 	plan, problem, err := planSpeech(req, dir, os.LookupEnv)
 	if err != nil || problem != nil {
 		if problem != nil {
-			return SpeechVoicesResult{Voices: []string{}, Problem: problem.Problem, Status: problem.Status, Detail: problem.Detail}, nil
+			return SpeechVoicesResult{Voices: []SpeechVoice{}, Problem: problem.Problem, Status: problem.Status, Detail: problem.Detail}, nil
 		}
 		return SpeechVoicesResult{}, err
 	}
@@ -166,13 +173,13 @@ func (s *Service) SpeechVoices(ctx context.Context, req SpeechRequest) (SpeechVo
 	}
 	switch {
 	case err != nil:
-		return SpeechVoicesResult{Voices: []string{}, Problem: classifyListError(err)}, nil
+		return SpeechVoicesResult{Voices: []SpeechVoice{}, Problem: classifyListError(err)}, nil
 	case failed != nil:
-		return SpeechVoicesResult{Voices: []string{}, Problem: failed.Problem, Status: failed.Status, Detail: failed.Detail}, nil
+		return SpeechVoicesResult{Voices: []SpeechVoice{}, Problem: failed.Problem, Status: failed.Status, Detail: failed.Detail}, nil
 	}
 	voices, ok := parseVoices(body, plan)
 	if !ok {
-		return SpeechVoicesResult{Voices: []string{}, Problem: ProblemBadResponse}, nil
+		return SpeechVoicesResult{Voices: []SpeechVoice{}, Problem: ProblemBadResponse}, nil
 	}
 	return SpeechVoicesResult{Voices: voices}, nil
 }
@@ -423,10 +430,13 @@ func speechFormat(contentType string) (string, int) {
 // "voices", "custom", and "data" arrays are read in that order and joined.
 // codec.cpp lists built-in speakers in "voices" and registered ones in
 // "custom", with "data" repeating the latter; other services use one of the
-// three. Items are names or objects with an "id", "voice_id", or "name".
-// Names that are too long, hold control characters, echo a secret, or repeat
-// are dropped. An object with none of the arrays is not a voice list.
-func parseVoices(body []byte, plan *listPlan) ([]string, bool) {
+// three. An item is an ID, or an object with an "id" or "voice_id" and
+// perhaps a "name" or "display_name"; an object with only a name uses it as
+// the ID. An ID that is too long, holds control characters, echoes a secret,
+// or repeats is dropped; such a name is left out and its voice kept. A voice
+// listed again takes the name the first listing lacked. An object with none
+// of the arrays is not a voice list.
+func parseVoices(body []byte, plan *listPlan) ([]SpeechVoice, bool) {
 	var root any
 	if json.Unmarshal(bytes.TrimSpace(body), &root) != nil {
 		return nil, false
@@ -444,26 +454,47 @@ func parseVoices(body []byte, plan *listPlan) ([]string, bool) {
 			return nil, false
 		}
 	}
-	voices := []string{}
-	seen := map[string]bool{}
+	usable := func(text string) bool {
+		return text != "" && len(text) <= maxListedIDLen && !hasControl(text) && !plan.hasSecret(text)
+	}
+	voices := []SpeechVoice{}
+	index := map[string]int{}
 	for _, item := range items {
-		name, _ := item.(string)
+		id, _ := item.(string)
+		name := ""
 		if object, ok := item.(map[string]any); ok {
-			for _, key := range []string{"id", "voice_id", "name"} {
+			for _, key := range []string{"id", "voice_id"} {
+				if id = stringValue(object[key]); id != "" {
+					break
+				}
+			}
+			for _, key := range []string{"name", "display_name"} {
 				if name = stringValue(object[key]); name != "" {
 					break
 				}
 			}
 		}
-		name = strings.TrimSpace(name)
-		if name == "" || len(name) > maxListedIDLen || hasControl(name) || plan.hasSecret(name) || seen[name] {
+		id, name = strings.TrimSpace(id), strings.TrimSpace(name)
+		if id == "" {
+			id, name = name, ""
+		}
+		if !usable(id) {
 			continue
 		}
-		seen[name] = true
-		voices = append(voices, name)
-		if len(voices) == maxVoices {
-			break
+		if name == id || !usable(name) {
+			name = ""
 		}
+		if at, listed := index[id]; listed {
+			if voices[at].Name == "" {
+				voices[at].Name = name
+			}
+			continue
+		}
+		if len(voices) == maxVoices {
+			continue
+		}
+		index[id] = len(voices)
+		voices = append(voices, SpeechVoice{ID: id, Name: name})
 	}
 	return voices, true
 }

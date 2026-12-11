@@ -68,6 +68,7 @@ import { TopBar } from "../components/TopBar";
 import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
+import { readAloud } from "../lib/read-aloud";
 import { crashCheck } from "../lib/crash-switch";
 import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
@@ -290,6 +291,15 @@ export function App() {
   useEffect(() => {
     if (boot) setPiConfigHash(boot.settings.piConfigHash ?? "");
   }, [boot?.settings.piConfigHash, boot]);
+
+  // Read aloud follows the saved speech settings and belongs to the session
+  // shown: another session stops it and drops the audio kept for replay.
+  const speechSettings = boot?.settings.speech;
+  useEffect(() => {
+    readAloud.configure(speechSettings ?? null);
+  }, [speechSettings]);
+  const shownSession = active?.appId;
+  useEffect(() => () => readAloud.reset(), [shownSession]);
 
   // The preview's crash probe. load() applies the language before setBoot, so
   // the fallback is in the language the app shows.

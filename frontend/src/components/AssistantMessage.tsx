@@ -1,5 +1,16 @@
-import { Brain, CircleDollarSign, CircleSlash, Copy, Cpu, Hash, Timer } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import {
+  Brain,
+  CircleDollarSign,
+  CircleSlash,
+  Copy,
+  Cpu,
+  Hash,
+  Loader2,
+  Square,
+  Timer,
+  Volume2,
+} from "lucide-react";
+import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -17,6 +28,7 @@ import {
 import { copyText } from "../lib/clipboard";
 import { crashCheck } from "../lib/crash-switch";
 import { messageTime } from "../lib/format";
+import { readAloud } from "../lib/read-aloud";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { foldsSteps as foldsToolSteps } from "../lib/transcript-search";
 import { getLocale, t } from "../lib/i18n";
@@ -64,6 +76,13 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
   // answer, and a live one is still changing, so neither offers it.
   const markdown = item.live || foldsSteps ? "" : text;
   const canCopy = markdown.trim() !== "";
+  // Read aloud takes the same answer, and only when something in it can be read.
+  const reading = useSyncExternalStore(readAloud.subscribe, readAloud.snapshot);
+  const canRead = useMemo(
+    () => reading.available && canCopy && readAloud.readable(markdown),
+    [reading.available, canCopy, markdown],
+  );
+  const readPhase = reading.id === item.id ? reading.phase : "idle";
   // A call still without a result in a stopped or failed message never runs again.
   const stopped = item.stopReason === "aborted" || item.stopReason === "error";
   const thinkingIndex = item.blocks.findIndex((block) => block.kind === "thinking" && block.text);
@@ -157,6 +176,32 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
                 >
                   <Copy size={11} />
                   {t("Copy")}
+                </Button>
+              </span>
+            ) : null}
+            {canRead ? (
+              // Stays visible while this reply is read, so it can be stopped without hovering.
+              <span
+                className={
+                  readPhase === "idle"
+                    ? "flex items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
+                    : "flex items-center"
+                }
+              >
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-busy={readPhase === "preparing"}
+                  onClick={() => readAloud.toggle(item.id, markdown)}
+                >
+                  {readPhase === "preparing" ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : readPhase === "playing" ? (
+                    <Square size={11} />
+                  ) : (
+                    <Volume2 size={11} />
+                  )}
+                  {readPhase === "idle" ? t("Read aloud") : t("Stop reading")}
                 </Button>
               </span>
             ) : null}

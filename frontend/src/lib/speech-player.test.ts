@@ -78,6 +78,7 @@ describe("SpeechPlayer", () => {
     player.pcm(pcm(0, 16384, -32768), 24000);
     player.pcm(new Uint8Array(24000 * 2), 24000);
     player.pcm(pcm(1), 24000);
+    player.flush();
 
     expect(started).toHaveBeenCalledOnce();
     expect(Array.from(sources[0]!.buffer!.samples)).toEqual([0, 0.5, -1]);
@@ -92,8 +93,10 @@ describe("SpeechPlayer", () => {
     const player = new SpeechPlayer(create);
     player.pcm(new Uint8Array(0), 24000);
     player.pcm(new Uint8Array([1]), 24000);
+    player.flush();
     expect(sources).toHaveLength(0);
     player.pcm(new Uint8Array([0, 64, 9]), 24000);
+    player.flush();
     expect(Array.from(sources[0]!.buffer!.samples)).toEqual([0.5]);
   });
 
@@ -102,6 +105,7 @@ describe("SpeechPlayer", () => {
     const player = new SpeechPlayer(create);
     const whole = pcm(111, 16384, 222);
     player.pcm(whole.subarray(2, 4), 24000);
+    player.flush();
     expect(Array.from(sources[0]!.buffer!.samples)).toEqual([0.5]);
   });
 
@@ -161,5 +165,321 @@ describe("SpeechPlayer", () => {
     expect(sources).toHaveLength(2);
     player.close();
     expect(ctx.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SpeechPlayer drain", () => {
+  /** Plays one part to its end and returns a flag set when `finish` resolves. */
+  function playToEnd(latency: { outputLatency?: number; baseLatency?: number } = {}) {
+    const fake = fakeContext();
+    Object.assign(fake.ctx, latency);
+    const player = new SpeechPlayer(fake.create);
+    player.pcm(pcm(1, 2), 24000);
+    const state = { done: false };
+    void player.finish().then(() => (state.done = true));
+    fake.sources[0]!.onended!();
+    return { ...fake, player, state };
+  }
+
+  it("lets the device play out the tail before finishing: the reported latency plus a margin", async () => {
+    vi.useFakeTimers();
+    try {
+      const { state } = playToEnd({ outputLatency: 0.183, baseLatency: 0.003 });
+      await vi.advanceTimersByTimeAsync(255);
+      expect(state.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(state.done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["none reported", {}, 250],
+    ["a value that is not a number", { outputLatency: NaN }, 250],
+    ["zero", { outputLatency: 0 }, 250],
+    ["an implausibly long one, held to a second", { outputLatency: 30 }, 1000],
+  ])("falls back for %s", async (_name, latency, wait) => {
+    vi.useFakeTimers();
+    try {
+      const { state } = playToEnd(latency);
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(state.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(state.done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not wait when stopped: close ends the drain at once and leaves no timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { player, state, ctx } = playToEnd({ outputLatency: 0.183 });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(state.done).toBe(false);
+      player.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.done).toBe(true);
+      expect(ctx.closed).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stopped while audio still plays, it finishes at once with no drain", async () => {
+    vi.useFakeTimers();
+    try {
+      const { create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      player.pcm(pcm(1, 2), 24000);
+      let done = false;
+      void player.finish().then(() => (done = true));
+      player.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits only what is left of the drain when finish is asked after the end", async () => {
+    vi.useFakeTimers();
+    try {
+      const { sources, create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      player.pcm(pcm(1, 2), 24000);
+      player.flush();
+      sources[0]!.onended!();
+      await vi.advanceTimersByTimeAsync(200);
+      let done = false;
+      void player.finish().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(49);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(done).toBe(true);
+
+      // Long after the end, there is nothing to wait for.
+      await vi.advanceTimersByTimeAsync(5000);
+      let late = false;
+      void player.finish().then(() => (late = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(late).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a part queued during the drain is played before finish resolves again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { player, sources } = playToEnd();
+      player.pcm(new Uint8Array(24000), 24000);
+      let done = false;
+      void player.finish().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(done).toBe(false);
+      sources[1]!.onended!();
+      await vi.advanceTimersByTimeAsync(251);
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("SpeechPlayer start", () => {
+  it("reports through ready that the context could not start", async () => {
+    const { ctx, create } = fakeContext();
+    ctx.resume.mockReturnValueOnce(Promise.reject(new Error("blocked")));
+    const player = new SpeechPlayer(create);
+    await expect(player.ready()).rejects.toThrow("blocked");
+    await expect(new SpeechPlayer(fakeContext().create).ready()).resolves.toBeUndefined();
+  });
+});
+
+describe("SpeechPlayer playback position", () => {
+  it("reports where queued audio ends, or now when nothing is queued", () => {
+    const { ctx, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    expect(player.end).toBe(10);
+    player.pcm(pcm(1, 2, 3, 4), 4);
+    // One second of audio after the lead.
+    expect(player.end).toBeCloseTo(11.08);
+    // Audio still buffered counts too.
+    ctx.currentTime = 12;
+    player.pcm(pcm(1, 2), 4);
+    expect(player.end).toBeCloseTo(12.5);
+    player.flush();
+    ctx.currentTime = 20;
+    expect(player.end).toBe(20);
+  });
+
+  it("waits until the context's clock reaches a time", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      let reached = false;
+      void player.reached(12).then(() => (reached = true));
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(reached).toBe(false);
+      // The clock ran slow: it checks again for what is left.
+      ctx.currentTime = 11.5;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reached).toBe(false);
+      ctx.currentTime = 12;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(reached).toBe(true);
+
+      let past = false;
+      void player.reached(5).then(() => (past = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(past).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases a wait when it is closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      let reached = false;
+      void player.reached(100).then(() => (reached = true));
+      player.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reached).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("SpeechPlayer buffering", () => {
+  /** A part of `seconds` at 10 samples a second. */
+  const part = (seconds: number) => new Uint8Array(seconds * 10 * 2);
+
+  it("starts a stream only once 0.4 s of it has arrived", () => {
+    const { sources, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    const started = vi.fn();
+    player.onStart = started;
+    player.pcm(part(0.2), 10);
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(0);
+    expect(started).not.toHaveBeenCalled();
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(3);
+    expect(started).toHaveBeenCalledOnce();
+    // Back to back from one start.
+    expect(sources[1]!.startedAt).toBeCloseTo(sources[0]!.startedAt! + 0.2);
+    expect(sources[2]!.startedAt).toBeCloseTo(sources[0]!.startedAt! + 0.3);
+  });
+
+  it("plays a stream shorter than the buffer when it ends", async () => {
+    const { sources, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(0);
+    void player.finish();
+    expect(sources).toHaveLength(1);
+  });
+
+  it("adds a part at once while audio is still scheduled ahead", () => {
+    const { ctx, sources, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    player.pcm(part(1), 10);
+    ctx.currentTime = 10.5;
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(2);
+    expect(sources[1]!.startedAt).toBeCloseTo(11.08);
+  });
+
+  it("continues scheduled audio exactly where it ends, with no lead added", () => {
+    // Three 0.4 s parts arriving 30 to 50 ms before the one before them ends.
+    const { ctx, sources, create } = fakeContext();
+    ctx.currentTime = 0;
+    const player = new SpeechPlayer(create);
+    player.pcm(part(0.4), 10);
+    ctx.currentTime = 0.45;
+    player.pcm(part(0.4), 10);
+    ctx.currentTime = 0.85;
+    player.pcm(part(0.4), 10);
+    [0.08, 0.48, 0.88].forEach((at, i) => expect(sources[i]!.startedAt).toBeCloseTo(at, 9));
+    for (let i = 1; i < sources.length; i++) {
+      expect(sources[i]!.startedAt).toBeCloseTo(
+        sources[i - 1]!.startedAt! + sources[i - 1]!.buffer!.duration,
+        9,
+      );
+    }
+    // Nothing ran dry, so the buffer did not grow: a later dry spell needs 0.8 s, not more.
+    ctx.currentTime = 5;
+    player.pcm(part(0.7), 10);
+    expect(sources).toHaveLength(3);
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(5);
+  });
+
+  it("buffers again after running dry, twice as much each time up to 2 s", () => {
+    const { ctx, sources, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    player.pcm(part(0.4), 10);
+    expect(sources).toHaveLength(1);
+
+    // Ran dry: now 0.8 s is needed.
+    ctx.currentTime = 20;
+    player.pcm(part(0.4), 10);
+    player.pcm(part(0.3), 10);
+    expect(sources).toHaveLength(1);
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(4);
+    expect(sources[1]!.startedAt).toBeCloseTo(20.08);
+
+    // Dry again: 1.6 s, then 2 s and no more.
+    for (const [now, needed] of [
+      [30, 1.6],
+      [40, 2],
+      [50, 2],
+    ] as const) {
+      ctx.currentTime = now;
+      const before = sources.length;
+      player.pcm(part(needed - 0.1), 10);
+      expect(sources).toHaveLength(before);
+      player.pcm(part(0.1), 10);
+      expect(sources).toHaveLength(before + 2);
+    }
+  });
+
+  it("does not count the parts of one refill as running dry again", () => {
+    const { ctx, sources, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    player.pcm(part(0.4), 10);
+    ctx.currentTime = 20;
+    // Many small parts fill one 0.8 s buffer; the amount doubles once, not per part.
+    for (let i = 0; i < 7; i++) player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(1);
+    player.pcm(part(0.1), 10);
+    expect(sources).toHaveLength(9);
+  });
+
+  it("plays what is buffered before a decoded file, and drops it on close", async () => {
+    const first = fakeContext();
+    const player = new SpeechPlayer(first.create);
+    player.pcm(part(0.1), 10);
+    await player.encoded(new Uint8Array([1]));
+    expect(first.sources).toHaveLength(2);
+
+    const second = fakeContext();
+    const closed = new SpeechPlayer(second.create);
+    closed.pcm(part(0.1), 10);
+    closed.close();
+    closed.flush();
+    expect(second.sources).toHaveLength(0);
+    expect(closed.end).toBe(10);
   });
 });

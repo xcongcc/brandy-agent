@@ -739,12 +739,21 @@ export interface SpeechResult {
 }
 
 /**
+ * SpeechVoice is one voice of a service. ID is what a speech request sends;
+ * Name is what the service calls it, when that differs.
+ */
+export interface SpeechVoice {
+  id: string;
+  name?: string;
+}
+
+/**
  * SpeechVoicesResult lists the voices a service reports at GET
  * <base>/audio/voices. The endpoint is not part of the OpenAI API, so a
  * problem here does not mean speech is unavailable.
  */
 export interface SpeechVoicesResult {
-  voices: string[];
+  voices: SpeechVoice[];
   problem?: string;
   status?: number;
   detail?: string;

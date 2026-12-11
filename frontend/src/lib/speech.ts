@@ -78,6 +78,80 @@ export function base64Bytes(text: string): Uint8Array {
   return bytes;
 }
 
+/** The audio of one request, kept so it can be played again without asking the service. */
+export type SpeechAudio = {
+  format: string;
+  sampleRate: number;
+  parts: Uint8Array[];
+  bytes: number;
+};
+
+export function emptySpeechAudio(): SpeechAudio {
+  return { format: "pcm", sampleRate: DEFAULT_SAMPLE_RATE, parts: [], bytes: 0 };
+}
+
+function joined(parts: Uint8Array[], size: number): Uint8Array {
+  const whole = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    whole.set(part, offset);
+    offset += part.byteLength;
+  }
+  return whole;
+}
+
+/** Queues kept audio on `player`. Rejects when an MP3 or WAV file cannot be decoded. */
+export async function queueSpeech(audio: SpeechAudio, player: SpeechPlayer): Promise<void> {
+  if (audio.format === "pcm") {
+    for (const part of audio.parts) player.pcm(part, audio.sampleRate);
+    player.flush();
+    return;
+  }
+  if (audio.bytes > 0) await player.encoded(joined(audio.parts, audio.bytes));
+}
+
+/**
+ * Asks for one text and queues its audio on `player` as it arrives, without
+ * waiting for it to play. `audio` receives what was played. Resolves with the
+ * problem that stopped it, if any. Aborting the signal cancels the request;
+ * the promise then rejects, and the caller closes the player.
+ */
+export async function feedSpeech(
+  req: SpeechRequest,
+  player: SpeechPlayer,
+  signal: AbortSignal,
+  audio: SpeechAudio = emptySpeechAudio(),
+): Promise<SpeechResult> {
+  // Do not ask, or pay, for audio that cannot play.
+  await player.ready();
+  const result = await api.speak(
+    req,
+    (chunk) => {
+      if (chunk.format) {
+        audio.format = chunk.format;
+        audio.sampleRate = chunk.sampleRate || DEFAULT_SAMPLE_RATE;
+      }
+      const bytes = base64Bytes(chunk.data ?? "");
+      if (bytes.byteLength === 0) return;
+      audio.parts.push(bytes);
+      audio.bytes += bytes.byteLength;
+      if (audio.format === "pcm") player.pcm(bytes, audio.sampleRate);
+    },
+    signal,
+  );
+  // The stream has ended: play what a short answer left in the player's buffer.
+  player.flush();
+  if (result.problem) return result;
+  if (audio.format !== "pcm" && audio.bytes > 0) {
+    try {
+      await player.encoded(joined(audio.parts, audio.bytes));
+    } catch {
+      return { problem: "bad_audio" };
+    }
+  }
+  return result;
+}
+
 /**
  * Speaks one text through `player` and resolves when it has played, or with
  * the problem that stopped it. Aborting the signal cancels the request; the
@@ -88,37 +162,7 @@ export async function playSpeech(
   player: SpeechPlayer,
   signal: AbortSignal,
 ): Promise<SpeechResult> {
-  let format = "pcm";
-  let sampleRate = DEFAULT_SAMPLE_RATE;
-  const file: Uint8Array[] = [];
-  const result = await api.speak(
-    req,
-    (chunk) => {
-      if (chunk.format) {
-        format = chunk.format;
-        sampleRate = chunk.sampleRate || DEFAULT_SAMPLE_RATE;
-      }
-      const bytes = base64Bytes(chunk.data ?? "");
-      if (bytes.byteLength === 0) return;
-      if (format === "pcm") player.pcm(bytes, sampleRate);
-      else file.push(bytes);
-    },
-    signal,
-  );
-  if (result.problem) return result;
-  if (file.length > 0) {
-    const whole = new Uint8Array(file.reduce((size, part) => size + part.byteLength, 0));
-    let offset = 0;
-    for (const part of file) {
-      whole.set(part, offset);
-      offset += part.byteLength;
-    }
-    try {
-      await player.encoded(whole);
-    } catch {
-      return { problem: "bad_audio" };
-    }
-  }
-  await player.finish();
+  const result = await feedSpeech(req, player, signal);
+  if (!result.problem) await player.finish();
   return result;
 }
