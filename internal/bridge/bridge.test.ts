@@ -18,6 +18,8 @@ import loadExtension, {
   parseVerdict,
   REASONING_HEADROOM,
   readCompanionPrompt,
+  companionMessages,
+  HIDE_SECTIONS,
   companionNotice,
   planReply,
   type SuppressKind,
@@ -831,6 +833,112 @@ describe("bridge companions", () => {
       // The first prompt also saves the session's permission mode.
       expect(entries).toEqual([marker, modeEntry("smart")]);
     });
+  });
+
+  it("leaves the sections the index entry hides out of every system message", () => {
+    withCompanionFiles((path) => {
+      writeFileSync(
+        path,
+        JSON.stringify({
+          version: 1,
+          companions: {
+            [companionId]: {
+              file: "persona.md",
+              hide: ["skills", "preamble", "project_context", "cwd", "later-extension", 7],
+            },
+          },
+        }),
+      );
+      const { handlers, entries } = startWithCompanionFiles(path);
+      const ctx = context(() => {}, entries);
+      handlers.get("session_start")!({ reason: "startup" }, ctx);
+      handlers.get("before_agent_start")!({ systemPromptOptions: { sections: {} } }, ctx);
+      const patch = { role: "system", content: "", sections: { rules: "<rules>\nnew\n</rules>" } };
+      const user = { role: "user", content: "Hello" };
+      const request = {
+        messages: [
+          {
+            role: "system",
+            content: "",
+            sections: {
+              preamble: "You are a coding assistant",
+              tools: "<tools>\nread\n</tools>",
+              project_context: "<project_context>\nAGENTS\n</project_context>",
+              skills: "<skills>\none\n</skills>",
+              cwd: "<cwd>\n/work\n</cwd>",
+              "later-extension": "Other instructions",
+            },
+            toolsAdded: [{ name: "read" }],
+          },
+          // Only hidden sections: dropped. Hidden and shown: the shown part stays.
+          { role: "system", content: "", sections: { skills: "<skills>\ntwo\n</skills>" } },
+          {
+            role: "system",
+            content: "",
+            sections: { project_context: null, cwd: "<cwd>\n/b\n</cwd>" },
+          },
+          // A hidden section next to a tool change keeps the tool change.
+          {
+            role: "system",
+            content: "",
+            sections: { skills: null },
+            toolsAdded: [{ name: "grep" }],
+          },
+          patch,
+          user,
+        ],
+      };
+      const before = structuredClone(request);
+      const result = handlers.get("context_with_system")!(request, ctx);
+      expect(result.messages).toEqual([
+        {
+          role: "system",
+          content: "",
+          sections: {
+            preamble: "First persona prompt",
+            tools: "<tools>\nread\n</tools>",
+            cwd: "<cwd>\n/work\n</cwd>",
+            "later-extension": "Other instructions",
+          },
+          toolsAdded: [{ name: "read" }],
+        },
+        { role: "system", content: "", sections: { cwd: "<cwd>\n/b\n</cwd>" } },
+        { role: "system", content: "", toolsAdded: [{ name: "grep" }] },
+        patch,
+        user,
+      ]);
+      // The role prompt leads, where pi's preamble was.
+      expect(Object.keys(result.messages[0].sections)[0]).toBe("preamble");
+      expect(result.messages[3]).toBe(patch);
+      expect(request).toEqual(before);
+      expect(handlers.get("context_with_system")!(request, ctx)).toEqual(result);
+    });
+  });
+
+  it("appends the role prompt when the preamble stays", () => {
+    const head = {
+      role: "system",
+      sections: { preamble: "pi", rules: "<rules>\nr\n</rules>", docs: "<docs>\nd\n</docs>" },
+    };
+    expect(companionMessages([head], "Persona", ["rules"])).toEqual([
+      {
+        role: "system",
+        sections: {
+          preamble: "pi",
+          docs: "<docs>\nd\n</docs>",
+          "brandy-agent-companion": "<brandy-agent-companion>\nPersona\n</brandy-agent-companion>",
+        },
+      },
+    ]);
+    expect(HIDE_SECTIONS).toEqual([
+      "preamble",
+      "tools",
+      "rules",
+      "docs",
+      "addendum",
+      "project_context",
+      "skills",
+    ]);
   });
 
   it("restores marked history across reload, resume, and fork/clone without re-appending", () => {

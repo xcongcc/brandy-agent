@@ -82,6 +82,7 @@ import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
 import { useTranscriptItems } from "../lib/use-transcript-items";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
+import { shownBreakdown } from "../lib/companion-hide";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
 import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
@@ -1685,7 +1686,9 @@ export function App() {
                 imageInput={active?.model?.input}
                 thinking={active?.thinking}
                 contextUsage={active?.stats?.contextUsage ?? null}
-                contextBreakdown={active?.context ?? null}
+                contextBreakdown={
+                  active?.context ? shownBreakdown(active.context, activeCompanion?.hide) : null
+                }
                 compacting={active?.compacting}
                 onCompact={() => void handleCompact()}
                 onContextOpen={() => {

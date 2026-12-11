@@ -40,9 +40,9 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 ## 伙伴
 
-`CompanionSection` 以展开列表或紧凑的头像视图显示用户和受信项目的伙伴文件；项目伙伴带「项目」标记。选择伙伴会在项目中新建对话，不会发送消息；手写的文件此时获得 UUID。侧边栏和对话顶栏都能打开伙伴编辑器，可编辑名称、简介、角色提示词和头像，并显示文件路径。无法加载的文件连同原因列在弹出层中。迁移失败时显示错误和「重试」，`companions.json` 损坏时显示「重置索引」。窗口重新获得焦点时重新读取列表。文件格式、索引、提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
+`CompanionSection` 以展开列表或紧凑的头像视图显示用户和受信项目的伙伴文件；项目伙伴带「项目」标记。选择伙伴会在项目中新建对话，不会发送消息；手写的文件此时获得 UUID。侧边栏和对话顶栏都能打开伙伴编辑器，可编辑名称、简介、角色提示词、头像和要去掉的 pi 系统提示词段，并显示文件路径。这些段分成两组复选框：pi 自带提示词，以及用户和项目的内容；组复选框勾选或清除组内各段，只勾选部分时显示半选状态。无法加载的文件连同原因列在弹出层中。迁移失败时显示错误和「重试」，`companions.json` 损坏时显示「重置索引」。窗口重新获得焦点时重新读取列表。文件格式、索引、提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。
 
-测试：`internal/companions/*_test.go`、`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/trust/trust_test.go`、`internal/bridge/bridge.test.ts`、`frontend/src/components/CompanionSection.test.ts`、`frontend/src/components/CompanionDialog.test.ts`、`frontend/src/lib/companion-list.test.ts`。
+测试：`internal/companions/*_test.go`、`internal/agent/companions_test.go`、`internal/settings/companions_test.go`、`internal/trust/trust_test.go`、`internal/bridge/bridge.test.ts`、`frontend/src/components/CompanionSection.test.ts`、`frontend/src/components/CompanionDialog.test.ts`、`frontend/src/lib/companion-list.test.ts`、`frontend/src/lib/companion-hide.test.ts`；`TestCompanionHiddenSectionsRealPi` 检查真实 pi 发出的请求。
 
 ## 流式输出
 
@@ -126,7 +126,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 停止遵循 pi 文档中的 Esc 行为：会话流式输出期间总是先发 `clear_queue`（本地队列可能落后于 pi 刚排队的 prompt），恢复返回的文字，再发 `abort`；`clear_queue` 失败也照样发 `abort`。不先清队列时，`abort` 之后 pi 会继续运行剩余的排队消息。
 - 「停止重试」调用 `Agent.AbortRetry`（`abort_retry`）。pi 只能取消下一次尝试之前的等待，所以按钮只在倒计时期间显示，等待结束后 store 也不再发送。store 给会话打上标记（`retryCancelling`；等待期间和尝试进行中点停止都会打上，因为 pi 的 abort 在这两种情况下都以「Retry cancelled」结束重试）；pi 结束重试时只有错误为「Retry cancelled」才隐藏，下一次 `auto_retry_start` 会清除标记，之后真实的失败仍会显示。重试期间，模型错误显示在重试行里，不再显示横幅；与重试无关的先前错误仍留在横幅中。倒计时以收到 `auto_retry_start` 的时刻加 `delayMs` 为终点。
 - 删除会话文件时一并删除它保存的草稿（`discardDraft`），之后同一路径出现的新文件从空草稿开始。
-- 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。
+- 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。伙伴对话中，页面用 `sessions.Read` 返回的分段估算减去该伙伴屏蔽的段（`lib/companion-hide.ts`）。
 
 测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`。
 
@@ -206,7 +206,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - `Inspect` 只返回 `apiKeySet` 和 `apiKeyEnv`；已保存的密钥不会发送到页面。保存的密钥写入 `models.json`，下次编辑时输入框为空。
 - 只写入包声明，不安装包。pi 在会话启动时安装。
 - `ListModels` 为提供商表单的「获取模型列表」列出提供商草稿的模型（[提供商模型列表](architecture.zh.md#提供商模型列表)，ADR-028）。它从不写入：勾选的 ID 只修改草稿，仍由 `SaveProvider` 照常保存。默认模型不受影响。`ProviderModelFetch.tsx` 以草稿的 API、基础 URL、密钥、移除密钥标记，以及已有提供商的 ID 作为列表的归属；任何一项变化都会通过 mygo 信号中止调用并丢弃列表。选择器是 `MultiCombobox`，与 `Combobox` 共用列表行和过滤，最多显示 200 个匹配项。勾选或批量添加的模型会带上提供商声明的参数（`lib/fetched-params.ts` 的 `listedToRow`）；草稿中已有的行从不改动。声明的输入模态依次来自 `modalities.input`、`architecture.input_modalities`，只保留 `text` 和 `image`；只有两者都不是列表时 `supports_vision: true` 才生效。只有声明了 `image` 才写入 `input`，纯文本声明沿用 pi 的默认值。输入框在当前模型的 `input` 不含 `image` 且已附加图片时给出提示。「全部添加（N 个）」按列表顺序添加草稿中还没有的模型，最多到 `MAX_PROVIDER_MODELS`；N 是实际会添加的数量，列表被截断时说明跳过了多少。`ProviderForm` 为每个添加的行保存一条提示（无效的声明值、提供商未声明的 token 字段），归属与列表相同的请求键，丢弃列表的变化也会丢弃提示；编辑某个字段会去掉提示中关于它的内容。提示从不发给 Go，也不保存。
-- `Speak` 和 `SpeechVoices` 服务于「设置 → 语音」（[语音合成](architecture.zh.md#语音合成)，ADR-033）。`VoiceSettings` 保存一份 `settings.speech` 的草稿，并通过 `SetPreferences` 整体保存；试听用固定的一句话朗读草稿，无论是否已保存。服务下拉列出 `models.json` 中带基础 URL 且 API 类型为 OpenAI（或未指定）的提供商，保留已保存但已不存在的提供商，最后一项是「其他地址」，选中后显示基础 URL 和密钥变量字段。「读取音色」会在手动输入的音色 ID 旁填充一个下拉。试听按钮依次为「试听」、等待音频时带转圈的「停止试听」、音频排入播放后的停止方块；修改字段、离开该分区或关闭对话框都会停止试听。试听失败时在分区的状态行显示原因，不弹提示，也不重试。目前还没有读取 `speech.enabled` 的地方。
+- `Speak` 和 `SpeechVoices` 服务于「设置 → 语音」（[语音合成](architecture.zh.md#语音合成)，ADR-034）。`VoiceSettings` 保存一份 `settings.speech` 的草稿，并通过 `SetPreferences` 整体保存；试听用固定的一句话朗读草稿，无论是否已保存。服务下拉列出 `models.json` 中带基础 URL 且 API 类型为 OpenAI（或未指定）的提供商，保留已保存但已不存在的提供商，最后一项是「其他地址」，选中后显示基础 URL 和密钥变量字段。「读取音色」会在手动输入的音色 ID 旁填充一个下拉。试听按钮依次为「试听」、等待音频时带转圈的「停止试听」、音频排入播放后的停止方块；修改字段、离开该分区或关闭对话框都会停止试听。试听失败时在分区的状态行显示原因，不弹提示，也不重试。目前还没有读取 `speech.enabled` 的地方。
 
 测试：`internal/piconf/piconf_test.go`、`internal/piconf/listmodels_test.go`、`internal/piconf/listparams_test.go`、`frontend/src/lib/fetched-params.test.ts`、`internal/piconf/configvalue_test.go`、`frontend/src/components/ProviderModelFetch.test.ts`、`frontend/src/components/ui/combobox.test.ts`。
 

@@ -4521,13 +4521,70 @@ function companionLabel(data: Buffer | undefined, file: string): string {
   return file.replace(/\.md$/, "");
 }
 
+/**
+ * The pi system prompt sections a companion can leave out of its chats, in
+ * pi's order; Go's companions.HideSections is the same list. The working
+ * directory and the sections extensions add are always sent.
+ */
+export const HIDE_SECTIONS = [
+  "preamble",
+  "tools",
+  "rules",
+  "docs",
+  "addendum",
+  "project_context",
+  "skills",
+] as const;
+
+function emptyContent(content: unknown): boolean {
+  return (
+    content === undefined || content === "" || (Array.isArray(content) && content.length === 0)
+  );
+}
+
+/**
+ * The request's messages with the companion applied; messages[0] is the
+ * leading system message. With nothing hidden the role prompt is one more
+ * section. Otherwise the hidden sections leave every system message, later
+ * section patches included, and a patch left with nothing to say is dropped.
+ * A hidden preamble is replaced by the role prompt itself. The same input
+ * gives the same output, so the provider's cached prefix stays valid.
+ */
+export function companionMessages(messages: any[], prompt: string, hide: readonly string[]): any[] {
+  const [head, ...rest] = messages;
+  const section = `<brandy-agent-companion>\n${prompt}\n</brandy-agent-companion>`;
+  if (hide.length === 0) {
+    return [
+      { ...head, sections: { ...head.sections, "brandy-agent-companion": section } },
+      ...rest,
+    ];
+  }
+  const shown = (sections: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(sections).filter(([name]) => !hide.includes(name)));
+  const kept = shown(head.sections ?? {});
+  const first = hide.includes("preamble")
+    ? { ...head, sections: { preamble: prompt, ...kept } }
+    : { ...head, sections: { ...kept, "brandy-agent-companion": section } };
+  const later = rest.flatMap((message) => {
+    if (message?.role !== "system" || !message.sections) return [message];
+    const sections = shown(message.sections);
+    const left = Object.keys(sections).length;
+    if (left === Object.keys(message.sections).length) return [message];
+    if (left > 0) return [{ ...message, sections }];
+    const { sections: _hidden, ...other } = message;
+    return emptyContent(other.content) && !other.toolsAdded && !other.toolsRemoved ? [] : [other];
+  });
+  return [first, ...later];
+}
+
 export function readCompanionPrompt(env: CompanionEnv, id: string | undefined): string | undefined {
   const result = readCompanion(env, id);
   return "prompt" in result ? result.prompt : undefined;
 }
 
 /**
- * Reads the role prompt of companion id. A project companion is used only
+ * Reads the role prompt of companion id and the sections its index entry
+ * hides. A project companion is used only
  * while its file matches the hash Go checked at start; otherwise the result
  * says why it is withheld, so the chat can tell the user instead of
  * dropping it silently.
@@ -4535,7 +4592,7 @@ export function readCompanionPrompt(env: CompanionEnv, id: string | undefined): 
 export function readCompanion(
   env: CompanionEnv,
   id: string | undefined,
-): { prompt: string } | { block: CompanionBlock } | {} {
+): { prompt: string; hide: string[] } | { block: CompanionBlock } | {} {
   if (!id || !nodePath.isAbsolute(env.index)) return {};
   try {
     const index = JSON.parse(readFileSync(env.index, "utf8"));
@@ -4571,7 +4628,10 @@ export function readCompanion(
     const body = companionBody(
       new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data),
     );
-    if (body && Array.from(body).length <= MAX_COMPANION_PROMPT) return { prompt: body };
+    if (body && Array.from(body).length <= MAX_COMPANION_PROMPT) {
+      const hide = Array.isArray(entry.hide) ? entry.hide : [];
+      return { prompt: body, hide: HIDE_SECTIONS.filter((name) => hide.includes(name)) };
+    }
   } catch {
     // A deleted or unreadable file must not block an existing chat.
   }
@@ -4614,6 +4674,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   let companion: string | undefined;
   let reportedCompanion: string | undefined;
   let runPrompt: string | undefined;
+  let runHide: string[] = [];
   // Each withheld companion is announced once per reason, not on every run.
   const noticed = new Set<string>();
   const noticeCompanion = (ctx: any, block: CompanionBlock) => {
@@ -5003,10 +5064,8 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     }
     const read = readCompanion(companions, companion);
     if ("block" in read) noticeCompanion(ctx, read.block);
-    const prompt = "prompt" in read ? read.prompt : undefined;
-    runPrompt = prompt
-      ? `<brandy-agent-companion>\n${prompt}\n</brandy-agent-companion>`
-      : undefined;
+    runPrompt = "prompt" in read ? read.prompt : undefined;
+    runHide = "prompt" in read ? read.hide : [];
     const activeCompanion = runPrompt ? companion : undefined;
     if (activeCompanion !== reportedCompanion) {
       reportedCompanion = activeCompanion;
@@ -5026,16 +5085,10 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   pi.on("context_with_system", (event: any, ctx: any) => {
     counted("context_with_system", ctx);
     if (!runPrompt) return;
-    const [head, ...rest] = event.messages;
-    if (head?.role !== "system") return;
-    // Only decorate the request; changing before_agent_start.sections would
+    if (event.messages[0]?.role !== "system") return;
+    // Only change the request; changing before_agent_start.sections would
     // persist the prompt, and forcing a string would discard later sections.
-    return {
-      messages: [
-        { ...head, sections: { ...head.sections, "brandy-agent-companion": runPrompt } },
-        ...rest,
-      ],
-    };
+    return { messages: companionMessages(event.messages, runPrompt, runHide) };
   });
 
   pi.on("agent_settled", (event: any, ctx: any) => {

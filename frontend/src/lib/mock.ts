@@ -150,6 +150,7 @@ let mockCompanions: Companion[] = [
     prompt: "You review code changes. Point out regressions, missing tests, and risky edits.",
     avatar: "",
     scope: "user",
+    hide: [],
     file: "code-reviewer.md",
     path: `${COMPANION_DIR}/code-reviewer.md`,
     revision: "r1",
@@ -163,6 +164,7 @@ let mockCompanions: Companion[] = [
     prompt: "Write short release notes from the merged pull requests.",
     avatar: "",
     scope: "user",
+    hide: ["preamble", "rules"],
     file: "release-notes.md",
     path: `${COMPANION_DIR}/release-notes.md`,
     revision: "r1",
@@ -180,6 +182,7 @@ function mockProjectCompanion(cwd: string): Companion {
     prompt: "Run the linter and fix what it reports.",
     avatar: "",
     scope: "project",
+    hide: [],
     file: "lint-fixer.md",
     path: `${cwd}/.pi/agents/lint-fixer.md`,
     revision: "r1",
@@ -192,7 +195,9 @@ export function mockListCompanions(cwd: string): CompanionList {
   const companions = [...mockCompanions, ...(cwd ? [mockProjectCompanion(cwd)] : [])];
   return {
     companions,
-    known: companions.filter((c) => c.id).map(({ id, name, avatar }) => ({ id, name, avatar })),
+    known: companions
+      .filter((c) => c.id)
+      .map(({ id, name, avatar, hide }) => ({ id, name, avatar, hide })),
     issues: [
       {
         path: `${COMPANION_DIR}/translator.md`,
@@ -237,6 +242,7 @@ export function mockSaveCompanion(req: SaveRequest): Companion {
     description: req.description.trim(),
     prompt: req.prompt.trim(),
     avatar: req.avatar,
+    hide: req.hide,
     path: "",
     revision: crypto.randomUUID(),
   };

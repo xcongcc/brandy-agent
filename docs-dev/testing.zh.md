@@ -208,6 +208,8 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
 
 `TestAutoApprovalRealPi` 使用同类假服务，它还会返回工具调用和 AI 判断的回答。在自动授权会话中，`ls /etc` 被标记、判断一次、不弹对话框直接执行，并为 `call_1` 留下一条 `brandy-agent-approval` 条目；`sudo ls` 以底线代码 `privilege` 询问且没有 AI 判断请求，选择拒绝后不记录放行。
 
+`TestCompanionHiddenSectionsRealPi` 使用同一个假服务，并在工作目录放一份 `AGENTS.md`、在档案中放一份 `APPEND_SYSTEM.md`。它读取 pi 为伙伴对话发出的请求中的系统提示词：默认包含 pi 的全部段和 `brandy-agent-companion` 段；七个段全部屏蔽时只剩角色提示词本身和工作目录，第一次和第二次请求相同，且仍声明 `bash` 工具；屏蔽两个段时保留其余五个。
+
 真实会话读取：
 
 ```sh

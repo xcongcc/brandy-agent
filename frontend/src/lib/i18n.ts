@@ -22,6 +22,18 @@ export const zh = {
   "Companion name": "伙伴名称",
   "e.g. Code reviewer": "例如：代码审查员",
   "Role prompt": "角色提示词",
+  "Leave out of the system prompt": "从系统提示词中去掉",
+  "pi's built-in prompt": "pi 自带提示词",
+  "Coding assistant introduction, or your SYSTEM.md": "编码助手开场白，或你的 SYSTEM.md",
+  "Tool descriptions": "工具说明",
+  "Usage guidelines": "使用准则",
+  "pi documentation paths": "pi 文档路径",
+  "Your and the project's content": "你和项目的内容",
+  "APPEND_SYSTEM.md": "APPEND_SYSTEM.md",
+  "AGENTS.md files": "AGENTS.md 文件",
+  "Skill list": "技能列表",
+  "Chats with this companion send the model everything not checked here. Tools and approvals work the same. With the introduction left out, the role prompt takes its place.":
+    "与此伙伴的对话会把未勾选的部分都发给模型。工具和审批不受影响。去掉开场白后，角色提示词取代它的位置。",
   "Describe how this companion should respond.": "描述这个伙伴应该如何回应。",
   "Saved changes apply the next time a chat with this companion runs.":
     "保存后，从使用此伙伴的下一次运行起生效。",

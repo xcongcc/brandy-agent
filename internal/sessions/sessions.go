@@ -111,6 +111,9 @@ type ContextBreakdown struct {
 	Tools   int `json:"tools"`
 	Skills  int `json:"skills"`
 	Project int `json:"project"`
+	// Sections estimates each named prompt section on its own. A companion
+	// can leave sections out of the request; the page subtracts those.
+	Sections map[string]int `json:"sections,omitempty"`
 }
 
 type rawEntry struct {
@@ -1304,7 +1307,10 @@ func contextBreakdown(chain []rawEntry) *ContextBreakdown {
 	toolsChars := 0
 	skillsChars := 0
 	projectChars := 0
+	estimate := func(chars int) int { return (chars + 3) / 4 }
+	sections := map[string]int{}
 	for name, text := range state.sections {
+		sections[name] = estimate(utf8.RuneCountInString(text))
 		switch name {
 		case "tools":
 			toolsChars += utf8.RuneCountInString(text)
@@ -1322,12 +1328,12 @@ func contextBreakdown(chain []rawEntry) *ContextBreakdown {
 			toolsChars += utf8.RuneCountInString(string(raw))
 		}
 	}
-	estimate := func(chars int) int { return (chars + 3) / 4 }
 	return &ContextBreakdown{
-		System:  estimate(promptChars),
-		Tools:   estimate(toolsChars),
-		Skills:  estimate(skillsChars),
-		Project: estimate(projectChars),
+		System:   estimate(promptChars),
+		Tools:    estimate(toolsChars),
+		Skills:   estimate(skillsChars),
+		Project:  estimate(projectChars),
+		Sections: sections,
 	}
 }
 

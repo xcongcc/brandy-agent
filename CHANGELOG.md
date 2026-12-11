@@ -6,6 +6,7 @@ The entries describe release contents, not whether installers have been publishe
 
 ## Unreleased
 
+- A companion can leave parts of pi's system prompt out of its chats: pi's coding assistant introduction, tool descriptions, usage guidelines, and documentation paths, and your `APPEND_SYSTEM.md`, `AGENTS.md` files, and skill list, each on its own.
 - Connect a provider from the model picker before a session starts, with guidance on when session model controls become available.
 - Custom models can declare image input. Fetching a provider's models pre-fills
   it from the modalities the provider declares, and the composer warns when an

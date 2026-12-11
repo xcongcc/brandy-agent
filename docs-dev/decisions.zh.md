@@ -415,7 +415,7 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **背景。** brandy 把伙伴（UUID、名称、角色提示词、头像）保存在自己的 `settings.json` 中，只有 brandy 能用（#9）。pi 生态有一套 agent 定义约定：一个 agent 一个 Markdown 文件，YAML frontmatter 写 `name`、`description`、`model` 和 `tools`，正文是系统提示词。核心 pi 1.7.0 不读取这些文件（`dist/` 中没有加载 `agents` 目录的代码，信任资源中也没有 `agents`）。读取它们的是 pi 的示例扩展 `subagent`（`examples/extensions/subagent/agents.ts`）：从 `getAgentDir()/agents` 和最近的 `.pi/agents` 读取平铺的 `*.md`，`name` 和 `description` 不都是字符串的文件会被跳过，项目 agent 按名称覆盖用户 agent。
 
-**决策。** `internal/companions` 把每个伙伴保存为这样的文件。用户文件在 `<PI_CODING_AGENT_DIR>/agents`（`~/.brandy-agent/agent/agents`），brandy 启动 pi 时 pi 的扩展也读取这里。项目文件放在最近的 `.pi/agents`（#270 从 `.brandy-agent/agents` 迁回，以与 pi 生态和 subagent 扩展共用目录），只在受信项目中加载；该目录是信任资源。brandy 不读取终端 pi 的 `~/.pi/agent/agents` 或 `~/.agents/agents`，与不导入终端 pi 配置的边界一致。brandy 应用 `name`、`description` 和正文；`model`、`tools` 和其他键保留但不应用。brandy 总是写出 `description`（必要时为空），以免 pi 的扩展跳过该文件。UUID 和头像保存在 brandy 的索引 `companions.json` 中，因为文件名和 `name` 都可能变化。frontmatter 用 `go.yaml.in/yaml/v3`（MIT 和 Apache-2.0）解析；切分规则与 pi 的 `extractFrontmatter` 逐字节一致，只做切分的 bridge 与 Go 共用一套测试语料。编辑只替换 `name`、`description` 的值所在的行和正文，并像 `models.json` 的编辑（ADR-027）一样读回检查（其他键和注释行不变）。索引损坏时阻止写入，直到用户重置，因为头像只存在于索引中。设置中的列表在启动时迁移一次并原样保留；`companionsMigrated` 记录迁移已完成。
+**决策。** `internal/companions` 把每个伙伴保存为这样的文件。用户文件在 `<PI_CODING_AGENT_DIR>/agents`（`~/.brandy-agent/agent/agents`），brandy 启动 pi 时 pi 的扩展也读取这里。项目文件放在最近的 `.pi/agents`（#270 从 `.brandy-agent/agents` 迁回，以与 pi 生态和 subagent 扩展共用目录），只在受信项目中加载；该目录是信任资源。brandy 不读取终端 pi 的 `~/.pi/agent/agents` 或 `~/.agents/agents`，与不导入终端 pi 配置的边界一致。brandy 应用 `name`、`description` 和正文；`model`、`tools` 和其他键保留但不应用（按伙伴屏蔽 pi 提示词段的设置保存在索引中，见 ADR-033）。brandy 总是写出 `description`（必要时为空），以免 pi 的扩展跳过该文件。UUID 和头像保存在 brandy 的索引 `companions.json` 中，因为文件名和 `name` 都可能变化。frontmatter 用 `go.yaml.in/yaml/v3`（MIT 和 Apache-2.0）解析；切分规则与 pi 的 `extractFrontmatter` 逐字节一致，只做切分的 bridge 与 Go 共用一套测试语料。编辑只替换 `name`、`description` 的值所在的行和正文，并像 `models.json` 的编辑（ADR-027）一样读回检查（其他键和注释行不变）。索引损坏时阻止写入，直到用户重置，因为头像只存在于索引中。设置中的列表在启动时迁移一次并原样保留；`companionsMigrated` 记录迁移已完成。
 
 **后果。** 用户目录和项目 `.pi/agents` 中的伙伴对 pi 的 agent 类扩展均可见，手写的文件在窗口重新获得焦点时出现在 brandy 中。已受信任且含有 `.pi/agents` 的项目需要重新审核一次。pi 的示例会修剪正文，所以迁移后的提示词会去掉首尾空白。少见的 YAML 写法（flow 映射、缩进的顶层键、带锚点的 `name`）会被拒绝并提示「edit it by hand」。改名和删除涉及两个文件和索引，没有事务；崩溃会留下孤立文件，显示为重名或未索引的伙伴，不会丢失数据。迁移之后由旧版 brandy 创建的伙伴不会再次迁移。应用多链接一个 Go 模块（已列入 `reviewedGoModules`）。
 
@@ -461,9 +461,19 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **备选方案。** 默认发送 `reasoning_effort: "none"`（很多端点拒绝未知取值，会把多余的思考变成请求失败）；在 brandy 中维护主机与格式对照表（重复 pi 的知识，且覆盖不了网关和自建服务）；在提供商表单中加格式选择（要求每个用户了解自己端点的开关）；在对话中隐藏思考块（模型仍在思考并计费）。
 
+## ADR-033 — 伙伴可以去掉 pi 的提示词段
+
+**背景。** 伙伴的角色提示词只能追加在 pi 的系统提示词之后。模型先被告知自己是运行在 pi 里的编码助手，再收到 pi 的工具说明、准则和文档路径、`APPEND_SYSTEM.md`、各级 `AGENTS.md` 和技能列表。对非编码角色的伙伴（翻译、写作搭档），这些内容与角色提示词冲突，或者冲淡它（#287）。pi 1.6 和 1.7 用命名段拼装提示词，`context_with_system` 处理函数的返回值就是发出的请求，所以不改 pi 也能去掉段。ADR-029 只应用伙伴文件的名称、简介和正文。
+
+**决定。** 伙伴的索引条目保存 `hide`，即 pi 段名列表：`preamble`、`tools`、`rules`、`docs`、`addendum`、`project_context` 和 `skills`。编辑器把它们显示为两组：pi 自带提示词，以及用户和项目的内容；每段一个复选框。默认不屏蔽。bridge 在 `before_agent_start` 连同角色提示词一起读取该列表，在 `context_with_system` 中从请求的每条系统消息里去掉这些段；屏蔽 `preamble` 时由角色提示词取代它。pi 持久化的内容不变，所以设置从下一次运行起生效，也可以撤销。工作目录、计划模式段和其他扩展添加的段不能屏蔽。列表放在索引而不是文件的 frontmatter 中：bridge 每次运行本来就读取索引，且不解析 YAML；索引归用户所有，项目里的文件不能关掉用户自己的 `AGENTS.md` 或 `APPEND_SYSTEM.md`。
+
+**后果。** 工具仍向提供商声明，审批和计划模式不变；但去掉 `rules` 或 `skills` 的伙伴得不到使用准则，也不知道有哪些技能，除非它自己的提示词写明；`/skill:名称` 仍然可用。屏蔽 `preamble` 也会屏蔽个人或项目的 `SYSTEM.md`，因为它就是这一段。项目伙伴的设置不随版本控制分享，每个用户自己设置。会话文件仍记录全部段，所以上下文面板会从估算中减去被屏蔽的段。替换整条系统提示词的扩展仍然优先。段名是 pi 的：pi 的新版本给某段改名后，对应的复选框不再生效，直到 brandy 跟进；真实 pi 测试会报告这一点。
+
+**备选方案。** 一个去掉全部内容的开关（owner 希望可以保留 `AGENTS.md` 而只去掉 pi 的开场白等组合）；frontmatter 键（随文件分享，但 bridge 需要解析 YAML、`Edit` 需要扩展，而且项目文件可以屏蔽用户的内容）；修改 `before_agent_start` 的段（pi 会持久化结果，关闭设置后无法恢复旧会话）；每个伙伴一份 `SYSTEM.md`（pi 按档案和项目读取，不按对话）。
+
 ---
 
-## ADR-033 — 由 Go 发出语音合成请求
+## ADR-034 — 由 Go 发出语音合成请求
 
 **背景。** 朗读回复需要文字转语音服务（#286）。pi 没有语音接口，RPC 也没有对应命令，所以请求不能由 pi 发出。页面不能持有密钥，brandy 自己也不保存凭据。语音服务有两种来源：已有的、同时提供 `/audio/speech` 的提供商（OpenAI 和各类网关）；以及独立的服务，常常就在本机，它不是 LLM 提供商，也写不进 `models.json`，因为那里的提供商必须带模型。
 
