@@ -1034,6 +1034,12 @@ export const zh = {
   "From {min} to {max}; 1 is the normal speed.": "范围 {min} 到 {max}，1 为正常语速。",
   "Preview voice": "试听",
   "Stop preview": "停止试听",
+  "Read aloud": "朗读",
+  "Stop reading": "停止朗读",
+  "Read replies aloud": "朗读回复",
+  "Adds a Read aloud button to each finished reply. The reply's text, without code blocks, goes to the speech service, which may charge for it.":
+    "在每条已完成的回复上添加「朗读」按钮。回复的文字（不含代码块）会发送给语音服务，服务可能为此计费。",
+  "Couldn't read the reply aloud": "朗读失败",
   "Save voice settings": "保存语音设置",
   "The preview sends one short sentence with the settings above, saved or not, and may incur usage charges.":
     "试听会按上面的设置（无论是否已保存）发送一句短文字，可能产生用量费用。",

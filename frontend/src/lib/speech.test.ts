@@ -4,7 +4,10 @@ import type { Provider, SpeechChunk, SpeechRequest, SpeechResult } from "../mygo
 import { setLocale } from "./i18n";
 import {
   base64Bytes,
+  emptySpeechAudio,
+  feedSpeech,
   playSpeech,
+  queueSpeech,
   speechCapable,
   speechProblemText,
   speechReady,
@@ -118,6 +121,41 @@ describe("playSpeech", () => {
     await playSpeech(req, asPlayer, abort.signal);
     expect(mocks.speak.mock.calls[0]![0]).toBe(req);
     expect(mocks.speak.mock.calls[0]![2]).toBe(abort.signal);
+  });
+});
+
+describe("feedSpeech and queueSpeech", () => {
+  it("queues without waiting for the end and keeps what it played", async () => {
+    const { calls, asPlayer } = fakePlayer();
+    mocks.speak.mockImplementation(async (_req, onChunk) => {
+      onChunk({ format: "pcm", sampleRate: 16000, data: "" });
+      onChunk({ data: "AQI=" });
+      onChunk({ data: "AwQ=" });
+      return {};
+    });
+    const audio = emptySpeechAudio();
+    const result = await feedSpeech(req, asPlayer, new AbortController().signal, audio);
+    expect(result).toEqual({});
+    expect(calls).toEqual(["pcm 1,2 @16000", "pcm 3,4 @16000"]);
+    expect(audio).toMatchObject({ format: "pcm", sampleRate: 16000, bytes: 4 });
+
+    const again = fakePlayer();
+    await queueSpeech(audio, again.asPlayer);
+    expect(again.calls).toEqual(["pcm 1,2 @16000", "pcm 3,4 @16000"]);
+  });
+
+  it("replays a kept file by decoding it whole", async () => {
+    const { asPlayer } = fakePlayer();
+    mocks.speak.mockImplementation(async (_req, onChunk) => {
+      onChunk({ format: "mp3", data: "AQI=" });
+      onChunk({ data: "Aw==" });
+      return {};
+    });
+    const audio = emptySpeechAudio();
+    await feedSpeech(req, asPlayer, new AbortController().signal, audio);
+    const again = fakePlayer();
+    await queueSpeech(audio, again.asPlayer);
+    expect(again.calls).toEqual(["file 1,2,3"]);
   });
 });
 

@@ -517,7 +517,11 @@ function mockSpeechProblem(req: SpeechRequest): SpeechResult | undefined {
   return undefined;
 }
 
-/** A half-second tone in three PCM parts, so the preview has something to play. */
+/**
+ * A half-second tone in three PCM parts, so there is something to play. A
+ * base URL containing `slow` answers after a second with six seconds of
+ * tone, to try stopping while waiting and while playing.
+ */
 export async function mockSpeak(
   req: SpeechRequest,
   onChunk: (chunk: SpeechChunk) => void,
@@ -527,7 +531,12 @@ export async function mockSpeak(
   if (problem) return problem;
   if (!req.model.trim() || !req.voice.trim()) return { problem: "speech_incomplete" };
   const rate = 24000;
-  const samples = new Int16Array(rate / 2);
+  const slow = req.baseUrl.includes("slow");
+  if (slow) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (signal.aborted) throw signal.reason;
+  }
+  const samples = new Int16Array(slow ? rate * 6 : rate / 2);
   for (let i = 0; i < samples.length; i++) {
     const fade = Math.min(1, i / 600, (samples.length - i) / 600);
     samples[i] = Math.round(Math.sin((i / rate) * 2 * Math.PI * 440) * 6000 * fade);

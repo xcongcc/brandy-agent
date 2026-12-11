@@ -275,6 +275,18 @@ describe("VoiceSettings", () => {
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
+  it("turns read aloud on as part of the draft", async () => {
+    await render(local);
+    const box = host.querySelector<HTMLElement>(
+      '[role="checkbox"][aria-label="Read replies aloud"]',
+    )!;
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    await act(async () => box.click());
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    await click("Save voice settings");
+    expect(mocks.setPreferences).toHaveBeenCalledWith({ speech: { ...local, enabled: true } });
+  });
+
   it("returns an out-of-range speed to normal when the field is left", async () => {
     await render(local);
     const speed = input("speech-speed")!;

@@ -22,6 +22,7 @@ export class SpeechPlayer {
   private started = false;
   private closed = false;
   private idle: (() => void) | null = null;
+  private readonly waits = new Set<{ timer: ReturnType<typeof setTimeout>; done: () => void }>();
   /** Called once, when the first audio is queued. */
   onStart: (() => void) | null = null;
 
@@ -67,6 +68,33 @@ export class SpeechPlayer {
     }
   }
 
+  /** When audio queued now would start: the end of what is queued, or now. */
+  get end(): number {
+    return Math.max(this.nextStart, this.ctx.currentTime);
+  }
+
+  /** Resolves when playback reaches `time` on the context's clock, or at once after `close`. */
+  reached(time: number): Promise<void> {
+    return new Promise((resolve) => {
+      const check = () => {
+        const left = time - this.ctx.currentTime;
+        if (this.closed || left <= 0) {
+          resolve();
+          return;
+        }
+        const wait = {
+          timer: setTimeout(() => {
+            this.waits.delete(wait);
+            check();
+          }, left * 1000),
+          done: resolve,
+        };
+        this.waits.add(wait);
+      };
+      check();
+    });
+  }
+
   /** Resolves when all queued audio has played, or at once after `close`. */
   finish(): Promise<void> {
     if (this.closed || this.sources.size === 0) return Promise.resolve();
@@ -90,6 +118,11 @@ export class SpeechPlayer {
     this.sources.clear();
     this.idle?.();
     this.idle = null;
+    for (const wait of this.waits) {
+      clearTimeout(wait.timer);
+      wait.done();
+    }
+    this.waits.clear();
     void this.ctx.close().catch(() => {});
   }
 }

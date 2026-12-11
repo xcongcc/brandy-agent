@@ -60,7 +60,7 @@ Notifications controls system notifications when a background run finishes.
 
 ## Voice
 
-Voice sets the speech service brandy uses to turn text into audio, and lets you hear it. Reading replies aloud in a chat is not available yet; this section is its setup.
+Voice sets the speech service brandy uses to read replies aloud, and lets you hear it first.
 
 - **Speech service**: a custom provider from Models and providers that has a base URL, or **Another address** for a service that is not a model provider, such as one running on your computer.
   - A provider uses its own base URL and key. The key is sent only to that provider's address.
@@ -68,9 +68,11 @@ Voice sets the speech service brandy uses to turn text into audio, and lets you 
 - **Speech model** and **Voice ID**: type them as the service names them. **Load voices** asks the service for its voices; many services have no such list, and you then type the voice ID.
 - **Speed**: 0.25 to 4; 1 is the normal speed.
 - **Preview voice** sends one short sentence with the settings shown, saved or not, and plays the answer. Click again to stop. The service may charge for it.
-- **Save voice settings** stores the section as a whole.
+- **Read replies aloud** adds a Read aloud button to each finished reply. See [Read a reply aloud](/guide/interface#read-a-reply-aloud).
+- **Save voice settings** stores the section as a whole, the checkbox included.
 
 The service must offer the OpenAI speech endpoint, `POST <base URL>/audio/speech`. See [Data, security, and privacy](/reference/data#what-goes-to-your-speech-service) for what is sent.
+
 ## Text and input
 
 Code font size affects:

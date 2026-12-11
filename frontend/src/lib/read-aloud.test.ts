@@ -1,0 +1,349 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Speech, SpeechChunk, SpeechRequest, SpeechResult } from "../mygo";
+import type { SpeechPlayer } from "./speech-player";
+
+type Call = {
+  req: SpeechRequest;
+  onChunk: (chunk: SpeechChunk) => void;
+  signal: AbortSignal;
+  resolve: (result: SpeechResult) => void;
+  reject: (reason: unknown) => void;
+};
+
+const mocks = vi.hoisted(() => ({
+  calls: [] as Call[],
+  toast: { error: vi.fn() },
+}));
+vi.mock("./api", () => ({
+  api: {
+    speak: (req: SpeechRequest, onChunk: (chunk: SpeechChunk) => void, signal: AbortSignal) =>
+      new Promise<SpeechResult>((resolve, reject) => {
+        mocks.calls.push({ req, onChunk, signal, resolve, reject });
+      }),
+  },
+}));
+vi.mock("./toast", () => ({ toast: mocks.toast }));
+
+import { readAloud, resetReadAloudForTest } from "./read-aloud";
+
+type FakePlayer = {
+  queued: string[];
+  closed: boolean;
+  end: number;
+  onStart: (() => void) | null;
+  reach: Array<{ time: number; done: () => void }>;
+  finished: (() => void) | null;
+  failDecode: boolean;
+};
+
+let players: FakePlayer[] = [];
+
+function createPlayer(): SpeechPlayer {
+  const fake: FakePlayer = {
+    queued: [],
+    closed: false,
+    end: 0,
+    onStart: null,
+    reach: [],
+    finished: null,
+    failDecode: false,
+  };
+  const queue = (label: string) => {
+    fake.queued.push(label);
+    fake.end += 1;
+    if (fake.queued.length === 1) fake.onStart?.();
+  };
+  players.push(fake);
+  return Object.assign(fake, {
+    pcm: (bytes: Uint8Array) => queue(`pcm:${Array.from(bytes).join(",")}`),
+    encoded: async (bytes: Uint8Array) => {
+      if (fake.failDecode) throw new Error("bad file");
+      queue(`file:${Array.from(bytes).join(",")}`);
+    },
+    reached: (time: number) =>
+      new Promise<void>((done) => {
+        fake.reach.push({ time, done });
+      }),
+    finish: () =>
+      new Promise<void>((done) => {
+        fake.finished = done;
+      }),
+    close: () => {
+      fake.closed = true;
+      for (const wait of fake.reach) wait.done();
+      fake.finished?.();
+    },
+  }) as unknown as SpeechPlayer;
+}
+
+const speech: Speech = {
+  enabled: true,
+  baseUrl: "http://127.0.0.1:1/v1",
+  model: "m",
+  voice: "v",
+  speed: 1,
+};
+
+/** Three parts of at most 500 characters. */
+const long = `${"a".repeat(499)}. ${"b".repeat(499)}. ${"c".repeat(20)}.`;
+
+const tick = async () => {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+};
+
+/** Answers the pending request with two PCM bytes. */
+async function answer(call: Call, byte: number) {
+  call.onChunk({ format: "pcm", sampleRate: 24000, data: "" });
+  call.onChunk({ data: btoa(String.fromCharCode(byte, 0)) });
+  call.resolve({});
+  await tick();
+}
+
+beforeEach(() => {
+  players = [];
+  mocks.calls.length = 0;
+  mocks.toast.error.mockReset();
+  resetReadAloudForTest(createPlayer);
+});
+
+afterEach(() => resetReadAloudForTest());
+
+describe("readAloud", () => {
+  it("is available only when it is on and the service is set up", () => {
+    expect(readAloud.snapshot().available).toBe(false);
+    readAloud.configure({ ...speech, enabled: false });
+    expect(readAloud.snapshot().available).toBe(false);
+    readAloud.configure({ ...speech, voice: "" });
+    expect(readAloud.snapshot().available).toBe(false);
+    readAloud.configure(speech);
+    expect(readAloud.snapshot().available).toBe(true);
+  });
+
+  it("does nothing while unavailable or for a reply with nothing to read", () => {
+    readAloud.toggle("m1", "Hello.");
+    readAloud.configure(speech);
+    readAloud.toggle("m1", "```\ncode\n```");
+    expect(players).toHaveLength(0);
+    expect(readAloud.readable("```\ncode\n```")).toBe(false);
+    expect(readAloud.readable("Hello.")).toBe(true);
+  });
+
+  it("goes from preparing to playing to idle, sending the readable text", async () => {
+    readAloud.configure(speech);
+    const seen: string[] = [];
+    readAloud.subscribe(() => seen.push(readAloud.snapshot().phase));
+    readAloud.toggle("m1", "**Hello** [there](https://example.com).");
+    expect(readAloud.snapshot()).toEqual({ available: true, id: "m1", phase: "preparing" });
+    await tick();
+    expect(mocks.calls[0]!.req).toMatchObject({ text: "Hello there.", model: "m", voice: "v" });
+
+    await answer(mocks.calls[0]!, 1);
+    expect(readAloud.snapshot().phase).toBe("playing");
+    players[0]!.finished!();
+    await tick();
+    expect(readAloud.snapshot()).toEqual({ available: true, id: null, phase: "idle" });
+    expect(players[0]!.closed).toBe(true);
+    expect(seen).toEqual(["preparing", "playing", "idle"]);
+  });
+
+  it("asks for at most one part ahead of the one playing", async () => {
+    readAloud.configure(speech);
+    readAloud.toggle("m1", long);
+    await tick();
+    expect(mocks.calls).toHaveLength(1);
+    await answer(mocks.calls[0]!, 1);
+    // The second part waits for the first to begin, which it has.
+    expect(players[0]!.reach).toHaveLength(1);
+    players[0]!.reach[0]!.done();
+    await tick();
+    expect(mocks.calls).toHaveLength(2);
+    await answer(mocks.calls[1]!, 2);
+    // The third waits until the second begins to play.
+    expect(mocks.calls).toHaveLength(2);
+    expect(players[0]!.reach[1]!.time).toBe(1);
+    players[0]!.reach[1]!.done();
+    await tick();
+    expect(mocks.calls).toHaveLength(3);
+    expect(mocks.calls.map((call) => call.req.text.length)).toEqual([500, 500, 21]);
+  });
+
+  it("stops when the reply being read is toggled again, and cancels the request", async () => {
+    readAloud.configure(speech);
+    readAloud.toggle("m1", "Hello.");
+    await tick();
+    readAloud.toggle("m1", "Hello.");
+    expect(readAloud.snapshot().id).toBeNull();
+    expect(mocks.calls[0]!.signal.aborted).toBe(true);
+    expect(players[0]!.closed).toBe(true);
+    mocks.calls[0]!.reject(new Error("canceled"));
+    await tick();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+    expect(players).toHaveLength(1);
+  });
+
+  it("reads one reply at a time", async () => {
+    readAloud.configure(speech);
+    readAloud.toggle("m1", "First.");
+    await tick();
+    readAloud.toggle("m2", "Second.");
+    await tick();
+    expect(players[0]!.closed).toBe(true);
+    expect(mocks.calls[0]!.signal.aborted).toBe(true);
+    expect(readAloud.snapshot()).toMatchObject({ id: "m2", phase: "preparing" });
+    // The first request settling late changes nothing.
+    mocks.calls[0]!.resolve({});
+    await tick();
+    expect(readAloud.snapshot().id).toBe("m2");
+  });
+
+  it("shows one toast for a failed part and stops, with no retry", async () => {
+    readAloud.configure(speech);
+    readAloud.toggle("m1", "Hello.");
+    await tick();
+    mocks.calls[0]!.resolve({ problem: "unauthorized", status: 401 });
+    await tick();
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't read the reply aloud", {
+      description: "The speech service rejected the key (HTTP 401).",
+    });
+    expect(readAloud.snapshot().id).toBeNull();
+    expect(mocks.calls).toHaveLength(1);
+  });
+
+  it("shows a call that fails outright", async () => {
+    readAloud.configure(speech);
+    readAloud.toggle("m1", "Hello.");
+    await tick();
+    mocks.calls[0]!.reject(new Error("bridge is gone"));
+    await tick();
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't read the reply aloud", {
+      description: "bridge is gone",
+    });
+    expect(readAloud.snapshot().phase).toBe("idle");
+  });
+
+  describe("kept audio", () => {
+    async function readTwoParts() {
+      readAloud.toggle("m1", long);
+      await tick();
+      await answer(mocks.calls[0]!, 1);
+      players[0]!.reach[0]!.done();
+      await tick();
+      await answer(mocks.calls[1]!, 2);
+      readAloud.stop();
+      await tick();
+      mocks.calls.length = 0;
+    }
+
+    it("replays the parts it has and asks only for the missing one", async () => {
+      readAloud.configure(speech);
+      await readTwoParts();
+
+      readAloud.toggle("m1", long);
+      await tick();
+      const player = players[1]!;
+      expect(player.queued).toEqual(["pcm:1,0"]);
+      player.reach[0]!.done();
+      await tick();
+      expect(player.queued).toEqual(["pcm:1,0", "pcm:2,0"]);
+      expect(mocks.calls).toHaveLength(0);
+      player.reach[1]!.done();
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+      expect(mocks.calls[0]!.req.text).toBe(`${"c".repeat(20)}.`);
+    });
+
+    it("is replaced by another reply", async () => {
+      readAloud.configure(speech);
+      await readTwoParts();
+      readAloud.toggle("m2", "Other.");
+      await tick();
+      readAloud.stop();
+      mocks.calls.length = 0;
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+    });
+
+    it.each([
+      ["voice", { voice: "other" }],
+      ["model", { model: "other" }],
+      ["speed", { speed: 1.5 }],
+      ["service", { baseUrl: "http://127.0.0.1:2/v1" }],
+    ])("is not used after the %s changes", async (_name, patch) => {
+      readAloud.configure(speech);
+      await readTwoParts();
+      readAloud.configure({ ...speech, ...patch });
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+      expect(players[1]!.queued).toEqual([]);
+    });
+
+    it("is not used when the reply's text changed", async () => {
+      readAloud.configure(speech);
+      await readTwoParts();
+      readAloud.toggle("m1", `${long} More.`);
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+    });
+
+    it("is dropped when the session changes and when read aloud is turned off", async () => {
+      readAloud.configure(speech);
+      await readTwoParts();
+      readAloud.reset();
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+
+      readAloud.stop();
+      await readTwoParts();
+      readAloud.configure({ ...speech, enabled: false });
+      readAloud.configure(speech);
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+    });
+
+    it("does not keep a part that failed or was stopped midway", async () => {
+      readAloud.configure(speech);
+      readAloud.toggle("m1", "Hello.");
+      await tick();
+      mocks.calls[0]!.onChunk({ format: "pcm", sampleRate: 24000, data: "" });
+      mocks.calls[0]!.onChunk({ data: btoa("\u0001\u0000") });
+      readAloud.stop();
+      mocks.calls[0]!.reject(new Error("canceled"));
+      await tick();
+      mocks.calls.length = 0;
+      readAloud.toggle("m1", "Hello.");
+      await tick();
+      expect(mocks.calls).toHaveLength(1);
+      expect(players[1]!.queued).toEqual([]);
+    });
+
+    it("keeps and replays an encoded file", async () => {
+      readAloud.configure(speech);
+      readAloud.toggle("m1", "Hello.");
+      await tick();
+      mocks.calls[0]!.onChunk({ format: "mp3", data: btoa("\u0007\u0008") });
+      mocks.calls[0]!.resolve({});
+      await tick();
+      expect(players[0]!.queued).toEqual(["file:7,8"]);
+      readAloud.stop();
+      mocks.calls.length = 0;
+      readAloud.toggle("m1", "Hello.");
+      await tick();
+      expect(players[1]!.queued).toEqual(["file:7,8"]);
+      expect(mocks.calls).toHaveLength(0);
+    });
+  });
+
+  it("stops and turns unavailable when read aloud is turned off while reading", async () => {
+    readAloud.configure(speech);
+    readAloud.toggle("m1", "Hello.");
+    await tick();
+    readAloud.configure({ ...speech, enabled: false });
+    expect(readAloud.snapshot()).toEqual({ available: false, id: null, phase: "idle" });
+    expect(mocks.calls[0]!.signal.aborted).toBe(true);
+  });
+});

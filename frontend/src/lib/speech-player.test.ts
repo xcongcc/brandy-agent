@@ -163,3 +163,58 @@ describe("SpeechPlayer", () => {
     expect(ctx.close).toHaveBeenCalledOnce();
   });
 });
+
+describe("SpeechPlayer playback position", () => {
+  it("reports where queued audio ends, or now when nothing is queued", () => {
+    const { ctx, create } = fakeContext();
+    const player = new SpeechPlayer(create);
+    expect(player.end).toBe(10);
+    player.pcm(pcm(1, 2, 3, 4), 4);
+    // One second of audio after the lead.
+    expect(player.end).toBeCloseTo(11.08);
+    ctx.currentTime = 20;
+    expect(player.end).toBe(20);
+  });
+
+  it("waits until the context's clock reaches a time", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      let reached = false;
+      void player.reached(12).then(() => (reached = true));
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(reached).toBe(false);
+      // The clock ran slow: it checks again for what is left.
+      ctx.currentTime = 11.5;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reached).toBe(false);
+      ctx.currentTime = 12;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(reached).toBe(true);
+
+      let past = false;
+      void player.reached(5).then(() => (past = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(past).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases a wait when it is closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      let reached = false;
+      void player.reached(100).then(() => (reached = true));
+      player.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reached).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

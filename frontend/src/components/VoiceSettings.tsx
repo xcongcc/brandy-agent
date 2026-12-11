@@ -17,6 +17,7 @@ import { SpeechPlayer } from "../lib/speech-player";
 import { toast } from "../lib/toast";
 import type { Provider, Speech } from "../mygo";
 import { Button } from "./ui/button";
+import { CheckboxField } from "./ui/checkbox";
 import { Field, TextInput } from "./ui/field";
 import { FormSection } from "./ui/form-section";
 import { Select } from "./ui/select";
@@ -36,7 +37,8 @@ function sameSpeech(a: Speech, b: Speech): boolean {
     (a.keyEnv ?? "") === (b.keyEnv ?? "") &&
     (a.model ?? "") === (b.model ?? "") &&
     (a.voice ?? "") === (b.voice ?? "") &&
-    a.speed === b.speed
+    a.speed === b.speed &&
+    a.enabled === b.enabled
   );
 }
 
@@ -317,6 +319,23 @@ export function VoiceSettings({ saved, onSaved }: { saved: Speech; onSaved: () =
             }}
           />
         </Field>
+
+        <CheckboxField
+          checked={draft.enabled}
+          onCheckedChange={(enabled) => edit({ enabled })}
+          className="flex items-start gap-2 text-label leading-4 text-subtle"
+          checkboxClassName="mt-0.5"
+          ariaLabel={t("Read replies aloud")}
+        >
+          <span>
+            {t("Read replies aloud")}
+            <span className="block text-micro text-faint">
+              {t(
+                "Adds a Read aloud button to each finished reply. The reply's text, without code blocks, goes to the speech service, which may charge for it.",
+              )}
+            </span>
+          </span>
+        </CheckboxField>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button

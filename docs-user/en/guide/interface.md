@@ -65,6 +65,18 @@ Long sessions use a virtual list. brandy renders only the messages near the visi
 
 With a screen reader, each message is announced with its author and time ("You, 09:30" or "pi, 09:31"), and you can move between messages by heading. Press Tab to reach the message list, then scroll it with the arrow keys, Page Up, Page Down, Home, and End. The Copy buttons are read as "Copy message" and "Copy reply", and a tool card reads its status (Running, Failed, or Completed) and whether it is expanded. A tool call that was cut off when you stopped the reply shows Stopped.
 
+### Read a reply aloud
+
+With **Read replies aloud** turned on in [Settings → Voice](/guide/settings#voice), each finished reply has a **Read aloud** button beside Copy.
+
+- Click it to hear the reply. The button shows a spinner while the speech service prepares the audio, then a stop square. Click it again to stop.
+- brandy reads the reply's text. It leaves out code blocks, images, and link addresses.
+- One reply is read at a time. Reading another reply stops the first. Opening another session stops it too.
+- Stopping and reading the same reply again does not ask the service again for the parts you already heard, until you read another reply or open another session. The audio is kept in memory only.
+- If the service fails, a notice says why. brandy does not retry.
+
+The speech service may charge for each reply it reads.
+
 ### Find in chat
 
 Press `⌘F` (`Ctrl+F` on Windows and Linux), choose Session → Find in Chat… in the menu, or run Find in chat… from the command palette. A find bar opens at the top right of the conversation.

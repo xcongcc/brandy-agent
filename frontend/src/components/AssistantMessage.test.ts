@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { messageTime } from "../lib/format";
+import { readAloud, resetReadAloudForTest } from "../lib/read-aloud";
 import { setLocale } from "../lib/i18n";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { clearUiErrors, uiErrors } from "../lib/ui-errors";
@@ -283,5 +284,92 @@ describe("AssistantMessage stopped tool calls", () => {
       root = null;
       container.remove();
     }
+  });
+});
+
+describe("AssistantMessage read aloud", () => {
+  const speech = {
+    enabled: true,
+    baseUrl: "http://127.0.0.1:1/v1",
+    model: "m",
+    voice: "v",
+    speed: 1,
+  };
+  const readButton = (container: HTMLElement) =>
+    [...container.querySelectorAll("button")].find((el) =>
+      ["Read aloud", "Stop reading"].includes(el.textContent?.trim() ?? ""),
+    );
+  let toggle: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    resetReadAloudForTest();
+    toggle = vi.spyOn(readAloud, "toggle").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    toggle.mockRestore();
+    resetReadAloudForTest();
+  });
+
+  it("is not offered until read aloud is on and set up", async () => {
+    const container = await render(answer());
+    expect(readButton(container)).toBeUndefined();
+    await act(async () => readAloud.configure(speech));
+    expect(readButton(container)!.textContent).toBe("Read aloud");
+    await act(async () => readAloud.configure({ ...speech, enabled: false }));
+    expect(readButton(container)).toBeUndefined();
+  });
+
+  it("reads the answer's Markdown and is hidden until hover", async () => {
+    readAloud.configure(speech);
+    const container = await render(answer());
+    const button = readButton(container)!;
+    expect(button.parentElement!.className).toContain("opacity-0");
+    await act(async () => button.click());
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(
+      "m2",
+      "# Plan\n\n- **one**\n\n```ts\nconst a = 1;\n```",
+    );
+  });
+
+  it.each([
+    ["only code", answer({ blocks: [{ kind: "text", text: "```ts\nconst a = 1;\n```" }] })],
+    ["still streaming", answer({ live: true })],
+  ])("is not offered for a reply that is %s", async (_name, item) => {
+    readAloud.configure(speech);
+    const container = await render(item);
+    expect(readButton(container)).toBeUndefined();
+  });
+
+  it("shows a busy stop button that stays visible on the reply being read", async () => {
+    toggle.mockRestore();
+    resetReadAloudForTest(
+      () =>
+        ({
+          onStart: null,
+          end: 0,
+          pcm() {},
+          encoded: async () => {},
+          reached: () => new Promise<void>(() => {}),
+          finish: () => new Promise<void>(() => {}),
+          close() {},
+        }) as never,
+    );
+    readAloud.configure(speech);
+    const container = await render(answer());
+    await act(async () => readButton(container)!.click());
+    const button = readButton(container)!;
+    expect(button.textContent).toBe("Stop reading");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.parentElement!.className).not.toContain("opacity-0");
+    await act(async () => button.click());
+    expect(readButton(container)!.textContent).toBe("Read aloud");
+  });
+
+  it("is translated", async () => {
+    setLocale("zh");
+    readAloud.configure(speech);
+    const container = await render(answer());
+    expect(container.textContent).toContain("朗读");
   });
 });
