@@ -168,6 +168,128 @@ describe("SpeechPlayer", () => {
   });
 });
 
+describe("SpeechPlayer drain", () => {
+  /** Plays one part to its end and returns a flag set when `finish` resolves. */
+  function playToEnd(latency: { outputLatency?: number; baseLatency?: number } = {}) {
+    const fake = fakeContext();
+    Object.assign(fake.ctx, latency);
+    const player = new SpeechPlayer(fake.create);
+    player.pcm(pcm(1, 2), 24000);
+    const state = { done: false };
+    void player.finish().then(() => (state.done = true));
+    fake.sources[0]!.onended!();
+    return { ...fake, player, state };
+  }
+
+  it("lets the device play out the tail before finishing: the reported latency plus a margin", async () => {
+    vi.useFakeTimers();
+    try {
+      const { state } = playToEnd({ outputLatency: 0.183, baseLatency: 0.003 });
+      await vi.advanceTimersByTimeAsync(255);
+      expect(state.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(state.done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["none reported", {}, 250],
+    ["a value that is not a number", { outputLatency: NaN }, 250],
+    ["zero", { outputLatency: 0 }, 250],
+    ["an implausibly long one, held to a second", { outputLatency: 30 }, 1000],
+  ])("falls back for %s", async (_name, latency, wait) => {
+    vi.useFakeTimers();
+    try {
+      const { state } = playToEnd(latency);
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(state.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(state.done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not wait when stopped: close ends the drain at once and leaves no timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { player, state, ctx } = playToEnd({ outputLatency: 0.183 });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(state.done).toBe(false);
+      player.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.done).toBe(true);
+      expect(ctx.closed).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stopped while audio still plays, it finishes at once with no drain", async () => {
+    vi.useFakeTimers();
+    try {
+      const { create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      player.pcm(pcm(1, 2), 24000);
+      let done = false;
+      void player.finish().then(() => (done = true));
+      player.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits only what is left of the drain when finish is asked after the end", async () => {
+    vi.useFakeTimers();
+    try {
+      const { sources, create } = fakeContext();
+      const player = new SpeechPlayer(create);
+      player.pcm(pcm(1, 2), 24000);
+      player.flush();
+      sources[0]!.onended!();
+      await vi.advanceTimersByTimeAsync(200);
+      let done = false;
+      void player.finish().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(49);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(done).toBe(true);
+
+      // Long after the end, there is nothing to wait for.
+      await vi.advanceTimersByTimeAsync(5000);
+      let late = false;
+      void player.finish().then(() => (late = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(late).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a part queued during the drain is played before finish resolves again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { player, sources } = playToEnd();
+      player.pcm(new Uint8Array(24000), 24000);
+      let done = false;
+      void player.finish().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(done).toBe(false);
+      sources[1]!.onended!();
+      await vi.advanceTimersByTimeAsync(251);
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("SpeechPlayer start", () => {
   it("reports through ready that the context could not start", async () => {
     const { ctx, create } = fakeContext();
