@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChatItem } from "./transcript";
-import { answerMarkdown, lastAnswer } from "./transcript-search";
+import { answerMarkdown, runMessages } from "./transcript-search";
 
 type Assistant = Extract<ChatItem, { kind: "assistant" }>;
 
@@ -31,35 +31,45 @@ describe("answerMarkdown", () => {
   });
 });
 
-describe("lastAnswer", () => {
-  it("is the last reply after the last message from the user", () => {
+describe("runMessages", () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  it("lists the assistant messages after the last message from the user, preambles included", () => {
     const items = [
+      reply("a0", [text("Earlier.")], { timestamp: at(100) }),
       user,
-      reply("a1", [thinking, text("Let me look."), tool]),
-      reply("a2", [text("Done.")]),
+      reply("a1", [thinking, text("Let me look."), tool], { timestamp: at(200) }),
+      reply("live-300", [text("Fixed"), text("it")], { live: true }),
     ];
-    expect(lastAnswer(items)).toEqual({ id: "a2", markdown: "Done." });
-  });
-
-  it("is null without a reply since the user's message", () => {
-    expect(lastAnswer([reply("a0", [text("Earlier.")]), user])).toBeNull();
-    expect(lastAnswer([])).toBeNull();
-  });
-
-  it("is null for a run that was stopped, failed, or ended in tool steps or no text", () => {
-    expect(lastAnswer([user, reply("a", [text("Half")], { stopReason: "aborted" })])).toBeNull();
-    expect(lastAnswer([user, reply("a", [text("Half")], { stopReason: "error" })])).toBeNull();
-    expect(lastAnswer([user, reply("a", [text("Half")], { error: "boom" })])).toBeNull();
-    expect(lastAnswer([user, reply("a", [thinking, text("Let me look."), tool])])).toBeNull();
-    expect(lastAnswer([user, reply("a", [text("  ")])])).toBeNull();
-    expect(lastAnswer([user, reply("a", [text("One.")], { live: true })])).toBeNull();
-  });
-
-  it("looks past rows that are not messages", () => {
-    const note: ChatItem = { kind: "notification", id: "n1" };
-    expect(lastAnswer([user, reply("a", [text("Done.")]), note])).toEqual({
-      id: "a",
-      markdown: "Done.",
+    expect(runMessages(items, 300)).toEqual({
+      messages: [
+        { id: "a1", stamp: 200, markdown: "Let me look.", live: false },
+        { id: "live-300", stamp: 300, markdown: "Fixed\n\nit", live: true },
+      ],
+      stopped: false,
     });
+  });
+
+  it("is empty without a reply since the user's message", () => {
+    expect(
+      runMessages([reply("a0", [text("Earlier.")], { timestamp: at(100) }), user]).messages,
+    ).toEqual([]);
+    expect(runMessages([]).messages).toEqual([]);
+  });
+
+  it("says when the last message was stopped or failed", () => {
+    const half = (more: Partial<Assistant>) =>
+      runMessages([user, reply("a", [text("Half")], { timestamp: at(200), ...more })]).stopped;
+    expect(half({ stopReason: "aborted" })).toBe(true);
+    expect(half({ stopReason: "error" })).toBe(true);
+    expect(half({ error: "boom" })).toBe(true);
+    expect(half({})).toBe(false);
+  });
+
+  it("leaves out a message whose time is not known", () => {
+    expect(runMessages([user, reply("a", [text("One.")])]).messages).toEqual([]);
+    expect(runMessages([user, reply("live-1", [text("One.")], { live: true })]).messages).toEqual(
+      [],
+    );
   });
 });

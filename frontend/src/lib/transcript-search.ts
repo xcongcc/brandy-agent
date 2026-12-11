@@ -22,20 +22,34 @@ export function answerMarkdown(item: Extract<ChatItem, { kind: "assistant" }>): 
 }
 
 /**
- * The reply that stands as the result of the last run: the last assistant
- * message after the last user message, when it ended normally and has an
- * answer. Null when the run was stopped, failed, or ended in tool steps.
+ * The assistant messages after the last message from the user, oldest
+ * first, with all of their text: a preamble to tool steps is part of what
+ * the assistant wrote. `liveStarted` is when the message still being written
+ * began. `stopped` says the last one was stopped or failed.
  */
-export function lastAnswer(items: ChatItem[]): { id: string; markdown: string } | null {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!;
-    if (item.kind === "user") return null;
+export function runMessages(
+  items: ChatItem[],
+  liveStarted?: number,
+): {
+  messages: { id: string; stamp: number; markdown: string; live: boolean }[];
+  stopped: boolean;
+} {
+  const messages = [];
+  let stopped = false;
+  let from = items.length;
+  while (from > 0 && items[from - 1]!.kind !== "user") from--;
+  for (const item of items.slice(from)) {
     if (item.kind !== "assistant") continue;
-    if (item.stopReason === "aborted" || item.stopReason === "error" || item.error) return null;
-    const markdown = answerMarkdown(item);
-    return markdown.trim() === "" ? null : { id: item.id, markdown };
+    const stamp = item.live ? liveStarted : item.timestamp ? Date.parse(item.timestamp) : NaN;
+    stopped = item.stopReason === "aborted" || item.stopReason === "error" || Boolean(item.error);
+    if (stamp === undefined || Number.isNaN(stamp)) continue;
+    const markdown = item.blocks
+      .filter((block) => block.kind === "text")
+      .map((block) => block.text)
+      .join("\n\n");
+    messages.push({ id: item.id, stamp, markdown, live: Boolean(item.live) });
   }
-  return null;
+  return { messages, stopped };
 }
 
 /**

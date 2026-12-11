@@ -70,7 +70,7 @@ import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
 import { readAloud } from "../lib/read-aloud";
-import { lastAnswer } from "../lib/transcript-search";
+import { runMessages } from "../lib/transcript-search";
 import { crashCheck } from "../lib/crash-switch";
 import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
@@ -307,19 +307,13 @@ export function App() {
   // before, or that arrive in a chat not shown, are not.
   useEffect(() => readAloud.show(activeKey ?? null), [activeKey]);
   const reading = useSyncExternalStore(readAloud.subscribe, readAloud.snapshot);
-  const ranIn = useRef<string | null>(null);
   const runningNow = Boolean(active?.streaming);
+  const liveStarted = active?.live?.startedAt;
   useEffect(() => {
-    const key = activeKey ?? null;
-    if (runningNow) {
-      ranIn.current = key;
-    } else if (key && ranIn.current === key) {
-      ranIn.current = null;
-      readAloud.settled(key, lastAnswer(items));
-    } else {
-      ranIn.current = null;
-    }
-  }, [runningNow, activeKey, items]);
+    if (!activeKey || !reading.auto) return;
+    const run = runMessages(items, liveStarted);
+    readAloud.follow(activeKey, run.messages, runningNow, run.stopped);
+  }, [activeKey, reading.auto, items, liveStarted, runningNow]);
 
   // The preview's crash probe. load() applies the language before setBoot, so
   // the fallback is in the language the app shows.

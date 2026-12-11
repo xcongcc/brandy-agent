@@ -27,10 +27,43 @@ export type ReadAloudState = {
   auto: boolean;
 };
 
-type Job = { id: string; player: SpeechPlayer; abort: AbortController };
+type Job = { id: string; player: SpeechPlayer; abort: AbortController; follows?: Following };
 
-/** A reply waiting for the one being read to end. */
-type Waiting = { id: string; markdown: string; player: SpeechPlayer | null };
+/** One assistant message of a run, as the transcript shows it now. */
+export type RunMessage = {
+  id: string;
+  /** When it began, in milliseconds. */
+  stamp: number;
+  /** Its text so far, or all of it once it is no longer `live`. */
+  markdown: string;
+  live: boolean;
+};
+
+/**
+ * The run of a message sent while replies are read without a click. Its
+ * assistant text is read as it is written, a finished sentence at a time.
+ */
+type Following = {
+  key: string;
+  /** When the message was sent: text written before it is not its reply. */
+  since: number;
+  /** A player made in the gesture that sent the message. */
+  player: SpeechPlayer | null;
+  /** The message being written: what was taken of its text to read, and its Markdown length when last parsed. */
+  open: { taken: string; seen: number } | null;
+  /** The stamp of the last message read to its end. */
+  closed: number;
+  /** Finished sentences not yet asked for. */
+  ready: string;
+  /** The run was seen running, then seen ended. */
+  ran: boolean;
+  done: boolean;
+  wake: (() => void) | null;
+  job: Job | null;
+};
+
+/** A live message is parsed again once it has grown by this much. */
+const FOLLOW_STEP = 24;
 
 /**
  * The audio of the reply read last, by part of its text. `texts` are the
@@ -59,15 +92,14 @@ type Cache = {
 let speech: Speech | null = null;
 let state: ReadAloudState = { available: false, id: null, phase: "idle", auto: false };
 let job: Job | null = null;
-let waiting: Waiting[] = [];
 /**
  * A player made inside the gesture that sent a message, for the reply to it:
- * by the time the reply is finished there is no gesture, and a webview may
+ * by the time the reply is written there is no gesture, and a webview may
  * not let an audio context start without one.
  */
 let primed: SpeechPlayer | null = null;
-/** The chat whose next finished run is read, with the player made for it. */
-let armed: { key: string; player: SpeechPlayer | null } | null = null;
+let following: Following | null = null;
+let now = () => Date.now();
 let cache: Cache | null = null;
 /** The service that answered it has no voice sessions: it is not asked again until the settings change. */
 let noSessions: string | null = null;
@@ -153,36 +185,36 @@ function end(current: Job): void {
   current.abort.abort();
   current.player.close();
   set({ id: null, phase: "idle" });
-  const next = waiting.shift();
-  if (next) start(next.id, next.markdown, next.player);
+  if (current.follows) {
+    // The read of a run does not start again once it has been ended.
+    if (following === current.follows) following = null;
+    current.follows.wake?.();
+  }
+}
+
+/** Gives up the run being followed: its read, when one began, ends. */
+function unfollow(): void {
+  const run = following;
+  if (!run) return;
+  following = null;
+  if (run.job && run.job === job) end(run.job);
+  else if (!run.job) run.player?.close();
 }
 
 function disarm(): void {
   primed?.close();
   primed = null;
-  armed?.player?.close();
-  armed = null;
+  unfollow();
 }
 
-function clearWaiting(): void {
-  for (const entry of waiting) entry.player?.close();
-  waiting = [];
-}
-
-/** Starts reading a reply; nothing else is being read. `made` is a player from an earlier gesture. */
-function start(id: string, markdown: string, made: SpeechPlayer | null = null): void {
-  if (!speech || !state.available || !text) {
-    made?.close();
-    return;
-  }
+/** Starts reading a reply; nothing else is being read. */
+function start(id: string, markdown: string): void {
+  if (!speech || !state.available || !text) return;
   const read = text.speechText(markdown);
-  if (read === "") {
-    made?.close();
-    return;
-  }
+  if (read === "") return;
   let player: SpeechPlayer;
   try {
-    player = made ?? createPlayer();
+    player = createPlayer();
   } catch (err) {
     toast.error(t("Couldn't read the reply aloud"), {
       description: err instanceof Error ? err.message : String(err),
@@ -202,30 +234,136 @@ function start(id: string, markdown: string, made: SpeechPlayer | null = null): 
   void run(current, speech, read, cache);
 }
 
+/** A voice session of one read: `id` is "" when there is none, or once it was left. */
+type Session = { id: string };
+
+function closeSession(with_: Speech, session: Session): void {
+  if (!session.id) return;
+  void api.speechSessionClose(speechRequest(with_, "", session.id)).catch(() => {});
+  session.id = "";
+}
+
+/**
+ * Asks for one part and queues its audio. Resolves with the audio, or null
+ * when the read has ended: stopped, or failed with a toast.
+ */
+async function speakPart(
+  current: Job,
+  with_: Speech,
+  part: string,
+  session: Session,
+): Promise<SpeechAudio | null> {
+  const fresh = emptySpeechAudio();
+  const ask = () =>
+    feedSpeech(speechRequest(with_, part, session.id), current.player, current.abort.signal, fresh);
+  let result = await ask();
+  if (job !== current) return null;
+  // A turn the session did not speak: this part and the rest go to the
+  // stateless endpoint. One that failed after audio cannot be asked
+  // again without saying its start twice, so it ends the read.
+  if (session.id && result.problem === "speech_session" && fresh.bytes === 0) {
+    closeSession(with_, session);
+    result = await ask();
+    if (job !== current) return null;
+  }
+  if (result.problem) {
+    toast.error(t("Couldn't read the reply aloud"), { description: speechProblemText(result) });
+    end(current);
+    return null;
+  }
+  return fresh;
+}
+
+/** Shows a read that failed outright, unless it was stopped. */
+function failed(current: Job, err: unknown): void {
+  if (job === current && !current.abort.signal.aborted) {
+    toast.error(t("Couldn't read the reply aloud"), {
+      description: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * Reads the text of a run as it becomes ready, with one player and, where
+ * the service has them, one voice session, so the voice carries on from one
+ * message of the run to the next. Each part is every finished sentence that
+ * is waiting, up to the size of a part. Nothing of it is kept for replay.
+ */
+async function runFollowing(current: Job, with_: Speech, run: Following): Promise<void> {
+  const { player } = current;
+  const session: Session = { id: "" };
+  let previousStart = -1;
+  try {
+    await player.ready();
+    session.id = await openSession(with_);
+    for (;;) {
+      if (previousStart >= 0) await player.reached(previousStart);
+      while (job === current && !run.ready && !run.done) {
+        await new Promise<void>((wake) => {
+          run.wake = wake;
+        });
+      }
+      if (job !== current || !text) return;
+      if (!run.ready) break;
+      const next = session.id
+        ? text.firstChunk(run.ready, text.SESSION_CHUNK_COST, text.SESSION_WIDE_COST)
+        : text.firstChunk(run.ready);
+      run.ready = next.rest;
+      const start = player.end;
+      const audio = await speakPart(current, with_, next.chunk, session);
+      if (!audio) return;
+      if (audio.bytes > 0) previousStart = start;
+    }
+    await player.finish();
+  } catch (err) {
+    failed(current, err);
+  } finally {
+    closeSession(with_, session);
+  }
+  end(current);
+}
+
+/** Takes what can be read of a message of the run being followed. */
+function take(run: Following, markdown: string, whole: boolean): void {
+  if (!text) return;
+  const open = (run.open ??= { taken: "", seen: 0 });
+  if (!whole && open.seen > 0 && markdown.length - open.seen < FOLLOW_STEP) return;
+  open.seen = markdown.length;
+  const read = text.speechText(markdown);
+  let from = open.taken.length;
+  if (!read.startsWith(open.taken)) {
+    // What was read is no longer how the text begins: marks that were still
+    // open then, or a rewrite. Go on at the next sentence, without reading again.
+    from = text.sentenceAfter(read, Math.min(from, read.length));
+  }
+  const to = whole ? read.length : text.sentenceEnd(read);
+  if (to > from) {
+    const piece = read.slice(from, to).trim();
+    if (piece) run.ready += (run.ready ? "\n" : "") + piece;
+    open.taken = read.slice(0, to);
+  }
+  if (whole) run.open = null;
+}
+
 async function run(current: Job, with_: Speech, read: string, kept: Cache): Promise<void> {
-  const { player, abort } = current;
+  const { player } = current;
   let previousStart = -1;
   // In a voice session the parts of the reply are turns of one context, so
   // the voice carries its intonation across them. It is opened for this read
   // alone and holds only this reply.
-  let session = "";
+  const session: Session = { id: "" };
   let all = true;
-  const close = () => {
-    if (!session) return;
-    void api.speechSessionClose(speechRequest(with_, "", session)).catch(() => {});
-    session = "";
-  };
   try {
     // An audio context that cannot start would leave the reply "preparing" for ever.
     await player.ready();
     if (!kept.complete) {
       // Something will be asked for, so how to ask is settled before any
       // kept part plays. For a service known to have no sessions this sends nothing.
-      session = await openSession(with_);
+      session.id = await openSession(with_);
       if (job !== current || !text) return;
       const plain = noSessions === serviceKey(with_);
       if (!kept.texts || !kept.plain || !plain) {
-        kept.texts = session
+        kept.texts = session.id
           ? text.speechChunks(read, text.SESSION_CHUNK_COST, text.SESSION_WIDE_COST)
           : text.speechChunks(read);
         kept.parts = [];
@@ -243,26 +381,8 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
       if (audio) {
         await queueSpeech(audio, player);
       } else {
-        const fresh = emptySpeechAudio();
-        const ask = () =>
-          feedSpeech(speechRequest(with_, parts[i]!, session), player, abort.signal, fresh);
-        let result = await ask();
-        if (job !== current) return;
-        // A turn the session did not speak: this part and the rest go to the
-        // stateless endpoint. One that failed after audio cannot be asked
-        // again without saying its start twice, so it ends the read.
-        if (session && result.problem === "speech_session" && fresh.bytes === 0) {
-          close();
-          result = await ask();
-          if (job !== current) return;
-        }
-        if (result.problem) {
-          toast.error(t("Couldn't read the reply aloud"), {
-            description: speechProblemText(result),
-          });
-          end(current);
-          return;
-        }
+        const fresh = await speakPart(current, with_, parts[i]!, session);
+        if (!fresh) return;
         if (cache === kept && kept.bytes + fresh.bytes <= CACHE_BYTES) {
           kept.parts[i] = fresh;
           kept.bytes += fresh.bytes;
@@ -275,18 +395,14 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
     }
     // A read that could not use a session, or left it partway, is not kept
     // as a whole: the next read asks the service again.
-    if (all && (kept.plain || session !== "")) kept.complete = true;
+    if (all && (kept.plain || session.id !== "")) kept.complete = true;
     await player.finish();
   } catch (err) {
     // A stopped request rejects; anything else is a failure worth showing.
-    if (job === current && !abort.signal.aborted) {
-      toast.error(t("Couldn't read the reply aloud"), {
-        description: err instanceof Error ? err.message : String(err),
-      });
-    }
+    failed(current, err);
   } finally {
     // After the request was canceled, so the service is ending the turn.
-    close();
+    closeSession(with_, session);
   }
   end(current);
 }
@@ -328,23 +444,19 @@ export const readAloud = {
     if (!same) start(id, markdown);
   },
 
-  /** Stops reading, cancels the request, and forgets the replies waiting to be read. The kept audio stays. */
+  /** Stops reading and cancels the request. The kept audio stays. */
   stop: (): void => {
-    clearWaiting();
     if (job) end(job);
   },
 
   /**
    * Turns reading replies without a click on or off. Off stops what is being
-   * read and forgets what was waiting. On reads nothing that exists already:
-   * only the reply to a message sent afterwards.
+   * read. On reads nothing that exists already: only the replies to a
+   * message sent afterwards.
    */
   setAuto: (on: boolean): void => {
     if (on === state.auto || (on && !state.available)) return;
-    if (!on) {
-      readAloud.stop();
-      disarm();
-    }
+    if (!on) disarm();
     set({ auto: on });
   },
 
@@ -360,43 +472,100 @@ export const readAloud = {
     try {
       primed = createPlayer();
     } catch {
-      // The reply still gets a player when it is finished; that one says what is wrong.
+      // The reply still gets a player when it is written; that one says what is wrong.
     }
-  },
-
-  /** The message was sent to the chat `key`: the reply that ends its run is read. */
-  arm: (key: string): void => {
-    if (!state.auto) return;
-    const player = primed ?? armed?.player ?? null;
-    if (primed) armed?.player?.close();
-    primed = null;
-    armed = { key, player };
   },
 
   /**
-   * A run of the chat `key` has ended with `answer`, the reply that stands
-   * as its result, or null when it has none (stopped, failed, or only tool
-   * steps). It is read when a message was sent to that chat since replies
-   * are read without a click, after the reply being read, if any.
+   * The message was sent to the chat `key`: what the assistant writes in
+   * that chat from now on is read. A run still being read stops taking text.
    */
-  settled: (key: string, answer: { id: string; markdown: string } | null): void => {
-    if (armed?.key !== key) return;
-    const { player } = armed;
-    armed = null;
-    if (!state.auto || !answer) {
-      player?.close();
+  arm: (key: string): void => {
+    if (!state.auto) return;
+    const before = following;
+    if (before) {
+      before.done = true;
+      before.wake?.();
+      if (!before.job) before.player?.close();
+    }
+    following = {
+      key,
+      since: now(),
+      player: primed,
+      open: null,
+      closed: 0,
+      ready: "",
+      ran: false,
+      done: false,
+      wake: null,
+      job: null,
+    };
+    primed = null;
+  },
+
+  /**
+   * The chat `key` shows `messages`, the assistant messages after the last
+   * message from the user, oldest first, and is `running` or not. Text
+   * written since a message was sent to that chat is read: sentences that
+   * are finished, as they come, and the rest of each message when it ends.
+   * `stopped` says the run was stopped or failed: the read ends with it.
+   */
+  follow: (key: string, messages: RunMessage[], running: boolean, stopped = false): void => {
+    const run = following;
+    if (!run || run.key !== key || run.done || !state.auto || !speech || !text) return;
+    if (running) run.ran = true;
+    for (const message of messages) {
+      if (message.stamp < run.since) continue;
+      if (message.live) {
+        take(run, message.markdown, false);
+      } else if (message.stamp > run.closed) {
+        take(run, message.markdown, true);
+        run.closed = message.stamp;
+      } else {
+        continue;
+      }
+      if (run.job === job && job) {
+        job.id = message.id;
+        if (state.id !== message.id) set({ id: message.id });
+      }
+    }
+    if (stopped && !running) {
+      unfollow();
       return;
     }
-    if (job) waiting.push({ ...answer, player });
-    else start(answer.id, answer.markdown, player);
+    if (run.ran && !running) run.done = true;
+    if (!run.job && run.ready) {
+      // The first sentence: this run takes over from whatever is being read.
+      readAloud.stop();
+      let player: SpeechPlayer;
+      try {
+        player = run.player ?? createPlayer();
+      } catch (err) {
+        toast.error(t("Couldn't read the reply aloud"), {
+          description: err instanceof Error ? err.message : String(err),
+        });
+        following = null;
+        return;
+      }
+      const id = messages[messages.length - 1]?.id ?? "";
+      const current: Job = { id, player, abort: new AbortController(), follows: run };
+      run.job = current;
+      job = current;
+      set({ id, phase: "preparing" });
+      player.onStart = () => {
+        if (job === current) set({ phase: "playing" });
+      };
+      void runFollowing(current, speech, run);
+    } else if (run.done && !run.job) {
+      unfollow();
+    } else {
+      run.wake?.();
+    }
   },
 
   /** The chat `key` is shown, or none: a reply to a message sent to another chat is not read. */
   show: (key: string | null): void => {
-    if (armed && armed.key !== key) {
-      armed.player?.close();
-      armed = null;
-    }
+    if (following && following.key !== key) unfollow();
   },
 
   /** Stops reading and drops the kept audio: another session is shown. */
@@ -417,6 +586,12 @@ export function resetReadAloudForTest(create: () => SpeechPlayer = () => new Spe
   disarm();
   speech = null;
   noSessions = null;
+  now = () => Date.now();
   createPlayer = create;
   state = { available: false, id: null, phase: "idle", auto: false };
+}
+
+/** Test seam: the clock that says when a message was sent. */
+export function setReadAloudClockForTest(clock: () => number): void {
+  now = clock;
 }

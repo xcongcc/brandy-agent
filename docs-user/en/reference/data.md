@@ -34,7 +34,7 @@ When you click **Fetch models** for a custom provider, brandy sends one request 
 brandy sends a request from your computer to the speech service you chose in two cases:
 
 - **Preview voice** in Settings → Voice sends a sample sentence. No conversation content is sent.
-- **Read aloud** on a reply sends that reply's text, without code blocks, images, or link addresses, in parts of about 500 characters, or shorter parts on a service that reads a reply as one voice session. Nothing is sent until you click the button, and nothing else from the session is sent. With **Auto read** on in the composer, the reply to each message you send afterwards is sent the same way without a click.
+- **Read aloud** on a reply sends that reply's text, without code blocks, images, or link addresses, in parts of about 500 characters, or shorter parts on a service that reads a reply as one voice session. Nothing is sent until you click the button, and nothing else from the session is sent. With **Auto read** on in the composer, what pi writes in answer to each message you send afterwards is sent the same way without a click, while it is written, including the remarks before tool steps.
 
 Each request also carries the model, the voice, and the speed. A provider's key goes only to that provider's address; for another address, brandy reads the key from the environment variable you named and does not store it. The audio of the reply read last stays in memory so it can be replayed, and is dropped when you read another reply, open another session, or close the window. It is never written to disk. The service may bill each request, and that usage is not shown in a session's usage. See [Voice](/guide/settings#voice).
 

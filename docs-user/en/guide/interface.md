@@ -77,10 +77,11 @@ With **Read replies aloud** turned on in [Settings → Voice](/guide/settings#vo
 
 To have replies read without clicking, turn on **Auto read** in the composer. The switch appears once Read replies aloud is on.
 
-- It reads the reply to each message you send while it is on. Replies that were already there are not read, and neither is anything when you open a session.
-- When pi uses tools on the way, the final reply is read, not the steps before it. A reply you stopped, or one that failed, is not read.
-- A reply that finishes while another is being read is read after it.
-- Only the session you are looking at is read. If you switch to another session before the reply is finished, it is not read.
+- It reads what pi writes in answer to each message you send while it is on, as it is written, a sentence at a time. Replies that were already there are not read, and neither is anything when you open a session.
+- When pi uses tools on the way, the short remarks before each step are read too, then the final reply.
+- If you stop the reply, or it fails, the reading stops with it.
+- Sending another message moves the reading on to the new reply.
+- Only the session you are looking at is read. Switching to another session stops it.
 - Turn the switch off to stop. It is off again each time you start brandy.
 
 The speech service may charge for each reply it reads.

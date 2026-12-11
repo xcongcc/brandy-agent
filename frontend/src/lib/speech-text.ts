@@ -98,31 +98,54 @@ function within(text: string, limit: number, wide: number): number {
 }
 
 /**
- * Splits text to read into parts of at most `limit` characters, ending at
- * the end of a sentence where there is one. A sentence longer than the limit
- * is cut at a comma or a space, and otherwise at the limit. With `wide`, the
- * limit is a cost and a wide character costs that much.
+ * Takes the first part of text to read: at most `limit` characters, ending
+ * at the end of a sentence where there is one. A sentence longer than the
+ * limit is cut at a comma or a space, and otherwise at the limit. With
+ * `wide`, the limit is a cost and a wide character costs that much.
  */
+export function firstChunk(
+  text: string,
+  limit = SPEECH_CHUNK_CHARS,
+  wide = 1,
+): { chunk: string; rest: string } {
+  const all = text.trim();
+  const fits = within(all, limit, wide);
+  if (fits >= all.length) return { chunk: all, rest: "" };
+  let cut = lastMatch(all, SENTENCE_END, fits);
+  if (cut <= 0) cut = lastMatch(all, SOFT_BREAK, fits);
+  if (cut <= 0) {
+    cut = fits;
+    // Keep a surrogate pair whole.
+    const code = all.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff && cut > 1) cut -= 1;
+  }
+  return { chunk: all.slice(0, cut).trim(), rest: all.slice(cut).trim() };
+}
+
+/** Splits text to read into parts, each as `firstChunk` takes it. */
 export function speechChunks(text: string, limit = SPEECH_CHUNK_CHARS, wide = 1): string[] {
   const chunks: string[] = [];
-  let rest = text.trim();
+  let rest = text;
   for (;;) {
-    const fits = within(rest, limit, wide);
-    if (fits >= rest.length) break;
-    let cut = lastMatch(rest, SENTENCE_END, fits);
-    if (cut <= 0) cut = lastMatch(rest, SOFT_BREAK, fits);
-    if (cut <= 0) {
-      cut = fits;
-      // Keep a surrogate pair whole.
-      const code = rest.charCodeAt(cut - 1);
-      if (code >= 0xd800 && code <= 0xdbff && cut > 1) cut -= 1;
-    }
-    const chunk = rest.slice(0, cut).trim();
-    if (chunk) chunks.push(chunk);
-    rest = rest.slice(cut).trim();
+    const next = firstChunk(rest, limit, wide);
+    if (next.chunk) chunks.push(next.chunk);
+    if (!next.rest) return chunks;
+    rest = next.rest;
   }
-  if (rest) chunks.push(rest);
-  return chunks;
+}
+
+/**
+ * The length of the start of `text` that ends with its last finished
+ * sentence: what can be read of a reply that is still being written.
+ */
+export function sentenceEnd(text: string): number {
+  return lastMatch(text, SENTENCE_END, text.length);
+}
+
+/** The index just after the first end of a sentence at or after `from`, or `from` when there is none. */
+export function sentenceAfter(text: string, from: number): number {
+  const match = SENTENCE_END.exec(text.slice(from));
+  return match ? from + match.index + match[0].length : from;
 }
 
 /** The index just after the last match of `pattern` that ends within `limit` characters. */
