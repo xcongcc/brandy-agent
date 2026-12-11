@@ -435,7 +435,7 @@ Go 从不在会话中调用模型（只为模型列表、关闭思考检测和�
 - 连接：`models.json` 中的提供商由 `planList` 按模型列表请求处理，已存的密钥、`headers` 和 `authHeader` 只发往已存的源；`anthropic-messages` 返回 `unsupported_api`，条目不存在返回 `provider_missing`。独立地址按 `${NAME}` 读取请求中指定的变量；除非主机是 `localhost` 或回环 IP，否则必须指定（`key_required`）。不是变量名的值直接报错，不是问题代码。代理、TLS、重定向和脱敏与模型列表相同。
 - 请求：`model`、`voice`、`input`、`response_format: "pcm"`，语速不为 1 时带 `speed`。文字为 1 到 4,096 个字符。
 - 音频：`mygo.Channel` 上的 `SpeechChunk`，`[]byte` 以 base64 传输。第一块给出格式和采样率（24 kHz，或 `Content-Type` 声明的 8 到 48 kHz）。PCM 块都是完整的 16 位采样。按类型或 `RIFF`、`ID3` 文件头识别出的 MP3、WAV 作为一整块到达，最大 8 MiB。
-- 限制：响应头 30 秒，每次读取 15 秒（发送数据块期间暂停），PCM 十分钟。页面积压超过 1 MiB 时通道等待。页面通过关闭通道来取消，这会取消请求的 context；调用不带取消信号（P-108）。
+- 限制：响应头 30 秒，每次读取 15 秒（发送数据块期间暂停），PCM 十分钟。页面积压超过 1 MiB 时通道等待。关闭通道或中止调用会取消请求的 context；两者并用需要 mygo 0.11（P-108）。
 - 页面：`SpeechPlayer`（`frontend/src/lib/speech-player.ts`）在点击事件中创建，在同一个 `AudioContext` 上首尾相接地排入 PCM，并用 `decodeAudioData` 解码文件。`playSpeech`（`lib/speech.ts`）向它供数据，音频播完后完成。
 - `SpeechVoices` 读取 `GET <base>/audio/voices`：数组，或对象中的 `voices`、`custom`、`data` 数组，按此顺序合并并去重（codec.cpp 在 `voices` 中列内置说话人，在 `custom` 中列已注册音色，并在 `data` 中重复后者）；元素为名称，或带 `id`、`voice_id`、`name` 的对象；这个接口是可选的，失败时音色手动输入。
 - 选项存在 `settings.json` 的 `speech` 中（`settings.Speech`）：`providerId`，或 `baseUrl` 加 `keyEnv`，以及 `model`、`voice`、`speed`（0.25 到 4）和目前尚无读取方的 `enabled`。`Normalize` 去除首尾空白，拒绝不是变量名的 `keyEnv`，并把越界的语速恢复为 1。

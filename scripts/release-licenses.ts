@@ -68,7 +68,7 @@ const reviewedGoModules = new Set([
   "github.com/charmbracelet/x/conpty@v0.2.0",
   "github.com/creack/pty@v1.1.24",
   "github.com/ebitengine/purego@v0.11.3",
-  "github.com/egoist/mygo@v0.10.0",
+  "github.com/egoist/mygo@v0.11.1",
   "github.com/tailscale/hujson@v0.0.0-20250605163823-992244df8c5a",
   "go.yaml.in/yaml/v3@v3.0.6",
   "golang.org/x/net@v0.63.0",

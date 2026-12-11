@@ -16,6 +16,7 @@ The entries describe release contents, not whether installers have been publishe
 - Scale the label-to-control gaps of the code font and interface size settings with the interface size.
 - Fix thinking staying on after choosing Off for a custom OpenAI-compatible model: brandy now finds how the provider turns thinking off, saves it in `models.json`, and stops offering Off for a model that can't turn it off.
 - Settings → Voice: choose an OpenAI-compatible speech service (an existing provider, or another address with its key in an environment variable), a model, a voice, and a speed, and preview the voice. Reading replies aloud in a chat follows in a later change.
+- Update mygo to 0.11.1. On Windows, Ctrl+wheel no longer zooms the page; use View → Zoom In and Zoom Out, or the interface size in Settings. A crash of the packaged app is written to `crash.log` in the logs folder.
 
 ## 0.1.0
 
