@@ -1066,6 +1066,7 @@ export const zh = {
   "No speech endpoint at this address (HTTP {status}). Check the base URL.":
     "这个地址没有语音接口（HTTP {status}），请检查基础 URL。",
   "The speech service returned HTTP {status}.": "语音服务返回了 HTTP {status}。",
+  "The speech service stopped partway through.": "语音服务中途停止了。",
   "The speech service sent more audio than brandy plays at once.":
     "语音服务返回的音频超过了 brandy 单次播放的上限。",
 } satisfies Record<string, string>;

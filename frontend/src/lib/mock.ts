@@ -11,6 +11,7 @@ import type {
   SpeechChunk,
   SpeechRequest,
   SpeechResult,
+  SpeechSessionResult,
   SpeechVoicesResult,
   ThinkingOffResult,
 } from "../mygo";
@@ -552,6 +553,12 @@ export async function mockSpeak(
     onChunk({ data: btoa(binary) });
   }
   return {};
+}
+
+/** A base URL containing `session` has voice sessions, as codec.cpp's MOSS service does. */
+export function mockSpeechSessionOpen(req: SpeechRequest): Promise<SpeechSessionResult> {
+  const has = !mockSpeechProblem(req) && req.baseUrl.includes("session");
+  return Promise.resolve({ id: has ? "tts_mock" : "", supported: has });
 }
 
 export function mockSpeechVoices(req: SpeechRequest): Promise<SpeechVoicesResult> {

@@ -70,6 +70,9 @@ type SpeechRequest struct {
 	Voice      string  `json:"voice"`
 	Speed      float64 `json:"speed"`
 	Text       string  `json:"text"`
+	// Session is a voice session opened with SpeechSessionOpen: Text is
+	// spoken as its next turn. Empty for the stateless endpoint.
+	Session string `json:"session,omitempty"`
 }
 
 // SpeechChunk is one part of the audio. The first chunk names the format
@@ -135,10 +138,19 @@ func speak(ctx context.Context, req SpeechRequest, emit func(SpeechChunk) error)
 	// A chunk the page did not take ends the call with that error, not with
 	// a network problem.
 	var sendErr error
-	result, err := plan.speak(ctx, client, model, voice, req.Speed, text, func(chunk SpeechChunk) error {
+	take := func(chunk SpeechChunk) error {
 		sendErr = emit(chunk)
 		return sendErr
-	})
+	}
+	var result SpeechResult
+	if session := strings.TrimSpace(req.Session); session != "" {
+		if !sessionIDPattern.MatchString(session) {
+			return SpeechResult{}, errors.New("invalid speech session")
+		}
+		result, err = plan.speakSession(ctx, client, session, model, req.Speed, text, take)
+	} else {
+		result, err = plan.speak(ctx, client, model, voice, req.Speed, text, take)
+	}
 	if ctx.Err() != nil {
 		return SpeechResult{}, ctx.Err()
 	}

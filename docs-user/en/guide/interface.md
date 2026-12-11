@@ -72,7 +72,7 @@ With **Read replies aloud** turned on in [Settings → Voice](/guide/settings#vo
 - Click it to hear the reply. The button shows a spinner while the speech service prepares the audio, then a stop square. Click it again to stop.
 - brandy reads the reply's text. It leaves out code blocks, images, and link addresses.
 - One reply is read at a time. Reading another reply stops the first. Opening another session stops it too.
-- Stopping and reading the same reply again does not ask the service again for the parts you already heard, until you read another reply or open another session. The audio is kept in memory only.
+- Stopping and reading the same reply again does not ask the service again for the parts you already heard, until you read another reply or open another session. The audio is kept in memory only. On a service that reads a whole reply as one voice session, to keep its intonation across the parts, a reply you stopped partway is requested again from the start; one read to the end is still replayed as it is.
 - If the service fails, a notice says why. brandy does not retry.
 
 The speech service may charge for each reply it reads.

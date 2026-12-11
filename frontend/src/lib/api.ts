@@ -42,6 +42,7 @@ import {
   type SpeechChunk,
   type SpeechRequest,
   type SpeechResult,
+  type SpeechSessionResult,
   type SpeechVoicesResult,
   type StartRequest,
   type Status,
@@ -534,6 +535,21 @@ export const api = {
     if (!insideShell && MOCK) return (await loadMock()).mockSpeak(req, onChunk, signal);
     if (!insideShell) return { problem: "network" };
     return PiConfig.speak.with({ signal })(req, new Channel<SpeechChunk>(onChunk));
+  },
+  /**
+   * Opens a voice session for one reply, where the service has them. An
+   * empty id means there is none. It cannot be canceled: a session opened
+   * for a reply that was stopped meanwhile has an id to close it by.
+   */
+  async speechSessionOpen(req: SpeechRequest): Promise<SpeechSessionResult> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSpeechSessionOpen(req);
+    if (!insideShell) return { id: "", supported: false };
+    return PiConfig.speechSessionOpen(req);
+  },
+  /** Ends a voice session on the service. Best effort: a failure is not reported. */
+  async speechSessionClose(req: SpeechRequest): Promise<void> {
+    if (!insideShell) return;
+    await PiConfig.speechSessionClose(req);
   },
   /** Lists the voices a speech service reports. Aborting the signal cancels the Go request. */
   async speechVoices(req: SpeechRequest, signal: AbortSignal): Promise<SpeechVoicesResult> {

@@ -31,6 +31,7 @@ const PROBLEMS: Record<string, MessageKey> = {
   not_found: "No speech endpoint at this address (HTTP {status}). Check the base URL.",
   http_error: "The speech service returned HTTP {status}.",
   too_large: "The speech service sent more audio than brandy plays at once.",
+  speech_session: "The speech service stopped partway through.",
 };
 
 /** The message for a failed speech request. Unknown codes show as they are. */
@@ -58,9 +59,10 @@ export function speechReady(speech: Speech): boolean {
   return Boolean((speech.providerId || speech.baseUrl) && speech.model && speech.voice);
 }
 
-/** The request that speaks `text` with a speech record. */
-export function speechRequest(speech: Speech, text: string): SpeechRequest {
+/** The request that speaks `text` with a speech record, as a turn of `session` when given. */
+export function speechRequest(speech: Speech, text: string, session = ""): SpeechRequest {
   return {
+    ...(session ? { session } : {}),
     providerId: speech.providerId ?? "",
     baseUrl: speech.providerId ? "" : (speech.baseUrl ?? ""),
     keyEnv: speech.providerId ? "" : (speech.keyEnv ?? ""),

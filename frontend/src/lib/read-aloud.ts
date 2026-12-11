@@ -1,4 +1,5 @@
 import type { Speech } from "../mygo";
+import { api } from "./api";
 import { t } from "./i18n";
 import {
   emptySpeechAudio,
@@ -26,13 +27,36 @@ export type ReadAloudState = {
 
 type Job = { id: string; player: SpeechPlayer; abort: AbortController };
 
-/** The audio of the reply read last, by part of its text. */
-type Cache = { key: string; parts: (SpeechAudio | undefined)[]; bytes: number };
+/**
+ * The audio of the reply read last, by part of its text. `texts` are the
+ * parts, set by the first read: their size depends on how the service is asked.
+ */
+type Cache = {
+  key: string;
+  texts: string[] | null;
+  /**
+   * Every part is kept and they belong together: all from the stateless
+   * endpoint of a service without sessions, or all turns of one session.
+   * Such audio is replayed with no request.
+   */
+  complete: boolean;
+  /**
+   * The parts came from a service that has no voice sessions. Only then are
+   * some of the parts replayed and the rest asked for. Anywhere else a part
+   * asked for later could be a turn of a new session, without the parts
+   * before it, and the voice would start afresh at that join.
+   */
+  plain: boolean;
+  parts: (SpeechAudio | undefined)[];
+  bytes: number;
+};
 
 let speech: Speech | null = null;
 let state: ReadAloudState = { available: false, id: null, phase: "idle" };
 let job: Job | null = null;
 let cache: Cache | null = null;
+/** The service that answered it has no voice sessions: it is not asked again until the settings change. */
+let noSessions: string | null = null;
 let createPlayer = () => new SpeechPlayer();
 const listeners = new Set<() => void>();
 
@@ -86,6 +110,26 @@ function cacheKey(id: string, read: string, with_: Speech): string {
   ]);
 }
 
+function serviceKey(with_: Speech): string {
+  return JSON.stringify([with_.providerId ?? "", with_.baseUrl ?? "", with_.keyEnv ?? ""]);
+}
+
+/**
+ * Opens a voice session for one reply, or resolves "" when the service has
+ * none or the call fails: the reply is then read with the stateless endpoint.
+ */
+async function openSession(with_: Speech): Promise<string> {
+  const service = serviceKey(with_);
+  if (noSessions === service) return "";
+  try {
+    const opened = await api.speechSessionOpen(speechRequest(with_, ""));
+    if (!opened.supported) noSessions = service;
+    return opened.id;
+  } catch {
+    return "";
+  }
+}
+
 function end(current: Job): void {
   if (job !== current) return;
   job = null;
@@ -94,12 +138,38 @@ function end(current: Job): void {
   set({ id: null, phase: "idle" });
 }
 
-async function run(current: Job, with_: Speech, parts: string[], kept: Cache): Promise<void> {
+async function run(current: Job, with_: Speech, read: string, kept: Cache): Promise<void> {
   const { player, abort } = current;
   let previousStart = -1;
+  // In a voice session the parts of the reply are turns of one context, so
+  // the voice carries its intonation across them. It is opened for this read
+  // alone and holds only this reply.
+  let session = "";
+  let all = true;
+  const close = () => {
+    if (!session) return;
+    void api.speechSessionClose(speechRequest(with_, "", session)).catch(() => {});
+    session = "";
+  };
   try {
     // An audio context that cannot start would leave the reply "preparing" for ever.
     await player.ready();
+    if (!kept.complete) {
+      // Something will be asked for, so how to ask is settled before any
+      // kept part plays. For a service known to have no sessions this sends nothing.
+      session = await openSession(with_);
+      if (job !== current || !text) return;
+      const plain = noSessions === serviceKey(with_);
+      if (!kept.texts || !kept.plain || !plain) {
+        kept.texts = session
+          ? text.speechChunks(read, text.SESSION_CHUNK_COST, text.SESSION_WIDE_COST)
+          : text.speechChunks(read);
+        kept.parts = [];
+        kept.bytes = 0;
+      }
+      kept.plain = plain;
+    }
+    const parts = kept.texts!;
     for (let i = 0; i < parts.length; i++) {
       // At most one part ahead: the next is asked for once the previous has begun to play.
       if (previousStart >= 0) await player.reached(previousStart);
@@ -110,13 +180,18 @@ async function run(current: Job, with_: Speech, parts: string[], kept: Cache): P
         await queueSpeech(audio, player);
       } else {
         const fresh = emptySpeechAudio();
-        const result = await feedSpeech(
-          speechRequest(with_, parts[i]!),
-          player,
-          abort.signal,
-          fresh,
-        );
+        const ask = () =>
+          feedSpeech(speechRequest(with_, parts[i]!, session), player, abort.signal, fresh);
+        let result = await ask();
         if (job !== current) return;
+        // A turn the session did not speak: this part and the rest go to the
+        // stateless endpoint. One that failed after audio cannot be asked
+        // again without saying its start twice, so it ends the read.
+        if (session && result.problem === "speech_session" && fresh.bytes === 0) {
+          close();
+          result = await ask();
+          if (job !== current) return;
+        }
         if (result.problem) {
           toast.error(t("Couldn't read the reply aloud"), {
             description: speechProblemText(result),
@@ -124,14 +199,19 @@ async function run(current: Job, with_: Speech, parts: string[], kept: Cache): P
           end(current);
           return;
         }
-        if (fresh.bytes === 0) continue;
         if (cache === kept && kept.bytes + fresh.bytes <= CACHE_BYTES) {
           kept.parts[i] = fresh;
           kept.bytes += fresh.bytes;
+        } else {
+          all = false;
         }
+        if (fresh.bytes === 0) continue;
       }
       previousStart = start;
     }
+    // A read that could not use a session, or left it partway, is not kept
+    // as a whole: the next read asks the service again.
+    if (all && (kept.plain || session !== "")) kept.complete = true;
     await player.finish();
   } catch (err) {
     // A stopped request rejects; anything else is a failure worth showing.
@@ -140,6 +220,9 @@ async function run(current: Job, with_: Speech, parts: string[], kept: Cache): P
         description: err instanceof Error ? err.message : String(err),
       });
     }
+  } finally {
+    // After the request was canceled, so the service is ending the turn.
+    close();
   }
   end(current);
 }
@@ -162,6 +245,7 @@ export const readAloud = {
   /** Follows the saved speech settings. Turning read aloud off stops it and drops the kept audio. */
   configure: (next: Speech | null): void => {
     speech = next;
+    noSessions = null;
     refresh();
   },
 
@@ -179,8 +263,7 @@ export const readAloud = {
     readAloud.stop();
     if (same || !speech || !state.available || !text) return;
     const read = text.speechText(markdown);
-    const parts = text.speechChunks(read);
-    if (parts.length === 0) return;
+    if (read === "") return;
     let player: SpeechPlayer;
     try {
       player = createPlayer();
@@ -191,14 +274,16 @@ export const readAloud = {
       return;
     }
     const key = cacheKey(id, read, speech);
-    if (cache?.key !== key) cache = { key, parts: [], bytes: 0 };
+    if (cache?.key !== key) {
+      cache = { key, texts: null, complete: false, plain: false, parts: [], bytes: 0 };
+    }
     const current: Job = { id, player, abort: new AbortController() };
     job = current;
     set({ id, phase: "preparing" });
     current.player.onStart = () => {
       if (job === current) set({ phase: "playing" });
     };
-    void run(current, speech, parts, cache);
+    void run(current, speech, read, cache);
   },
 
   /** Stops reading and cancels the request. The kept audio stays. */
@@ -222,6 +307,7 @@ export function readAloudTextLoaded(): Promise<void> {
 export function resetReadAloudForTest(create: () => SpeechPlayer = () => new SpeechPlayer()): void {
   readAloud.reset();
   speech = null;
+  noSessions = null;
   createPlayer = create;
   state = { available: false, id: null, phase: "idle" };
 }

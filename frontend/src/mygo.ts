@@ -726,6 +726,11 @@ export interface SpeechRequest {
   voice: string;
   speed: number;
   text: string;
+  /**
+   * Session is a voice session opened with SpeechSessionOpen: Text is
+   * spoken as its next turn. Empty for the stateless endpoint.
+   */
+  session?: string;
 }
 
 /**
@@ -736,6 +741,18 @@ export interface SpeechResult {
   problem?: string;
   status?: number;
   detail?: string;
+}
+
+/**
+ * SpeechSessionResult is the session opened for a reply. An empty ID means
+ * there is none, and the reply is read with the stateless endpoint, which
+ * also reports what is wrong with the connection, if anything is. Supported
+ * says the service answered that it has sessions: when it is false the page
+ * need not ask again for this service.
+ */
+export interface SpeechSessionResult {
+  id: string;
+  supported: boolean;
 }
 
 /**
@@ -1161,6 +1178,17 @@ export const PiConfig = {
    * path is logged.
    */
   speak: bind<[SpeechRequest, Channel<SpeechChunk>], SpeechResult>("PiConfig.Speak", (req: SpeechRequest, chunks: Channel<SpeechChunk>) => [req, chunks]),
+  /**
+   * SpeechSessionClose cancels the session's turn, if one is active, and
+   * deletes the session. It is best effort: a session left behind expires on
+   * the service after it has been idle.
+   */
+  speechSessionClose: bind<[SpeechRequest], void>("PiConfig.SpeechSessionClose", (req: SpeechRequest) => [req]),
+  /**
+   * SpeechSessionOpen opens a voice session bound to req.Voice when the
+   * service offers them. It is not an error for a service to have none.
+   */
+  speechSessionOpen: bind<[SpeechRequest], SpeechSessionResult>("PiConfig.SpeechSessionOpen", (req: SpeechRequest) => [req]),
   /**
    * SpeechVoices asks the service for its voices. A service without the
    * endpoint answers not_found; the page then takes a typed voice.
