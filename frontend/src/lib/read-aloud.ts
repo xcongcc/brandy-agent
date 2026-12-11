@@ -23,9 +23,14 @@ export type ReadAloudState = {
   id: string | null;
   /** `preparing` until the first audio is queued. */
   phase: "idle" | "preparing" | "playing";
+  /** Replies to messages sent from now on are read without a click. Not saved: off at every start. */
+  auto: boolean;
 };
 
 type Job = { id: string; player: SpeechPlayer; abort: AbortController };
+
+/** A reply waiting for the one being read to end. */
+type Waiting = { id: string; markdown: string; player: SpeechPlayer | null };
 
 /**
  * The audio of the reply read last, by part of its text. `texts` are the
@@ -52,8 +57,17 @@ type Cache = {
 };
 
 let speech: Speech | null = null;
-let state: ReadAloudState = { available: false, id: null, phase: "idle" };
+let state: ReadAloudState = { available: false, id: null, phase: "idle", auto: false };
 let job: Job | null = null;
+let waiting: Waiting[] = [];
+/**
+ * A player made inside the gesture that sent a message, for the reply to it:
+ * by the time the reply is finished there is no gesture, and a webview may
+ * not let an audio context start without one.
+ */
+let primed: SpeechPlayer | null = null;
+/** The chat whose next finished run is read, with the player made for it. */
+let armed: { key: string; player: SpeechPlayer | null } | null = null;
 let cache: Cache | null = null;
 /** The service that answered it has no voice sessions: it is not asked again until the settings change. */
 let noSessions: string | null = null;
@@ -86,9 +100,12 @@ function refresh(): void {
   const available = wanted && text !== null;
   if (!wanted) {
     readAloud.stop();
+    disarm();
     cache = null;
   }
-  if (available !== state.available) set({ available });
+  if (available !== state.available || (!wanted && state.auto)) {
+    set({ available, auto: wanted && state.auto });
+  }
 }
 
 function set(next: Partial<ReadAloudState>): void {
@@ -136,6 +153,53 @@ function end(current: Job): void {
   current.abort.abort();
   current.player.close();
   set({ id: null, phase: "idle" });
+  const next = waiting.shift();
+  if (next) start(next.id, next.markdown, next.player);
+}
+
+function disarm(): void {
+  primed?.close();
+  primed = null;
+  armed?.player?.close();
+  armed = null;
+}
+
+function clearWaiting(): void {
+  for (const entry of waiting) entry.player?.close();
+  waiting = [];
+}
+
+/** Starts reading a reply; nothing else is being read. `made` is a player from an earlier gesture. */
+function start(id: string, markdown: string, made: SpeechPlayer | null = null): void {
+  if (!speech || !state.available || !text) {
+    made?.close();
+    return;
+  }
+  const read = text.speechText(markdown);
+  if (read === "") {
+    made?.close();
+    return;
+  }
+  let player: SpeechPlayer;
+  try {
+    player = made ?? createPlayer();
+  } catch (err) {
+    toast.error(t("Couldn't read the reply aloud"), {
+      description: err instanceof Error ? err.message : String(err),
+    });
+    return;
+  }
+  const key = cacheKey(id, read, speech);
+  if (cache?.key !== key) {
+    cache = { key, texts: null, complete: false, plain: false, parts: [], bytes: 0 };
+  }
+  const current: Job = { id, player, abort: new AbortController() };
+  job = current;
+  set({ id, phase: "preparing" });
+  current.player.onStart = () => {
+    if (job === current) set({ phase: "playing" });
+  };
+  void run(current, speech, read, cache);
 }
 
 async function run(current: Job, with_: Speech, read: string, kept: Cache): Promise<void> {
@@ -261,34 +325,78 @@ export const readAloud = {
   toggle: (id: string, markdown: string): void => {
     const same = state.id === id;
     readAloud.stop();
-    if (same || !speech || !state.available || !text) return;
-    const read = text.speechText(markdown);
-    if (read === "") return;
-    let player: SpeechPlayer;
-    try {
-      player = createPlayer();
-    } catch (err) {
-      toast.error(t("Couldn't read the reply aloud"), {
-        description: err instanceof Error ? err.message : String(err),
-      });
-      return;
-    }
-    const key = cacheKey(id, read, speech);
-    if (cache?.key !== key) {
-      cache = { key, texts: null, complete: false, plain: false, parts: [], bytes: 0 };
-    }
-    const current: Job = { id, player, abort: new AbortController() };
-    job = current;
-    set({ id, phase: "preparing" });
-    current.player.onStart = () => {
-      if (job === current) set({ phase: "playing" });
-    };
-    void run(current, speech, read, cache);
+    if (!same) start(id, markdown);
   },
 
-  /** Stops reading and cancels the request. The kept audio stays. */
+  /** Stops reading, cancels the request, and forgets the replies waiting to be read. The kept audio stays. */
   stop: (): void => {
+    clearWaiting();
     if (job) end(job);
+  },
+
+  /**
+   * Turns reading replies without a click on or off. Off stops what is being
+   * read and forgets what was waiting. On reads nothing that exists already:
+   * only the reply to a message sent afterwards.
+   */
+  setAuto: (on: boolean): void => {
+    if (on === state.auto || (on && !state.available)) return;
+    if (!on) {
+      readAloud.stop();
+      disarm();
+    }
+    set({ auto: on });
+  },
+
+  /**
+   * Makes the player for the reply to the message being sent. Call it inside
+   * the gesture that sends, before anything is awaited. Does nothing while
+   * replies are not read without a click.
+   */
+  prime: (): void => {
+    if (!state.auto) return;
+    primed?.close();
+    primed = null;
+    try {
+      primed = createPlayer();
+    } catch {
+      // The reply still gets a player when it is finished; that one says what is wrong.
+    }
+  },
+
+  /** The message was sent to the chat `key`: the reply that ends its run is read. */
+  arm: (key: string): void => {
+    if (!state.auto) return;
+    const player = primed ?? armed?.player ?? null;
+    if (primed) armed?.player?.close();
+    primed = null;
+    armed = { key, player };
+  },
+
+  /**
+   * A run of the chat `key` has ended with `answer`, the reply that stands
+   * as its result, or null when it has none (stopped, failed, or only tool
+   * steps). It is read when a message was sent to that chat since replies
+   * are read without a click, after the reply being read, if any.
+   */
+  settled: (key: string, answer: { id: string; markdown: string } | null): void => {
+    if (armed?.key !== key) return;
+    const { player } = armed;
+    armed = null;
+    if (!state.auto || !answer) {
+      player?.close();
+      return;
+    }
+    if (job) waiting.push({ ...answer, player });
+    else start(answer.id, answer.markdown, player);
+  },
+
+  /** The chat `key` is shown, or none: a reply to a message sent to another chat is not read. */
+  show: (key: string | null): void => {
+    if (armed && armed.key !== key) {
+      armed.player?.close();
+      armed = null;
+    }
   },
 
   /** Stops reading and drops the kept audio: another session is shown. */
@@ -306,8 +414,9 @@ export function readAloudTextLoaded(): Promise<void> {
 /** Test seam: replaces how the player is made and clears every state. */
 export function resetReadAloudForTest(create: () => SpeechPlayer = () => new SpeechPlayer()): void {
   readAloud.reset();
+  disarm();
   speech = null;
   noSessions = null;
   createPlayer = create;
-  state = { available: false, id: null, phase: "idle" };
+  state = { available: false, id: null, phase: "idle", auto: false };
 }

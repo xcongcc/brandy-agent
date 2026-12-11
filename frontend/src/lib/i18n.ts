@@ -1035,6 +1035,9 @@ export const zh = {
   "Preview voice": "试听",
   "Stop preview": "停止试听",
   "Read aloud": "朗读",
+  "Auto read": "自动朗读",
+  "Replies to the messages you send are read aloud": "你发送的消息得到的回复会被朗读",
+  "Read the replies to the messages you send from now on": "从现在起，朗读你发送的消息得到的回复",
   "Stop reading": "停止朗读",
   "Read replies aloud": "朗读回复",
   "Adds a Read aloud button to each finished reply. The reply's text, without code blocks, goes to the speech service, which may charge for it.":

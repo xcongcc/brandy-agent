@@ -7,6 +7,7 @@ import {
   Plus,
   Square,
   Target,
+  Volume2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -91,6 +92,8 @@ export function Composer({
   planMode,
   externalPlanCommand,
   onTogglePlan,
+  autoRead,
+  onAutoRead,
   permissionMode,
   permissionOff,
   onPermissionMode,
@@ -125,6 +128,9 @@ export function Composer({
   onAddAttachment?: (attachment: Attachment) => void;
   onRemoveAttachment?: (id: string) => void;
   planMode?: boolean;
+  /** Whether replies are read aloud without a click; absent while read aloud is off or not set up. */
+  autoRead?: boolean;
+  onAutoRead?: (on: boolean) => void;
   externalPlanCommand?: string;
   onTogglePlan?: () => void;
   /** The session's permission mode; absent while built-in approvals are off. */
@@ -582,6 +588,28 @@ export function Composer({
                     : t("Plan mode: read-only until you approve")}
                 </TooltipContent>
               </Tooltip>
+              {autoRead !== undefined ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={<button type="button" />}
+                    aria-label={stage === 2 ? t("Auto read") : undefined}
+                    aria-pressed={autoRead}
+                    onClick={() => onAutoRead?.(!autoRead)}
+                    className={cn(
+                      "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-label transition-colors hover:bg-surface-2",
+                      autoRead ? "bg-brand-soft text-brand-ink" : "text-subtle hover:text-fg",
+                    )}
+                  >
+                    <Volume2 aria-hidden="true" size={12} />
+                    {stage !== 2 ? t("Auto read") : null}
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {autoRead
+                      ? t("Replies to the messages you send are read aloud")
+                      : t("Read the replies to the messages you send from now on")}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
               <PermissionChip
                 mode={permissionMode}
                 off={permissionOff}

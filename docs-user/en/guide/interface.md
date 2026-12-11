@@ -75,6 +75,14 @@ With **Read replies aloud** turned on in [Settings → Voice](/guide/settings#vo
 - Stopping and reading the same reply again does not ask the service again for the parts you already heard, until you read another reply or open another session. The audio is kept in memory only. On a service that reads a whole reply as one voice session, to keep its intonation across the parts, a reply you stopped partway is requested again from the start; one read to the end is still replayed as it is.
 - If the service fails, a notice says why. brandy does not retry.
 
+To have replies read without clicking, turn on **Auto read** in the composer. The switch appears once Read replies aloud is on.
+
+- It reads the reply to each message you send while it is on. Replies that were already there are not read, and neither is anything when you open a session.
+- When pi uses tools on the way, the final reply is read, not the steps before it. A reply you stopped, or one that failed, is not read.
+- A reply that finishes while another is being read is read after it.
+- Only the session you are looking at is read. If you switch to another session before the reply is finished, it is not read.
+- Turn the switch off to stop. It is off again each time you start brandy.
+
 The speech service may charge for each reply it reads.
 
 ### Find in chat

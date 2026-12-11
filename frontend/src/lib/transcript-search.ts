@@ -12,6 +12,32 @@ export function foldsSteps(blocks: AssistantBlock[]): boolean {
   );
 }
 
+/** The Markdown of an assistant message's answer: "" while it is changing or when its text is a preamble. */
+export function answerMarkdown(item: Extract<ChatItem, { kind: "assistant" }>): string {
+  if (item.live || foldsSteps(item.blocks)) return "";
+  return item.blocks
+    .filter((block) => block.kind === "text")
+    .map((block) => block.text)
+    .join("\n\n");
+}
+
+/**
+ * The reply that stands as the result of the last run: the last assistant
+ * message after the last user message, when it ended normally and has an
+ * answer. Null when the run was stopped, failed, or ended in tool steps.
+ */
+export function lastAnswer(items: ChatItem[]): { id: string; markdown: string } | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "user") return null;
+    if (item.kind !== "assistant") continue;
+    if (item.stopReason === "aborted" || item.stopReason === "error" || item.error) return null;
+    const markdown = answerMarkdown(item);
+    return markdown.trim() === "" ? null : { id: item.id, markdown };
+  }
+  return null;
+}
+
 /**
  * The text that find in chat matches for a transcript row: what the row shows
  * without expanding anything. Assistant text is the raw Markdown source, so a
