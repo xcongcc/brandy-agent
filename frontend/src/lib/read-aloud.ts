@@ -34,6 +34,14 @@ type Job = { id: string; player: SpeechPlayer; abort: AbortController };
 type Cache = {
   key: string;
   texts: string[] | null;
+  /**
+   * The parts were turns of a voice session. Such audio is replayed only
+   * when every part is there: a part asked for later would be spoken in a
+   * new session, without the turns before it, and the voice would start
+   * afresh at that join.
+   */
+  session: boolean;
+  complete: boolean;
   parts: (SpeechAudio | undefined)[];
   bytes: number;
 };
@@ -133,6 +141,7 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
   // alone, when the first part has to be asked for, and holds only this reply.
   let session = "";
   let asked = false;
+  let all = true;
   const open = async () => {
     asked = true;
     session = await openSession(with_);
@@ -145,9 +154,15 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
   try {
     // An audio context that cannot start would leave the reply "preparing" for ever.
     await player.ready();
+    if (kept.session && !kept.complete) {
+      kept.texts = null;
+      kept.parts = [];
+      kept.bytes = 0;
+    }
     if (!kept.texts) {
       await open();
       if (job !== current || !text) return;
+      kept.session = session !== "";
       kept.texts = session
         ? text.speechChunks(read, text.SESSION_CHUNK_COST, text.SESSION_WIDE_COST)
         : text.speechChunks(read);
@@ -184,14 +199,17 @@ async function run(current: Job, with_: Speech, read: string, kept: Cache): Prom
           end(current);
           return;
         }
-        if (fresh.bytes === 0) continue;
         if (cache === kept && kept.bytes + fresh.bytes <= CACHE_BYTES) {
           kept.parts[i] = fresh;
           kept.bytes += fresh.bytes;
+        } else {
+          all = false;
         }
+        if (fresh.bytes === 0) continue;
       }
       previousStart = start;
     }
+    if (all) kept.complete = true;
     await player.finish();
   } catch (err) {
     // A stopped request rejects; anything else is a failure worth showing.
@@ -254,7 +272,9 @@ export const readAloud = {
       return;
     }
     const key = cacheKey(id, read, speech);
-    if (cache?.key !== key) cache = { key, texts: null, parts: [], bytes: 0 };
+    if (cache?.key !== key) {
+      cache = { key, texts: null, session: false, complete: false, parts: [], bytes: 0 };
+    }
     const current: Job = { id, player, abort: new AbortController() };
     job = current;
     set({ id, phase: "preparing" });

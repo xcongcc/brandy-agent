@@ -532,7 +532,7 @@ describe("readAloud", () => {
       expect(mocks.closed.map((req) => req.session)).toEqual(["tts_1"]);
     });
 
-    it("replays kept turns without a session, and opens one only for a missing turn", async () => {
+    it("reads a reply stopped partway again from the start, in a new session", async () => {
       withSession();
       readAloud.toggle("m1", reply);
       await tick();
@@ -541,20 +541,81 @@ describe("readAloud", () => {
       mocks.calls[1]?.reject(new Error("aborted"));
       await tick();
       mocks.opened.length = 0;
-      mocks.closed.length = 0;
+      mocks.calls.length = 0;
+
+      // The kept first turn is not played before a turn of another session:
+      // that turn would not have it as context.
+      mocks.session = { id: "tts_2", supported: true };
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(players[1]!.queued).toEqual([]);
+      expect(mocks.opened).toHaveLength(1);
+      expect(mocks.calls[0]!.req).toMatchObject({
+        session: "tts_2",
+        text: `${"\u4e00".repeat(79)}。`,
+      });
+    });
+
+    it("replays a reply read to the end without a session or a request", async () => {
+      withSession();
+      readAloud.toggle("m1", reply);
+      await tick();
+      for (let i = 0; i < 3; i++) {
+        await answer(mocks.calls[i]!, i + 1);
+        players[0]!.reach[i]?.done();
+        await tick();
+      }
+      // Stopped while the last turn plays: every turn is kept.
+      readAloud.stop();
+      await tick();
+      mocks.opened.length = 0;
       mocks.calls.length = 0;
 
       readAloud.toggle("m1", reply);
       await tick();
-      expect(players[1]!.queued).toEqual(["pcm:1,0"]);
+      const player = players[1]!;
+      player.reach[0]!.done();
+      await tick();
+      player.reach[1]!.done();
+      await tick();
+      expect(player.queued).toEqual(["pcm:1,0", "pcm:2,0", "pcm:3,0"]);
       expect(mocks.opened).toHaveLength(0);
+      expect(mocks.calls).toHaveLength(0);
+    });
+
+    it("keeps replaying part by part on a service without sessions", async () => {
+      readAloud.configure(speech);
+      readAloud.toggle("m1", long);
+      await tick();
+      await answer(mocks.calls[0]!, 1);
+      readAloud.stop();
+      mocks.calls[1]?.reject(new Error("aborted"));
+      await tick();
+      mocks.calls.length = 0;
+
+      readAloud.toggle("m1", long);
+      await tick();
+      expect(players[1]!.queued).toEqual(["pcm:1,0"]);
       players[1]!.reach[0]!.done();
       await tick();
-      expect(mocks.opened).toHaveLength(1);
-      expect(mocks.calls[0]!.req).toMatchObject({
-        session: "tts_1",
-        text: `${"\u4e8c".repeat(79)}。`,
-      });
+      expect(mocks.calls[0]!.req.text).toBe(`${"b".repeat(499)}.`);
+    });
+
+    it("asks a service that could not say whether it has sessions again", async () => {
+      mocks.session = { id: "", supported: true }; // 503 while its model loads
+      readAloud.configure(speech);
+      readAloud.toggle("m1", reply);
+      await tick();
+      expect(mocks.calls[0]!.req.session).toBeUndefined();
+      readAloud.stop();
+      mocks.calls[0]!.reject(new Error("aborted"));
+      await tick();
+
+      mocks.session = { id: "tts_1", supported: true };
+      readAloud.toggle("m2", reply);
+      await tick();
+      expect(mocks.opened).toHaveLength(2);
+      expect(mocks.calls[1]!.req.session).toBe("tts_1");
     });
   });
 

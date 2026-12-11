@@ -114,7 +114,14 @@ func TestSpeechSessionOpenIsEmptyWhenTheServiceHasNoSessions(t *testing.T) {
 		"sessions false": {reply: func(w http.ResponseWriter, r *http.Request) {
 			jsonReply(w, 200, `{"sessions":false,"incremental_text":false,"context_size":0}`)
 		}},
-		"not JSON": {reply: func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>") }},
+		"not JSON":           {reply: func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>") }},
+		"method not allowed": {reply: func(w http.ResponseWriter, r *http.Request) { jsonReply(w, 405, `{}`) }},
+		// Not an answer about sessions: the page asks again at the next read.
+		"warming up": {supported: true, reply: func(w http.ResponseWriter, r *http.Request) {
+			jsonReply(w, 503, `{"error":{"message":"loading model"}}`)
+		}},
+		"rate limited":  {supported: true, reply: func(w http.ResponseWriter, r *http.Request) { jsonReply(w, 429, `{}`) }},
+		"gateway error": {supported: true, reply: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(502) }},
 		"session limit reached": {supported: true, reply: withSessions(func(w http.ResponseWriter, r *http.Request) {
 			jsonReply(w, 429, `{"error":{"message":"voice session limit reached"}}`)
 		})},
@@ -289,5 +296,37 @@ func TestSpeechSessionCloseGivesUpOnASessionThatStaysBusy(t *testing.T) {
 	}
 	if n := len(srv.got()); n != 1+sessionCloseTries {
 		t.Fatalf("requests = %d", n)
+	}
+}
+
+func TestSpeechSessionOpenFindsSessionsOnceTheServiceRecovers(t *testing.T) {
+	setupList(t)
+	srv := newSessionServer(t)
+	down := true
+	inner := srv.Config.Handler
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			jsonReply(w, 503, `{"error":{"message":"loading model"}}`)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+	req := localSpeech(srv.URL + "/v1")
+	if got, err := (&Service{}).SpeechSessionOpen(context.Background(), req); err != nil || got != (SpeechSessionResult{Supported: true}) {
+		t.Fatalf("while down = %+v, %v", got, err)
+	}
+	down = false
+	if got, err := (&Service{}).SpeechSessionOpen(context.Background(), req); err != nil || got.ID != "tts_abc" || !got.Supported {
+		t.Fatalf("after recovery = %+v, %v", got, err)
+	}
+}
+
+func TestSpeechSessionOpenDoesNotRuleOutAServiceItCannotReach(t *testing.T) {
+	setupList(t)
+	srv := newSessionServer(t)
+	url := srv.URL + "/v1"
+	srv.Close()
+	if got, err := (&Service{}).SpeechSessionOpen(context.Background(), localSpeech(url)); err != nil || got != (SpeechSessionResult{Supported: true}) {
+		t.Fatalf("open = %+v, %v", got, err)
 	}
 }

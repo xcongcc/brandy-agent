@@ -56,8 +56,9 @@ var (
 // SpeechSessionResult is the session opened for a reply. An empty ID means
 // there is none, and the reply is read with the stateless endpoint, which
 // also reports what is wrong with the connection, if anything is. Supported
-// says the service answered that it has sessions: when it is false the page
-// need not ask again for this service.
+// is false only when the service answered that it has no sessions: the page
+// then need not ask again. A service that could not say, because it was
+// unreachable, busy, or failing, is asked again at the next read.
 type SpeechSessionResult struct {
 	ID        string `json:"id"`
 	Supported bool   `json:"supported"`
@@ -81,11 +82,16 @@ func (s *Service) SpeechSessionOpen(ctx context.Context, req SpeechRequest) (Spe
 	var caps struct {
 		Sessions bool `json:"sessions"`
 	}
-	if err != nil {
-		// Unreachable now says nothing about what the service has.
+	switch {
+	case err != nil:
 		return SpeechSessionResult{Supported: true}, ctx.Err()
-	}
-	if status != http.StatusOK || json.Unmarshal(raw, &caps) != nil || !caps.Sessions {
+	case status == http.StatusNotFound, status == http.StatusMethodNotAllowed, status == http.StatusNotImplemented:
+		// No such endpoint: an OpenAI-compatible service without the extension.
+		return SpeechSessionResult{}, nil
+	case status != http.StatusOK:
+		// 503 while a model loads, 429, a gateway error: not an answer.
+		return SpeechSessionResult{Supported: true}, nil
+	case json.Unmarshal(raw, &caps) != nil || !caps.Sessions:
 		return SpeechSessionResult{}, nil
 	}
 	status, raw, err = plan.sessionCall(ctx, client, http.MethodPost, []string{"audio", "sessions"}, map[string]any{"voice": voice})
