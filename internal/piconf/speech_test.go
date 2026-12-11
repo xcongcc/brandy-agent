@@ -358,19 +358,32 @@ func TestSpeechVoices(t *testing.T) {
 		name, reply string
 		want        []string
 	}{
+		// Each voice is written "id" or "id=name".
 		{"names", `["yj","bfy","yj"," "]`, []string{"yj", "bfy"}},
 		{"voices of objects", `{"voices":[{"id":"alloy"},{"voice_id":"v2"},{"name":"Nova"},{"other":1}]}`, []string{"alloy", "v2", "Nova"}},
 		{"data", `{"data":[{"id":"a"}]}`, []string{"a"}},
+		{"a name beside the id, and a display name", `[{"id":"v1","name":"Warm narrator"},{"voice_id":"v2","display_name":" Calm "},{"id":"same","name":"same"}]`,
+			[]string{"v1=Warm narrator", "v2=Calm", "same"}},
 		{"codec.cpp: no built-in speakers, registered voices, and their alias",
-			`{"voices":[],"custom":[{"id":"yj","name":"YJ"},{"id":"bfy"}],"data":[{"id":"yj"},{"id":"bfy"},{"id":"whisper"}]}`,
-			[]string{"yj", "bfy", "whisper"}},
+			`{"voices":[],"custom":[{"id":"yj","name":"YJ"},{"id":"bfy"}],"data":[{"id":"yj"},{"id":"bfy","name":"BFY"},{"id":"whisper"}]}`,
+			[]string{"yj=YJ", "bfy=BFY", "whisper"}},
 		{"built-in and registered voices", `{"voices":["alloy"],"custom":[{"id":"mine"}]}`, []string{"alloy", "mine"}},
 		{"an empty list is still a list", `{"voices":[]}`, nil},
 		{"an echoed key is dropped", `["ok","tts-secret-value-0123456789"]`, []string{"ok"}},
+		{"a name that echoes the key or holds a control character is left out, the voice kept",
+			`[{"id":"a","name":"tts-secret-value-0123456789"},{"id":"b","name":"x\u0007y"}]`, []string{"a", "b"}},
 	} {
 		reply = tc.reply
 		got, err := svc.SpeechVoices(context.Background(), req)
-		if err != nil || got.Problem != "" || strings.Join(got.Voices, ",") != strings.Join(tc.want, ",") {
+		var listed []string
+		for _, voice := range got.Voices {
+			if voice.Name != "" {
+				listed = append(listed, voice.ID+"="+voice.Name)
+			} else {
+				listed = append(listed, voice.ID)
+			}
+		}
+		if err != nil || got.Problem != "" || strings.Join(listed, ",") != strings.Join(tc.want, ",") {
 			t.Fatalf("%s: %+v, %v", tc.name, got, err)
 		}
 	}

@@ -560,7 +560,14 @@ export function mockSpeechVoices(req: SpeechRequest): Promise<SpeechVoicesResult
   if (req.baseUrl.includes("novoices")) {
     return Promise.resolve({ voices: [], problem: "not_found", status: 404 });
   }
-  return Promise.resolve({ voices: ["alloy", "nova", "yj", "bfy"] });
+  return Promise.resolve({
+    voices: [
+      { id: "alloy" },
+      { id: "nova" },
+      { id: "yj", name: "Yu Jie" },
+      { id: "voice_8f3a", name: "Warm narrator" },
+    ],
+  });
 }
 
 export function mockPiModels(): AvailableModel[] {

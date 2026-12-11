@@ -40,6 +40,7 @@ function fakePlayer() {
     encoded: vi.fn(async (bytes: Uint8Array) => {
       calls.push(`file ${Array.from(bytes).join(",")}`);
     }),
+    flush: vi.fn(),
     finish: vi.fn(async () => {
       calls.push("finish");
     }),

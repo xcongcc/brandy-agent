@@ -18,6 +18,7 @@ The entries describe release contents, not whether installers have been publishe
 - Fix thinking staying on after choosing Off for a custom OpenAI-compatible model: brandy now finds how the provider turns thinking off, saves it in `models.json`, and stops offering Off for a model that can't turn it off.
 - Settings → Voice: choose an OpenAI-compatible speech service (an existing provider, or another address with its key in an environment variable), a model, a voice, and a speed, and preview the voice.
 - Read a reply aloud: with "Read replies aloud" on in Settings → Voice, each finished reply has a Read aloud button. Stopping and reading the same reply again reuses the audio already fetched.
+- Speech from a streaming service is buffered before it plays, so it no longer stutters; the voice list shows each voice by its name.
 - Update mygo to 0.11.1. On Windows, Ctrl+wheel no longer zooms the page; use View → Zoom In and Zoom Out, or the interface size in Settings. A crash of the packaged app is written to `crash.log` in the logs folder.
 
 ## 0.1.0

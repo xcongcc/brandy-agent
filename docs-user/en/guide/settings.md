@@ -65,7 +65,7 @@ Voice sets the speech service brandy uses to read replies aloud, and lets you he
 - **Speech service**: a custom provider from Models and providers that has a base URL, or **Another address** for a service that is not a model provider, such as one running on your computer.
   - A provider uses its own base URL and key. The key is sent only to that provider's address.
   - Another address takes a **Base URL** that includes `/v1` and, if the service needs a key, a **Key variable**: the name of an environment variable that holds the key, such as `TTS_API_KEY`. brandy does not store the key. Set the variable before starting brandy. Without a key variable the address must be on this computer (`localhost` or `127.0.0.1`).
-- **Speech model** and **Voice ID**: type them as the service names them. **Load voices** asks the service for its voices; many services have no such list, and you then type the voice ID.
+- **Speech model** and **Voice ID**: type them as the service names them. **Load voices** asks the service for its voices and lists them by name, with the ID in parentheses; choosing one fills in its ID. Many services have no such list, and you then type the voice ID.
 - **Speed**: 0.25 to 4; 1 is the normal speed.
 - **Preview voice** sends one short sentence with the settings shown, saved or not, and plays the answer. Click again to stop. The service may charge for it.
 - **Read replies aloud** adds a Read aloud button to each finished reply. See [Read a reply aloud](/guide/interface#read-a-reply-aloud).

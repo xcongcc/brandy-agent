@@ -351,6 +351,7 @@ describe("AssistantMessage read aloud", () => {
           pcm() {},
           encoded: async () => {},
           reached: () => new Promise<void>(() => {}),
+          flush() {},
           finish: () => new Promise<void>(() => {}),
           close() {},
         }) as never,

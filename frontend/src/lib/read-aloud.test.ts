@@ -65,6 +65,7 @@ function createPlayer(): SpeechPlayer {
       new Promise<void>((done) => {
         fake.reach.push({ time, done });
       }),
+    flush: () => {},
     finish: () =>
       new Promise<void>((done) => {
         fake.finished = done;

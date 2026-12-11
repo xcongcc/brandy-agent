@@ -104,6 +104,7 @@ function joined(parts: Uint8Array[], size: number): Uint8Array {
 export async function queueSpeech(audio: SpeechAudio, player: SpeechPlayer): Promise<void> {
   if (audio.format === "pcm") {
     for (const part of audio.parts) player.pcm(part, audio.sampleRate);
+    player.flush();
     return;
   }
   if (audio.bytes > 0) await player.encoded(joined(audio.parts, audio.bytes));
@@ -136,6 +137,8 @@ export async function feedSpeech(
     },
     signal,
   );
+  // The stream has ended: play what a short answer left in the player's buffer.
+  player.flush();
   if (result.problem) return result;
   if (audio.format !== "pcm" && audio.bytes > 0) {
     try {

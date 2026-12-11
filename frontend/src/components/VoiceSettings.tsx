@@ -15,7 +15,7 @@ import {
 } from "../lib/speech";
 import { SpeechPlayer } from "../lib/speech-player";
 import { toast } from "../lib/toast";
-import type { Provider, Speech } from "../mygo";
+import type { Provider, Speech, SpeechVoice } from "../mygo";
 import { Button } from "./ui/button";
 import { CheckboxField } from "./ui/checkbox";
 import { Field, TextInput } from "./ui/field";
@@ -28,7 +28,7 @@ const OTHER = "__other__";
 const UNLISTED = "__unlisted__";
 
 type Preview = "idle" | "preparing" | "playing";
-type Voices = { key: string; names: string[]; note: string };
+type Voices = { key: string; list: SpeechVoice[]; note: string };
 
 function sameSpeech(a: Speech, b: Speech): boolean {
   return (
@@ -134,7 +134,7 @@ export function VoiceSettings({ saved, onSaved }: { saved: Speech; onSaved: () =
       const missing = result.problem === "not_found" || result.problem === "bad_response";
       setVoices({
         key,
-        names: result.voices ?? [],
+        list: result.voices ?? [],
         note:
           missing || (!result.problem && (result.voices ?? []).length === 0)
             ? t("This service doesn't list its voices. Type a voice ID.")
@@ -144,7 +144,7 @@ export function VoiceSettings({ saved, onSaved }: { saved: Speech; onSaved: () =
       });
     } catch {
       if (!abort.signal.aborted) {
-        setVoices({ key, names: [], note: t("Couldn't load voices. Type a voice ID.") });
+        setVoices({ key, list: [], note: t("Couldn't load voices. Type a voice ID.") });
       }
     } finally {
       if (voiceLoad.current === abort) {
@@ -274,12 +274,20 @@ export function VoiceSettings({ saved, onSaved }: { saved: Speech; onSaved: () =
               {t("Load voices")}
             </Button>
           </div>
-          {listed && listed.names.length > 0 ? (
+          {listed && listed.list.length > 0 ? (
             <Select
-              value={listed.names.includes(draft.voice ?? "") ? (draft.voice ?? "") : UNLISTED}
+              value={
+                listed.list.some((voice) => voice.id === draft.voice)
+                  ? (draft.voice ?? "")
+                  : UNLISTED
+              }
               options={[
                 { value: UNLISTED, label: t("Choose a listed voice") },
-                ...listed.names.map((name) => ({ value: name, label: name })),
+                // The name is what people recognise; the ID is what the request sends.
+                ...listed.list.map((voice) => ({
+                  value: voice.id,
+                  label: voice.name ? `${voice.name} (${voice.id})` : voice.id,
+                })),
               ]}
               onValueChange={(value) => {
                 if (value !== UNLISTED) edit({ voice: value });

@@ -47,6 +47,7 @@ vi.mock("../lib/speech-player", () => ({
     }
     pcm() {}
     async encoded() {}
+    flush() {}
     async finish() {}
     close() {
       this.closed = true;
@@ -299,15 +300,18 @@ describe("VoiceSettings", () => {
   });
 
   it("lists the service's voices", async () => {
-    mocks.speechVoices.mockResolvedValue({ voices: ["yj", "bfy"] });
+    mocks.speechVoices.mockResolvedValue({
+      voices: [{ id: "yj", name: "Yu Jie" }, { id: "bfy" }],
+    });
     await render(local);
     await click("Load voices");
     expect(mocks.speechVoices.mock.calls[0]![0]).toMatchObject({
       baseUrl: "http://127.0.0.1:18124/v1",
       text: "",
     });
-    const listed = host.querySelector('[aria-label="Voices from the service"]');
-    expect(listed!.textContent).toContain("yj");
+    const listed = host.querySelector<HTMLElement>('[aria-label="Voices from the service"]')!;
+    // The saved voice is shown by its name, with the ID the request sends.
+    expect(listed.textContent).toContain("Yu Jie (yj)");
   });
 
   it("asks for a typed voice when the service lists none", async () => {
