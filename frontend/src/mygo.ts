@@ -747,8 +747,9 @@ export interface SpeechResult {
  * SpeechSessionResult is the session opened for a reply. An empty ID means
  * there is none, and the reply is read with the stateless endpoint, which
  * also reports what is wrong with the connection, if anything is. Supported
- * says the service answered that it has sessions: when it is false the page
- * need not ask again for this service.
+ * is false only when the service answered that it has no sessions: the page
+ * then need not ask again. A service that could not say, because it was
+ * unreachable, busy, or failing, is asked again at the next read.
  */
 export interface SpeechSessionResult {
   id: string;
