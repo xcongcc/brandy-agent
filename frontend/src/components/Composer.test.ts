@@ -65,6 +65,8 @@ async function withComposer(
     attachments?: Attachment[];
     held?: boolean;
     onCancelHeld?: () => void;
+    /** Puts the composer in the document, so focus can move in it. */
+    attached?: boolean;
   },
   check: (
     input: HTMLTextAreaElement,
@@ -79,6 +81,7 @@ async function withComposer(
     const [draft, setDraft] = useState(options.draft ?? "检查 api");
     const [planMode, setPlanMode] = useState(false);
     const [mode, setMode] = useState(options.permissionMode);
+    const [held, setHeld] = useState(options.held);
     return createElement(Composer, {
       draft,
       onDraft: setDraft,
@@ -86,9 +89,12 @@ async function withComposer(
       onStop: () => {},
       disabled: options.disabled ?? false,
       running: false,
-      submitting: options.held,
-      held: options.held,
-      onCancelHeld: options.onCancelHeld,
+      submitting: held,
+      held,
+      onCancelHeld: () => {
+        options.onCancelHeld?.();
+        setHeld(false);
+      },
       modelLabel: "Test model",
       imageInput: options.imageInput,
       attachments: options.attachments,
@@ -110,6 +116,7 @@ async function withComposer(
     });
   }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  if (options.attached) document.body.append(container);
   try {
     act(() => root.render(createElement(Harness)));
     const input = container.querySelector("textarea");
@@ -119,6 +126,7 @@ async function withComposer(
     try {
       act(() => root.unmount());
     } finally {
+      container.remove();
       vi.unstubAllGlobals();
     }
   }
@@ -314,6 +322,18 @@ describe("Composer send hint", () => {
       expect(onCancelHeld).toHaveBeenCalledOnce();
     });
   });
+
+  it("returns focus to the message when the cancel button leaves", () =>
+    withComposer({ held: true, attached: true }, async (input, _onSubmit, container) => {
+      const cancel = container.querySelector<HTMLElement>('[aria-label="Cancel sending"]')!;
+      act(() => cancel.focus());
+      expect(document.activeElement).toBe(cancel);
+      act(() => cancel.click());
+      expect(container.querySelector('[aria-label="Cancel sending"]')).toBeNull();
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(document.activeElement).toBe(input);
+      expect(input.readOnly).toBe(false);
+    }));
 
   it("is editable otherwise", () =>
     withComposer({}, (input) => {

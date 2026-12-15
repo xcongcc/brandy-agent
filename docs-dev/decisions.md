@@ -1793,9 +1793,13 @@ characters per token), until the kept messages reach `keepRecentTokens`
 assistant message, and compacts only if a message before that cut follows
 the newest summary, or the cut splits a turn. A first message larger than
 `keepRecentTokens` therefore starts nothing, even when the context is over
-the threshold. Where pi 1.6 and 1.8 estimate differently (output kept out
-of context), the bridge counts the larger value, which keeps more and
-compacts less. The call is not awaited. Before the call the bridge sets the status
+the threshold. Command output kept out of context (`!!`) counts nothing,
+as in pi 1.8; pi 1.6 counts it. Counting less makes the walk reach
+`keepRecentTokens` later and the cut land earlier, so on pi 1.6 the bridge
+can only skip a compaction pi would run, never start one pi refuses. A
+check that throws (it runs outside pi's handler isolation, where a throw
+would end pi in RPC mode) clears the status and shows an error notice
+instead. The call is not awaited. Before the call the bridge sets the status
 `brandy-agent:compaction` to the threshold and clears it when the compaction
 ends; the page labels a "manual" `compaction_start` under that status as
 "threshold" and hides the status from the extension rail. A failed or

@@ -36,6 +36,7 @@ import loadExtension, {
   type SuppressKind,
   titleInput,
   hasSomethingToCompact,
+  thresholdFailedNotice,
 } from "./bridge";
 import {
   ADDED,
@@ -3829,6 +3830,24 @@ describe("bridge threshold compaction", () => {
       projected("a1", reply(400)),
     ];
     expect(hasSomethingToCompact({ entries: split }, 20000)).toBe(true);
+    // Output kept out of context (`!!`) counts nothing, as in pi 1.8: the
+    // large first message still holds the cut, so nothing is summarized.
+    const excluded = [
+      projected("u0", user(120_000)),
+      projected("a0", reply(2)),
+      projected("b0", {
+        role: "bashExecution",
+        command: "cat big.log",
+        output: "x".repeat(100_000),
+        excludeFromContext: true,
+      }),
+    ];
+    expect(hasSomethingToCompact({ entries: excluded }, 20000)).toBe(false);
+    // The same output in context is kept and leaves the earlier turn.
+    const included = excluded.map((entry, i) =>
+      i === 2 ? projected("b0", { ...entry.messages[0], excludeFromContext: false }) : entry,
+    );
+    expect(hasSomethingToCompact({ entries: included }, 20000)).toBe(true);
     expect(hasSomethingToCompact({ entries: [] }, 1)).toBe(false);
     expect(hasSomethingToCompact(undefined, 1)).toBe(false);
   });
@@ -3955,6 +3974,20 @@ describe("bridge threshold compaction", () => {
     queued.ctx.hasPendingMessages = () => true;
     await new Promise((resolve) => setImmediate(resolve));
     expect(queued.calls).toEqual([]);
+  });
+
+  it("reports a check that throws instead of ending pi", async () => {
+    const { handlers, ctx, calls, statusLog } = setup();
+    const notices: [string, string | undefined][] = [];
+    ctx.ui.notify = (message?: string, type?: string) => void notices.push([message!, type]);
+    ctx.getContextUsage = () => {
+      throw new Error("boom");
+    };
+    handlers.get("agent_settled")!({ type: "agent_settled", aborted: false }, ctx);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(calls).toEqual([]);
+    expect(notices).toEqual([[thresholdFailedNotice(new Error("boom")), "error"]]);
+    expect(statusLog).toEqual([[COMPACTION_STATUS, undefined]]);
   });
 
   it("does nothing once the session has shut down", async () => {

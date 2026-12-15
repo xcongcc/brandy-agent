@@ -410,6 +410,7 @@ export const zh = {
   "Sending…": "发送中…",
   "Sends after the compaction · Esc cancels": "压缩结束后发送 · Esc 取消",
   "Cancel sending": "取消发送",
+  "Compaction at the threshold could not start: {name}": "无法开始按阈值压缩：{name}",
   "Cancel sending; keep the message": "取消发送，保留消息",
   "Connect a provider to start": "连接提供商以开始",
   "Starting brandy…": "正在启动 brandy…",

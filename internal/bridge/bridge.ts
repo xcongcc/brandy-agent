@@ -5036,10 +5036,13 @@ function messageTokens(message: any): number {
       }
       break;
     case "bashExecution":
-      // pi 1.8 counts nothing for output kept out of context; pi 1.6
-      // counts it. Counting it keeps more recent messages, so the answer
-      // stays no wherever either version's is no.
-      chars = String(message.command ?? "").length + String(message.output ?? "").length;
+      // Output kept out of context (`!!`) counts nothing, as in pi 1.8;
+      // pi 1.6 counts it. Counting less reaches keepRecentTokens later, so
+      // the cut lands earlier and less looks summarizable: on 1.6 this can
+      // only skip a compaction pi would run, never start one it refuses.
+      if (!message.excludeFromContext) {
+        chars = String(message.command ?? "").length + String(message.output ?? "").length;
+      }
       break;
     case "branchSummary":
     case "compactionSummary":
@@ -5141,6 +5144,12 @@ export function hasSomethingToCompact(projection: any, keepRecent: number): bool
       );
   if (!entries[cut]?.sourceEntry?.id) return false;
   return summarized(start, split ? turnStart : cut) || (split && summarized(turnStart, cut));
+}
+
+/** The notice for a threshold check that threw; the page translates it. */
+export function thresholdFailedNotice(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return `Compaction at the threshold could not start: ${message}`;
 }
 
 /** The id of the newest compaction entry on the branch, or null. */
@@ -5563,6 +5572,18 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     ctx.compact({ onComplete: () => done(true), onError: () => done(false) });
   };
 
+  // A check that threw outside pi's handlers: shown as an error notice, with
+  // the status cleared. A replaced session's ctx throws too; nothing is left
+  // to tell then.
+  const reportThresholdFailure = (ctx: any, error: unknown) => {
+    try {
+      ctx.ui.setStatus(COMPACTION_STATUS, undefined);
+      ctx.ui.notify(thresholdFailedNotice(error), "error");
+    } catch {
+      // The session was replaced meanwhile.
+    }
+  };
+
   // Deletions pi does not yet apply on its own; see deletionSpan.
   const pendingOn = (ctx: any) => pendingDeletions(ctx.sessionManager?.getBranch?.() ?? []);
   // At most one warning per turn; each turn's requests may drop again.
@@ -5780,7 +5801,18 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     // run, so the check sees pi busy and skips. An RPC prompt that arrives
     // before the check starts its run the same way; one that arrives after
     // it is refused by pi until the compaction ends.
-    if (!event?.aborted) setImmediate(() => compactAtThreshold(ctx));
+    // Outside pi's handler isolation, a throw here would end pi in RPC
+    // mode; it is reported like a bridge failure instead.
+    if (!event?.aborted) {
+      setImmediate(() => {
+        try {
+          compactAtThreshold(ctx);
+        } catch (error) {
+          compacting = false;
+          reportThresholdFailure(ctx, error);
+        }
+      });
+    }
   });
 
   // A rename or clear by the user or another extension wins over a title.

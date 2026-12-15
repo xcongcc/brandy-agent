@@ -35,6 +35,8 @@ import { formatShortcut, matchesShortcut } from "../lib/platform";
 import { useWidthStage } from "../lib/use-width-stage";
 import type { PermissionPolicy } from "../lib/types";
 import type { PermissionOff } from "../lib/permission-mode";
+import { returnFocusTo } from "../lib/focus-return";
+import { FocusReturn } from "./FocusReturn";
 import { PermissionChip } from "./PermissionChip";
 
 /**
@@ -734,16 +736,20 @@ export function Composer({
                   <TooltipContent>{t("Stop")}</TooltipContent>
                 </Tooltip>
               ) : held ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    onClick={onCancelHeld}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-3 text-subtle transition-colors hover:text-fg"
-                    aria-label={t("Cancel sending")}
-                  >
-                    <X size={15} />
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Cancel sending; keep the message")}</TooltipContent>
-                </Tooltip>
+                // The button leaves once the hold ends, cancelled or sent;
+                // focus returns to the message instead of falling to body.
+                <FocusReturn onLeave={() => returnFocusTo(() => ref.current)}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      onClick={onCancelHeld}
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-3 text-subtle transition-colors hover:text-fg"
+                      aria-label={t("Cancel sending")}
+                    >
+                      <X size={15} />
+                    </TooltipTrigger>
+                    <TooltipContent>{t("Cancel sending; keep the message")}</TooltipContent>
+                  </Tooltip>
+                </FocusReturn>
               ) : (
                 <Tooltip>
                   <TooltipTrigger
