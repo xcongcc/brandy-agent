@@ -129,7 +129,7 @@ type Store = {
   /** Undoes the deletions holding `entryIds`, then reads the branch again. */
   restoreMessages: (key: string, entryIds: string[]) => Promise<void>;
   /**
-   * Slims the context through the bridge (ADR-039), keeping the most recent
+   * Slims the context through the bridge (ADR-040), keeping the most recent
    * `keep` turns, and reads the branch again. Resolves false when nothing was
    * sent because the chat is busy; a refusal from the bridge arrives as a
    * notice.

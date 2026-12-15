@@ -94,6 +94,14 @@ func SetDataDir(m *Manager, dir string) { m.setDataDir(dir) }
 // Shutdown prevents further launches and closes every registered session.
 func Shutdown(m *Manager) { m.shutdown() }
 
+// CloseAll stops every registered session without ending the manager: new
+// sessions can start at once. It detaches the sessions before it returns,
+// so a later Start of the same file waits for the old writer to exit; the
+// processes are closed in the background. The returned channel closes once
+// every close attempt has returned. The main window calls it when its page
+// loads again, since the new page cannot reach the old page's sessions.
+func CloseAll(m *Manager) <-chan struct{} { return m.closeAll() }
+
 // RunningCount reports sessions with active model or tool work.
 func RunningCount(m *Manager) int { return m.runningCount() }
 
@@ -132,19 +140,40 @@ func (m *Manager) shutdown() {
 	for _, detached := range m.closing {
 		closing = append(closing, detached.finished)
 	}
-	sessions := make([]*session, 0, len(m.sessions))
-	for _, s := range m.sessions {
-		sessions = append(sessions, s)
-	}
-	m.sessions = map[string]*session{}
+	stops := m.detachAllLocked()
 	m.mu.Unlock()
-	for _, s := range sessions {
-		s.proc.close()
+	for _, stop := range stops {
+		stop()
 	}
 	for _, finished := range closing {
 		<-finished
 	}
 	m.coalesce.Close()
+}
+
+func (m *Manager) closeAll() <-chan struct{} {
+	m.mu.Lock()
+	stops := m.detachAllLocked()
+	m.mu.Unlock()
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, stop := range stops {
+		wg.Go(stop)
+	}
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	return done
+}
+
+// detachAllLocked detaches every registered session; see detachLocked.
+func (m *Manager) detachAllLocked() []func() {
+	stops := make([]func(), 0, len(m.sessions))
+	for id, s := range m.sessions {
+		stops = append(stops, m.detachLocked(id, s))
+	}
+	return stops
 }
 
 // Start opens a pi session and waits until its state is readable.
@@ -801,7 +830,7 @@ const (
 )
 
 // SlimContext replaces old tool outputs and images with placeholders and
-// drops old thinking in the model context through the bridge (ADR-039),
+// drops old thinking in the model context through the bridge (ADR-040),
 // keeping the most recent keep turns intact. It calls no model. The bridge
 // refuses while a run is active and reports a refusal, or that nothing was
 // old enough, as a notification; the session file keeps the messages.

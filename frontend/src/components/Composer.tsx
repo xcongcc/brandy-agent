@@ -134,7 +134,7 @@ export function Composer({
   onCompact?: () => void;
   /** Opens the dialog that asks what the compaction summary must keep. */
   onCompactFocus?: () => void;
-  /** Opens the dialog that slims old turns without a model call (ADR-039). */
+  /** Opens the dialog that slims old turns without a model call (ADR-040). */
   onSlim?: () => void;
   onContextOpen?: () => void;
   onOpenModelPicker?: () => void;

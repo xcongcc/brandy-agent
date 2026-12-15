@@ -4961,7 +4961,7 @@ function replaceInPlace(list: any[], next: any[]) {
   list.splice(0, list.length, ...next);
 }
 
-// Slimming the context (ADR-039).
+// Slimming the context (ADR-040).
 //
 // The user asks to slim the turns before the most recent `keep` ones. The
 // bridge records the entries it slims as a custom entry (SLIM_KEY); until pi
@@ -5813,7 +5813,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     }
   };
 
-  // `<keep>` slims every turn before the most recent `keep` (ADR-039). It
+  // `<keep>` slims every turn before the most recent `keep` (ADR-040). It
   // refuses while a run is active, as deletion does: the newest turn is still
   // growing, and the request in flight would not match the record.
   pi.registerCommand(SLIM_KEY, {

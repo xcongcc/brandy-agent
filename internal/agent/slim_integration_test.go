@@ -19,7 +19,7 @@ import (
 )
 
 // TestSlimContextRealPi slims a session's context through the bundled bridge
-// in a real pi against a local fake provider (ADR-039). The next chat request
+// in a real pi against a local fake provider (ADR-040). The next chat request
 // carries placeholders instead of the old tool output and image and no longer
 // carries the old turn's reasoning, keeps the newest turn whole, and keeps
 // every tool call paired. pi then holds a context_edit with the slimmed

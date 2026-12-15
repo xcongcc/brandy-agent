@@ -131,7 +131,7 @@ export type ChatItem =
       id: string;
     }
   | {
-      /** The user slimmed the context (ADR-039): what was taken out and the turns kept. */
+      /** The user slimmed the context (ADR-040): what was taken out and the turns kept. */
       kind: "slimmed";
       id: string;
       slim: SlimCount;

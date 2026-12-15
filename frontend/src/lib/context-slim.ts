@@ -1,7 +1,7 @@
 import type { Entry } from "../mygo";
 
 /**
- * Slimming the context (ADR-039): the bridge replaces old tool outputs and
+ * Slimming the context (ADR-040): the bridge replaces old tool outputs and
  * images with placeholders and drops old thinking, without a model call.
  * The constants mirror SLIM_KEY, SLIM_STATUS, and the keep bounds in
  * internal/bridge/bridge.ts.

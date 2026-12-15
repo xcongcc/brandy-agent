@@ -276,7 +276,7 @@ export const api = {
     await Agent.restoreMessages(id, entryIds);
   },
   /**
-   * Slims the context through the bridge (ADR-039), keeping the most recent
+   * Slims the context through the bridge (ADR-040), keeping the most recent
    * `keep` turns. In the browser preview, the mock records it and sends a new
    * preview status.
    */

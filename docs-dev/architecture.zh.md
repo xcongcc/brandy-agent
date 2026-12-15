@@ -61,7 +61,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 每个导出的 Go 方法都会出现在 IPC 表面。新增导出方法前确认它需要给页面调用。渲染进程被攻破时，页面可以调用所有导出方法。
 
-进程配置和生命周期不绑定。`agent.SetBridgePath`、`agent.SetGuardGate`、`agent.Shutdown`、`agent.RunningCount`、`agent.CloseByFile`、`agent.ExportHtml` 和 `auth.Shutdown` 是包级函数，内部调用未导出的方法，由 `main.go` 和应用服务调用。`internal/agent/surface_test.go` 和 `internal/auth/surface_test.go` 把绑定的 `Agent`、`Auth` 方法集与显式白名单比较，新增导出方法在审查前会让测试失败。`Agent.Start` 不接受信任标志或扩展路径：它总是加载内置 bridge，并根据保存的信任决定决定是否传 `--approve`。
+进程配置和生命周期不绑定。`agent.SetBridgePath`、`agent.SetGuardGate`、`agent.Shutdown`、`agent.CloseAll`、`agent.RunningCount`、`agent.CloseByFile`、`agent.ExportHtml` 和 `auth.Shutdown` 是包级函数，内部调用未导出的方法，由 `main.go` 和应用服务调用。`internal/agent/surface_test.go` 和 `internal/auth/surface_test.go` 把绑定的 `Agent`、`Auth` 方法集与显式白名单比较，新增导出方法在审查前会让测试失败。`Agent.Start` 不接受信任标志或扩展路径：它总是加载内置 bridge，并根据保存的信任决定决定是否传 `--approve`。
 
 威胁模型：渲染进程被攻破即等同于本地代码执行。合法 IPC 已能运行代码：`Agent.Start` 加一条提示词就能让 pi 运行 bash，`Desktop.SetPiPath` 会运行所选的可执行文件。因此收窄 IPC 表面不是为了隔离渲染进程，只有两个目标：移除没有产品用途的进程配置和生命周期能力；由后端而不是页面做信任决定。出于同样原因，逐个校验每个绑定方法的参数（例如拒绝任意工作区路径）不是目标。
 
@@ -76,6 +76,8 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 - 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、伙伴相关变量（`BRANDY_AGENT_COMPANION_ID`、`BRANDY_AGENT_COMPANION_SESSION_ID`、`BRANDY_AGENT_COMPANIONS_INDEX`、`BRANDY_AGENT_PROJECT_AGENTS` 和 `BRANDY_AGENT_PROJECT_AGENT_HASHES`，见[伙伴](#伙伴)）、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理）、`BRANDY_AGENT_COMPACT_AT`（启动时「上下文压缩时机」设置的值，占上下文窗口的 50 到 95%；`0` 或其他取值表示交给 pi 自己的上限，见[压缩阈值](features.zh.md#压缩阈值)），以及下文所述的档案路径。
 
 `Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
+
+档案中的会话只由一个应用实例持有：`main.go` 在接触档案之前取得 mygo 的单实例锁；第二次启动把命令行交给正在运行的实例（它显示自己的窗口）后退出。锁按应用标识区分，因此 `bun run dev` 构建与打包应用仍可同时运行，共用同一个 `~/.brandy-agent/`（ADR-039）。会话只有页面持有引用：页面每次在首次加载之后再加载时，主窗口调用 `agent.CloseAll`，立即把所有已登记的会话移出会话表，并像 Close 一样在后台关闭进程。manager 仍可启动新会话。
 
 关闭应用时，manager 先永久禁止启动，再从会话表移除已登记的会话。设置这一状态与 `Start` 创建子进程并登记会话共用一把锁。如果关闭先取得这把锁，之后到达启动步骤的 `Start` 会返回 `the app is quitting`，不会创建子进程或登记会话。解析可执行文件和关闭进程仍在锁外进行。关闭应用时也等待此前已从会话表移除的进程完成有时限的关闭操作，包括尚无已知文件的会话。关闭操作返回并不保证进程已退出。
 
@@ -177,8 +179,8 @@ pi 的文本和工具调用参数按 token 发送。直接转发会造成大量 
 - **运行期间不丢失。** 2048 条的队列满时 `Push` 阻塞，不丢弃。队列及其背压由所有会话共享：队列满时，每个会话的读取器都要等待，而不只是繁忙的那个。等待审批的会话或停止写出的 pi 不发送任何事件，也不拖住任何会话。
 - **关闭。** `coalescer.Close` flush 待处理增量。manager 关闭时仍在通道中排队的事件会被丢弃。
 - **Go 到页面。** `Broadcast` 从不阻塞。页面加载完成后，事件先在 mygo 的 outbox 中、再在 webview 的脚本队列中无上限排队。文本、思考和工具调用参数增量在两个 flush 点之间按内容块合并；flush 点是 16 ms 的 tick，或任何会话的任何其他事件。因此一阵密集的其他事件也会提高增量事件的频率。其他事件不合并，例如 `tool_execution_update`（pi 会节流 bash 更新）。
-- **会丢弃的上限。** 页面加载或重新加载期间，mygo 最多保留 1024 条事件，超出时丢弃最早的。有启动正在进行时，页面为每个未知会话 id 最多保留 256 条事件（见前端状态）；超出的事件会被计数，接管后的会话显示提示，页面记录一条 `console.warn`。这两种丢失都无法恢复：pi 没有读回扩展状态或 widget 的命令，页面重新加载后也不会重新接上之前的会话。
-- **没有序号或重新同步。** 页面加载完成后，Go 到页面的路径上没有需要检测的缺口。重新加载后重新接上运行中的会话（#20）时会带来附有序号的快照。
+- **会丢弃的上限。** 页面加载或重新加载期间，mygo 最多保留 1024 条事件，超出时丢弃最早的。有启动正在进行时，页面为每个未知会话 id 最多保留 256 条事件（见前端状态）；超出的事件会被计数，接管后的会话显示提示，页面记录一条 `console.warn`。这两种丢失都无法恢复：pi 没有读回扩展状态或 widget 的命令；页面重新加载时会停止前一个页面的会话，而不是重新接上它们（ADR-039）。
+- **没有序号或重新同步。** 页面加载完成后，Go 到页面的路径上没有需要检测的缺口；会话不会比它的页面存活更久（ADR-039），因此没有需要重新同步的内容。
 
 ## 前端状态
 
@@ -198,7 +200,7 @@ pi 的文本和工具调用参数按 token 发送。直接转发会造成大量 
 5. 消息结束追加到条目。
 6. 工具事件更新工具卡片。
 
-会话启动可能在 id 就绪前收到事件。`orphan` 队列解决这个时间差。页面只有在 `startSession` 返回时才知道新会话的 id，因此无法区分本页启动的早期事件和窗口重新加载前仍在运行的 pi 会话的事件。未知 id 的事件只在有启动进行时缓存，每个 id 最多 256 条；所有启动结束后清空队列，已接管的会话先取走自己的事件。会话在启动完成前被关闭时，迟到的启动结果会立刻 `closeSession`，pi 进程不会残留。每个历史会话占位都带有启动令牌，关闭并重新打开后，只有最新一次启动能接管占位。
+会话启动可能在 id 就绪前收到事件。`orphan` 队列解决这个时间差。页面只有在 `startSession` 返回时才知道新会话的 id，因此无法区分本页启动的早期事件和重新加载前的页面中的会话在停止前发出的事件。未知 id 的事件只在有启动进行时缓存，每个 id 最多 256 条；所有启动结束后清空队列，已接管的会话先取走自己的事件。会话在启动完成前被关闭时，迟到的启动结果会立刻 `closeSession`，pi 进程不会残留。每个历史会话占位都带有启动令牌，关闭并重新打开后，只有最新一次启动能接管占位。
 
 `frontend/src/lib/transcript.ts` 把条目、实时块和工具运行记录转换成显示项。工具结果按 id 配对。扩展 `custom_message` 按顶层 `content` 渲染。
 
@@ -228,7 +230,7 @@ pi 的文本和工具调用参数按 token 发送。直接转发会造成大量 
 - `startAgentEvents()` 在首次渲染前为每个页面订阅一次 pi 事件，兜底界面显示期间事件照常到达。
 - 设置提示和 pi 配置检查每个页面只运行一次（`App.tsx` 的模块作用域）。
 
-重新挂载后，工作区选择由 `bootstrap` 重新计算，并回退到 `settings.lastWorkspace`。当前会话保留。面板选中的标签页和打开的对话框会重置。「重新载入窗口」会重新加载页面：有会话恢复记录时，brandy 从历史记录重新打开该会话；pi 进程在 Go 端继续运行，但页面不会重新接上它们。会话 store 只记录选中的已保存会话文件。显式关闭会话时，在选择订阅者执行后，仅当恢复记录仍与被移除会话的当前路径匹配时才清除记录。启动时恢复失败，仅当恢复记录仍与最初的恢复目标匹配时才清除记录。
+重新挂载后，工作区选择由 `bootstrap` 重新计算，并回退到 `settings.lastWorkspace`。当前会话保留。面板选中的标签页和打开的对话框会重置。「重新载入窗口」会重新加载页面：Go 停止所有会话的 pi 进程（ADR-039）；有会话恢复记录时，brandy 从历史记录重新打开该会话，这次启动会等待同一文件的旧进程退出。会话 store 只记录选中的已保存会话文件。显式关闭会话时，在选择订阅者执行后，仅当恢复记录仍与被移除会话的当前路径匹配时才清除记录。启动时恢复失败，仅当恢复记录仍与最初的恢复目标匹配时才清除记录。
 
 错误用 `console.error` 输出，并保存在内存中（`lib/ui-errors.ts`，最近 20 条，连续重复合并计数）。每条记录包含时间、区域、错误类型、脱敏后的消息（引号内文本、JSON 片段、路径和 URL 替换为 `…`，最多 160 个字符）和最多 8 个组件名。记录不含 props、条目数据和堆栈帧。「复制详情」以及「设置 → 诊断 → 复制报告」会把记录加入支持报告（`lib/support-report.ts`）。没有文件日志。全局 `error` 和 `unhandledrejection` 监听只做记录。根的 `onCaughtError` 不做任何事，因此每个被捕获的错误只由其边界记录一次。
 
@@ -238,7 +240,7 @@ brandy 不等待 pi 重建上下文。打开会话时：
 
 1. 从 pi session JSONL 的末尾读取活动分支最新的一页（ADR-031）。
 2. 构建这一页的行。
-3. 显示消息、工具结果、压缩摘要和分支摘要。pi 的 `context_edit` 条目连同目标一起传给页面，页面据此标记被 pi 移出模型上下文的内容（ADR-035）。bridge 的 `brandy-agent-delete` 记录像其他自定义条目一样传给页面，页面据此折叠用户删除的消息（ADR-037）；它的 `brandy-agent-slim` 记录显示为一行「上下文已精简」（ADR-039）。
+3. 显示消息、工具结果、压缩摘要和分支摘要。pi 的 `context_edit` 条目连同目标一起传给页面，页面据此标记被 pi 移出模型上下文的内容（ADR-035）。bridge 的 `brandy-agent-delete` 记录像其他自定义条目一样传给页面，页面据此折叠用户删除的消息（ADR-037）；它的 `brandy-agent-slim` 记录显示为一行「上下文已精简」（ADR-040）。
 4. 同时启动 pi 进程。
 
 读取上限：
