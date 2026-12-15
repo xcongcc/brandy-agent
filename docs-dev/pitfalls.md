@@ -60,9 +60,16 @@ tail. Never silently kill a running turn without user intent.
 ### P-008 — One session, one writer
 **Evidence.** pi does not prevent two processes opening the same session file.
 pi-gpui uses lease files; terminal pi does not.
-**Rule.** Open a session at most once in the app; write a lease next to the
-session file (or app state) and refuse/warn if a foreign lease exists. Never
-silently run two writers.
+**Rule.** Open a session at most once in the app. Never silently run two
+writers.
+**Status.** No lease is written. Within one app instance the agent manager
+reserves the absolute session path and waits for the previous writer to exit
+before it starts another; a page reload stops every session first
+(ADR-039). mygo's single instance lock keeps a second launch of the same app
+from running its own manager. Not covered: the `bun run dev` build beside the
+packaged app (each has its own lock but both use `~/.brandy-agent/`), two
+paths to one file (a symbolic link), and another pi using the brandy
+profile.
 
 ### P-009 — Resuming blocks on `get_messages`
 **Evidence.** 243 messages / 566 KB / ~1.5 s including startup.
@@ -237,8 +244,10 @@ sessions even if pi normally writes usage.
 **Symptom.** Editing frontend code reloads the webview; the active session
 returns to the home state because the store is in memory.
 **Rule.** Do not treat this as production behavior. For QA, relaunch with the
-dev deep link (`BRANDY_AGENT_OPEN_SESSION` / `?session=`). A production reload should
-eventually restore the last session from app state.
+dev deep link (`BRANDY_AGENT_OPEN_SESSION` / `?session=`). A full reload, in
+development or production, stops every session (ADR-039) and reopens the
+last selected saved chat; hot module replacement loads no new page and stops
+nothing.
 
 ### P-037 — `--session` resume with crafted history can break extensions
 **Evidence.** A hand-written seed assistant message without `usage` made an
