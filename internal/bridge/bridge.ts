@@ -5028,13 +5028,51 @@ function textChars(blocks: readonly any[]): number {
 const tokensOf = (chars: number) => Math.max(0, Math.ceil(chars / 4));
 
 /**
+ * The pi APIs whose providers accept an earlier assistant message without
+ * the thinking it carried: pi-ai 1.6 and 1.8 send its text and tool calls
+ * on their own, and the provider ties nothing else to the thinking (Gemini's
+ * thought signatures sit on the text and call parts, which stay).
+ */
+const SLIM_THINKING_APIS = new Set([
+  "anthropic-messages",
+  "bedrock-converse-stream",
+  "google-generative-ai",
+  "google-vertex",
+  "mistral-conversations",
+]);
+
+/**
+ * Whether slimming may drop the thinking of an earlier assistant message.
+ * Chat completions (openai-completions) replay thinking as reasoning_content
+ * or reasoning_details, and hosts such as DeepSeek, Moonshot, and Xiaomi
+ * reject an assistant message with tool calls that lacks it, so only a
+ * message without tool calls loses it there. Every other API keeps it: an
+ * OpenAI Responses API (openai-responses, azure-openai-responses,
+ * openai-codex-responses) and pi-messages replay it as a reasoning item that
+ * OpenAI requires next to the message or call it belongs to, and an unknown
+ * API may do the same.
+ */
+function thinkingDroppable(message: any, blocks: readonly any[]): boolean {
+  if (SLIM_THINKING_APIS.has(message.api)) return true;
+  return (
+    message.api === "openai-completions" && !blocks.some((block) => block?.type === "toolCall")
+  );
+}
+
+/** Whether pi-ai sends `block` of an assistant message: non-blank text, a tool call, or thinking. */
+function sent(block: any): boolean {
+  if (block?.type === "text") return typeof block.text === "string" && block.text.trim() !== "";
+  return block?.type === "toolCall" || block?.type === "thinking";
+}
+
+/**
  * The slimmed content of `message`, or undefined when slimming changes
  * nothing. A tool output of SLIM_MIN_OUTPUT characters or more becomes one
  * placeholder, keeping its call paired; any other image becomes a text
- * placeholder; an assistant message loses its thinking blocks unless nothing
- * else would remain or its provider ties later output to them. Text the user wrote and assistant text and tool calls
- * stay: the call ids and arguments carry the pairing and, for some providers,
- * a signature.
+ * placeholder; an assistant message loses its thinking blocks when
+ * thinkingDroppable allows it and a block the provider sends remains. Text
+ * the user wrote and assistant text and tool calls stay: the call ids and
+ * arguments carry the pairing and, for some providers, a signature.
  */
 export function slimContent(message: any): { content: any[]; count: SlimCount } | undefined {
   const role = message?.role;
@@ -5057,15 +5095,18 @@ export function slimContent(message: any): { content: any[]; count: SlimCount } 
     }
   }
   if (role === "assistant") {
-    // An OpenAI Responses API (openai-responses, azure-openai-responses,
-    // openai-codex-responses) replays thinking as reasoning items, and OpenAI
-    // rejects a message or call whose reasoning item is missing.
-    if (typeof message.api === "string" && message.api.endsWith("-responses")) return;
-    const thinking = blocks.filter((block) => block?.type === "thinking");
-    if (thinking.length === 0 || thinking.length === blocks.length) return;
+    if (!thinkingDroppable(message, blocks)) return;
+    // Redacted thinking is an opaque payload some models (OpenAI's on
+    // Bedrock) need replayed, and it holds no text to save.
+    const thinking = blocks.filter((block) => block?.type === "thinking" && !block.redacted);
+    if (thinking.length === 0) return;
+    const content = blocks.filter((block) => !thinking.includes(block));
+    // pi-ai skips blank text, so a message left without one would be dropped
+    // and two user turns would meet.
+    if (!content.some(sent)) return;
     const chars = thinking.reduce((sum, block) => sum + String(block.thinking ?? "").length, 0);
     return {
-      content: blocks.filter((block) => block?.type !== "thinking"),
+      content,
       count: { tools: 0, images: 0, thinking: thinking.length, tokens: tokensOf(chars) },
     };
   }

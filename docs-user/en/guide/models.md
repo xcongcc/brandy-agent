@@ -337,7 +337,7 @@ Choose **Slim context…** from the Session menu, the command palette, the sessi
 
 - A tool output of 1,000 characters or more is replaced by a short note that says how long it was and that the tool can be run again. Shorter outputs stay.
 - An image, in your messages or in a tool output, is replaced by a short note.
-- The model's thinking is left out of older replies. Their text and tool calls stay. Replies from OpenAI's Responses API keep their thinking, because OpenAI requires it next to the answers it belongs to.
+- The model's thinking is left out of older replies from providers that accept it: Anthropic (including through Bedrock and other Anthropic-compatible services), Gemini, and Mistral. With an OpenAI-compatible chat completions provider, only replies that did not call a tool lose their thinking, because some of these providers require it next to the tool call. Replies through OpenAI's Responses API, the Radius gateway, or any other API keep their thinking. The replies' text and tool calls always stay, and the dialog counts only the thinking that is taken out.
 - Your own text and the model's answers are not changed.
 
 The model sees the notes from your next message on. The transcript still shows everything, and a "Context slimmed" line records what was taken out. The session file keeps the original messages, so slimming frees no disk space. After your next message, slimmed messages carry an "Edited in context" mark.

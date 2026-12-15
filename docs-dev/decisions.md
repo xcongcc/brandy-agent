@@ -1944,14 +1944,28 @@ starts at a user message in pi's projection. For each projected entry that
 replaces a tool output of 1,000 characters or more (with its images) by one
 text placeholder that names its size and says the tool can be run again,
 replaces any other image by a text placeholder, and removes the thinking
-blocks of an assistant message unless nothing else would remain or the
-message came through an OpenAI Responses API (`api` ending in
-`-responses`): pi replays that thinking as reasoning items, and OpenAI
-rejects a message or function call whose paired reasoning item is missing.
-Anthropic, Gemini, Bedrock, and OpenAI-compatible chat completions accept
-an earlier turn without its thinking. It never
-removes a message or a tool call, so pairing holds, and it never changes
-user text, assistant text, or tool call ids, arguments, and signatures.
+blocks of an assistant message only where the provider accepts an earlier
+turn without them. That is an allowlist of pi APIs, checked against pi-ai
+1.6 and 1.8: `anthropic-messages`, `bedrock-converse-stream`,
+`google-generative-ai`, `google-vertex`, and `mistral-conversations` send
+the text and tool calls on their own (Gemini's thought signatures sit on
+those parts, which stay). On `openai-completions` only a message without
+tool calls loses its thinking: pi replays it as `reasoning_content` or
+`reasoning_details`, and hosts such as DeepSeek, Moonshot, and Xiaomi MiMo
+reject an assistant message with tool calls that lacks it, while pi detects
+only DeepSeek. Every other API keeps its thinking: the OpenAI Responses
+APIs (`openai-responses`, `azure-openai-responses`,
+`openai-codex-responses`) and `pi-messages` (the Radius gateway, which
+serves GPT models) replay it as a reasoning item, and OpenAI rejects a
+message or function call whose paired reasoning item is missing; an
+unknown API may do the same. Redacted thinking (an opaque payload, for
+example from OpenAI models on Bedrock) stays, and so does thinking whose
+message would keep no block pi-ai sends (non-blank text or a tool call),
+since pi-ai would drop the empty message and two user turns would meet.
+The counts, and so the preview, include only the thinking that goes. It
+never removes a message or a tool call, so pairing holds, and it never
+changes user text, assistant text, or tool call ids, arguments, and
+signatures.
 The bridge records the slimmed entries and the counts as a custom entry
 `brandy-agent-slim` `{ ids, keep, tools, images, thinking, tokens }` with
 `pi.appendEntry`.
@@ -1980,8 +1994,9 @@ record becomes a "Context slimmed" transcript row.
 record is on the branch) and after it (pi's own edits), the slimmed content
 is what compaction and branch summaries read, and the rows pi edited carry
 "Edited in context" once pi holds the edits. `TestSlimContextRealPi` checks
-on pi 1.6.0 and 1.8.0 that the next request carries the placeholders and no
-old reasoning, keeps the newest turn and tool pairing, that pi then holds a
+on pi 1.6.0 and 1.8.0 that the next request carries the placeholders, no
+reasoning of an old final reply, and the reasoning of an old tool call,
+keeps the newest turn and tool pairing, that pi then holds a
 content edit for each slimmed entry, that both restarts keep the slim, and
 that a compaction summary reads the slimmed messages. Like deletion, a slim
 is branch-local and sits at the leaf of the moment it was made; a fork or a
@@ -1989,7 +2004,10 @@ tree navigation to an older entry sends the full messages. There is no
 undo: a pending slim could be cancelled like a deletion, but after the
 commit undoing needs another content edit, and the original content stays
 on screen and in the file. The next request no longer matches the cached
-prompt prefix, and the context percentage changes only after the next reply,
+prompt prefix; on an OpenAI Responses API, from GPT-6.2 on, OpenAI also
+withholds the replayed reasoning that follows the edited input
+(`prefix_mismatch`), so the model loses that reasoning as well as the
+cache. The context percentage changes only after the next reply,
 because pi reports usage from the provider. A run that an extension started
 without a user message counts with the turn before it, which keeps more. A
 `!` command's output is not slimmed: `context_edit` does not accept a

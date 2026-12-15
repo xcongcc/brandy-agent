@@ -4090,6 +4090,7 @@ describe("bridge context slimming", () => {
         { type: "text", text: `reply ${id}` },
         ...calls.map((call) => ({ type: "toolCall", id: call, name: "read", arguments: {} })),
       ],
+      api: "anthropic-messages",
       stopReason: calls.length ? "toolUse" : "stop",
       timestamp,
     },
@@ -4151,21 +4152,82 @@ describe("bridge context slimming", () => {
     const thought = slimContent(reply("a", 1, ["c"], "hmm").message);
     expect(thought?.content.map((block: any) => block.type)).toEqual(["text", "toolCall"]);
     expect(thought?.count.thinking).toBe(1);
-    // OpenAI's Responses APIs pair later items with the reasoning item.
-    for (const api of ["openai-responses", "azure-openai-responses", "openai-codex-responses"]) {
-      expect(slimContent({ ...reply("a", 1, ["c"], "hmm").message, api })).toBeUndefined();
-    }
+    // A reply that is only thinking keeps it: empty content would fail the
+    // request, and pi-ai skips blank text, which would drop the reply.
+    const thinkingOnly = (rest: any[]) => ({
+      role: "assistant",
+      api: "anthropic-messages",
+      content: [{ type: "thinking", thinking: "hmm", thinkingSignature: "s" }, ...rest],
+    });
+    expect(slimContent(thinkingOnly([]))).toBeUndefined();
+    expect(slimContent(thinkingOnly([{ type: "text", text: "  " }]))).toBeUndefined();
+    expect(slimContent(thinkingOnly([{ type: "text", text: "ok" }]))?.content).toEqual([
+      { type: "text", text: "ok" },
+    ]);
+    // Redacted thinking is opaque and stays.
     expect(
-      slimContent({ ...reply("a", 1, [], "hmm").message, api: "anthropic-messages" }),
-    ).toBeDefined();
-    // A reply that is only thinking keeps it: empty content would fail the request.
-    expect(
-      slimContent({ role: "assistant", content: [{ type: "thinking", thinking: "hmm" }] }),
-    ).toBeUndefined();
+      slimContent(
+        thinkingOnly([
+          { type: "thinking", thinking: "[redacted]", thinkingSignature: "x", redacted: true },
+          { type: "text", text: "ok" },
+        ]),
+      )?.content.map((block: any) => block.type),
+    ).toEqual(["thinking", "text"]);
     expect(slimContent({ role: "user", content: "text only" })).toBeUndefined();
     expect(slimContent({ role: "bashExecution", output: big })).toBeUndefined();
     // Slimming a slimmed message changes nothing.
     expect(slimContent({ role: "toolResult", content: output!.content })).toBeUndefined();
+  });
+
+  it("drops thinking only where the provider accepts an earlier turn without it", () => {
+    const withApi = (api: string | undefined, calls: string[]) => ({
+      ...reply("a", 1, calls, "hmm").message,
+      api,
+    });
+    for (const api of [
+      "anthropic-messages",
+      "bedrock-converse-stream",
+      "google-generative-ai",
+      "google-vertex",
+      "mistral-conversations",
+    ]) {
+      expect(slimContent(withApi(api, ["c"]))?.count.thinking, api).toBe(1);
+    }
+    // Responses APIs and pi-messages pair a message or call with its reasoning
+    // item: a slimmed GPT reply would keep its msg_ id without the reasoning.
+    const gpt = {
+      role: "assistant",
+      api: "pi-messages",
+      content: [
+        { type: "thinking", thinking: "t", thinkingSignature: '{"type":"reasoning","id":"rs_1"}' },
+        { type: "text", text: "hi", textSignature: "msg_1" },
+      ],
+    };
+    expect(slimContent(gpt)).toBeUndefined();
+    for (const api of [
+      "openai-responses",
+      "azure-openai-responses",
+      "openai-codex-responses",
+      "some-future-api",
+      undefined,
+    ]) {
+      expect(slimContent(withApi(api, [])), String(api)).toBeUndefined();
+    }
+    // Chat completions: hosts like DeepSeek and Moonshot require the reasoning
+    // of a message with tool calls, so only a reply without calls loses it.
+    expect(slimContent(withApi("openai-completions", ["c"]))).toBeUndefined();
+    expect(slimContent(withApi("openai-completions", []))?.count.thinking).toBe(1);
+    // The preview counts what slimming takes: no thinking where it stays.
+    const kept = slimCandidates(
+      [
+        { id: "u1", messages: [{ role: "user", content: "a", timestamp: 1 }] },
+        { id: "a1", messages: [withApi("openai-completions", ["c"])] },
+        { id: "a2", messages: [gpt] },
+        { id: "u2", messages: [{ role: "user", content: "b", timestamp: 2 }] },
+      ] as any,
+      new Set(),
+    );
+    expect(kept).toEqual([]);
   });
 
   it("dates candidates by turn, newest first, and publishes them per turn", () => {

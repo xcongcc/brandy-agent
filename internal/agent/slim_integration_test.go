@@ -21,8 +21,9 @@ import (
 // TestSlimContextRealPi slims a session's context through the bundled bridge
 // in a real pi against a local fake provider (ADR-040). The next chat request
 // carries placeholders instead of the old tool output and image and no longer
-// carries the old turn's reasoning, keeps the newest turn whole, and keeps
-// every tool call paired. pi then holds a context_edit with the slimmed
+// carries the reasoning of the old turn's final reply, keeps the reasoning of
+// its tool call (chat completions hosts require it there), keeps the newest
+// turn whole, and keeps every tool call paired. pi then holds a context_edit with the slimmed
 // content for each slimmed entry. The slim holds across a restart both
 // before pi holds the edits (the bridge's record) and after (pi's own
 // projection), and a compaction summary reads the slimmed messages.
@@ -94,10 +95,15 @@ func TestSlimContextRealPi(t *testing.T) {
 				word = w
 			}
 		}
-		if !summary {
+		// A reply that calls a tool reasons with its own marker: slimming
+		// keeps that reasoning.
+		call := !summary && last.Role == "user" && strings.Contains(string(last.Content), toolMarker)
+		if call {
+			chunk(map[string]any{"role": "assistant", "reasoning_content": "CALL-REASON-" + word}, nil)
+		} else if !summary {
 			chunk(map[string]any{"role": "assistant", "reasoning_content": "THINK-" + word}, nil)
 		}
-		if !summary && last.Role == "user" && strings.Contains(string(last.Content), toolMarker) {
+		if call {
 			mu.Lock()
 			calls++
 			id := fmt.Sprintf("call_%d", calls)
@@ -258,8 +264,8 @@ func TestSlimContextRealPi(t *testing.T) {
 		}
 	}
 	// slimmedRequest fails unless body carries the first turn only as
-	// placeholders, the reasoning `kept` of a kept turn, and `outputs` whole
-	// tool outputs of kept turns.
+	// placeholders and the reasoning of its tool call, the reasoning `kept` of
+	// a kept turn, and `outputs` whole tool outputs of kept turns.
 	slimmedRequest := func(t *testing.T, body, kept string, outputs int) {
 		t.Helper()
 		for _, gone := range []string{imageData, "THINK-alpha"} {
@@ -270,7 +276,7 @@ func TestSlimContextRealPi(t *testing.T) {
 		if n := strings.Count(body, bigOutput); n != outputs {
 			t.Fatalf("the request holds %d whole tool outputs; want %d:\n%s", n, outputs, body)
 		}
-		for _, want := range []string{outputPlaceholder, imagePlaceholder, "alpha", kept} {
+		for _, want := range []string{outputPlaceholder, imagePlaceholder, "CALL-REASON-alpha", kept} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("the request lacks %q:\n%s", want, body)
 			}
@@ -298,9 +304,10 @@ func TestSlimContextRealPi(t *testing.T) {
 			t.Fatalf("SlimContext: %v", err)
 		}
 		ids := slimmedIDs(t, info.ID)
-		// The user message's image, both replies' reasoning, and the output.
-		if len(ids) != 4 {
-			t.Fatalf("slimmed entries = %v; want four from the first turn", ids)
+		// The user message's image, the output, and the final reply's
+		// reasoning; the reply with the tool call keeps its reasoning.
+		if len(ids) != 3 {
+			t.Fatalf("slimmed entries = %v; want three from the first turn", ids)
 		}
 		// A restart before the next run: the bridge reads its record again.
 		file := m.info(info.ID).File
@@ -315,7 +322,7 @@ func TestSlimContextRealPi(t *testing.T) {
 		last := chats[len(chats)-1]
 		mu.Unlock()
 		// The run's request after its own call carries that call's output.
-		slimmedRequest(t, last, "THINK-gamma", 1)
+		slimmedRequest(t, last, "CALL-REASON-gamma", 1)
 		// pi now holds the slimmed content as its own edits.
 		edits := replaced(t, info.ID)
 		for _, id := range ids {
