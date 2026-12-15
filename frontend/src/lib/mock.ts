@@ -749,6 +749,8 @@ export {
   mockReplaceSession,
   mockRestoreMessages,
   mockSearchSessions,
+  mockSlimContext,
+  mockSlimStatus,
   mockStart,
   mockSummary,
   mockTree,

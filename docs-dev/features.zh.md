@@ -48,6 +48,14 @@ pi 以 reason "manual" 报告这次压缩。reducer 把该状态下 reason 为 "
 
 测试：`internal/bridge/bridge.test.ts`（阈值、跳过条件、推迟决定、按运行计算 pi 的压缩、失败后重新启用、`keepRecentTokens`、`hasSomethingToCompact`、所需 API）、`internal/settings/settings_test.go`、`internal/app/service_test.go`、`internal/agent/manager_test.go`（环境变量）、`frontend/src/store/session-reducer.test.ts`、`frontend/src/store/chat.test.ts`（暂缓、取消、被拒绝的提示、重新连接）、`frontend/src/components/Composer.test.ts`（暂缓时只读）、`frontend/src/components/SettingsDialog.test.ts`；`TestThresholdCompactionRealPi` 针对固定的 pi 版本检查事件顺序、只压缩一次、pi 自己压缩后不追加、唯一的提示超过 `keepRecentTokens` 时不压缩，以及期间 pi 拒绝新提示。
 
+## 精简上下文
+
+「精简上下文…」（「会话」菜单的 `slimContext`、命令面板、`SessionActions` 以及 `Composer` 中的上下文用量弹层）为当前对话打开 `SlimContextDialog`，它和关注点对话框一样记住打开时的会话。它读取 bridge 的 `brandy-agent:slim` 状态（`frontend/src/lib/context-slim.ts`），把 age 不小于所选保留轮数（1、2、3、5 或 10，默认 2）的轮次相加，显示将去掉的工具输出、图片和思考块数量以及 pi 的 token 估算。没有可改动的内容、状态缺失或 `canEditMessages` 为 false 时，「精简」不可用。`useChat.slimContext` 调用 `Agent.SlimContext`，后者发送 `/brandy-agent-slim <keep>`（1 到 100），然后像删除一样重新读取分支和统计。`ExtensionStatusRail` 不显示该状态。
+
+bridge（ADR-039；`internal/bridge/bridge.ts` 中的 `slimContent`、`slimCandidates`、`pendingSlims` 和 `withSlimmed`）把被精简的条目记为自定义条目 `brandy-agent-slim`，在待生效期间于 `context`、`session_before_compact` 和 `session_before_tree` 中精简它们，并在下一个 `turn_end` 或 `agent_before_settle` 中为每个条目提交一条带精简内容的 `context_edit`，与删除在同一个处理函数里。记录在会话区折叠为一行「上下文已精简」（`lib/transcript.ts` 中的 `kind: "slimmed"`），显示数量和保留的轮数；提交之后，被精简的行带 pi 的「上下文中已修改」标记。浏览器预览发布固定的状态并记录精简。
+
+测试：`internal/bridge/bridge.test.ts`（精简哪些内容、轮次 age 与状态、请求与边界提交、删除优先、压缩和会话树的准备数据、拒绝、对应条目不明确、待生效状态）、`internal/agent/manager_test.go`（命令和取值范围）、`frontend/src/lib/context-slim.test.ts`、`frontend/src/components/SlimContextDialog.test.ts`、`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/lib/bridge-notices.test.ts`；`TestSlimContextRealPi` 针对固定的 pi 版本。
+
 ## 伙伴
 
 `CompanionSection` 以展开列表或紧凑的头像视图显示用户和受信项目的伙伴文件；项目伙伴带「项目」标记。选择伙伴会在项目中新建对话，不会发送消息；手写的文件此时获得 UUID。侧边栏和对话顶栏都能打开伙伴编辑器，可编辑名称、简介、角色提示词、头像和要去掉的 pi 系统提示词段，并显示文件路径。这些段分成两组复选框：pi 自带提示词，以及用户和项目的内容；组复选框勾选或清除组内各段，只勾选部分时显示半选状态。无法加载的文件连同原因列在弹出层中。迁移失败时显示错误和「重试」，`companions.json` 损坏时显示「重置索引」。窗口重新获得焦点时重新读取列表。文件格式、索引、提示词注入和会话元数据见[伙伴架构](architecture.zh.md#伙伴)。

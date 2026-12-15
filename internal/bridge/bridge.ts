@@ -4961,6 +4961,280 @@ function replaceInPlace(list: any[], next: any[]) {
   list.splice(0, list.length, ...next);
 }
 
+// Slimming the context (ADR-039).
+//
+// The user asks to slim the turns before the most recent `keep` ones. The
+// bridge records the entries it slims as a custom entry (SLIM_KEY); until pi
+// holds a context_edit with the slimmed content for each of them, it applies
+// the same replacement to every model request (`context`), to the messages a
+// compaction summarizes (`session_before_compact`), and to the entries a tree
+// summary reads (`session_before_tree`). At the next turn_end, or
+// agent_before_settle when a run has no turn, it returns one `context_edit`
+// draft per entry with the slimmed content, so pi's own projection, its
+// compaction, and the page read the slimmed message from then on.
+
+/**
+ * Custom entry and command for slimming. Entry data is `{ ids, keep, tools,
+ * images, thinking, tokens }`: the slimmed entries, the turns kept, and what
+ * was taken out, for the transcript row.
+ */
+export const SLIM_KEY = "brandy-agent-slim";
+/**
+ * What slimming would take out now, per turn: `{ turns: [[age, tools,
+ * images, thinking, tokens], ...] }` for each turn with something to take,
+ * where age 0 is the newest turn. The page sums the turns older than the
+ * number it keeps.
+ */
+export const SLIM_STATUS = "brandy-agent:slim";
+/** Bounds of the turns slimming keeps intact. */
+export const SLIM_KEEP_MIN = 1;
+export const SLIM_KEEP_MAX = 100;
+/** A tool output shorter than this many characters stays: its placeholder would save little. */
+export const SLIM_MIN_OUTPUT = 1000;
+
+/** Notices of the slim command; the page translates them. */
+export const SLIM_NOTICES = {
+  busy: "Wait for the current run to finish before slimming the context.",
+  nothing: "Nothing to slim before the turns you keep.",
+  usage: "Usage: /brandy-agent-slim <turns to keep>",
+} as const;
+
+/** The text the model reads instead of a removed tool output. */
+export function slimOutputPlaceholder(chars: number, images: number): string {
+  const what = images > 0 ? `${chars} characters and ${images} image(s)` : `${chars} characters`;
+  return `[Tool output removed from the context to save space (${what}). Run the tool again if you need it.]`;
+}
+/** The text the model reads instead of a removed image. */
+export const SLIM_IMAGE_PLACEHOLDER = "[Image removed from the context to save space.]";
+
+/** What slimming takes out: counts and pi's token estimate (four characters per token). */
+export type SlimCount = { tools: number; images: number; thinking: number; tokens: number };
+
+const SLIM_ROLES = new Set(["user", "assistant", "toolResult", "custom"]);
+
+function blocksOf(content: unknown): any[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return Array.isArray(content) ? content : [];
+}
+
+function textChars(blocks: readonly any[]): number {
+  let chars = 0;
+  for (const block of blocks) {
+    if (block?.type === "text" && typeof block.text === "string") chars += block.text.length;
+  }
+  return chars;
+}
+
+const tokensOf = (chars: number) => Math.max(0, Math.ceil(chars / 4));
+
+/**
+ * The slimmed content of `message`, or undefined when slimming changes
+ * nothing. A tool output of SLIM_MIN_OUTPUT characters or more becomes one
+ * placeholder, keeping its call paired; any other image becomes a text
+ * placeholder; an assistant message loses its thinking blocks unless nothing
+ * else would remain or its provider ties later output to them. Text the user wrote and assistant text and tool calls
+ * stay: the call ids and arguments carry the pairing and, for some providers,
+ * a signature.
+ */
+export function slimContent(message: any): { content: any[]; count: SlimCount } | undefined {
+  const role = message?.role;
+  if (!SLIM_ROLES.has(role)) return;
+  const blocks = blocksOf(message.content);
+  const images = blocks.filter((block) => block?.type === "image").length;
+  if (role === "toolResult") {
+    const chars = textChars(blocks);
+    if (chars >= SLIM_MIN_OUTPUT) {
+      const text = slimOutputPlaceholder(chars, images);
+      return {
+        content: [{ type: "text", text }],
+        count: {
+          tools: 1,
+          images,
+          thinking: 0,
+          tokens: tokensOf(chars + images * IMAGE_CHARS - text.length),
+        },
+      };
+    }
+  }
+  if (role === "assistant") {
+    // An OpenAI Responses API (openai-responses, azure-openai-responses,
+    // openai-codex-responses) replays thinking as reasoning items, and OpenAI
+    // rejects a message or call whose reasoning item is missing.
+    if (typeof message.api === "string" && message.api.endsWith("-responses")) return;
+    const thinking = blocks.filter((block) => block?.type === "thinking");
+    if (thinking.length === 0 || thinking.length === blocks.length) return;
+    const chars = thinking.reduce((sum, block) => sum + String(block.thinking ?? "").length, 0);
+    return {
+      content: blocks.filter((block) => block?.type !== "thinking"),
+      count: { tools: 0, images: 0, thinking: thinking.length, tokens: tokensOf(chars) },
+    };
+  }
+  if (images === 0) return;
+  return {
+    content: blocks.map((block) =>
+      block?.type === "image" ? { type: "text", text: SLIM_IMAGE_PLACEHOLDER } : block,
+    ),
+    count: {
+      tools: 0,
+      images,
+      thinking: 0,
+      tokens: tokensOf(images * (IMAGE_CHARS - SLIM_IMAGE_PLACEHOLDER.length)),
+    },
+  };
+}
+
+/** One entry slimming would change: its id, its turn's age (0 is newest), and the change. */
+export type SlimCandidate = {
+  id: string;
+  age: number;
+  content: any[];
+  count: SlimCount;
+};
+
+/**
+ * Every projected entry slimming would change, oldest first, with the age of
+ * its turn: a turn starts at a user message, and what comes before the
+ * first one (a compaction summary, say) belongs to the oldest turn. A run an
+ * extension started without a user message counts with the turn before it,
+ * which keeps more. Entries in `skip` (pending deletions, pending slims) are
+ * left out. Only entries that pi's context_edit accepts as a target and that
+ * project to one message are slimmed.
+ */
+export function slimCandidates(
+  projected: ProjectedMessages,
+  skip: ReadonlySet<string>,
+): SlimCandidate[] {
+  const out: SlimCandidate[] = [];
+  let age = 0;
+  for (let i = projected.length - 1; i >= 0; i--) {
+    const entry = projected[i]!;
+    const message = entry.messages.length === 1 ? entry.messages[0] : undefined;
+    if (message && !skip.has(entry.id)) {
+      const slim = slimContent(message);
+      if (slim) out.push({ id: entry.id, age, ...slim });
+    }
+    if (entry.messages.some((m: any) => m?.role === "user")) age++;
+  }
+  return out.reverse();
+}
+
+/** The sum of `candidates`' counts. */
+export function slimTotal(candidates: readonly SlimCandidate[]): SlimCount {
+  const total: SlimCount = { tools: 0, images: 0, thinking: 0, tokens: 0 };
+  for (const { count } of candidates) {
+    total.tools += count.tools;
+    total.images += count.images;
+    total.thinking += count.thinking;
+    total.tokens += count.tokens;
+  }
+  return total;
+}
+
+/** The SLIM_STATUS text for `candidates`: their counts summed per turn. */
+export function slimStatus(candidates: readonly SlimCandidate[]): string {
+  const byAge = new Map<number, SlimCandidate[]>();
+  for (const candidate of candidates) {
+    const list = byAge.get(candidate.age);
+    if (list) list.push(candidate);
+    else byAge.set(candidate.age, [candidate]);
+  }
+  const turns = [...byAge.keys()]
+    .sort((a, b) => a - b)
+    .map((age) => {
+      const total = slimTotal(byAge.get(age)!);
+      return [age, total.tools, total.images, total.thinking, total.tokens];
+    });
+  return JSON.stringify({ turns });
+}
+
+/**
+ * Entries slimmed on `branch` that pi does not yet hold an edit for: named by
+ * a slim record with no context_edit of the same target after it. Any later
+ * edit wins, as in pi's projection, whether it is the bridge's commit, a
+ * deletion, or another extension's.
+ */
+export function pendingSlims(branch: readonly any[]): Set<string> {
+  const pending = new Set<string>();
+  for (const entry of branch) {
+    if (entry?.type === "custom" && entry.customType === SLIM_KEY) {
+      for (const id of stringIds(entry.data?.ids)) pending.add(id);
+    } else if (entry?.type === "context_edit" && typeof entry.targetId === "string") {
+      pending.delete(entry.targetId);
+    }
+  }
+  return pending;
+}
+
+/**
+ * The entry id of each of `messages`, by the rule of withoutRemoved: the
+ * n-th message with a key is the n-th projected message with that key.
+ * Where the counts differ, the owner is unknown (undefined).
+ */
+export function messageOwners(
+  messages: readonly any[],
+  projected: ProjectedMessages,
+): (string | undefined)[] {
+  const owners = new Map<string, string[]>();
+  for (const entry of projected) {
+    for (const message of entry.messages) {
+      const key = messageKey(message);
+      const list = owners.get(key);
+      if (list) list.push(entry.id);
+      else owners.set(key, [entry.id]);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const message of messages) {
+    const key = messageKey(message);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  return messages.map((message) => {
+    const key = messageKey(message);
+    const rank = seen.get(key) ?? 0;
+    seen.set(key, rank + 1);
+    const list = owners.get(key);
+    return list && list.length === counts.get(key) ? list[rank] : undefined;
+  });
+}
+
+/**
+ * `messages` with the messages of `slimmed` entries slimmed. A message whose
+ * entry is unknown stays as it is: slimming only saves space, so leaving a
+ * message whole is always safe. Content is replaced, never a message
+ * dropped, so every tool call keeps its result.
+ */
+export function withSlimmed(
+  messages: readonly any[],
+  projected: ProjectedMessages,
+  slimmed: ReadonlySet<string>,
+): { messages: any[]; changed: boolean } {
+  const owners = messageOwners(messages, projected);
+  let changed = false;
+  const out = messages.map((message, i) => {
+    const owner = owners[i];
+    if (owner === undefined || !slimmed.has(owner)) return message;
+    const slim = slimContent(message);
+    if (!slim) return message;
+    changed = true;
+    return { ...message, content: slim.content };
+  });
+  return { messages: out, changed };
+}
+
+/** A copy of a raw session entry with its model content slimmed, or the entry itself. */
+export function slimEntry(entry: any): any {
+  if (entry?.type === "message") {
+    const slim = slimContent(entry.message);
+    return slim ? { ...entry, message: { ...entry.message, content: slim.content } } : entry;
+  }
+  if (entry?.type === "custom_message") {
+    const slim = slimContent({ role: "custom", content: entry.content });
+    return slim ? { ...entry, content: slim.content } : entry;
+  }
+  return entry;
+}
+
 /**
  * Set while a compaction the bridge started at brandy's threshold runs
  * (ADR-038); the value is the threshold in percent. pi reports that
@@ -5511,6 +5785,58 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       pi.appendEntry(DELETE_KEY, verb === "delete" ? { ids: span.ids } : { restore: span.ids });
       // The plan reply the user can approve may have been deleted or restored.
       publishCandidate(ctx, planCandidate(ctx));
+      publishSlim(ctx);
+    },
+  });
+
+  // What slimming would take out now: every projected entry it would change,
+  // without pending deletions and slims.
+  const slimNow = (ctx: any) => {
+    const branch = ctx.sessionManager.getBranch();
+    const skip = pendingDeletions(branch);
+    for (const id of pendingSlims(branch)) skip.add(id);
+    return slimCandidates(projectedMessages(ctx), skip);
+  };
+  // Published whenever the context may have changed while pi is idle: at
+  // session start, after a run, a compaction, a tree navigation, a deletion,
+  // and a slim. A failure clears the status, so the page offers nothing
+  // rather than stale numbers.
+  const publishSlim = (ctx: any) => {
+    try {
+      ctx.ui.setStatus(SLIM_STATUS, slimStatus(slimNow(ctx)));
+    } catch {
+      try {
+        ctx.ui.setStatus(SLIM_STATUS, undefined);
+      } catch {
+        // The session was replaced meanwhile.
+      }
+    }
+  };
+
+  // `<keep>` slims every turn before the most recent `keep` (ADR-039). It
+  // refuses while a run is active, as deletion does: the newest turn is still
+  // growing, and the request in flight would not match the record.
+  pi.registerCommand(SLIM_KEY, {
+    description: "Internal: slim old turns in the model context (used by brandy)",
+    handler: async (args: string, ctx: any) => {
+      const text = args.trim();
+      const keep = Number(text);
+      if (!/^\d+$/.test(text) || keep < SLIM_KEEP_MIN || keep > SLIM_KEEP_MAX) {
+        ctx.ui.notify(SLIM_NOTICES.usage, "error");
+        return;
+      }
+      if (!ctx.isIdle()) {
+        ctx.ui.notify(SLIM_NOTICES.busy, "error");
+        return;
+      }
+      const chosen = slimNow(ctx).filter((candidate) => candidate.age >= keep);
+      if (chosen.length === 0) {
+        ctx.ui.notify(SLIM_NOTICES.nothing, "info");
+        publishSlim(ctx);
+        return;
+      }
+      pi.appendEntry(SLIM_KEY, { ids: chosen.map((c) => c.id), keep, ...slimTotal(chosen) });
+      publishSlim(ctx);
     },
   });
 
@@ -5584,8 +5910,6 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     }
   };
 
-  // Deletions pi does not yet apply on its own; see deletionSpan.
-  const pendingOn = (ctx: any) => pendingDeletions(ctx.sessionManager?.getBranch?.() ?? []);
   // At most one warning per turn; each turn's requests may drop again.
   let warnedAmbiguous = false;
   const filterRemoved = (messages: any[], ctx: any, pending: Set<string>) => {
@@ -5597,12 +5921,32 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     return result;
   };
 
+  // Slims pending slims in `messages` after pending deletions left them out;
+  // the owners are matched against the projection without those deletions.
+  const slimRemaining = (
+    messages: any[],
+    ctx: any,
+    branch: readonly any[],
+    pending: Set<string>,
+  ) => {
+    const slims = pendingSlims(branch);
+    for (const id of pending) slims.delete(id);
+    if (slims.size === 0) return { messages, changed: false };
+    const projected = projectedMessages(ctx).filter((entry) => !pending.has(entry.id));
+    return withSlimmed(messages, projected, slims);
+  };
+
   pi.on("context", (event: any, ctx: any) => {
     counted("context", ctx);
-    const pending = pendingOn(ctx);
-    if (pending.size === 0 || !Array.isArray(event?.messages)) return;
-    const result = filterRemoved(event.messages, ctx, pending);
-    return result.changed ? { messages: result.messages } : undefined;
+    if (!Array.isArray(event?.messages)) return;
+    const branch = ctx.sessionManager?.getBranch?.() ?? [];
+    const pending = pendingDeletions(branch);
+    const removed =
+      pending.size === 0
+        ? { messages: event.messages, changed: false }
+        : filterRemoved(event.messages, ctx, pending);
+    const slimmed = slimRemaining(removed.messages, ctx, branch, pending);
+    return removed.changed || slimmed.changed ? { messages: slimmed.messages } : undefined;
   });
 
   // pi summarizes the arrays of the event's preparation after the handlers
@@ -5610,12 +5954,16 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   pi.on("session_before_compact", (event: any, ctx: any) => {
     counted("session_before_compact", ctx);
     if (!compacting) piCompacted = true;
-    const pending = pendingOn(ctx);
     const preparation = event?.preparation;
-    if (pending.size === 0 || !preparation) return;
+    if (!preparation) return;
+    const branch = ctx.sessionManager?.getBranch?.() ?? [];
+    const pending = pendingDeletions(branch);
     for (const key of ["messagesToSummarize", "turnPrefixMessages"]) {
       const list = preparation[key];
-      if (Array.isArray(list)) replaceInPlace(list, filterRemoved(list, ctx, pending).messages);
+      if (!Array.isArray(list)) continue;
+      const kept = pending.size === 0 ? list : filterRemoved(list, ctx, pending).messages;
+      const next = slimRemaining(kept, ctx, branch, pending).messages;
+      if (next !== list) replaceInPlace(list, next);
     }
   });
 
@@ -5623,43 +5971,66 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // already honors native edits there.
   pi.on("session_before_tree", (event: any, ctx: any) => {
     counted("session_before_tree", ctx);
-    const pending = pendingOn(ctx);
+    const branch = ctx.sessionManager?.getBranch?.() ?? [];
+    const pending = pendingDeletions(branch);
+    const slims = pendingSlims(branch);
     const list = event?.preparation?.entriesToSummarize;
-    if (pending.size === 0 || !Array.isArray(list)) return;
+    if ((pending.size === 0 && slims.size === 0) || !Array.isArray(list)) return;
     replaceInPlace(
       list,
-      list.filter((entry: any) => !pending.has(entry?.id)),
+      list
+        .filter((entry: any) => !pending.has(entry?.id))
+        .map((entry: any) => (slims.has(entry?.id) ? slimEntry(entry) : entry)),
     );
   });
 
   // pi accepts context_edit drafts only at these boundaries. After the
   // commit pi's projection leaves the entries out, and the deletion is
   // permanent.
-  const commitDeletions = (event: any, ctx: any) => {
+  // A slim's replacement is the slimmed content of the entry as pi projects
+  // it now, so it is the same content the requests carried until then.
+  const commitEdits = (event: any, ctx: any) => {
     warnedAmbiguous = false;
     const branch = ctx.sessionManager?.getBranch?.() ?? [];
     const pending = pendingDeletions(branch);
-    if (pending.size === 0) return;
+    const slims = pendingSlims(branch);
+    if (pending.size === 0 && slims.size === 0) return;
     const drafted = new Set(
       (Array.isArray(event?.entries) ? event.entries : [])
         .filter((draft: any) => draft?.type === "context_edit")
         .map((draft: any) => draft.targetId),
     );
-    const drafts = branch
+    const drafts: any[] = branch
       .filter((entry: any) => pending.has(entry?.id) && !drafted.has(entry.id))
       .map((entry: any) => ({ type: "context_edit", targetId: entry.id, replacement: null }));
+    if (slims.size > 0) {
+      const projected = new Map(projectedMessages(ctx).map((entry) => [entry.id, entry.messages]));
+      for (const entry of branch) {
+        const id = entry?.id;
+        if (!slims.has(id) || pending.has(id) || drafted.has(id)) continue;
+        const messages = projected.get(id);
+        const slim = messages?.length === 1 ? slimContent(messages[0]) : undefined;
+        if (slim) {
+          drafts.push({
+            type: "context_edit",
+            targetId: id,
+            replacement: { content: slim.content },
+          });
+        }
+      }
+    }
     if (drafts.length === 0) return;
     return { entries: [...(Array.isArray(event?.entries) ? event.entries : []), ...drafts] };
   };
 
   pi.on("turn_end", (event: any, ctx: any) => {
     counted("turn_end", ctx);
-    return commitDeletions(event, ctx);
+    return commitEdits(event, ctx);
   });
 
   pi.on("agent_before_settle", (event: any, ctx: any) => {
     counted("agent_before_settle", ctx);
-    return commitDeletions(event, ctx);
+    return commitEdits(event, ctx);
   });
 
   pi.on("session_start", (event: any, ctx: any) => {
@@ -5736,6 +6107,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     );
     if (last?.data?.plan) applyPlan(true, ctx);
     publishCandidate(ctx, planCandidate(ctx), true);
+    publishSlim(ctx);
     // Last, so its arrival also means that nothing above threw.
     ctx.ui.setStatus(BRIDGE_STATUS_KEY, JSON.stringify({ missing: [] }));
   });
@@ -5744,6 +6116,13 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     counted("session_tree", ctx);
     publishMode(ctx);
     publishCandidate(ctx, planCandidate(ctx));
+    publishSlim(ctx);
+  });
+
+  // A compaction summarizes old turns, so there is less to slim.
+  pi.on("session_compact", (_event: any, ctx: any) => {
+    counted("session_compact", ctx);
+    publishSlim(ctx);
   });
 
   pi.on("agent_end", (_event: any, ctx: any) => {
@@ -5793,6 +6172,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   pi.on("agent_settled", (event: any, ctx: any) => {
     counted("agent_settled", ctx);
     runPrompt = undefined;
+    publishSlim(ctx);
     if (titleState === "eligible" && !event?.aborted) startTitle(ctx);
     // Decided after pi's emission ends: pi defers a prompt or triggering
     // message sent from an agent_settled handler until then, and would

@@ -27,7 +27,7 @@ flowchart LR
 | `internal/agent` | pi processes, RPC commands, events, delta coalescing |
 | `internal/app` | Projects, settings, session service, menu events |
 | `internal/auth` | Terminal for `pi auth login`: a pty on macOS and Linux, ConPTY on Windows; unavailable on Windows before 10 1809 (`auth.Supported`) |
-| `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, companion prompts, generated session titles, message deletion, and the compaction threshold |
+| `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, companion prompts, generated session titles, message deletion, context slimming, and the compaction threshold |
 | `internal/sessions` | Session JSONL reads, summaries, search |
 | `internal/files` | File list, search, read-only preview; git only for trusted repositories |
 | `internal/gitx` | Git status, diff, revert, worktrees; the only place that starts git |
@@ -239,7 +239,7 @@ brandy does not wait for pi to rebuild context. When a session opens:
 
 1. Read the newest page of the active branch from the end of the pi session JSONL (ADR-031).
 2. Build the rows of that page.
-3. Show messages, tool results, compaction summaries, and branch summaries. pi's `context_edit` entries pass through with their target, so the page can mark what pi removed from the model context (ADR-035). The bridge's `brandy-agent-delete` records pass through like other custom entries, so the page can fold the messages a user deleted (ADR-037).
+3. Show messages, tool results, compaction summaries, and branch summaries. pi's `context_edit` entries pass through with their target, so the page can mark what pi removed from the model context (ADR-035). The bridge's `brandy-agent-delete` records pass through like other custom entries, so the page can fold the messages a user deleted (ADR-037); its `brandy-agent-slim` records show as a "Context slimmed" row (ADR-039).
 4. Start the pi process in parallel.
 
 Read limits:

@@ -401,4 +401,13 @@ describe("deletion records", () => {
     expect(s.entries.at(-1)).toMatchObject({ id: "d1", customType: "brandy-agent-delete" });
     expect(reduceEvent(s, record)).toBe(s);
   });
+
+  it("keeps a slim record that pi appends", () => {
+    const record: PiEvent = {
+      type: "entry_appended",
+      entry: { id: "s1", type: "custom", customType: "brandy-agent-slim", data: { ids: ["f0"] } },
+    };
+    const s = reduceEvent(chatSession({ entries: longHistory(1) }), record);
+    expect(s.entries.at(-1)).toMatchObject({ id: "s1", customType: "brandy-agent-slim" });
+  });
 });

@@ -2,6 +2,7 @@ import type { ContextBreakdown, Cursor, Entry, Model } from "../mygo";
 import { DELETE_ENTRY } from "../lib/deleted-messages";
 import { APPROVAL_ENTRY } from "../lib/approval";
 import { COMPACTION_ABORTED, COMPACTION_STATUS } from "../lib/compaction-notices";
+import { SLIM_ENTRY } from "../lib/context-slim";
 import type { PermissionPolicy } from "../lib/types";
 import { oneLineTitle, userText } from "../lib/session-title";
 import {
@@ -405,10 +406,12 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         };
       }
       // Auto approvals: kept for the tool card badge, never shown as a row.
-      // Deletion records fold the rows they name.
+      // Deletion records fold the rows they name; slim records show a row.
       if (
         entry.type === "custom" &&
-        (entry.customType === APPROVAL_ENTRY || entry.customType === DELETE_ENTRY)
+        (entry.customType === APPROVAL_ENTRY ||
+          entry.customType === DELETE_ENTRY ||
+          entry.customType === SLIM_ENTRY)
       ) {
         if (cur.entries.some((item) => item.id === entry.id)) return cur;
         return { ...cur, entries: [...cur.entries, entry] };

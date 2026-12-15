@@ -329,6 +329,24 @@ To tell pi what the summary must keep, choose **Compact with focus…** from the
 - The dialog closes when the compaction starts; the row above the composer shows the progress.
 - Compact context everywhere else compacts at once, without a focus.
 
+### Slim the context {#slim-context}
+
+Long tool outputs, images, and the model's thinking from earlier turns take up much of the context after a while. Slimming takes them out without a model call, so nothing is summarized and nothing is sent to your provider.
+
+Choose **Slim context…** from the Session menu, the command palette, the session actions menu, or the context usage panel. The dialog shows what would be taken out: how many tool outputs, images, and thinking blocks, and about how many tokens that frees. Choose how many recent turns to keep intact (a turn is one of your messages with all the replies to it; the last 2 by default) and click **Slim**.
+
+- A tool output of 1,000 characters or more is replaced by a short note that says how long it was and that the tool can be run again. Shorter outputs stay.
+- An image, in your messages or in a tool output, is replaced by a short note.
+- The model's thinking is left out of older replies. Their text and tool calls stay. Replies from OpenAI's Responses API keep their thinking, because OpenAI requires it next to the answers it belongs to.
+- Your own text and the model's answers are not changed.
+
+The model sees the notes from your next message on. The transcript still shows everything, and a "Context slimmed" line records what was taken out. The session file keeps the original messages, so slimming frees no disk space. After your next message, slimmed messages carry an "Edited in context" mark.
+
+- Slim context is available only while pi is not running.
+- Slimming cannot be undone. Like deleting messages, it belongs to the branch you slimmed: going back in the session tree to a message before the "Context slimmed" line, or forking from one, sends the full messages again.
+- The context usage percentage updates after the next reply.
+- A compaction summarizes the slimmed messages, so the summary does not repeat old tool outputs either.
+
 While pi compacts, a row above the composer says why:
 
 - You asked for it.
@@ -341,7 +359,7 @@ If compaction fails, or the request still does not fit after pi tried again, a b
 
 ## Context usage
 
-The bottom right of the composer shows the context usage percentage. Click it to see the used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and a Compact context button.
+The bottom right of the composer shows the context usage percentage. Click it to see the used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and buttons to compact or slim the context.
 
 The percentage comes from pi session statistics. It includes the system prompt, tool definitions, history, and the current answer. After moving to another point in the session tree, the display refreshes the usage and estimates the split for the selected branch.
 
@@ -350,6 +368,7 @@ After a compaction the size is not known until the next reply, so the button sho
 When usage is high, you can:
 
 - Compact the context manually, with or without a focus.
+- [Slim the context](#slim-context) to take out old tool outputs, images, and thinking without a model call.
 - Create a new session.
 - Switch to a model with a larger context window.
 

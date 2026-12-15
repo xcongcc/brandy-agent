@@ -27,7 +27,7 @@ flowchart LR
 | `internal/agent` | pi 进程、RPC 命令、事件、增量合并 |
 | `internal/app` | 项目、设置、会话服务、菜单事件 |
 | `internal/auth` | `pi auth login` 的终端：macOS 和 Linux 用 pty，Windows 用 ConPTY；Windows 10 1809 之前不可用（`auth.Supported`） |
-| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批、伙伴提示词、自动生成的会话标题、删除消息和压缩阈值 |
+| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批、伙伴提示词、自动生成的会话标题、删除消息、精简上下文和压缩阈值 |
 | `internal/sessions` | 会话 JSONL 读取、摘要、搜索 |
 | `internal/files` | 文件列表、搜索、只读预览；只在受信仓库中使用 git |
 | `internal/gitx` | Git 状态、diff、还原、工作树；唯一启动 git 的位置 |
@@ -238,7 +238,7 @@ brandy 不等待 pi 重建上下文。打开会话时：
 
 1. 从 pi session JSONL 的末尾读取活动分支最新的一页（ADR-031）。
 2. 构建这一页的行。
-3. 显示消息、工具结果、压缩摘要和分支摘要。pi 的 `context_edit` 条目连同目标一起传给页面，页面据此标记被 pi 移出模型上下文的内容（ADR-035）。bridge 的 `brandy-agent-delete` 记录像其他自定义条目一样传给页面，页面据此折叠用户删除的消息（ADR-037）。
+3. 显示消息、工具结果、压缩摘要和分支摘要。pi 的 `context_edit` 条目连同目标一起传给页面，页面据此标记被 pi 移出模型上下文的内容（ADR-035）。bridge 的 `brandy-agent-delete` 记录像其他自定义条目一样传给页面，页面据此折叠用户删除的消息（ADR-037）；它的 `brandy-agent-slim` 记录显示为一行「上下文已精简」（ADR-039）。
 4. 同时启动 pi 进程。
 
 读取上限：

@@ -794,6 +794,32 @@ func (m *Manager) runDelete(ctx context.Context, id, verb string, entryIDs []str
 	return nil
 }
 
+// Bounds of the turns SlimContext keeps; the bridge checks the same range.
+const (
+	slimKeepMin = 1
+	slimKeepMax = 100
+)
+
+// SlimContext replaces old tool outputs and images with placeholders and
+// drops old thinking in the model context through the bridge (ADR-039),
+// keeping the most recent keep turns intact. It calls no model. The bridge
+// refuses while a run is active and reports a refusal, or that nothing was
+// old enough, as a notification; the session file keeps the messages.
+func (m *Manager) SlimContext(ctx context.Context, id string, keep int) error {
+	if keep < slimKeepMin || keep > slimKeepMax {
+		return fmt.Errorf("invalid number of turns to keep: %d", keep)
+	}
+	message := "/brandy-agent-slim " + strconv.Itoa(keep)
+	resp, err := m.call(ctx, id, map[string]any{"type": "prompt", "message": message}, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if promptDisposition(resp) != "handled" {
+		return errors.New("pi did not run brandy's slim command")
+	}
+	return nil
+}
+
 func (m *Manager) refreshInfo(ctx context.Context, id string) (SessionInfo, error) {
 	state, err := m.fetchState(ctx, id, 20*time.Second)
 	if err != nil {
