@@ -114,3 +114,15 @@ it("shows Chinese labels", () => {
   expect(host.textContent).toContain("2 秒后重试");
   expect(host.textContent).toContain("停止重试");
 });
+
+it("shows a compaction in progress with pi's reason", () => {
+  render({ compacting: true, compactionReason: "overflow" });
+  expect(host.textContent).toContain("Compacting context");
+  expect(host.querySelector("[data-compaction-reason]")?.textContent).toBe(
+    "The last request did not fit in the context window; pi is compacting and will try again",
+  );
+  render({ compacting: true, compactionReason: undefined });
+  expect(host.querySelector("[data-compaction-reason]")?.textContent).toBe("");
+  render({ compacting: false });
+  expect(host.textContent).toBe("");
+});

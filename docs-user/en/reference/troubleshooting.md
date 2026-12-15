@@ -167,6 +167,21 @@ Common causes:
 
 Expand the tool card to see the full output. After you fix the cause, send the message again.
 
+## The context is full {#the-context-is-full}
+
+A reply fails because the conversation no longer fits in the model's context window.
+
+When pi recognises the error, it compacts the context and tries the request once more. A row above the composer shows this. If the retry fails too, a banner says so.
+
+Steps:
+
+1. Click Compact context in the banner, or select Compact context… from the menu. Dismiss hides the banner without closing the chat.
+2. Send your message again.
+3. If the banner says there is nothing to compact or the context is already compacted, one message is too large for the model. Start a new chat without the large content, such as a long paste, a large image, or a large tool output, or switch to a model with a larger context window.
+4. For a custom provider, open Settings → Models and providers and check the model's context window. Without one, pi assumes 128,000 tokens; if the real limit is smaller, automatic compaction starts too late.
+
+Some gateways rewrite the provider's error. pi then does not recognise the overflow, the banner shows the provider's error, and pi does not compact by itself. Compact context still works.
+
 ## Part of the window shows an error
 
 If brandy cannot display part of the window, only that part shows an error. The rest of the window, your drafts, and running chats keep working.

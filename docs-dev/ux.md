@@ -121,7 +121,8 @@ Icons:
 - Thinking blocks are collapsed and quiet; the title shows the approximate assistant message duration. Intermediate text that belongs to a tool step folds into the thinking row, so the last answer reads alone. A stopped run shows the stop reason.
 - Question cards page one question at a time when the tool asks more than one.
 - Message footers show local time. In an assistant footer the time comes first, so the hidden Copy and usage details, which keep their width, sit to its right instead of leaving a gap before it. Footer actions and the assistant model, token, cost, and duration details appear when the pointer is over the message or focus is inside it, so Tab reaches them. Both roles have Copy, with a toast for success and failure: a user message copies its text, an assistant message the Markdown source of its answer. The buttons show "Copy" and are named "Copy message" and "Copy reply", so the button list tells them apart and the name still contains the visible label. A streaming message and one folded into tool steps have no Copy.
-- Compaction and branch summaries appear as separators, not messages.
+- Compaction and branch summaries appear as separators, not messages. A message pi removed from the model context keeps its place with a muted "Removed from context" mark; a failed reply pi removed folds into one muted line that opens to the error.
+- While pi compacts, the row above the composer says why: as requested, the context is nearly full, or the last request did not fit and pi will try again.
 - The code block, table, image, and Mermaid controls from streamdown take their labels from `t()` (`translations` in `Markdown.tsx`), so "Copy code" and "Download file" follow the app language.
 - The scroll position is respected. New tokens do not pull a reader who scrolled up. A "scroll to latest" button appears when needed.
 - Long sessions use TanStack Virtual. Rows measure themselves.
@@ -165,7 +166,8 @@ Icons:
 - The empty page explains what brandy is and offers three concrete starts.
 - A missing pi shows a banner with Locate pi and Install guide.
 - No model shows a banner with Connect.
-- A session error shows a dismissible banner with the message.
+- A session error shows a banner with the message. An error from a reply or a compaction offers Compact context, where compacting can help, and Dismiss, which hides the banner and keeps the chat; it says what to do next for pi's compaction outcomes. Other errors offer Close, which closes the session.
+- A custom model row without a context window says that pi assumes 128,000 tokens and that a smaller real limit makes automatic compaction start too late.
 - An exited session stays visible with its last content.
 - A render error replaces only the failing region (see [architecture](architecture.md#render-errors)). The fallback says what could not be shown and offers a way back; render errors never use toasts.
   - Retry (most regions): "Could not display this message" or "This part of the window hit an error." with Try again and Copy details. A Markdown block falls back to its plain text. The approval dock adds Cancel request.

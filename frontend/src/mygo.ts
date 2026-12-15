@@ -173,6 +173,8 @@ export interface Entry {
   usage?: unknown;
   firstKeptEntryId?: string;
   fromId?: string;
+  targetId?: string;
+  replacement?: unknown;
 }
 
 /** Event is the app-wide stream for one session. */

@@ -49,6 +49,13 @@ export type AssistantBlock =
   | { kind: "image"; image: ImageContent }
   | ToolBlock;
 
+/**
+ * What pi's latest context_edit on the branch did to an entry: "removed"
+ * (replacement null) or "replaced". The entry stays in the session file and
+ * the transcript; only the model context changes.
+ */
+export type ContextEdit = "removed" | "replaced";
+
 export type ChatItem =
   | {
       kind: "user";
@@ -56,6 +63,7 @@ export type ChatItem =
       text: string;
       images: ImageContent[];
       timestamp?: string;
+      contextEdit?: ContextEdit;
     }
   | {
       kind: "assistant";
@@ -69,6 +77,7 @@ export type ChatItem =
       stopReason?: string;
       timestamp?: string;
       live?: boolean;
+      contextEdit?: ContextEdit;
     }
   | {
       kind: "notification";
@@ -82,6 +91,7 @@ export type ChatItem =
       kind: "tool";
       id: string;
       tool: ToolBlock;
+      contextEdit?: ContextEdit;
     }
   | {
       kind: "compaction";
@@ -99,6 +109,7 @@ export type ChatItem =
       kind: "note";
       id: string;
       text: string;
+      contextEdit?: ContextEdit;
     }
   | {
       /** The user approved a plan and its run started; the model input is not shown. */
@@ -197,6 +208,8 @@ type RowContext = {
   /** Call ids that an assistant entry contains; their results get no row of their own. */
   paired: Set<string>;
   runs: Record<string, ToolRunView>;
+  /** The latest context edit of each target entry id. */
+  edits: Map<string, ContextEdit>;
 };
 
 /** Full fold state: the rows plus where each tool call id is shown. */
@@ -220,12 +233,27 @@ function messageOf(entry: Entry): AgentMessage | null {
   return entry.type === "message" && entry.message ? (entry.message as AgentMessage) : null;
 }
 
+/**
+ * The target and effect of a context_edit entry, or null for any other entry.
+ * The page's entries are one branch path in order, so a later edit of the
+ * same target replaces an earlier one, as in pi's buildSessionProjection.
+ */
+export function contextEditOf(entry: Entry): { targetId: string; edit: ContextEdit } | null {
+  if (entry.type !== "context_edit" || !entry.targetId) return null;
+  return { targetId: entry.targetId, edit: entry.replacement === null ? "removed" : "replaced" };
+}
+
 function callIds(msg: Extract<AgentMessage, { role: "assistant" }>): string[] {
   return msg.content.filter(isToolCall).map((block) => block.id);
 }
 
 /** Records what `entry` adds to the tool results, approvals, and paired call ids. */
 function indexEntry(entry: Entry, ctx: RowContext): void {
+  const edit = contextEditOf(entry);
+  if (edit) {
+    ctx.edits.set(edit.targetId, edit.edit);
+    return;
+  }
   const badge = approvalOf(entry);
   if (badge) {
     ctx.approvals.set(badge.toolCallId, badge);
@@ -254,6 +282,7 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
           text: contentText(content),
           images: imagesOf(content),
           timestamp: entry.timestamp,
+          contextEdit: ctx.edits.get(entry.id),
         };
       }
       if (msg.role === "assistant") {
@@ -270,6 +299,7 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
           error: msg.stopReason === "error" ? msg.errorMessage : undefined,
           stopReason: msg.stopReason,
           timestamp: entry.timestamp,
+          contextEdit: ctx.edits.get(entry.id),
         };
       }
       if (msg.role === "toolResult") {
@@ -287,6 +317,7 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
             result: view,
             approval: ctx.approvals.get(view.id),
           },
+          contextEdit: ctx.edits.get(entry.id),
         };
       }
       // A custom message of the current run, before the file is read again.
@@ -322,7 +353,9 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
       if (entry.customType === "background-task-notification") {
         return { kind: "notification", id: entry.id, ...backgroundNotification(text, entry.data) };
       }
-      return text ? { kind: "note", id: entry.id, text } : null;
+      return text
+        ? { kind: "note", id: entry.id, text, contextEdit: ctx.edits.get(entry.id) }
+        : null;
     }
     default:
       return null;
@@ -359,6 +392,7 @@ function foldState(entries: Entry[], runs: Record<string, ToolRunView>): FoldSta
     approvals: new Map(),
     paired: new Set(),
     runs,
+    edits: new Map(),
   };
   for (const entry of entries) indexEntry(entry, state);
   for (const entry of entries) {
@@ -430,6 +464,8 @@ export function createTranscriptFolder(): TranscriptFolder {
     const orphans = new Set<string>();
     const paired = new Set<string>();
     for (const entry of added) {
+      // A context edit changes an earlier row; edits are rare, so fold again.
+      if (entry.type === "context_edit") return null;
       const msg = messageOf(entry);
       if (msg?.role === "toolResult") {
         if (!cur.paired.has(msg.toolCallId) && !paired.has(msg.toolCallId)) {

@@ -160,6 +160,43 @@ test("switches a chat, streams a reply, answers an approval, and opens Settings 
   await expect(page.getByRole("textbox", { name: "让 pi 检查、修改或解释…" })).toBeVisible();
 });
 
+test("shows an overflow recovery, its failure, and compacting from the banner", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+
+  // The mock follows pi: the failed reply leaves the context, pi compacts and
+  // retries once, and the retry overflows again.
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("Preview context overflow");
+  await page.keyboard.press("Enter");
+  await expect(main.getByText("Compacting context", { exact: true })).toBeVisible();
+  await expect(main.locator("[data-compaction-reason]")).toHaveText(
+    "The last request did not fit in the context window; pi is compacting and will try again",
+  );
+  const banner = main.locator("[data-session-error]");
+  await expect(banner).toContainText("still too long for the model after pi compacted it");
+  await expect(banner.getByRole("button", { name: "Close" })).toHaveCount(0);
+  // Once pi settles, the page reads the file and folds the reply pi removed.
+  await expect(main.locator("[data-removed-failure]")).toHaveCount(1);
+  await expect(main.getByText("Failed reply, removed from context")).toBeVisible();
+
+  await banner.getByRole("button", { name: "Compact context" }).click();
+  await expect(main.locator("[data-compaction-reason]")).toHaveText(
+    "Compacting the context as requested",
+  );
+  await expect(banner).toBeHidden();
+  await expect(page.getByText("Context compacted", { exact: true }).last()).toBeVisible();
+  // pi reports no size until the next reply.
+  await expect(
+    main.getByRole("button", { name: "Context used: unknown until the next reply" }),
+  ).toHaveText("?");
+});
+
 test("keeps a failed send as a draft and sends it once on retry", async ({ page }) => {
   const draft = "Check the preview send failure path";
   const failure = "Injected preview prompt rejection";

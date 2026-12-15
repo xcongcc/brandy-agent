@@ -17,6 +17,7 @@ import {
   type Companion,
   type Cursor,
   type Diagnostics,
+  type Entry,
   type Event,
   type Exit,
   type FileView,
@@ -412,6 +413,78 @@ export const api = {
     }
     await Agent.abortRetry(id);
   },
+  /**
+   * Browser preview only: a reply that overflows the context window. As in
+   * pi, the failed reply leaves the model context, pi compacts and retries
+   * once, and the retry overflows again.
+   */
+  async previewOverflow(sessionId: string): Promise<void> {
+    if (insideShell || !MOCK) return;
+    const mock = await loadMock();
+    const stamp = Date.now();
+    // A reply rejected before it streams has no content and no row; the
+    // thinking block gives the preview a row to fold.
+    const failed = (timestamp: number) => ({
+      role: "assistant",
+      content: [{ type: "thinking", thinking: "Reading the full build log first." }],
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      stopReason: "error",
+      errorMessage: "prompt is too long: 213462 tokens > 200000 maximum",
+      timestamp,
+    });
+    const entry = (id: string, message: unknown, timestamp: number): Entry => ({
+      id,
+      type: "message",
+      role: "assistant",
+      message,
+      timestamp: new Date(timestamp).toISOString(),
+    });
+    const edit: Entry = {
+      id: `ov-${stamp}-edit`,
+      type: "context_edit",
+      targetId: `ov-${stamp}`,
+      replacement: null,
+    };
+    mockEmit({ sessionId, kind: "event", raw: { type: "agent_start" } });
+    mockEmit({ sessionId, kind: "event", raw: { type: "message_end", message: failed(stamp) } });
+    mock.mockAppendEntries(sessionId, [entry(`ov-${stamp}`, failed(stamp), stamp), edit]);
+    mockEmit({ sessionId, kind: "event", raw: { type: "entry_appended", entry: edit } });
+    mockEmit({ sessionId, kind: "event", raw: { type: "compaction_start", reason: "overflow" } });
+    setTimeout(() => {
+      const result = { summary: "Earlier work on the cache.", tokensBefore: 196_000 };
+      mock.mockAppendEntries(sessionId, [
+        { id: `ov-${stamp}-compaction`, type: "compaction", ...result },
+      ]);
+      mockUsageUnknown.add(sessionId);
+      mockEmit({
+        sessionId,
+        kind: "event",
+        raw: { type: "compaction_end", reason: "overflow", result, willRetry: true },
+      });
+      const retried = stamp + 2;
+      mockEmit({ sessionId, kind: "event", raw: { type: "agent_start" } });
+      mockEmit({
+        sessionId,
+        kind: "event",
+        raw: { type: "message_end", message: failed(retried) },
+      });
+      mock.mockAppendEntries(sessionId, [entry(`ov-${retried}`, failed(retried), retried)]);
+      mockEmit({
+        sessionId,
+        kind: "event",
+        raw: {
+          type: "compaction_end",
+          reason: "overflow",
+          aborted: false,
+          willRetry: false,
+          errorMessage:
+            "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.",
+        },
+      });
+      mockEmit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
+    }, 2500);
+  },
   /** Browser preview only: a model error that pi retries after a delay. */
   previewRetry(sessionId: string): void {
     if (insideShell || !MOCK) return;
@@ -444,6 +517,7 @@ export const api = {
     await Agent.respondUI(sessionId, resp);
   },
   async compactSession(id: string): Promise<unknown> {
+    if (!insideShell && MOCK) return mockCompact(id);
     if (!insideShell) return null;
     return Agent.compact(id);
   },
@@ -654,6 +728,10 @@ export const api = {
   },
   async getStats(id: string): Promise<unknown> {
     if (!insideShell) {
+      // pi reports no size after a compaction until the next reply.
+      if (mockUsageUnknown.has(id)) {
+        return { contextUsage: { tokens: null, contextWindow: 200000, percent: null } };
+      }
       return { contextUsage: { tokens: 128000, contextWindow: 200000, percent: 64 } };
     }
     return Agent.getStats(id);
@@ -757,6 +835,27 @@ let mockStream: ReturnType<typeof setInterval> | undefined;
 let mockStreamSession: string | undefined;
 const mockQueues = new Map<string, QueuedMessages>();
 const mockRetry = new Map<string, ReturnType<typeof setTimeout>>();
+
+// Mock sessions compacted since their last reply.
+const mockUsageUnknown = new Set<string>();
+
+// A manual compaction in the browser preview: pi's events, then its answer.
+async function mockCompact(sessionId: string): Promise<unknown> {
+  const mock = await loadMock();
+  mockEmit({ sessionId, kind: "event", raw: { type: "compaction_start", reason: "manual" } });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const result = { summary: "Earlier work on the cache.", tokensBefore: 64_000 };
+  mock.mockAppendEntries(sessionId, [
+    { id: `mock-compaction-${Date.now()}`, type: "compaction", ...result },
+  ]);
+  mockUsageUnknown.add(sessionId);
+  mockEmit({
+    sessionId,
+    kind: "event",
+    raw: { type: "compaction_end", reason: "manual", result, willRetry: false },
+  });
+  return result;
+}
 
 function mockTakeQueue(sessionId: string): QueuedMessages {
   const queued = mockQueues.get(sessionId) ?? { steering: [], followUp: [] };
@@ -914,6 +1013,7 @@ function mockRun(sessionId: string, messages: string[], emit: (ev: Event) => voi
     if (i >= text.length) {
       if (mockStream) clearInterval(mockStream);
       mockStream = undefined;
+      mockUsageUnknown.delete(sessionId);
       emit({
         sessionId,
         kind: "event",

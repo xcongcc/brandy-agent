@@ -30,6 +30,7 @@ import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { localizeStartError } from "../lib/start-errors";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
+import { ContextEditMark } from "./ContextEditMark";
 import { EarlierNotice } from "./EarlierNotice";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
@@ -407,6 +408,7 @@ const TranscriptRow = memo(function TranscriptRow({
       return (
         <div className="pb-1">
           <ToolCardBoundary tool={item.tool} />
+          {item.contextEdit ? <ContextEditMark edit={item.contextEdit} className="mt-1" /> : null}
         </div>
       );
     case "compaction":
@@ -442,8 +444,11 @@ const TranscriptRow = memo(function TranscriptRow({
     case "note":
       return (
         <Marker className="my-3">
-          <MarkerContent data-find-text className="text-label leading-5">
-            {item.text}
+          <MarkerContent className="flex flex-col gap-0.5">
+            <span data-find-text className="text-label leading-5">
+              {item.text}
+            </span>
+            {item.contextEdit ? <ContextEditMark edit={item.contextEdit} /> : null}
           </MarkerContent>
         </Marker>
       );
@@ -530,6 +535,7 @@ export function UserMessage({
           </BubbleContent>
         </Bubble>
         <MessageFooter className="gap-1">
+          {item.contextEdit ? <ContextEditMark edit={item.contextEdit} /> : null}
           <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
             <Button
               variant="ghost"

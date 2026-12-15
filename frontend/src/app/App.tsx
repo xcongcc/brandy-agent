@@ -57,6 +57,7 @@ import { PiConfigDialog } from "../components/PiConfigDialog";
 import { RenameDialog } from "../components/RenameDialog";
 import { RightPanel } from "../components/RightPanel";
 import { SessionAnnouncer } from "../components/SessionAnnouncer";
+import { SessionErrorBanner } from "../components/SessionErrorBanner";
 import { FocusReturn } from "../components/FocusReturn";
 import { SessionActions } from "../components/SessionActions";
 import { SessionTranscript } from "../components/SessionTranscript";
@@ -90,7 +91,6 @@ import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
 import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
 import { localizeExportError } from "../lib/export-errors";
-import { localizeStartError } from "../lib/start-errors";
 import { discardDraft, useChat } from "../store/chat";
 import {
   paletteOf,
@@ -792,14 +792,19 @@ export function App() {
   }, []);
 
   const handleCompact = useCallback(async () => {
-    const id = useChat.getState().activeSession()?.appId;
-    if (!id) {
-      toast(t("No live session to compact"));
-      return;
-    }
+    const key = useChat.getState().activeKey;
     try {
-      await api.compactSession(id);
-      toast.success(t("Context compacted"));
+      const outcome = key ? await useChat.getState().compact(key) : "no-session";
+      if (outcome === "compacted") toast.success(t("Context compacted"));
+      else if (outcome === "no-session") toast(t("No live session to compact"));
+      else if (outcome === "timeout") {
+        toast.warning(
+          t(
+            "Compaction is taking longer than 3 minutes. pi may still finish it; the chat updates when it does.",
+          ),
+        );
+      }
+      // "reported": pi sent compaction_end with the reason, which the chat shows.
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("Compaction failed"));
     }
@@ -1256,6 +1261,21 @@ export function App() {
                 api.previewRetry(active.appId);
               },
             },
+            {
+              id: "preview-overflow",
+              label: "Preview context overflow",
+              group: "Preview",
+              icon: Minimize2,
+              run: () => {
+                const state = useChat.getState();
+                const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
+                if (!active?.appId) {
+                  toast(t("Open a chat before previewing a retry."));
+                  return;
+                }
+                void api.previewOverflow(active.appId);
+              },
+            },
           ] satisfies PaletteAction[])
         : []),
     ];
@@ -1526,19 +1546,14 @@ export function App() {
               </div>
             ) : null}
             {active?.error ? (
-              <div className="flex items-start gap-2 border-b border-danger/20 bg-danger/5 px-4 py-2 text-label leading-4 text-danger">
-                <AlertCircle size={13} className="mt-0.5 shrink-0" />
-                <span className="min-w-0 flex-1 whitespace-pre-wrap">
-                  {localizeStartError(active.error)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => useChat.getState().close(active.key)}
-                  className="shrink-0 rounded border border-danger/30 px-1.5 py-0.5 text-micro hover:bg-danger/10"
-                >
-                  {t("Close")}
-                </button>
-              </div>
+              <SessionErrorBanner
+                error={active.error}
+                source={active.errorSource}
+                busy={active.compacting || active.streaming}
+                onCompact={() => void handleCompact()}
+                onDismiss={() => useChat.getState().dismissError(active.key)}
+                onClose={() => void useChat.getState().close(active.key)}
+              />
             ) : null}
             <div className="min-h-0 flex-1 overflow-hidden">
               {active && active.status === "ready" && active.models.length === 0 ? (
@@ -1611,10 +1626,11 @@ export function App() {
             {active &&
             (active.queues.steering.length > 0 ||
               active.queues.followUp.length > 0 ||
-              active.retry) ? (
+              active.retry ||
+              active.compacting) ? (
               <ErrorBoundary
                 region="queue"
-                resetKeys={[active.queues, active.retry]}
+                resetKeys={[active.queues, active.retry, active.compacting]}
                 fallback={({ reset, repeated }) => (
                   <div className="mx-auto w-full max-w-chat px-5 pb-1">
                     <InlineErrorFallback
@@ -1629,6 +1645,8 @@ export function App() {
                   queues={active.queues}
                   retry={active.retry}
                   cancelling={active.retryCancelling}
+                  compacting={active.compacting}
+                  compactionReason={active.compactionReason}
                   onEdit={() => {
                     void useChat
                       .getState()
