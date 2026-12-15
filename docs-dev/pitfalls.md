@@ -608,9 +608,9 @@ substitute: it fell below 3:1 in seven of eight palette and mode combinations.
 1102 px: the header was 356 CSS px wide, but the `sm:` and `lg:` collapse rules
 still matched. The interface size is `zoom` on `body`, and media queries ignore
 it in both engines. Chrome evaluates container queries and resolves `rem` in
-zoomed CSS px. WebKit evaluates container queries against the unzoomed width
+zoomed CSS px. The Playwright WebKit used in #111 evaluates container queries against the unzoomed width
 (a 318 CSS px container at zoom 1.57 matched `max-width: 550px` and not
-`max-width: 400px`) and does not zoom `rem` lengths, so `rem`-sized controls
+`max-width: 400px`) and, like WebKit 26.0 below, did not zoom any `rem` length, so `rem`-sized controls
 take more CSS px at small interface sizes and fewer at large ones (#111).
 `clientWidth` and `offsetWidth` are zoomed CSS px in both engines. WebKit's
 `ResizeObserver` `contentRect` is not (padding is unzoomed), and the rect APIs

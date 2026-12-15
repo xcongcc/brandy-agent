@@ -126,8 +126,8 @@ describe("useWidthStage", () => {
 });
 
 // The interface size zooms the page. Viewport media queries ignore that zoom, WebKit container
-// queries use the unzoomed width, viewport units resolve differently per engine, and WebKit does
-// not zoom rem (P-076). Size-dependent layout reads an element's own clientWidth or clientHeight
+// queries use the unzoomed width, viewport units resolve differently per engine, and WebKit zooms rem
+// in some properties only, depending on its version (P-076). Size-dependent layout reads an element's own clientWidth or clientHeight
 // instead: useWidthStage, or --transcript-height for heights inside the transcript.
 const sources = frontendSources();
 const skipped = new Set(["../lib/cn-tables.ts", "../mygo.ts"]);
@@ -218,7 +218,8 @@ describe("the zoomed UI", () => {
 // WKWebView does not apply the interface zoom to rem lengths in gap, row-gap, and column-gap
 // (P-076), while widths and paddings scale. Tailwind resolves a gap step from a --gap-* token in
 // styles.css (CSS px) before it falls back to a multiple of --spacing, a rem length, so every
-// gap step in use needs a token, and no gap is written in rem.
+// gap step in use needs a token, and no gap is written in rem. A gap read from a custom property
+// (`gap-(--x)`, `gap-[var(--x)]`, `gap: var(--x)`) is not checked: its value is set elsewhere.
 const gapTokens = new Set(
   [...(sources["../styles.css"] ?? "").matchAll(/^\s*--gap-([\d_]+)\s*:/gm)].map(([, key]) =>
     key!.replace("_", "."),
@@ -227,7 +228,7 @@ const gapTokens = new Set(
 const gapStep = /(?<![\w-])gap(?:-[xy])?-(\d+(?:\.\d+)?)(?![\w.%/-])/g;
 const remGaps = [
   /(?<![\w-])gap(?:-[xy])?-\[[^\]\s]*(?:\drem\b|--spacing\b)/g,
-  /(?<![\w-])(?:row-|column-)?gap\s*:[^;{}]*(?:\drem\b|--spacing\b)/g,
+  /(?<![\w-])(?:(?:row-|column-)?gap|(?:row|column)Gap)\s*:[^;{},\n]*(?:\drem\b|--spacing\b)/g,
 ];
 
 function findRemGaps(text: string, tokens = gapTokens): string[] {
@@ -256,6 +257,12 @@ describe("gaps in the zoomed UI", () => {
     expect(findRemGaps(".row { row-gap: calc(var(--spacing) * 2); }", tokens)).toEqual([
       "row-gap: calc(var(--spacing",
     ]);
+    expect(findRemGaps('style={{ columnGap: "0.5rem", rowGap: 4 }}', tokens)).toEqual([
+      'columnGap: "0.5rem',
+    ]);
+    // A declaration ends at a comma or line break, so a later rem length is not its value.
+    expect(findRemGaps('style={{ gap: 4, padding: "1rem" }}', tokens)).toEqual([]);
+    expect(findRemGaps(".row { gap: 4px\n  padding: 1rem }", tokens)).toEqual([]);
     // Tokens, other properties, and words that end in "gap" are not gaps.
     expect(findRemGaps("--gap-2: 8px; padding: 0.25rem; overlap-2 data-gap-3", tokens)).toEqual([]);
   });
