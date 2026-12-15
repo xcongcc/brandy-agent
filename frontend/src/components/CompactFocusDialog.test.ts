@@ -54,7 +54,11 @@ it("needs a focus before it compacts", async () => {
   await frames(2);
   expect(document.activeElement).toBe(field());
   expect(compact()?.disabled).toBe(true);
+  // The hint says why Compact is unavailable.
+  const hint = document.getElementById(field()!.getAttribute("aria-describedby")!);
+  expect(hint?.textContent).toBe("Enter a focus to compact with it.");
   await act(() => userEvent.keyboard("   {Control>}{Enter}{/Control}"));
+  expect(hint?.textContent).toBe("Enter a focus to compact with it.");
   expect(onCompact).not.toHaveBeenCalled();
 });
 

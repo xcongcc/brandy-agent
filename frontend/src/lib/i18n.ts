@@ -344,6 +344,7 @@ export const zh = {
     "{count} / {limit} 个字符。请缩短关注点后再压缩。",
   "pi is compacting this chat. Wait for it to finish.": "pi 正在压缩这个对话，请等它完成。",
   "{shortcut} compacts": "{shortcut} 开始压缩",
+  "Enter a focus to compact with it.": "输入关注点后才能压缩。",
   Compact: "压缩",
   "Rename session…": "重命名会话…",
   "Connect a provider…": "连接提供商…",

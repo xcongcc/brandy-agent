@@ -683,3 +683,66 @@ describe("ordinary session choices", () => {
     expect(composer()?.selectionStart).toBe(11);
   });
 });
+
+describe("Compact with focus in the App", () => {
+  // Opens the dialog the way the native menu does.
+  async function openFromMenu() {
+    let menu: ((p: { command: string }) => void) | undefined;
+    overrides.onMenuCommand = (fn: unknown) => {
+      menu = fn as (p: { command: string }) => void;
+      return () => {};
+    };
+    const compact = vi.fn(async () => "compacted" as const);
+    await mount();
+    await act(async () =>
+      useChat.setState({
+        activeKey: "s1",
+        compact,
+        sessions: { s1: session("s1"), s2: session("s2") },
+      }),
+    );
+    await act(async () => menu!({ command: "compactFocus" }));
+    await frame();
+    const field = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+    expect(field()).not.toBeNull();
+    return { compact, field };
+  }
+
+  it("compacts the chat it was opened for after another chat becomes active", async () => {
+    const { compact, field } = await openFromMenu();
+    await act(async () => useChat.setState({ activeKey: "s2" }));
+    act(() => field()!.focus());
+    await act(() => userEvent.keyboard("keep the tests"));
+    const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Compact",
+    );
+    await act(async () => button!.click());
+    expect(compact).toHaveBeenCalledExactlyOnceWith("s1", "keep the tests");
+  });
+
+  it("is busy while that chat compacts, not the active one", async () => {
+    await openFromMenu();
+    await act(async () =>
+      useChat.setState((state) => ({
+        activeKey: "s2",
+        sessions: { ...state.sessions, s1: { ...state.sessions.s1!, compacting: true } },
+      })),
+    );
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "pi is compacting this chat.",
+    );
+  });
+
+  it("closes when that chat stops running", async () => {
+    const { compact } = await openFromMenu();
+    await act(async () =>
+      useChat.setState((state) => ({
+        sessions: { ...state.sessions, s1: { ...state.sessions.s1!, appId: undefined } },
+      })),
+    );
+    await frame();
+    await frame();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(compact).not.toHaveBeenCalled();
+  });
+});

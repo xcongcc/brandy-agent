@@ -37,7 +37,7 @@ import { ActiveTranscript } from "../components/ActiveTranscript";
 import { BrandMark } from "../components/BrandMark";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
 import { Composer } from "../components/Composer";
-import { CompactFocusDialog } from "../components/CompactFocusDialog";
+import { SessionCompactFocusDialog } from "../components/CompactFocusDialog";
 import { CompanionDialog, type CompanionForm } from "../components/CompanionDialog";
 import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -193,7 +193,9 @@ export function App() {
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
-  const [compactFocusOpen, setCompactFocusOpen] = useState(false);
+  // The chat the focus dialog compacts; null while it is closed.
+  const [compactFocusKey, setCompactFocusKey] = useState<string | null>(null);
+  const closeCompactFocus = useCallback(() => setCompactFocusKey(null), []);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // Bumped to open find in chat or move focus back to it.
   const [findSignal, setFindSignal] = useState(0);
@@ -784,8 +786,9 @@ export function App() {
     if (key) void useChat.getState().stop(key);
   }, []);
 
-  const handleCompact = useCallback(async (focus?: string) => {
-    const key = useChat.getState().activeKey;
+  // Compacts sessionKey, or the active chat when none is given.
+  const handleCompact = useCallback(async (focus?: string, sessionKey?: string) => {
+    const key = sessionKey ?? useChat.getState().activeKey;
     try {
       const outcome = key ? await useChat.getState().compact(key, focus) : "no-session";
       if (outcome === "compacted") toast.success(t("Context compacted"));
@@ -804,10 +807,11 @@ export function App() {
   }, []);
 
   // The focus dialog opens only for a session pi runs, as Compact context
-  // reports a missing one at once rather than after the user has typed.
+  // reports a missing one at once rather than after the user has typed. It
+  // keeps that session even if another chat becomes active meanwhile.
   const openCompactFocus = useCallback(() => {
     const { activeKey: key, sessions } = useChat.getState();
-    if (key && sessions[key]?.appId) setCompactFocusOpen(true);
+    if (key && sessions[key]?.appId) setCompactFocusKey(key);
     else toast(t("No live session to compact"));
   }, []);
 
@@ -2126,14 +2130,15 @@ export function App() {
       </DialogBoundary>
       <DialogBoundary
         region="compact-focus"
-        open={compactFocusOpen}
-        onOpenChange={setCompactFocusOpen}
+        open={compactFocusKey !== null}
+        onOpenChange={(open) => {
+          if (!open) closeCompactFocus();
+        }}
       >
-        <CompactFocusDialog
-          open={compactFocusOpen}
-          onOpenChange={setCompactFocusOpen}
-          busy={active?.compacting}
-          onCompact={(focus) => void handleCompact(focus)}
+        <SessionCompactFocusDialog
+          sessionKey={compactFocusKey}
+          onClose={closeCompactFocus}
+          onCompact={(key, focus) => void handleCompact(focus, key)}
         />
       </DialogBoundary>
       <DialogBoundary region="rename" open={renameOpen} onOpenChange={setRenameOpen}>

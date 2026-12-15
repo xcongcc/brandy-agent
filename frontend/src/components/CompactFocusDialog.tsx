@@ -9,6 +9,7 @@ import { COMPACT_FOCUS_LIMIT, cleanFocus, focusLength } from "../lib/compact-foc
 import { localeTag, t } from "../lib/i18n";
 import { isImeEnter } from "../lib/ime";
 import { formatShortcut, matchesShortcut } from "../lib/platform";
+import { useChat } from "../store/chat";
 
 const SUBMIT = "Mod+Enter";
 
@@ -55,7 +56,9 @@ export function CompactFocusDialog({
       })
     : busy
       ? t("pi is compacting this chat. Wait for it to finish.")
-      : t("{shortcut} compacts", { shortcut: formatShortcut(SUBMIT) });
+      : length === 0
+        ? t("Enter a focus to compact with it.")
+        : t("{shortcut} compacts", { shortcut: formatShortcut(SUBMIT) });
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -111,5 +114,42 @@ export function CompactFocusDialog({
         </DialogSurface>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/**
+ * The focus dialog for one chat: the session that was active when it opened,
+ * not whichever is active when Compact is pressed, since the native menu can
+ * switch chats while the dialog is open. It closes when that session stops
+ * running (closed, exited, or removed) and is busy while that session compacts.
+ */
+export function SessionCompactFocusDialog({
+  sessionKey,
+  onClose,
+  onCompact,
+}: {
+  /** The chat to compact; null while the dialog is closed. */
+  sessionKey: string | null;
+  onClose: () => void;
+  onCompact: (sessionKey: string, focus: string) => void;
+}) {
+  const live = useChat((s) => (sessionKey ? Boolean(s.sessions[sessionKey]?.appId) : false));
+  const busy = useChat((s) => (sessionKey ? s.sessions[sessionKey]?.compacting : false));
+
+  useEffect(() => {
+    if (sessionKey && !live) onClose();
+  }, [sessionKey, live, onClose]);
+
+  return (
+    <CompactFocusDialog
+      open={sessionKey !== null && live}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      busy={busy}
+      onCompact={(focus) => {
+        if (sessionKey) onCompact(sessionKey, focus);
+      }}
+    />
   );
 }
