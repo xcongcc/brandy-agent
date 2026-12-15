@@ -96,7 +96,8 @@ describe("App after the root fallback's Try again", () => {
 
     act(() => useChat.getState().setBlankDraft({ text: "unsent idea", attachments: [] }));
     armed = true;
-    await act(async () => useChat.setState({ sessions: {} }));
+    // Any store change the App reads renders it again.
+    await act(async () => useChat.setState({ blankMode: "auto" }));
     expect(container.textContent).toContain("brandy hit an interface error");
 
     await act(async () => button("Try again").click());

@@ -470,6 +470,8 @@ ADR-013 把性能作为验收条件。
 - 会话记录增量折叠：流式输出和工具事件期间，已结束的行保留原对象。
 - 按需加载 Markdown、代码语法、Mermaid 和 KaTeX。
 - Streamdown 分块缓存：回复流式输出期间，已结束的 Markdown 块不再重新渲染；传给 `Streamdown` 的每个选项在各次渲染间保持同一对象。
+- 收窄流式订阅：App 读取不含流式消息的会话外壳（`store/session-shell.ts`），所以增量只让 `ActiveTranscript` 和转录区渲染（#25、#301）。
+- 匀速显示：流式文本块每个动画帧最多渲染一次，并匀速推进（`lib/stream-reveal.ts`，ADR-035）。
 - 首屏只读 JSONL，不启动完整上下文。
 - 会话摘要缓存。
 - 搜索读取有上限。

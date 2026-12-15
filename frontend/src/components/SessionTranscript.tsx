@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { ChatSession } from "../store/chat";
+import type { SessionShell } from "../store/session-shell";
 import { cn } from "../lib/cn";
 import { copyText } from "../lib/clipboard";
 import { messageTime } from "../lib/format";
@@ -42,7 +42,7 @@ export function SessionTranscript({
   onFork,
   onLoadEarlier,
 }: {
-  session: ChatSession;
+  session: SessionShell;
   items: ChatItem[];
   /** The interface size. A change remeasures the visible height (WebKit may not report zoom). */
   uiFontSize?: number;
@@ -107,12 +107,13 @@ export function SessionTranscript({
       focusedRow.current = null;
     }
   }, []);
+  const getItemKey = useItemKey(items);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: items.length,
     enabled: hasItems,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 120,
-    getItemKey: (index) => items[index]?.id ?? index,
+    getItemKey,
     overscan: 8,
     rangeExtractor,
     paddingStart: canLoadEarlier ? PADDING_START + LOAD_EARLIER_HEIGHT : PADDING_START,
@@ -377,6 +378,31 @@ export function SessionTranscript({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The virtualizer's row key function. It keeps its identity while the row ids
+ * stay the same: a new function makes the virtualizer measure every row
+ * again, and a streaming delta replaces only the live row's object (#301).
+ */
+function useItemKey(items: ChatItem[]): (index: number) => string | number {
+  const [keys, setKeys] = useState(() => rowKeys(items));
+  if (sameIds(keys.ids, items)) return keys.get;
+  // Adjusting state during render: the new function is used in this render.
+  const next = rowKeys(items);
+  setKeys(next);
+  return next.get;
+}
+
+function rowKeys(items: ChatItem[]) {
+  const ids = items.map((item) => item.id);
+  return { ids, get: (index: number) => ids[index] ?? index };
+}
+
+function sameIds(ids: string[], items: ChatItem[]): boolean {
+  if (ids.length !== items.length) return false;
+  for (let i = 0; i < ids.length; i++) if (ids[i] !== items[i]!.id) return false;
+  return true;
 }
 
 // The space above the first row, and the Load earlier row above it.

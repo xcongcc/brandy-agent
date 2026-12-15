@@ -488,3 +488,11 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 ### P-108：mygo 0.10 中，调用带取消信号时通道一创建就是关闭的
 **证据。** #288：在 macOS 窗口中试听失败，PCM 和 MP3 都报 `CallError: mygo: channel closed`，而语音服务返回了 200。`api.speak` 用 `PiConfig.speak.with({ signal })` 并传入 `Channel`。在 mygo 0.10.0 中，带信号的调用会得到一个由页面 context 派生的 context（`ipc.go`），而 `newChannel`（`channel.go`）把任何不是页面自身的 context 都当作页面已导航离开，于是通道一开始就是关闭的，第一次 `Send` 就失败。mygo 0.11 把页面的 context 与调用的 context 分开保存，并为这一组合加了测试（`TestChannelsOfACancelableCall`）；修复试听的同一改动把 mygo 升级到了 0.11.1。单元测试模拟了 IPC 边界，浏览器预览没有 bridge，所以只有桌面窗口能暴露这个问题。
 **规则。** 通过 `*mygo.Channel` 流式返回、并用信号取消的方法需要 mygo 0.11 或更高版本。每个新的通道方法都要在桌面窗口中验证后才算完成：本仓库没有任何测试经过 bridge。
+
+### P-109：每个代码块上的 `:has()` 判断让整条流式回复重新计算样式
+**证据。** #301：在 Chrome 的生产构建中，一条每节带一个代码块、长 10k 字符的流式回复，在 17 秒的流式输出里有 7.6–10.8 秒花在样式重算上，显示的文本每变化一次约 9 ms，帧率降到每秒 30 帧。`styles.css` 中代码块和 Mermaid 工具栏的规则（#202）用 `:has(> div > :is(...-actions))` 判断，悬停规则还在同一主体上加了 `:not(:hover, :focus-within)`。去掉这八条规则后，样式重算只需 0.8–1.0 秒，帧率保持每秒 60 帧；改用结构选择器后，每个代码块、图表和表格的计算样式与盒子都与原来相同。表格规则的 `:has(> :first-child + div > table)` 没有可测的开销。
+**规则。** 不要在流式 Markdown 中重复出现的元素或其祖先上使用 `:has()`（以及 Tailwind 的 `has-*`、`group-has-*`）。改用 Streamdown 的元素顺序或 data 属性。修改 Markdown CSS 时，用脚本驱动的流式输出比较改动前后 CDP `Performance.getMetrics` 的 `RecalcStyleDuration`（`testing.md`「已记录的测量」）。
+
+### P-110：流式输出期间，延后的 Markdown 渲染被饿死
+**证据。** #301：`Markdown` 渲染 `useDeferredValue(text)`。每批增量（Go 合并器最多每 16 ms 一批）都是该行的紧急更新，而 React 会从头重新开始被打断的延后渲染。一次延后渲染接近一帧后，就很少能完成：在流式输出 4 万字符回复的生产构建中，显示的文字在一次运行中停住 4.4 秒，另一次停住 44 秒，然后跳出一大段；在统计 React 提交的开发构建中，216 批增量只让文字变化了 7 次。
+**规则。** 不要延后一个会被下一次流式更新打断的渲染。流式文本由逐帧循环显示，每帧最多同步渲染一次（`lib/stream-reveal.ts`，ADR-035），渲染变慢时降低的是帧率，文字不会停住。

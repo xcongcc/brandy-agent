@@ -1203,3 +1203,35 @@ browser preview has no bridge, so only the desktop window showed it.
 signal needs mygo 0.11 or later. Check every new channel method in the
 desktop window before calling it done: no test in this repository runs the
 bridge.
+
+### P-109 — A `:has()` guard on every code block restyled the whole streamed reply
+**Evidence.** #301: in a production build in Chrome, a streamed 10k-character
+reply with a code block per section spent 7.6–10.8 s in style recalculation
+over a 17 s stream, about 9 ms for each change of the shown text, and fell
+to 30 frames per second. The code block and Mermaid toolbar rules in
+`styles.css` (#202) were guarded with `:has(> div > :is(...-actions))`, and
+the hover rule added `:not(:hover, :focus-within)` to the same subject. With
+those eight rules removed, style recalculation took 0.8–1.0 s and the frames
+stayed at 60 per second; computed styles and boxes of every code block,
+diagram, and table were the same with the structural selectors that replaced
+them. The table rule's `:has(> :first-child + div > table)` did not cost
+measurably.
+**Rule.** Do not put `:has()` (or Tailwind `has-*` and `group-has-*`) on an
+element that repeats inside streamed Markdown, or on an ancestor of it. Use
+Streamdown's element order or a data attribute. When you change Markdown CSS,
+compare CDP `Performance.getMetrics` `RecalcStyleDuration` over a scripted
+stream before and after (`testing.md`, "Recorded measurements").
+
+### P-110 — A deferred Markdown render starved while the reply streamed
+**Evidence.** #301: `Markdown` rendered `useDeferredValue(text)`. Each delta
+batch (one per 16 ms from the Go coalescer) is an urgent update of the row,
+and React restarts an interrupted deferred render from the beginning. Once a
+deferred render of the reply took about a frame, it rarely finished: in a
+production build streaming a 40k-character reply, the shown text stood still
+for 4.4 s in one run and 44 s in another and then jumped,
+and in a development build with React commits counted, 216 batches showed
+the text change 7 times.
+**Rule.** Do not defer a render that the next stream update will interrupt.
+Streamed text is revealed by a frame loop that renders synchronously at most
+once per frame (`lib/stream-reveal.ts`, ADR-035), so a slow render lowers
+the frame rate instead of stopping the text.

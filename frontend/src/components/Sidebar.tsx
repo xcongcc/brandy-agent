@@ -21,7 +21,7 @@ import { t } from "../lib/i18n";
 import { oneLineTitle, sessionTitle, summaryTitle } from "../lib/session-title";
 import { useRovingTree, type TreeNode } from "../lib/use-roving-tree";
 import type { Known, Summary } from "../mygo";
-import type { ChatSession } from "../store/chat";
+import type { SessionShell } from "../store/session-shell";
 import type { Bootstrap, Workspace } from "../lib/types";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { BrandMark } from "./BrandMark";
@@ -52,7 +52,7 @@ type SidebarChat = {
   | { summary: Summary; meta?: never; liveKey?: never }
 );
 
-function sidebarSession(session: ChatSession) {
+function sidebarSession(session: SessionShell) {
   return {
     key: session.key,
     cwd: session.cwd,
@@ -70,7 +70,7 @@ function sidebarSession(session: ChatSession) {
 
 type SidebarSession = ReturnType<typeof sidebarSession>;
 
-function sameSidebarSession(row: SidebarSession, session: ChatSession) {
+function sameSidebarSession(row: SidebarSession, session: SessionShell) {
   return (
     row.key === session.key &&
     row.cwd === session.cwd &&
@@ -86,7 +86,7 @@ function sameSidebarSession(row: SidebarSession, session: ChatSession) {
   );
 }
 
-function useSidebarSessions(sessions: ChatSession[]) {
+function useSidebarSessions(sessions: SessionShell[]) {
   const [rows, setRows] = useState(() => sessions.map(sidebarSession));
   // React retries this render before its children render. Keep only row inputs,
   // so a stream neither invalidates the nodes memo nor retains an old transcript.
@@ -125,7 +125,7 @@ export function Sidebar({
   companions: ReactNode;
   companionProfiles: Known[] | null;
   projectSessions: Record<string, Summary[]>;
-  openSessions: ChatSession[];
+  openSessions: SessionShell[];
   activeKey: string | null;
   onOpenSummary: (summary: Summary) => void;
   onSelectOpen: (key: string) => void;
