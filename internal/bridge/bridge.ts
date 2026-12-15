@@ -5010,14 +5010,23 @@ function contentChars(content: unknown): number {
 }
 
 /** pi's estimateTokens for one message: four characters per token. */
-function messageChars(message: any): number {
+function messageTokens(message: any): number {
+  let chars = 0;
   switch (message?.role) {
+    case "system": {
+      chars = contentChars(message.content);
+      for (const section of Object.values(message.sections ?? {})) {
+        if (typeof section === "string") chars += section.length;
+      }
+      if (message.toolsAdded) chars += JSON.stringify(message.toolsAdded).length;
+      break;
+    }
     case "user":
     case "custom":
     case "toolResult":
-      return contentChars(message.content);
-    case "assistant": {
-      let chars = 0;
+      chars = contentChars(message.content);
+      break;
+    case "assistant":
       for (const block of Array.isArray(message.content) ? message.content : []) {
         if (block?.type === "text") chars += String(block.text ?? "").length;
         else if (block?.type === "thinking") chars += String(block.thinking ?? "").length;
@@ -5025,38 +5034,113 @@ function messageChars(message: any): number {
           chars += String(block.name ?? "").length + (JSON.stringify(block.arguments) ?? "").length;
         }
       }
-      return chars;
-    }
+      break;
     case "bashExecution":
-      return message.excludeFromContext
-        ? 0
-        : String(message.command ?? "").length + String(message.output ?? "").length;
+      // pi 1.8 counts nothing for output kept out of context; pi 1.6
+      // counts it. Counting it keeps more recent messages, so the answer
+      // stays no wherever either version's is no.
+      chars = String(message.command ?? "").length + String(message.output ?? "").length;
+      break;
     case "branchSummary":
     case "compactionSummary":
-      return String(message.summary ?? "").length;
-    default:
-      return 0;
+      chars = String(message.summary ?? "").length;
+      break;
   }
+  return Math.ceil(chars / 4);
+}
+
+const CUT_ROLES = new Set([
+  "user",
+  "assistant",
+  "bashExecution",
+  "custom",
+  "branchSummary",
+  "compactionSummary",
+]);
+const TURN_START_ROLES = new Set([
+  "user",
+  "bashExecution",
+  "custom",
+  "branchSummary",
+  "compactionSummary",
+]);
+
+function entryMessages(entry: any): any[] {
+  return Array.isArray(entry?.messages) ? entry.messages : [];
+}
+
+function startsTurn(entry: any): boolean {
+  return (
+    entry?.sourceEntry?.type !== "compaction" &&
+    entryMessages(entry).some((m) => TURN_START_ROLES.has(m?.role))
+  );
 }
 
 /**
- * The estimated tokens of the projected messages after the newest
- * compaction summary: what a compaction could summarize or keep. pi finds
- * nothing to compact while this fits in keepRecentTokens.
+ * Whether pi's prepareCompaction finds something to summarize in
+ * `projection` with `keepRecent` tokens kept: the same cut point as pi 1.6
+ * to 1.8 (findProjectedCutPoint), walking back from the end until the
+ * kept messages reach `keepRecent`, then cutting at the next user or
+ * assistant message. pi refuses with "Nothing to compact" when the cut
+ * falls on the first entry after the newest summary and no turn is split,
+ * for example when the oldest message alone is larger than `keepRecent`.
+ * pi may move a cut past an omitted failed reply; that only adds to what
+ * it summarizes, so this answer is never yes where pi's is no.
  */
-export function tokensSinceSummary(projection: any): number {
+export function hasSomethingToCompact(projection: any, keepRecent: number): boolean {
   const entries: any[] = Array.isArray(projection?.entries) ? projection.entries : [];
-  let start = 0;
-  entries.forEach((entry, i) => {
-    if (entry?.sourceEntry?.type === "compaction" && entry.messages?.length > 0) start = i + 1;
-  });
-  let tokens = 0;
-  for (const entry of entries.slice(start)) {
-    for (const message of Array.isArray(entry?.messages) ? entry.messages : []) {
-      tokens += Math.ceil(messageChars(message) / 4);
+  const summary = entries.findIndex(
+    (entry) => entry?.sourceEntry?.type === "compaction" && entryMessages(entry).length > 0,
+  );
+  const start = summary + 1;
+  const end = entries.length;
+  const cuts: number[] = [];
+  for (let i = start; i < end; i++) {
+    const entry = entries[i];
+    if (
+      entry?.sourceEntry?.type !== "compaction" &&
+      entryMessages(entry).some((m) => CUT_ROLES.has(m?.role))
+    ) {
+      cuts.push(i);
     }
   }
-  return tokens;
+  if (cuts.length === 0) return false;
+  let cut = cuts[0]!;
+  let kept = 0;
+  for (let i = end - 1; i >= start; i--) {
+    const tokens = entryMessages(entries[i]).reduce((sum, m) => sum + messageTokens(m), 0);
+    if (tokens === 0) continue;
+    kept += tokens;
+    if (kept >= keepRecent) {
+      cut = cuts.find((candidate) => candidate >= i) ?? cuts[cuts.length - 1]!;
+      break;
+    }
+  }
+  while (cut > start) {
+    const previous = entries[cut - 1];
+    if (previous?.sourceEntry?.type === "compaction" || entryMessages(previous).length > 0) break;
+    cut--;
+  }
+  let turnStart = -1;
+  if (!startsTurn(entries[cut])) {
+    for (let i = cut; i >= start; i--) {
+      if (startsTurn(entries[i])) {
+        turnStart = i;
+        break;
+      }
+    }
+  }
+  const split = turnStart !== -1;
+  const summarized = (from: number, to: number) =>
+    entries
+      .slice(from, to)
+      .some(
+        (entry) =>
+          entry?.sourceEntry?.type !== "compaction" &&
+          entryMessages(entry).some((m) => m?.role !== "system"),
+      );
+  if (!entries[cut]?.sourceEntry?.id) return false;
+  return summarized(start, split ? turnStart : cut) || (split && summarized(turnStart, cut));
 }
 
 /** The id of the newest compaction entry on the branch, or null. */
@@ -5426,9 +5510,13 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // after it. The bridge adds a check only once a run has settled: pi's
   // ctx.compact() aborts the current run first, so it is never called while
   // a run is active.
-  // A compaction pi started since the last settle, successful or not; the
-  // bridge does not add a second one after it.
+  // A compaction pi started during the current run, successful or not; the
+  // bridge does not add a second one after it. Reset in before_agent_start,
+  // which pi emits after its pre-prompt compaction check, so a compaction
+  // between runs does not count for the next one.
   let piCompacted = false;
+  // Set in session_shutdown: a deferred check must not use the old ctx.
+  let closed = false;
   // The bridge's own compaction is running.
   let compacting = false;
   // After a failed or stopped threshold compaction: the newest compaction
@@ -5436,9 +5524,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // exists.
   let failedAfter: string | null | undefined;
   const compactAtThreshold = (ctx: any) => {
-    const attempted = piCompacted;
-    piCompacted = false;
-    if (compactAt === 0 || attempted || compacting) return;
+    if (compactAt === 0 || closed || piCompacted || compacting) return;
     if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
     const settings = pi.getSettings();
     // The Auto-compact switch turns off both pi's limit and this one.
@@ -5457,9 +5543,11 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     // percent is null right after a compaction, until the next reply.
     const usage = ctx.getContextUsage();
     if (typeof usage?.percent !== "number" || usage.percent < compactAt) return;
-    // pi would refuse with "Nothing to compact" and show it as an error.
+    // pi would refuse with "Already compacted" or "Nothing to compact" and
+    // show it as an error.
+    if (branch[branch.length - 1]?.type === "compaction") return;
     const projection = ctx.sessionManager.buildSessionProjection();
-    if (tokensSinceSummary(projection) <= keepRecentTokens(settings, ctx.model)) return;
+    if (!hasSomethingToCompact(projection, keepRecentTokens(settings, ctx.model))) return;
     compacting = true;
     ctx.ui.setStatus(COMPACTION_STATUS, String(compactAt));
     const done = (ok: boolean) => {
@@ -5644,6 +5732,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
 
   pi.on("before_agent_start", (event: any, ctx: any) => {
     counted("before_agent_start", ctx);
+    piCompacted = false;
     publishCandidate(ctx, undefined);
     // Saved with the first prompt rather than on open, so opening a session
     // does not touch its file.
@@ -5684,11 +5773,14 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     counted("agent_settled", ctx);
     runPrompt = undefined;
     if (titleState === "eligible" && !event?.aborted) startTitle(ctx);
-    // Called without awaiting, like the title: the compaction starts before
-    // pi handles the next RPC command, so a prompt sent now is refused
-    // instead of starting a run beside it.
-    if (!event?.aborted) compactAtThreshold(ctx);
-    else piCompacted = false;
+    // Decided after pi's emission ends: pi defers a prompt or triggering
+    // message sent from an agent_settled handler until then, and would
+    // drop such a prompt, or start such a message's run beside the
+    // compaction. By setImmediate those deferred actions have started their
+    // run, so the check sees pi busy and skips. An RPC prompt that arrives
+    // before the check starts its run the same way; one that arrives after
+    // it is refused by pi until the compaction ends.
+    if (!event?.aborted) setImmediate(() => compactAtThreshold(ctx));
   });
 
   // A rename or clear by the user or another extension wins over a title.
@@ -5700,6 +5792,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
 
   pi.on("session_shutdown", (_event: any, ctx: any) => {
     counted("session_shutdown", ctx);
+    closed = true;
     // Go reads the status stream only until it closes pi, so the count is
     // also written to the session file.
     if (countEvents) pi.appendEntry(BRIDGE_EVENTS_KEY, { ...eventCounts });

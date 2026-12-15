@@ -33,8 +33,8 @@ var usageMarker = regexp.MustCompile(`USAGE=(\d+)`)
 // once, after the run settles, never between the turns of a run; it marks
 // that compaction with its status before pi's compaction_start, which says
 // "manual"; it adds nothing after a compaction pi started at its own limit;
-// and while its compaction runs, pi refuses a prompt instead of starting a
-// run beside it.
+// it skips a context in which pi would find nothing to compact; and while its
+// compaction runs, pi refuses a prompt instead of starting a run beside it.
 func TestThresholdCompactionRealPi(t *testing.T) {
 	if os.Getenv("BRANDY_AGENT_INTEGRATION") != "1" {
 		t.Skip("set BRANDY_AGENT_INTEGRATION=1 to run against the installed pi")
@@ -110,10 +110,11 @@ func TestThresholdCompactionRealPi(t *testing.T) {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(srv.Close)
-	// pi's own limit is 10,000 - 100 tokens (99%); brandy's is 50%. A
-	// keepRecentTokens of 1 leaves the earlier turns to summarize.
+	// pi's own limit is 10,000 - 100 tokens (99%); brandy's is 50%. pi keeps
+	// the newest 50 estimated tokens: more than a reply, less than one padded
+	// prompt (see padded), so the earlier turns are left to summarize.
 	models := fmt.Sprintf(`{"providers":{"fake":{"baseUrl":%q,"api":"openai-completions","apiKey":"test","models":[{"id":"fake-model","contextWindow":10000}]}}}`, srv.URL+"/v1")
-	config := `{"defaultProvider":"fake","defaultModel":"fake-model","compaction":{"enabled":true,"reserveTokens":100,"keepRecentTokens":1}}`
+	config := `{"defaultProvider":"fake","defaultModel":"fake-model","compaction":{"enabled":true,"reserveTokens":100,"keepRecentTokens":50}}`
 	for name, data := range map[string]string{"models.json": models, "settings.json": config} {
 		if err := os.WriteFile(filepath.Join(agentDir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
@@ -208,11 +209,13 @@ func TestThresholdCompactionRealPi(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+	// padded adds about 100 estimated tokens to a prompt, more than pi keeps.
+	padded := func(text string) string { return text + " " + strings.Repeat("pad ", 100) }
 	settled := func(s step) bool { return s.event == "settled" }
 	ended := func(s step) bool { return s.event == "end" }
 	run := func(t *testing.T, id, text string) []step {
 		t.Helper()
-		_, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: text})
+		_, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: padded(text)})
 		c.check(t, "prompt", err)
 		return collect(t, text, settled)
 	}
@@ -261,8 +264,8 @@ func TestThresholdCompactionRealPi(t *testing.T) {
 		got := run(t, info.ID, "USE-TOOL USAGE=6000")
 		got = append(got, collect(t, "threshold compaction", ended)...)
 		got = append(got, collect(t, "status cleared", func(s step) bool { return s.event == "status" })...)
-		// pi emits agent_settled after the bridge's handler returns, and the
-		// compaction starts a few microtasks after the handler called it.
+		// The bridge decides on the next macrotask after pi's agent_settled
+		// handlers return, around pi's own agent_settled event.
 		var runSteps, compaction []step
 		for _, s := range got {
 			if s.event == "reply" || s.event == "settled" {
@@ -311,6 +314,19 @@ func TestThresholdCompactionRealPi(t *testing.T) {
 		}
 	})
 
+	// The only prompt is larger than what pi keeps: pi's cut lands on it,
+	// and a compaction would fail with "Nothing to compact".
+	t.Run("skips a context pi finds nothing to compact in", func(t *testing.T) {
+		info := start(t)
+		same(t, "one large prompt", run(t, info.ID, "first turn USAGE=6000"), []step{
+			{event: "reply", detail: "stop"}, {event: "settled", detail: "false"},
+		})
+		quiet(t, "nothing to compact")
+		if n := compactions(t, info); n != 0 {
+			t.Fatalf("the session holds %d compactions, want 0", n)
+		}
+	})
+
 	t.Run("pi refuses a prompt while the threshold compaction runs", func(t *testing.T) {
 		info := start(t)
 		run(t, info.ID, "first turn USAGE=1000")
@@ -324,7 +340,7 @@ func TestThresholdCompactionRealPi(t *testing.T) {
 			hold = nil
 			mu.Unlock()
 		}()
-		_, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: "second turn USAGE=6000"})
+		_, err := m.Prompt(ctx, PromptRequest{SessionID: info.ID, Message: padded("second turn USAGE=6000")})
 		c.check(t, "prompt", err)
 		// The compaction may start before or after pi reports agent_settled.
 		var seenSettled, seenStart bool

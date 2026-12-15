@@ -1018,6 +1018,11 @@ export function App() {
         )
           return;
         const session = useChat.getState().activeSession();
+        if (session?.held) {
+          e.preventDefault();
+          useChat.getState().cancelHeld(session.key);
+          return;
+        }
         if (!session?.dialogs.length && session?.streaming) {
           e.preventDefault();
           stop();
@@ -1779,6 +1784,8 @@ export function App() {
                 onSubmit={() => void submit()}
                 running={running}
                 submitting={active?.submitting}
+                held={active?.held}
+                onCancelHeld={() => active && useChat.getState().cancelHeld(active.key)}
                 onStop={stop}
                 disabled={!boot.pi.compatible || active?.status === "loading"}
                 modelLabel={active?.model?.name ?? t("Choose model")}

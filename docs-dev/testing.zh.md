@@ -217,7 +217,7 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
 
 `TestDeleteMessagesRealPi` 使用一个假服务，在提示要求时以 `read` 工具调用作答。删除一个带工具调用的轮次后，下一次请求中不再有该用户消息、调用及其结果，也没有不成对的调用或结果；该轮结束时 pi 为每个条目写入 `context_edit`，撤销被拒绝。调用 id 跨轮次重复（`call_0`）时，删除第一条回复只带走它自己的结果：后面一轮在之后的请求中保留真实结果，也不会被编辑。删除一条回复并在下一次运行前撤销，它会重新发给模型。待生效的删除不会进入手动压缩和分支摘要的请求；在会话树中导航到删除之前的条目后，该消息会重新发给模型。`sessions.Read` 必须返回删除记录和编辑。
 
-`TestThresholdCompactionRealPi` 把 brandy 的压缩阈值设为 50%，假模型的窗口为 10,000 个 token，`reserveTokens: 100`（pi 自己的上限在 99%），`keepRecentTokens: 1`；提示中的标记决定假服务报告的用量。某次运行的 `read` 工具轮次已报告 60%，该运行仍以两条回复和 `agent_settled`（`aborted: false`）结束；之后才出现 bridge 的状态 `brandy-agent:compaction`，接着是 reason 为 `manual` 的 `compaction_start` 和带结果的 `compaction_end`，再清除状态。下一条 20% 的回复不触发任何压缩，会话中只有一次压缩。超过 pi 自己上限的回复在 `agent_settled` 之前得到 pi 的 `threshold` 压缩，bridge 不再追加。摘要请求被挂起时，bridge 压缩期间发送的提示被 pi 以 "compaction is in progress" 拒绝，`compaction_end` 之后的提示正常运行。
+`TestThresholdCompactionRealPi` 把 brandy 的压缩阈值设为 50%，假模型的窗口为 10,000 个 token，`reserveTokens: 100`（pi 自己的上限在 99%），`keepRecentTokens: 50`；每条提示补足到约 100 个估算 token，提示中的标记决定假服务报告的用量。某次运行的 `read` 工具轮次已报告 60%，该运行仍以两条回复和 `agent_settled`（`aborted: false`）结束；之后才出现 bridge 的状态 `brandy-agent:compaction`，接着是 reason 为 `manual` 的 `compaction_start` 和带结果的 `compaction_end`，再清除状态。下一条 20% 的回复不触发任何压缩，会话中只有一次压缩。超过 pi 自己上限的回复在 `agent_settled` 之前得到 pi 的 `threshold` 压缩，bridge 不再追加。唯一的提示报告 60% 的会话不触发压缩，因为 pi 的切分点落在这条提示上，pi 找不到可压缩的内容。摘要请求被挂起时，bridge 压缩期间发送的提示被 pi 以 "compaction is in progress" 拒绝，`compaction_end` 之后的提示正常运行。
 
 真实会话读取：
 

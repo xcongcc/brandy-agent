@@ -63,6 +63,8 @@ async function withComposer(
     contextUsage?: { percent: number | null; tokens: number | null; contextWindow: number };
     imageInput?: string[];
     attachments?: Attachment[];
+    held?: boolean;
+    onCancelHeld?: () => void;
   },
   check: (
     input: HTMLTextAreaElement,
@@ -84,6 +86,9 @@ async function withComposer(
       onStop: () => {},
       disabled: options.disabled ?? false,
       running: false,
+      submitting: options.held,
+      held: options.held,
+      onCancelHeld: options.onCancelHeld,
       modelLabel: "Test model",
       imageInput: options.imageInput,
       attachments: options.attachments,
@@ -295,6 +300,25 @@ describe("Composer while disabled", () => {
 
 describe("Composer send hint", () => {
   const hint = (container: HTMLElement) => container.querySelector('[role="status"]')!;
+
+  it("is read only while a sent message waits for a compaction, and can cancel it", () => {
+    const onCancelHeld = vi.fn();
+    return withComposer({ held: true, onCancelHeld }, (input, onSubmit, container) => {
+      expect(input.readOnly).toBe(true);
+      expect(hint(container).textContent).toBe("Sends after the compaction · Esc cancels");
+      expect(pressEnter(input)).toBe(true);
+      expect(onSubmit).not.toHaveBeenCalled();
+      const cancel = container.querySelector<HTMLElement>('[aria-label="Cancel sending"]');
+      expect(cancel).not.toBeNull();
+      act(() => cancel!.click());
+      expect(onCancelHeld).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("is editable otherwise", () =>
+    withComposer({}, (input) => {
+      expect(input.readOnly).toBe(false);
+    }));
 
   it.each([
     ["windows", "en", "Ctrl+Enter sends · Enter newline"],

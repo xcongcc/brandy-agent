@@ -148,8 +148,14 @@ describe("session reducer", () => {
       retryCancelling: true,
       dialogs: [{ type: "extension_ui_request", id: "d", method: "confirm", title: "Run?" }],
       error: "earlier",
+      compacting: true,
+      compactionReason: "threshold",
+      compactionBlocksPrompt: true,
     });
     expect(reduceExit(cur)).toMatchObject({
+      compacting: false,
+      compactionReason: undefined,
+      compactionBlocksPrompt: undefined,
       status: "exited",
       streaming: false,
       dialogs: [],

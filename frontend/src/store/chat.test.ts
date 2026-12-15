@@ -902,10 +902,11 @@ describe("chat store", () => {
       compacting: true,
       compactionReason: "threshold",
     });
+    chat.setDraft(id, "next question");
     const sending = chat.send(id, "next question");
     await Promise.resolve();
     expect(mocks.prompt).not.toHaveBeenCalled();
-    expect(useChat.getState().activeSession()?.submitting).toBe(true);
+    expect(useChat.getState().activeSession()).toMatchObject({ submitting: true, held: true });
     chat.applyEvent({
       sessionId: id,
       kind: "event",
@@ -917,6 +918,82 @@ describe("chat store", () => {
       message: "next question",
       images: undefined,
       behavior: "steer",
+    });
+    expect(useChat.getState().activeSession()).toMatchObject({ submitting: false, draft: "" });
+    expect(useChat.getState().activeSession()?.held).toBeUndefined();
+  });
+
+  it("keeps a held message in the composer when the hold is cancelled", async () => {
+    const id = "cancel-held-send";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const chat = useChat.getState();
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_start", reason: "manual" },
+    });
+    chat.setDraft(id, "not yet");
+    const sending = chat.send(id, "not yet");
+    await Promise.resolve();
+    expect(useChat.getState().activeSession()?.held).toBe(true);
+    chat.cancelHeld(id);
+    await sending;
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_end", reason: "manual", aborted: true },
+    });
+    expect(mocks.prompt).not.toHaveBeenCalled();
+    expect(useChat.getState().activeSession()).toMatchObject({
+      submitting: false,
+      draft: "not yet",
+    });
+    expect(useChat.getState().activeSession()?.held).toBeUndefined();
+  });
+
+  it("holds a prompt pi refused because a compaction started meanwhile", async () => {
+    const id = "refused-during-compaction";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const chat = useChat.getState();
+    mocks.prompt.mockRejectedValueOnce(
+      new Error(
+        "pi prompt: Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.",
+      ),
+    );
+    const sending = chat.send(id, "raced");
+    await vi.waitFor(() => expect(useChat.getState().activeSession()?.held).toBe(true));
+    // The compaction_start event reaches the page after pi's answer.
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_start", reason: "manual" },
+    });
+    await Promise.resolve();
+    expect(mocks.prompt).toHaveBeenCalledOnce();
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: {
+        type: "compaction_end",
+        reason: "manual",
+        result: { summary: "Summary", tokensBefore: 100, firstKeptEntryId: "e1" },
+      },
+    });
+    await sending;
+    expect(mocks.prompt).toHaveBeenCalledTimes(2);
+    expect(useChat.getState().activeSession()).toMatchObject({ submitting: false });
+    expect(useChat.getState().activeSession()?.error).toBeUndefined();
+  });
+
+  it("knows a compaction outside a run blocks prompts after reattaching", async () => {
+    const id = "reattach-during-compaction";
+    mocks.startSession.mockResolvedValueOnce({ ...info(id), compacting: true });
+    await useChat.getState().startNew({ cwd: "/work" });
+    expect(useChat.getState().activeSession()).toMatchObject({
+      compacting: true,
+      compactionBlocksPrompt: true,
     });
   });
 

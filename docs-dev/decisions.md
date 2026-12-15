@@ -1774,18 +1774,28 @@ context window: 0 (default) leaves compaction to pi's limit; otherwise 50
 to 95, chosen in Settings → Sessions from 50, 60, 70, 80, and 90. A missing
 key loads as 0, so the schema version stays. `Manager.Start` passes it as
 `BRANDY_AGENT_COMPACT_AT`, so it applies to sessions started afterwards.
-The bridge checks only in `agent_settled` with `aborted: false`, after pi's
-own post-run check, when `ctx.isIdle()` and no message is pending. It calls
-`ctx.compact()` when `ctx.getContextUsage().percent` is at or above the
-threshold, unless: pi's `compaction.enabled` is false (the Auto-compact
+The bridge checks only after an `agent_settled` with `aborted: false`, after
+pi's own post-run check. It decides on the next macrotask (`setImmediate`),
+after pi has finished emitting the event and started the work it deferred
+during it, and only when `ctx.isIdle()` and no message is pending then. It
+calls `ctx.compact()` when `ctx.getContextUsage().percent` is at or above
+the threshold, unless: pi's `compaction.enabled` is false (the Auto-compact
 switch turns off both limits); a `session_before_compact` from pi arrived
-since the last settle (pi already compacted or tried); the last reply
-failed or was aborted; the size is unknown (`percent` null, as right after a
-compaction); or the messages after the newest summary, estimated as pi does
-(four characters per token), fit in `keepRecentTokens` (model override,
-ordinary value, default 20,000), where pi would refuse with "Nothing to
-compact". The call is not awaited, so pi has begun the compaction before it
-reads the next RPC command. Before the call the bridge sets the status
+during the run (since its `before_agent_start`, which pi emits after its
+pre-prompt check; pi already compacted or tried); the last reply failed or
+was aborted; the size is unknown (`percent` null, as right after a
+compaction); the branch ends in a compaction ("Already compacted"); or pi's
+`prepareCompaction` would find nothing to summarize ("Nothing to compact").
+For the last, the bridge repeats pi's cut point (`hasSomethingToCompact`):
+it walks back from the newest message, adding pi's estimate (four
+characters per token), until the kept messages reach `keepRecentTokens`
+(model override, ordinary value, default 20,000), moves to the next user or
+assistant message, and compacts only if a message before that cut follows
+the newest summary, or the cut splits a turn. A first message larger than
+`keepRecentTokens` therefore starts nothing, even when the context is over
+the threshold. Where pi 1.6 and 1.8 estimate differently (output kept out
+of context), the bridge counts the larger value, which keeps more and
+compacts less. The call is not awaited. Before the call the bridge sets the status
 `brandy-agent:compaction` to the threshold and clears it when the compaction
 ends; the page labels a "manual" `compaction_start` under that status as
 "threshold" and hides the status from the extension rail. A failed or
@@ -1798,17 +1808,36 @@ its own compaction.
 **Consequences.** Between runs the context drops to pi's summary plus
 `keepRecentTokens` once it reaches the threshold; within a long run only
 pi's own limit applies, which pi handles between turns without cancelling
-anything. There is never a second compaction for the same settle, because
-pi's own compactions come first and leave the size unknown. Each
+anything. There is never a second compaction for the same run, because
+pi's own compactions come first and leave the size unknown. A compaction
+between runs (the user's, or pi's check before a prompt) does not count for
+the run after it. Deciding after the event means that a prompt or a
+triggering message another extension sends from `agent_settled`, which pi
+defers until the event ends, has started its run by the time of the check,
+so the bridge skips; deciding within the event would make pi drop that
+prompt (refused, unanswered) or start that message's run beside the
+compaction, since pi's deferred `sendMessage` does not check for one. The
+same holds for an RPC prompt that arrives before the check. A prompt that
+arrives after the check is refused by pi; the page holds it like a prompt
+sent during the compaction. One case remains: a prompt whose preparation
+(another extension's asynchronous `input` handler, or an auth check that
+does I/O) is still pending at the check is not visible to the bridge
+(`ctx.isIdle()` is still true), and pi then starts its run beside the
+compaction; brandy does not register such handlers. Each
 compaction is a model request the user did not start; the setting is off
 by default and its description says so. The compaction row reads "The
 context reached the compaction threshold" for both pi's limit and brandy's.
-A message the user sends right after a reply waits in the composer while
-the compaction runs. A reply that alone exceeds the threshold still waits
+A message the user sends right after a reply is held while the compaction
+runs: the composer shows "Sends after the compaction · Esc cancels" and is
+read only, so what is sent is what the user sees; Esc or the cancel button
+keeps the message in the composer unsent. The page recognises pi's refusal
+of a prompt that reached pi just after the compaction started and holds
+that prompt the same way. A reply that alone exceeds the threshold still waits
 for pi's limit. `TestThresholdCompactionRealPi` checks against pi 1.6.0
 and 1.8.0 that the compaction starts after the run's last reply with the
-run not aborted, happens once, adds nothing after pi's own compaction, and
-that pi refuses a prompt while it runs. The bridge requires
+run not aborted, happens once, adds nothing after pi's own compaction,
+starts nothing when the only prompt exceeds `keepRecentTokens`, and that pi
+refuses a prompt while it runs. The bridge requires
 `pi.getSettings`, `ctx.getContextUsage`, `ctx.compact`, and
 `ctx.hasPendingMessages` (ADR-030).
 
@@ -1819,5 +1848,11 @@ need a `modelOverrides` entry for every model, and new models would have
 none). Call `ctx.compact()` at `turn_end` or `tool_execution_end` as PiS
 does (cancels the run). Await the compaction in `agent_settled` (pi defers
 prompts that arrive during that event and never answers them if they then
-fail, so Go waits out its timeout). Disable sending while a manual-path
-compaction runs (the user would have to send again afterwards).
+fail, so Go waits out its timeout). Decide synchronously within
+`agent_settled` (the compaction starts before pi reads the next RPC
+command, but a prompt or message deferred during the event is lost or runs
+beside the compaction). Compare only the tokens after the newest summary
+with `keepRecentTokens` (cheaper, but pi refuses when its cut lands on the
+first message after the summary, and the user saw "Nothing to compact").
+Disable sending while a manual-path compaction runs (the user would have to
+send again afterwards).

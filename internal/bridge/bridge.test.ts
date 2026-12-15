@@ -35,7 +35,7 @@ import loadExtension, {
   planReply,
   type SuppressKind,
   titleInput,
-  tokensSinceSummary,
+  hasSomethingToCompact,
 } from "./bridge";
 import {
   ADDED,
@@ -3737,9 +3737,14 @@ describe("bridge threshold compaction", () => {
       expect(statusLog.at(-1)).toEqual([COMPACTION_STATUS, env]);
     };
     handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
-    const settle = (aborted = false) =>
+    // The bridge decides on the next macrotask, after pi's emission.
+    const settle = async (aborted = false) => {
       handlers.get("agent_settled")!({ type: "agent_settled", aborted }, ctx);
-    return { handlers, ctx, calls, statusLog, settle, entries };
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    const startRun = () =>
+      handlers.get("before_agent_start")!({ type: "before_agent_start", systemPrompt: "" }, ctx);
+    return { handlers, ctx, calls, statusLog, settle, startRun, entries };
   }
 
   it("reads the threshold from the environment", () => {
@@ -3777,55 +3782,86 @@ describe("bridge threshold compaction", () => {
     expect(keepRecentTokens({ compaction: { keepRecentTokens: 500 } }, undefined)).toBe(500);
   });
 
-  it("estimates the messages after the newest summary like pi", () => {
-    const projection = {
-      entries: [
-        {
-          sourceEntry: { type: "message" },
-          messages: [{ role: "user", content: "x".repeat(4000) }],
-        },
-        {
-          sourceEntry: { type: "compaction" },
-          messages: [{ role: "compactionSummary", summary: "s".repeat(4000) }],
-        },
-        {
-          sourceEntry: { type: "message" },
-          messages: [
-            { role: "user", content: [{ type: "text", text: "abcde" }, { type: "image" }] },
-          ],
-        },
-        {
-          sourceEntry: { type: "message" },
-          messages: [
-            {
-              role: "assistant",
-              content: [
-                { type: "thinking", thinking: "abcd" },
-                { type: "toolCall", name: "read", arguments: { path: "a" } },
-              ],
-            },
-          ],
-        },
-        {
-          sourceEntry: { type: "message" },
-          messages: [
-            { role: "bashExecution", command: "ls", output: "x", excludeFromContext: true },
-          ],
-        },
-      ],
-    };
-    // ceil((5 + 4800) / 4) + ceil((4 + 4 + 12) / 4)
-    expect(tokensSinceSummary(projection)).toBe(1202 + 5);
-    expect(tokensSinceSummary({ entries: projection.entries.slice(0, 1) })).toBe(1000);
-    expect(tokensSinceSummary(undefined)).toBe(0);
+  /** A projected entry holding one message. */
+  const projected = (id: string, message: Record<string, unknown>, type = "message") => ({
+    sourceEntry: { id, type },
+    messages: [message],
+  });
+  const user = (chars: number) => ({ role: "user", content: "x".repeat(chars) });
+  const reply = (chars: number) => ({
+    role: "assistant",
+    content: [{ type: "text", text: "x".repeat(chars) }],
   });
 
-  it("compacts once after a run settles at the threshold", () => {
+  it("finds something to compact where pi's prepareCompaction does", () => {
+    // Older turns before the kept 100 tokens.
+    const turns = [
+      projected("u0", user(400)),
+      projected("a0", reply(400)),
+      projected("u1", user(400)),
+      projected("a1", reply(400)),
+    ];
+    expect(hasSomethingToCompact({ entries: turns }, 100)).toBe(true);
+    // Everything fits in what pi keeps.
+    expect(hasSomethingToCompact({ entries: turns }, 20000)).toBe(false);
+    // A first message larger than what pi keeps: the cut lands on it, and
+    // pi refuses with "Nothing to compact".
+    const big = [projected("u0", user(240_000)), projected("a0", reply(2))];
+    expect(hasSomethingToCompact({ entries: big }, 20000)).toBe(false);
+    // The same after a summary: only the entries after it count.
+    const summary = projected(
+      "c0",
+      { role: "compactionSummary", summary: "s".repeat(4000) },
+      "compaction",
+    );
+    expect(hasSomethingToCompact({ entries: [summary, ...big] }, 20000)).toBe(false);
+    expect(hasSomethingToCompact({ entries: [...turns, summary, ...big] }, 20000)).toBe(false);
+    expect(hasSomethingToCompact({ entries: [summary, ...turns] }, 100)).toBe(true);
+    // A large tool result inside the only turn: pi splits the turn and
+    // summarizes its start.
+    const split = [
+      projected("u0", user(400)),
+      projected("a0", {
+        role: "assistant",
+        content: [{ type: "toolCall", name: "read", arguments: { path: "a" } }],
+      }),
+      projected("t0", { role: "toolResult", content: "x".repeat(120_000) }),
+      projected("a1", reply(400)),
+    ];
+    expect(hasSomethingToCompact({ entries: split }, 20000)).toBe(true);
+    expect(hasSomethingToCompact({ entries: [] }, 1)).toBe(false);
+    expect(hasSomethingToCompact(undefined, 1)).toBe(false);
+  });
+
+  it("counts images, thinking, and tool calls like pi", () => {
+    // Kept from the end, 7 tokens stop at a0, which splits the turn of u0;
+    // 8 tokens reach u0, the first message, so nothing is left before it.
+    const entries = [
+      projected("u0", {
+        role: "user",
+        content: [{ type: "text", text: "abcde" }, { type: "image" }],
+      }),
+      projected("a0", {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "abcd" },
+          { type: "toolCall", name: "read", arguments: { path: "a" } },
+        ],
+      }),
+      projected("u1", user(4)),
+      projected("a1", reply(4)),
+    ];
+    // u1 + a1 = 2 tokens, a0 = ceil((4 + 4 + 12) / 4) = 5, u0 = 1202.
+    expect(hasSomethingToCompact({ entries }, 7)).toBe(true);
+    expect(hasSomethingToCompact({ entries }, 8)).toBe(false);
+  });
+
+  it("compacts once after a run settles at the threshold", async () => {
     const { calls, statusLog, settle } = setup();
-    settle();
+    await settle();
     expect(calls).toHaveLength(1);
     // A second settle while it runs starts nothing.
-    settle();
+    await settle();
     expect(calls).toHaveLength(1);
     calls[0]!.onComplete!();
     expect(statusLog).toEqual([
@@ -3834,85 +3870,146 @@ describe("bridge threshold compaction", () => {
     ]);
   });
 
-  it("does nothing below the threshold, when off, or with an unknown size", () => {
+  it("does nothing below the threshold, when off, or with an unknown size", async () => {
     for (const options of [{ percent: 79.9 }, { env: "0" }, { env: "" }, { percent: null }]) {
       const { calls, statusLog, settle } = setup(options);
-      settle();
+      await settle();
       expect(calls).toEqual([]);
       expect(statusLog).toEqual([]);
     }
   });
 
-  it("leaves a stopped or failed run alone", () => {
+  it("leaves a stopped or failed run alone", async () => {
     const stopped = setup();
-    stopped.settle(true);
+    await stopped.settle(true);
     expect(stopped.calls).toEqual([]);
     for (const stopReason of ["error", "aborted"]) {
       const failed = setup({ entries: branch(3, stopReason) });
-      failed.settle();
+      await failed.settle();
       expect(failed.calls).toEqual([]);
     }
   });
 
-  it("respects pi's Auto-compact switch", () => {
+  it("respects pi's Auto-compact switch", async () => {
     const { calls, settle } = setup({ settings: { compaction: { enabled: false } } });
-    settle();
+    await settle();
     expect(calls).toEqual([]);
   });
 
-  it("waits while pi is busy or has queued messages", () => {
+  it("waits while pi is busy or has queued messages", async () => {
     const busy = setup();
     busy.ctx.idle = false;
-    busy.settle();
+    await busy.settle();
     expect(busy.calls).toEqual([]);
     const queued = setup();
     queued.ctx.hasPendingMessages = () => true;
-    queued.settle();
+    await queued.settle();
     expect(queued.calls).toEqual([]);
   });
 
-  it("skips a context that pi would find nothing to compact in", () => {
+  it("skips a context that pi would find nothing to compact in", async () => {
     // 600 estimated tokens fit pi's default keepRecentTokens of 20000.
     const { calls, settle } = setup({ settings: {} });
-    settle();
+    await settle();
     expect(calls).toEqual([]);
   });
 
-  it("adds no compaction after one pi started in the same run", () => {
-    const { handlers, ctx, calls, settle } = setup();
+  it("adds no compaction after one pi started in the same run", async () => {
+    const { handlers, ctx, calls, settle, startRun } = setup();
+    startRun();
     handlers.get("session_before_compact")!(
       { type: "session_before_compact", reason: "threshold" },
       ctx,
     );
-    settle();
+    await settle();
     expect(calls).toEqual([]);
     // The next run is checked again.
-    settle();
+    startRun();
+    await settle();
     expect(calls).toHaveLength(1);
   });
 
-  it("does not count its own compaction as pi's", () => {
+  it("does not count a compaction between runs for the next run", async () => {
+    const { handlers, ctx, calls, settle, startRun } = setup();
+    // The user's compaction, or pi's check before a prompt, then a run
+    // that grows past the threshold again.
+    handlers.get("session_before_compact")!(
+      { type: "session_before_compact", reason: "manual" },
+      ctx,
+    );
+    startRun();
+    await settle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("decides after the settle, when pi has started deferred work", async () => {
+    const { handlers, ctx, calls } = setup();
+    // An agent_settled handler's prompt, which pi starts once its
+    // handlers return.
+    handlers.get("agent_settled")!({ type: "agent_settled", aborted: false }, ctx);
+    ctx.idle = false;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(calls).toEqual([]);
+    const queued = setup();
+    queued.handlers.get("agent_settled")!({ type: "agent_settled", aborted: false }, queued.ctx);
+    queued.ctx.hasPendingMessages = () => true;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(queued.calls).toEqual([]);
+  });
+
+  it("does nothing once the session has shut down", async () => {
+    const { handlers, ctx, calls } = setup();
+    handlers.get("agent_settled")!({ type: "agent_settled", aborted: false }, ctx);
+    handlers.get("session_shutdown")!({ type: "session_shutdown" }, ctx);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(calls).toEqual([]);
+  });
+
+  it("skips a first message larger than what pi keeps", async () => {
+    const entries: Entry[] = [
+      { id: "u0", type: "message", message: { role: "user", content: "x".repeat(240_000) } },
+      {
+        id: "a0",
+        type: "message",
+        message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" },
+      },
+    ];
+    const { calls, statusLog, settle } = setup({ entries, settings: {} });
+    await settle();
+    expect(calls).toEqual([]);
+    expect(statusLog).toEqual([]);
+  });
+
+  it("skips a branch that ends in a compaction", async () => {
+    const entries = branch(3);
+    entries.push({ id: "c1", type: "compaction" } as unknown as Entry);
+    const { calls, settle } = setup({ entries });
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it("does not count its own compaction as pi's", async () => {
     const { handlers, ctx, calls, settle } = setup();
-    settle();
+    await settle();
     handlers.get("session_before_compact")!(
       { type: "session_before_compact", reason: "manual" },
       ctx,
     );
     calls[0]!.onComplete!();
-    settle();
+    await settle();
     expect(calls).toHaveLength(2);
   });
 
-  it("tries again after a failure only once a later compaction exists", () => {
+  it("tries again after a failure only once a later compaction exists", async () => {
     const { calls, statusLog, settle, entries } = setup();
-    settle();
+    await settle();
     calls[0]!.onError!(new Error("Compaction failed: provider down"));
     expect(statusLog.at(-1)).toEqual([COMPACTION_STATUS, undefined]);
-    settle();
+    await settle();
     expect(calls).toHaveLength(1);
     entries.push({ id: "c1", type: "compaction" } as unknown as Entry);
     entries.push(...branch(3).map((entry, i) => ({ ...entry, id: `n${i}` }) as Entry));
-    settle();
+    await settle();
     expect(calls).toHaveLength(2);
   });
 
