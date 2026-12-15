@@ -1,5 +1,6 @@
 import {
   Brain,
+  CircleAlert,
   CircleDollarSign,
   CircleSlash,
   Copy,
@@ -32,6 +33,7 @@ import { readAloud } from "../lib/read-aloud";
 import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { answerMarkdown, foldsSteps as foldsToolSteps } from "../lib/transcript-search";
 import { getLocale, t } from "../lib/i18n";
+import { ContextEditMark } from "./ContextEditMark";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { ToolCard } from "./ToolCard";
 
@@ -149,10 +151,15 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
           }
           return <ToolCardBoundary key={block.id || i} tool={block} stopped={stopped} />;
         })}
-        {item.error ? (
+        {item.error && item.contextEdit === "removed" ? (
+          <RemovedFailure error={item.error} />
+        ) : item.error ? (
           <Bubble variant="destructive" className="my-2 max-w-full">
             <BubbleContent data-find-text>{item.error}</BubbleContent>
           </Bubble>
+        ) : null}
+        {item.contextEdit && !(item.error && item.contextEdit === "removed") ? (
+          <ContextEditMark edit={item.contextEdit} />
         ) : null}
         {stopLabel ? (
           <div className="flex items-center gap-1.5 text-micro text-faint">
@@ -234,6 +241,37 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
         ) : null}
       </MessageContent>
     </Message>
+  );
+}
+
+/**
+ * A failed reply that pi removed from the model context, for example before
+ * it compacted and retried after a context overflow or before an automatic
+ * retry. It is history, not the current error, so it is folded.
+ */
+function RemovedFailure({ error }: { error: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Trace className="my-0.5" data-removed-failure>
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
+        <TraceCollapsibleTrigger className="text-faint hover:text-subtle [&_svg]:size-3">
+          <TraceLine className="gap-1.5 text-micro text-faint">
+            <TraceIcon>
+              <CircleAlert className="size-3" />
+            </TraceIcon>
+            <TraceTitle>{t("Failed reply, removed from context")}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent className="pt-1 text-label leading-5">
+          <p data-find-text className="whitespace-pre-wrap">
+            {error}
+          </p>
+          <p className="mt-1 text-micro text-faint">
+            {t("pi no longer sends this reply to the model. It stays in the session file.")}
+          </p>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
   );
 }
 

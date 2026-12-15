@@ -297,7 +297,7 @@ Markdown with its official code (Shiki), KaTeX math, CJK, and Mermaid plugins.
 Markdown renderer is a lazy chunk (1.75 MB, 580 KB gzip) with a 634 KB main
 chunk (198 KB gzip). Production builds omit source maps. The transcript is
 memoized per row and virtualized; streaming Markdown renders at most once
-per frame, and a delta renders only the transcript (ADR-035).
+per frame, and a delta renders only the transcript (ADR-036).
 
 **Alternatives.** Radix plus a second primitive layer (rejected: two design
 systems); hand-rolled Markdown (rejected: table/math/diagram/code maintenance);
@@ -1565,7 +1565,59 @@ in the model picker).
 
 ---
 
-## ADR-035 — Pace streamed text on the display side
+## ADR-035 — Context overflow and compaction outcomes in the chat
+
+**Context.** After a context overflow the chat looked stuck (#302). pi
+recovers from an overflow it recognises by itself: it removes the failed
+reply from the model context with a `context_edit` entry, compacts with
+`compaction_start.reason` "overflow", and retries once; a second overflow
+ends with `compaction_end.errorMessage`. The page cleared its error banner
+only when a new run started, so a successful compaction left the old error
+in place, a manual compaction never refreshed the context size (pi sends no
+`agent_settled` after it), and the banner's only button closed the session.
+pi decides what counts as an overflow with provider-specific patterns in
+`pi-ai`; a gateway that rewrites the provider's message is not recognised.
+
+**Decision.** The page tracks where a banner error came from (`errorSource`:
+a failed reply, an overflow pi could not recover from, or a failed
+compaction). It learns that an error is an overflow only from pi's
+structured fields, `compaction_start.reason` and `compaction_end.reason`;
+it does not copy pi's patterns. A successful compaction clears an error
+from those sources and marks the context size unknown until pi reports one.
+For those errors the banner offers Compact context, unless pi said there is
+nothing to compact, and Dismiss; errors from starting pi, the bridge, or an
+extension keep Close. pi's compaction messages are mapped to copy that says
+what to do next, and unknown messages are shown as is. `sessions.Read`
+passes `context_edit` entries with their target and raw replacement; the
+page marks each target with the latest edit on the loaded branch, and folds
+a failed reply pi removed. During a run the edit targets an entry the page
+holds under a live id, so the page reads the newest page again once pi
+settles; it drops that read if the history changed meanwhile and tries
+after the next run. A manual compaction that pi refuses (`pi compact: …`)
+is reported by pi's `compaction_end`, so it shows no toast; a compaction
+that passes the deadline of Go's `Manager.Compact` shows a toast that pi may still
+finish.
+
+**Consequences.** An overflow pi recognises reads as a short compaction row
+with its reason and, if the retry also fails, one actionable banner. An
+overflow pi does not recognise still looks like any failed reply, so the
+banner offers Compact context for every failed reply, which costs a model
+call for errors that compaction cannot fix. The marks are generic, so a
+later message deletion through `context_edit` (#300) shows the same way. A
+failed reply rejected before it streamed has no content and still has no
+transcript row. The banner has no "compact and retry": pi already retries
+once after its own overflow compaction, and its RPC has no command that
+continues a turn; a client retry would send the prompt again and put a
+second copy of the user message in the context. After compacting, the user
+sends the next message.
+
+**Alternatives.** Copy pi's overflow patterns into the page (two lists that
+drift, and the page would still miss what pi misses); resend the last
+prompt after a compaction (duplicates the user message); keep the error
+until the next run (the bug); keep live ids and resolve the edit's target
+through `get_entries` (reads every entry of the session for each edit).
+
+## ADR-036 — Pace streamed text on the display side
 
 **Context.** Some providers send a reply in chunks every few hundred
 milliseconds, and a chunk appeared all at once (#301). Before #301 every

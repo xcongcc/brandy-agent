@@ -1,5 +1,6 @@
 import type { ContextBreakdown, Cursor, Entry, Model } from "../mygo";
 import { APPROVAL_ENTRY } from "../lib/approval";
+import { COMPACTION_ABORTED } from "../lib/compaction-notices";
 import type { PermissionPolicy } from "../lib/types";
 import { oneLineTitle, userText } from "../lib/session-title";
 import {
@@ -27,6 +28,23 @@ export const LIVE_ENTRY_PREFIX = "live-";
 const RETRY_CANCELLED = "Retry cancelled";
 
 export type SessionStatus = "loading" | "ready" | "error" | "exited";
+
+export type ErrorSource = "reply" | "overflow" | "compaction";
+
+/** Errors that a successful compaction makes stale. */
+function clearedByCompaction(cur: ChatSession): Pick<ChatSession, "error" | "errorSource"> {
+  return cur.errorSource ? { error: undefined, errorSource: undefined } : {};
+}
+
+/**
+ * After a compaction pi reports no context size until the next reply
+ * (get_session_stats contextUsage.tokens and percent are null), so the old
+ * size is dropped instead of shown as current.
+ */
+export function withUnknownContextUsage(stats: SessionStats | undefined): SessionStats | undefined {
+  if (!stats?.contextUsage) return stats;
+  return { ...stats, contextUsage: { ...stats.contextUsage, tokens: null, percent: null } };
+}
 
 export type ChatSession = {
   key: string;
@@ -66,8 +84,25 @@ export type ChatSession = {
   // Sticky for the lifetime of the open chat, even if its first prompt fails.
   hasSubmitted?: boolean;
   compacting: boolean;
+  /**
+   * Why pi is compacting: pi's compaction_start reason ("manual",
+   * "threshold", or "overflow"; another value is shown as is).
+   */
+  compactionReason?: string;
   status: SessionStatus;
   error?: string;
+  /**
+   * Where `error` came from, when the chat can act on it: a failed reply,
+   * an overflow pi could not recover from, or a failed compaction. Errors
+   * from starting pi, the bridge, or an extension have none.
+   */
+  errorSource?: ErrorSource;
+  /**
+   * The history holds a live entry that a context_edit from pi targets by
+   * its file id. The store reads the newest page again once pi settles, so
+   * the edit applies to the entry as written.
+   */
+  rereadAfterRun?: boolean;
   model?: Model | null;
   models: Model[];
   thinking?: string;
@@ -121,7 +156,11 @@ export function reduceExit(cur: ChatSession, error?: string): ChatSession {
     queues: { steering: [], followUp: [] },
     retry: undefined,
     retryCancelling: undefined,
+    compacting: false,
+    compactionReason: undefined,
     error: error || cur.error,
+    // An exited pi cannot compact, so the banner offers Close instead.
+    errorSource: undefined,
   };
 }
 
@@ -166,7 +205,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
   switch (event.type) {
     case "agent_start":
     case "turn_start":
-      return { ...cur, streaming: true, error: undefined };
+      return { ...cur, streaming: true, error: undefined, errorSource: undefined };
     case "agent_settled":
       return { ...cur, streaming: false, retry: undefined, retryCancelling: undefined };
     case "message_start": {
@@ -214,7 +253,9 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
                 cost: usage.cost?.total ?? 0,
               }
             : cur.stats,
-          error: msg.stopReason === "error" ? (msg.errorMessage ?? "model error") : cur.error,
+          ...(msg.stopReason === "error"
+            ? { error: msg.errorMessage ?? "model error", errorSource: "reply" as const }
+            : {}),
         };
       }
       if (msg.role === "user") {
@@ -339,6 +380,16 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
     case "entry_appended": {
       const entry = event.entry;
       if (!entry) return cur;
+      if (entry.type === "context_edit") {
+        if (!entry.targetId || cur.entries.some((item) => item.id === entry.id)) return cur;
+        // Entries of this run carry live ids until the file is read again.
+        const known = cur.entries.some((item) => item.id === entry.targetId);
+        return {
+          ...cur,
+          entries: [...cur.entries, entry],
+          rereadAfterRun: known ? cur.rereadAfterRun : true,
+        };
+      }
       // Auto approvals: kept for the tool card badge, never shown as a row.
       if (entry.type === "custom" && entry.customType === APPROVAL_ENTRY) {
         if (cur.entries.some((item) => item.id === entry.id)) return cur;
@@ -364,7 +415,16 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
     case "thinking_level_changed":
       return { ...cur, thinking: event.level };
     case "compaction_start":
-      return { ...cur, compacting: true };
+      return {
+        ...cur,
+        compacting: true,
+        compactionReason: event.reason || undefined,
+        // pi recognised the failed reply as a context overflow and recovers
+        // from it; the compaction row says so while it runs.
+        ...(event.reason === "overflow" && cur.errorSource === "reply"
+          ? { error: undefined, errorSource: undefined }
+          : {}),
+      };
     case "compaction_end": {
       if (event.result) {
         const entry: Entry = {
@@ -374,12 +434,27 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
           tokensBefore: event.result.tokensBefore,
           firstKeptEntryId: event.result.firstKeptEntryId,
         };
-        return { ...cur, compacting: false, entries: [...cur.entries, entry] };
+        return {
+          ...cur,
+          compacting: false,
+          compactionReason: undefined,
+          entries: [...cur.entries, entry],
+          stats: withUnknownContextUsage(cur.stats),
+          ...clearedByCompaction(cur),
+        };
       }
+      const error = event.errorMessage || (event.aborted ? COMPACTION_ABORTED : undefined);
       return {
         ...cur,
         compacting: false,
-        error: event.errorMessage || (event.aborted ? "compaction aborted" : cur.error),
+        compactionReason: undefined,
+        ...(error
+          ? {
+              error,
+              errorSource:
+                event.reason === "overflow" ? ("overflow" as const) : ("compaction" as const),
+            }
+          : {}),
       };
     }
     case "auto_retry_start":
@@ -387,7 +462,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         ...cur,
         // The retry row shows the model error while pi retries; any other
         // error stays in the banner.
-        error: cur.error === event.errorMessage ? undefined : cur.error,
+        ...(cur.error === event.errorMessage ? { error: undefined, errorSource: undefined } : {}),
         // A cancel applies to one wait. A new attempt that fails again is
         // reported even if an earlier Stop retrying came too late.
         retryCancelling: undefined,
@@ -406,13 +481,18 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         ...cur,
         retry: undefined,
         retryCancelling: undefined,
-        error: event.success || cancelled ? undefined : (event.finalError ?? cur.error),
+        ...(event.success || cancelled
+          ? { error: undefined, errorSource: undefined }
+          : event.finalError
+            ? { error: event.finalError, errorSource: "reply" as const }
+            : {}),
       };
     }
     case "extension_error":
       return {
         ...cur,
         error: `${event.extensionPath ?? "extension"}: ${event.error ?? "error"}`,
+        errorSource: undefined,
       };
     default:
       return cur;

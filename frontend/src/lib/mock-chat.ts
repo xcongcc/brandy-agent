@@ -36,7 +36,16 @@ const mockSessions = new Map<string, MockSession>([
 ]);
 const mockPaths = new Map<string, string>();
 const mockLeaves = new Map<string, string>();
+// Entries a preview wrote to a session file after the fixture, by path.
+const mockAppended = new Map<string, Entry[]>();
 let nextSession = 0;
+
+/** Appends entries to an open mock session's file, as pi writes them. */
+export function mockAppendEntries(id: string, entries: Entry[]): void {
+  const path = mockSessionPath(id);
+  if (!path) return;
+  mockAppended.set(path, [...(mockAppended.get(path) ?? []), ...entries]);
+}
 
 function sessionAt(path: string): MockSession {
   const session = mockSessions.get(path);
@@ -57,11 +66,15 @@ export function mockRenameSession(id: string, title: string): void {
 
 export function mockDeleteSession(path: string): void {
   mockSessions.delete(path);
+  mockAppended.delete(path);
 }
 
 export function mockCloseSession(id: string): void {
   const path = mockSessionPath(id);
-  if (path && mockSessions.get(path)?.visibility === "live") mockSessions.delete(path);
+  if (path && mockSessions.get(path)?.visibility === "live") {
+    mockSessions.delete(path);
+    mockAppended.delete(path);
+  }
   mockPaths.delete(id);
   mockLeaves.delete(id);
 }
@@ -284,13 +297,15 @@ function mockTranscript(path: string): Transcript {
       } satisfies AgentMessage,
     },
   ];
+  const appended = mockAppended.get(path) ?? [];
+  entries.push(...appended);
   return {
     path,
     id: summary.id,
     cwd: summary.cwd,
     name: summary.title,
     firstMessage: oneLineTitle(FIRST_PROMPT),
-    leafId: "a3",
+    leafId: appended.at(-1)?.id ?? "a3",
     entries,
     // The mock session has earlier pages; the offset counts them down.
     earlier: { before: "u1", offset: EARLIER_PAGES, header: summary.id },

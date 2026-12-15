@@ -73,7 +73,7 @@ function MarkdownText({
   crashCheck("markdown");
   // A streamed reply is revealed at most once per frame and at an even pace,
   // so a bursty provider does not jump, and the whole text shows as soon as
-  // the block stops streaming (ADR-035). The reveal renders synchronously: a
+  // the block stops streaming (ADR-036). The reveal renders synchronously: a
   // deferred render would restart on every frame and could fall behind for
   // seconds once one render nears a frame.
   const value = useStreamReveal(text, Boolean(streaming));

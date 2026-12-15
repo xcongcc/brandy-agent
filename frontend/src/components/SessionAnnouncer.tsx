@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { compactionReasonText } from "../lib/compaction-notices";
 import { t } from "../lib/i18n";
 import type { ExtensionDialog } from "../lib/pi-types";
 import { requestAnnouncement } from "./DialogDock";
@@ -14,12 +15,17 @@ type Props = {
   streaming: boolean;
   /** The session reports an error or its pi stopped. */
   failed: boolean;
+  /** pi is compacting the context. */
+  compacting?: boolean;
+  /** pi's compaction_start reason, read with the start of a compaction. */
+  compactionReason?: string;
 };
 
 /**
  * The one polite status region for the active session. It stays mounted in the
  * dock slot, so screen readers already watch it, and announces a transition:
- * a new request, a plan that is ready, or the end of a run (`streaming` going
+ * a new request, a plan that is ready, the start of a compaction with its
+ * reason, or the end of a run (`streaming` going
  * from true to false in the same session). Opening or switching chats
  * announces nothing, and streaming text is never announced.
  *
@@ -27,19 +33,31 @@ type Props = {
  * a repeated message is read again; messages in the same frame are joined, so
  * none overwrites another.
  */
-export function SessionAnnouncer({ sessionKey, request, plan, streaming, failed }: Props) {
+export function SessionAnnouncer({
+  sessionKey,
+  request,
+  plan,
+  streaming,
+  failed,
+  compacting = false,
+  compactionReason,
+}: Props) {
   const region = useRef<HTMLSpanElement>(null);
   const queue = useRef<string[]>([]);
   const frame = useRef(0);
-  const last = useRef({ sessionKey, requestId: request?.id, plan, streaming });
+  const last = useRef({ sessionKey, requestId: request?.id, plan, streaming, compacting });
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   useEffect(() => {
     const prev = last.current;
-    last.current = { sessionKey, requestId: request?.id, plan, streaming };
+    last.current = { sessionKey, requestId: request?.id, plan, streaming, compacting };
     if (prev.sessionKey !== sessionKey) return;
     const messages: string[] = [];
+    if (compacting && !prev.compacting) {
+      // Each reason's text already says that pi is compacting.
+      messages.push(compactionReasonText(compactionReason) || t("Compacting context"));
+    }
     if (prev.streaming && !streaming)
       messages.push(failed ? t("Run failed") : t("Response finished"));
     if (plan && plan !== prev.plan) messages.push(t("Plan ready"));
@@ -54,7 +72,7 @@ export function SessionAnnouncer({ sessionKey, request, plan, streaming, failed 
       el.textContent = queue.current.join(" ");
       queue.current = [];
     });
-  }, [sessionKey, request, plan, streaming, failed]);
+  }, [sessionKey, request, plan, streaming, failed, compacting, compactionReason]);
 
   return <span ref={region} role="status" className="sr-only" data-session-announcer />;
 }

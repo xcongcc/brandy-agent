@@ -114,6 +114,23 @@ it("announces a ready plan and the end of a run, on the transition only", async 
   log.stop();
 });
 
+it("announces the start of a compaction with pi's reason, once", async () => {
+  current = idle;
+  render({});
+  render({ compacting: true, compactionReason: "threshold" });
+  await nextFrame();
+  expect(region().textContent).toBe("The context is nearly full; pi is compacting it");
+  const log = record();
+  render({ compacting: true, compactionReason: "threshold" });
+  render({ compacting: false, compactionReason: undefined });
+  await nextFrame();
+  expect(log.texts).toEqual([]);
+  render({ compacting: true, compactionReason: undefined });
+  await nextFrame();
+  expect(region().textContent).toBe("Compacting context");
+  log.stop();
+});
+
 it("ignores a run that ends across a session switch", async () => {
   current = idle;
   render({ sessionKey: "s1", streaming: true });

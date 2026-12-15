@@ -732,6 +732,7 @@ export const mockPrepareThinkingOff = (): Promise<ThinkingOffResult> =>
   new Promise((resolve) => setTimeout(() => resolve({ status: "ready" }), 1500));
 export const mockMenuCommand = (): void => {};
 export {
+  mockAppendEntries,
   mockCloseSession,
   mockDeleteSession,
   mockDiff,

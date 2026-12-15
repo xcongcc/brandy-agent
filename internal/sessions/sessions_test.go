@@ -112,6 +112,63 @@ func TestCustomMessageKeepsMetadata(t *testing.T) {
 	}
 }
 
+// pi's context_edit entries reach the page with their target and raw
+// replacement; an edit on another branch does not.
+func TestReadContextEdits(t *testing.T) {
+	cwd := t.TempDir()
+	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "sess-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		msg("a", "", "user", "read the big file"),
+		{
+			"type": "message", "id": "b", "parentId": "a", "timestamp": "2026-01-01T00:00:01Z",
+			"message": map[string]any{
+				"role": "assistant", "content": []any{}, "stopReason": "error",
+				"errorMessage": "prompt is too long: 213462 tokens > 200000 maximum", "timestamp": 2,
+			},
+		},
+		{"type": "context_edit", "id": "x", "parentId": "b", "timestamp": "2026-01-01T00:00:02Z", "targetId": "a", "replacement": nil},
+		{"type": "context_edit", "id": "c", "parentId": "b", "timestamp": "2026-01-01T00:00:02Z", "targetId": "b", "replacement": nil},
+		{
+			"type": "context_edit", "id": "d", "parentId": "c", "timestamp": "2026-01-01T00:00:03Z", "targetId": "a",
+			"replacement": map[string]any{"content": "shorter"},
+		},
+		{"type": "context_edit", "id": "e", "parentId": "d", "timestamp": "2026-01-01T00:00:04Z", "targetId": ""},
+		{
+			"type": "compaction", "id": "f", "parentId": "e", "timestamp": "2026-01-01T00:00:05Z",
+			"summary": "summary", "firstKeptEntryId": "a", "tokensBefore": 1000,
+		},
+	}, cwd)
+	tr, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range tr.Entries {
+		if e.Type != "context_edit" {
+			continue
+		}
+		got = append(got, e.ID+">"+e.TargetID+"="+string(e.Replacement))
+	}
+	want := []string{`c>b=null`, `d>a={"content":"shorter"}`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("context edits = %q, want %q", got, want)
+	}
+	data, err := json.Marshal(tr.Entries[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"targetId":"b","replacement":null`) {
+		t.Fatalf("encoded edit = %s", data)
+	}
+	data, err = json.Marshal(tr.Entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "replacement") || strings.Contains(string(data), "targetId") {
+		t.Fatalf("encoded message carries edit fields: %s", data)
+	}
+}
+
 // System messages patch the prompt; a compaction's snapshot replaces what
 // came before it, as in pi's context.
 func TestContextBreakdownMergesSystemPrompt(t *testing.T) {

@@ -63,7 +63,11 @@ type Summary struct {
 	listedSize  int64
 }
 
-// Entry is one displayable entry on the active branch.
+// Entry is one displayable entry on the active branch. A context_edit entry
+// carries TargetID and Replacement: pi's latest edit of a target on the branch
+// decides what the model sees of it, and a null Replacement removes the
+// target from model context. The target itself is unchanged, so the page
+// still shows it; the frontend marks it.
 type Entry struct {
 	ID               string        `json:"id"`
 	ParentID         string        `json:"parentId,omitempty"`
@@ -78,6 +82,8 @@ type Entry struct {
 	Usage            jsonx.RawJSON `json:"usage,omitempty"`
 	FirstKeptEntryID string        `json:"firstKeptEntryId,omitempty"`
 	FromID           string        `json:"fromId,omitempty"`
+	TargetID         string        `json:"targetId,omitempty"`
+	Replacement      jsonx.RawJSON `json:"replacement,omitempty"`
 }
 
 // Transcript is the newest page of a session's active branch, oldest first;
@@ -1148,6 +1154,18 @@ func displayEntryForPage(re rawEntry, page *pageMessage) (Entry, bool) {
 		_ = json.Unmarshal(re.Raw, &c)
 		e.Summary = c.Summary
 		e.FromID = c.FromID
+		return e, true
+	case "context_edit":
+		var c struct {
+			TargetID    string          `json:"targetId"`
+			Replacement json.RawMessage `json:"replacement"`
+		}
+		// pi's appendContextEdit always writes replacement, null or an object.
+		if json.Unmarshal(re.Raw, &c) != nil || c.TargetID == "" || len(c.Replacement) == 0 {
+			return Entry{}, false
+		}
+		e.TargetID = c.TargetID
+		e.Replacement = jsonx.RawJSON(c.Replacement)
 		return e, true
 	case "custom":
 		var c struct {

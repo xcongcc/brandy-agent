@@ -1233,5 +1233,5 @@ and in a development build with React commits counted, 216 batches showed
 the text change 7 times.
 **Rule.** Do not defer a render that the next stream update will interrupt.
 Streamed text is revealed by a frame loop that renders synchronously at most
-once per frame (`lib/stream-reveal.ts`, ADR-035), so a slow render lowers
+once per frame (`lib/stream-reveal.ts`, ADR-036), so a slow render lowers
 the frame rate instead of stopping the text.

@@ -81,7 +81,7 @@ Motion:
 
 - Fast 120 ms, base 160 ms, slow 200 ms, ease-out for panels and popovers.
 - A blinking cursor while text streams. No bouncing.
-- Streamed text is revealed a few characters per frame at about the speed it arrives, so a provider that sends large chunks does not make the reply jump. The shown text stays at most about 250 ms behind what arrived, and the rest appears at once when the text block ends (the reply finishes or a tool call follows). Tool cards, requests, and read-aloud do not wait for it (`lib/stream-reveal.ts`, ADR-035).
+- Streamed text is revealed a few characters per frame at about the speed it arrives, so a provider that sends large chunks does not make the reply jump. The shown text stays at most about 250 ms behind what arrived, and the rest appears at once when the text block ends (the reply finishes or a tool call follows). Tool cards, requests, and read-aloud do not wait for it (`lib/stream-reveal.ts`, ADR-036).
 - While the reader follows the latest output, the transcript glides to new lines, one scroll step per frame, instead of jumping by a line. A gap taller than the transcript is closed at once (`lib/transcript-viewport.ts`).
 - Respect `prefers-reduced-motion`. With it, streamed text shows as it arrives and following the latest output jumps.
 
@@ -123,7 +123,8 @@ Icons:
 - Thinking blocks are collapsed and quiet; the title shows the approximate assistant message duration. Intermediate text that belongs to a tool step folds into the thinking row, so the last answer reads alone. A stopped run shows the stop reason.
 - Question cards page one question at a time when the tool asks more than one.
 - Message footers show local time. In an assistant footer the time comes first, so the hidden Copy and usage details, which keep their width, sit to its right instead of leaving a gap before it. Footer actions and the assistant model, token, cost, and duration details appear when the pointer is over the message or focus is inside it, so Tab reaches them. Both roles have Copy, with a toast for success and failure: a user message copies its text, an assistant message the Markdown source of its answer. The buttons show "Copy" and are named "Copy message" and "Copy reply", so the button list tells them apart and the name still contains the visible label. A streaming message and one folded into tool steps have no Copy.
-- Compaction and branch summaries appear as separators, not messages.
+- Compaction and branch summaries appear as separators, not messages. A message pi removed from the model context keeps its place with a muted "Removed from context" mark; a failed reply pi removed folds into one muted line that opens to the error.
+- While pi compacts, the row above the composer says why: as requested, the context is nearly full, or the last request did not fit and pi will try again.
 - The code block, table, image, and Mermaid controls from streamdown take their labels from `t()` (`translations` in `Markdown.tsx`), so "Copy code" and "Download file" follow the app language.
 - The scroll position is respected. New tokens do not pull a reader who scrolled up. A "scroll to latest" button appears when needed.
 - Long sessions use TanStack Virtual. Rows measure themselves.
@@ -167,7 +168,8 @@ Icons:
 - The empty page explains what brandy is and offers three concrete starts.
 - A missing pi shows a banner with Locate pi and Install guide.
 - No model shows a banner with Connect.
-- A session error shows a dismissible banner with the message.
+- A session error shows a banner with the message. An error from a reply or a compaction offers Compact context, where compacting can help, and Dismiss, which hides the banner and keeps the chat; it says what to do next for pi's compaction outcomes. Other errors, and any error once pi has exited, offer Close, which closes the session. Focus never falls to `body` from the banner: Compact context moves it to the composer before the button is disabled for the compaction, and Dismiss, or an error cleared while the banner holds focus, returns it to the composer.
+- A custom model row without a context window says that pi assumes 128,000 tokens and that a smaller real limit makes automatic compaction start too late.
 - An exited session stays visible with its last content.
 - A render error replaces only the failing region (see [architecture](architecture.md#render-errors)). The fallback says what could not be shown and offers a way back; render errors never use toasts.
   - Retry (most regions): "Could not display this message" or "This part of the window hit an error." with Try again and Copy details. A Markdown block falls back to its plain text. The approval dock adds Cancel request.
@@ -180,7 +182,7 @@ Icons:
 - When a surface that holds focus leaves (a request, the plan card, a panel), focus moves to a defined place instead of falling to the page: the next request, the composer, or the panel's top-bar toggle (`lib/focus-return.ts`). Fork from here moves focus to the composer of the new session. Explicitly creating a chat (including a companion) or selecting a chat in the sidebar, including the current chat, focuses its enabled composer at the end of the draft. A loading session waits for its live key. A failed or canceled start, another focus choice, or an interaction that owns focus cancels the handoff; background updates and automatic restore do not initiate it.
 - A panel that opens over the transcript focuses its current item: the open chat in the sidebar, the selected tab in the right panel. Closing it with focus inside, or clicking the scrim, returns focus to its top-bar toggle; a choice in the overlay sidebar that closes it moves focus to the composer. For an explicit chat choice, the toggle is the fallback while the composer is unavailable or the handoff is canceled. A docked panel does not move focus when it opens.
 - A dialog focuses its first field through `initialFocus`, not `autoFocus`, so Esc returns focus to the control that opened it (P-092).
-- One polite status region, `SessionAnnouncer`, announces the active session: a new request ("Approval needed: Allow bash?", or the request's heading and question), "Plan ready", and the end of a run ("Response finished", or "Run failed" when the session reports an error). The run end comes from the session's streaming state going from on to off in the same chat; opening or switching chats announces nothing, and streaming text is never live. Each announcement clears the region and then sets it, so a repeated message is read again, and messages in the same frame are joined.
+- One polite status region, `SessionAnnouncer`, announces the active session: a new request ("Approval needed: Allow bash?", or the request's heading and question), "Plan ready", the start of a compaction with its reason ("The context is nearly full; pi is compacting it"; the compaction row above the composer is not live), and the end of a run ("Response finished", or "Run failed" when the session reports an error). The run end comes from the session's streaming state going from on to off in the same chat; opening or switching chats announces nothing, and streaming text is never live. Each announcement clears the region and then sets it, so a repeated message is read again, and messages in the same frame are joined.
 
 ## Keyboard
 

@@ -23,6 +23,7 @@ import {
   reduceEvent,
   reduceExit,
   updateLive,
+  withUnknownContextUsage,
   type ChatSession,
 } from "./session-reducer";
 
@@ -32,6 +33,19 @@ export type { ChatSession, SessionStatus } from "./session-reducer";
 // internal/sessions.
 const LEAF_NOT_FOUND = "session leaf is not in the session file";
 const HISTORY_CHANGED = "session history changed";
+
+// How Go reports a failed compact command (internal/agent): pi's
+// success:false answer is an ErrCommand, "pi compact: <message>", and the
+// command deadline reads "pi compact timed out after <timeout>: ...".
+const COMPACT_REJECTED = "pi compact: ";
+const COMPACT_TIMED_OUT = "pi compact timed out";
+
+/**
+ * How a manual compaction ended. "reported": pi refused or failed it and
+ * sent compaction_end with the reason, which the chat shows. "timeout": the
+ * command deadline passed; pi may still finish and send compaction_end.
+ */
+export type CompactOutcome = "compacted" | "reported" | "timeout" | "no-session";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -71,6 +85,14 @@ type Store = {
   takeQueue: (key: string) => Promise<void>;
   /** Cancels pi's pending automatic retry. */
   abortRetry: (key: string) => Promise<void>;
+  /**
+   * Compacts the context. Success clears a reply or compaction error and
+   * refreshes the stats, since pi sends no agent_settled after a manual
+   * compaction. Other failures than the outcomes reject.
+   */
+  compact: (key: string) => Promise<CompactOutcome>;
+  /** Hides the session's error banner; the session stays open. */
+  dismissError: (key: string) => void;
   setDraft: (key: string, draft: string) => void;
   addAttachment: (key: string, attachment: Attachment) => void;
   removeAttachment: (key: string, id: string) => void;
@@ -637,6 +659,46 @@ export const useChat = create<Store>((set, get) => ({
     await takeQueued(key, s.appId);
   },
 
+  async compact(key) {
+    const s = get().sessions[key];
+    const appId = s?.appId;
+    if (!appId) return "no-session";
+    try {
+      await api.compactSession(appId);
+    } catch (err) {
+      const text = errorText(err);
+      if (text.startsWith(COMPACT_REJECTED)) return "reported";
+      if (text.startsWith(COMPACT_TIMED_OUT)) return "timeout";
+      throw err;
+    }
+    set((state) => {
+      const cur = state.sessions[key];
+      if (cur?.appId !== appId) return state;
+      const cleared = cur.errorSource ? { error: undefined, errorSource: undefined } : {};
+      return {
+        sessions: {
+          ...state.sessions,
+          [key]: { ...cur, ...cleared, stats: withUnknownContextUsage(cur.stats) },
+        },
+      };
+    });
+    void refreshStats(set, key, appId);
+    return "compacted";
+  },
+
+  dismissError(key) {
+    set((state) => {
+      const cur = state.sessions[key];
+      if (!cur?.error) return state;
+      return {
+        sessions: {
+          ...state.sessions,
+          [key]: { ...cur, error: undefined, errorSource: undefined },
+        },
+      };
+    });
+  },
+
   async abortRetry(key) {
     const s = get().sessions[key];
     // pi's abort_retry only cancels the wait before an attempt; once the
@@ -1048,7 +1110,10 @@ export const useChat = create<Store>((set, get) => ({
     }
     if (ev.kind === "error") {
       set((s) => ({
-        sessions: { ...s.sessions, [key]: { ...cur, error: ev.error || "pi error" } },
+        sessions: {
+          ...s.sessions,
+          [key]: { ...cur, error: ev.error || "pi error", errorSource: undefined },
+        },
       }));
       return;
     }
@@ -1058,6 +1123,11 @@ export const useChat = create<Store>((set, get) => ({
     // An event that changes nothing must not notify subscribers.
     if (next !== cur) set((s) => ({ sessions: { ...s.sessions, [key]: next } }));
     if (event.type === "agent_settled" && cur.appId) {
+      void refreshStats(set, key, cur.appId);
+      if (next.rereadAfterRun) void rereadAfterRun(key);
+    }
+    // A manual compaction sends no agent_settled; an automatic one does later.
+    if (event.type === "compaction_end" && event.result && cur.appId) {
       void refreshStats(set, key, cur.appId);
     }
   },
@@ -1380,6 +1450,47 @@ function closeLateStart(appId: string) {
   droppedEarly.delete(appId);
   useChat.setState((state) => ({ orphan: withoutOrphan(state.orphan, appId) }));
   void api.closeSession(appId).catch(() => {});
+}
+
+/**
+ * Reads the newest page again after a run in which pi edited the context of
+ * an entry the page only has under a live id. The read is dropped when the
+ * history changed while it ran, and the next settle reads again.
+ */
+async function rereadAfterRun(key: string) {
+  const s = useChat.getState().sessions[key];
+  if (!s?.path) return;
+  const { path, entries } = s;
+  const read = trackRead(key);
+  let tr: Transcript;
+  try {
+    // pi appends on the active branch, so the file's last entry is the leaf.
+    tr = await api.readSessionAt(path, "", read.signal);
+  } catch (error) {
+    if (!read.signal.aborted) {
+      console.warn(`[context-edit] could not read ${path} again: ${errorText(error)}`);
+    }
+    return;
+  } finally {
+    untrackRead(key, read);
+  }
+  useChat.setState((state) => {
+    const cur = state.sessions[key];
+    if (!cur || cur.path !== path || read.signal.aborted) return state;
+    if (cur.entries !== entries) return state;
+    invalidateContext(key);
+    return {
+      sessions: {
+        ...state.sessions,
+        [key]: {
+          ...cur,
+          ...withNewestPage(cur, tr),
+          context: tr.context,
+          rereadAfterRun: undefined,
+        },
+      },
+    };
+  });
 }
 
 function refreshStats(

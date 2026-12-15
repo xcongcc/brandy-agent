@@ -239,7 +239,7 @@ brandy does not wait for pi to rebuild context. When a session opens:
 
 1. Read the newest page of the active branch from the end of the pi session JSONL (ADR-031).
 2. Build the rows of that page.
-3. Show messages, tool results, compaction summaries, and branch summaries.
+3. Show messages, tool results, compaction summaries, and branch summaries. pi's `context_edit` entries pass through with their target, so the page can mark what pi removed from the model context (ADR-035).
 4. Start the pi process in parallel.
 
 Read limits:
@@ -472,7 +472,7 @@ Main techniques:
 - Lazy Markdown, code grammars, Mermaid, and KaTeX.
 - Streamdown block memo: settled Markdown blocks do not render again while the reply streams; every option passed to `Streamdown` keeps its identity across renders.
 - Narrow streaming subscriptions: the App reads session shells without the streaming message (`store/session-shell.ts`), so a delta renders only `ActiveTranscript` and the transcript (#25, #301).
-- Paced reveal: a streamed text block renders at most once per animation frame, at an even pace (`lib/stream-reveal.ts`, ADR-035).
+- Paced reveal: a streamed text block renders at most once per animation frame, at an even pace (`lib/stream-reveal.ts`, ADR-036).
 - First paint from JSONL without a full context rebuild.
 - Session summary cache.
 - Bounded search reads.

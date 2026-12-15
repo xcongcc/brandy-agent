@@ -22,6 +22,7 @@ The entries describe release contents, not whether installers have been publishe
 - Speech from a streaming service is buffered before it plays, so it no longer stutters; the voice list shows each voice by its name.
 - Smoother streaming replies: text from a provider that sends large chunks is revealed at an even pace instead of jumping, a long reply no longer stalls and then jumps, the transcript glides to new lines while you follow it, and the window around the transcript no longer redraws for every update. With reduced motion turned on, text appears as it arrives.
 - Update mygo to 0.11.1. On Windows, Ctrl+wheel no longer zooms the page; use View → Zoom In and Zoom Out, or the interface size in Settings. A crash of the packaged app is written to `crash.log` in the logs folder.
+- Fix a chat that looked stuck after a context overflow (#302): a successful compaction now clears the old error and shows the context size as unknown until the next reply, and Compact context refreshes the context size. The error banner offers Compact context and Dismiss instead of closing the chat, and explains pi's compaction outcomes (overflow recovery failed, nothing to compact, already compacted, aborted, timed out). The row above the composer says why pi is compacting. A failed reply that pi removed from the context folds into a "Failed reply, removed from context" line, and other messages pi removed or edited are marked. A custom model without a context window notes that pi assumes 128,000 tokens.
 
 ## 0.1.0
 

@@ -344,6 +344,7 @@ export const zh = {
   "Preview changed trust dialog": "预览变更后的信任对话框",
   "Preview approval dock": "预览审批面板",
   "Preview automatic retry": "预览自动重试",
+  "Preview context overflow": "预览上下文超限",
   "{count} changed": "{count} 项更改",
   "{count} files": "{count} 个文件",
   "{done}/{total} steps": "{done}/{total} 步",
@@ -675,6 +676,41 @@ export const zh = {
   "No live session to compact": "没有可压缩的活动会话",
   "No live session to rename": "没有可重命名的活动会话",
   "Compaction failed": "压缩失败",
+  "Nothing to compact yet: the conversation is too short. If one message is too large for the model, start a new chat without it or switch to a model with a larger context window.":
+    "暂时没有可压缩的内容：对话还太短。如果是某条消息对模型来说太大，请不带这条消息开始新对话，或换用上下文窗口更大的模型。",
+  "The context is already compacted. Send a message to continue, or switch to a model with a larger context window.":
+    "上下文已经压缩过。请发送消息继续，或换用上下文窗口更大的模型。",
+  "The conversation is still too long for the model after pi compacted it and tried again. Compact again, start a new chat, or switch to a model with a larger context window. For a custom model, check its context window in Settings → Models and providers.":
+    "pi 压缩上下文并重试后，对话对这个模型来说仍然太长。请再次压缩、开始新对话，或换用上下文窗口更大的模型。如果是自定义模型，请在「设置 → 模型和提供商」中检查它的上下文窗口。",
+  "The reply was cut off again after pi compacted the context and tried again. Lower the model's maximum output or switch to a model with a larger context window.":
+    "pi 压缩上下文并重试后，回答仍被截断。请调低模型的最大输出，或换用上下文窗口更大的模型。",
+  "The context overflowed and pi could not compact it: {reason}":
+    "上下文超出上限，pi 未能压缩：{reason}",
+  "Automatic compaction failed: {reason}": "自动压缩失败：{reason}",
+  "Compaction failed: {reason}": "压缩失败：{reason}",
+  "Compaction stopped. The context did not change.": "压缩已停止，上下文没有变化。",
+  "Compacting context": "正在压缩上下文",
+  "Compacting the context as requested": "正在按你的要求压缩上下文",
+  "The context is nearly full; pi is compacting it": "上下文快满了，pi 正在压缩",
+  "The last request did not fit in the context window; pi is compacting and will try again":
+    "上一次请求超出了上下文窗口，pi 正在压缩，完成后会重试",
+  "Compaction is taking longer than brandy waits for it. pi may still finish it; the chat updates when it does.":
+    "压缩用时超过了 brandy 的等待时间。pi 可能仍会完成，完成后对话会更新。",
+  "Context compacted; the size is known after the next reply":
+    "上下文已压缩，下一次回答后才能得知用量",
+  "Context used: unknown until the next reply": "已用上下文：下一次回答前未知",
+  "Without a context window, pi assumes 128,000 tokens. If the model's real limit is smaller, automatic compaction starts too late and replies fail with a context overflow.":
+    "未填写上下文窗口时，pi 按 128,000 token 处理。如果模型的实际上限更小，自动压缩会来不及触发，回答会因上下文超限而失败。",
+  Dismiss: "关闭提示",
+  "Removed from context": "已移出上下文",
+  "Edited in context": "上下文中已修改",
+  "pi no longer sends this message to the model. It stays in the session file.":
+    "pi 不再把这条消息发给模型。它仍保存在会话文件中。",
+  "pi sends an edited version of this message to the model. The original stays in the session file.":
+    "pi 把这条消息的修改版发给模型。原文仍保存在会话文件中。",
+  "Failed reply, removed from context": "失败的回答，已移出上下文",
+  "pi no longer sends this reply to the model. It stays in the session file.":
+    "pi 不再把这条回答发给模型。它仍保存在会话文件中。",
   "Branch cloned": "分支已克隆",
   "Moved to that point in the session": "已移动到会话中的该位置",
   "Moved in pi, but that point is not in the session file yet. The shown history is unchanged.":
@@ -989,6 +1025,7 @@ export const zh = {
   "{count} questions": "{count} 个问题",
   "Open a chat before previewing an approval.": "请先打开一个对话，再预览审批。",
   "Open a chat before previewing a retry.": "请先打开一个对话，再预览重试。",
+  "Open a chat before previewing a context overflow.": "请先打开一个对话，再预览上下文超限。",
   "{name} is larger than 10 MB": "{name} 超过 10 MB",
   "{name} is larger than 512 KB": "{name} 超过 512 KB",
   "{name} looks binary": "{name} 看起来是二进制文件",

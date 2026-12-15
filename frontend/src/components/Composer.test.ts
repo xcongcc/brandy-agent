@@ -60,7 +60,7 @@ async function withComposer(
     permissionMode?: PermissionPolicy;
     permissionOff?: PermissionOff;
     onPermissionMode?: (mode: PermissionPolicy) => void;
-    contextUsage?: { percent: number; tokens: number; contextWindow: number };
+    contextUsage?: { percent: number | null; tokens: number | null; contextWindow: number };
     imageInput?: string[];
     attachments?: Attachment[];
   },
@@ -153,6 +153,20 @@ describe("the context button", () => {
         const button = contextButton(container);
         expect(button.textContent).toBe("12%");
         expect(button.getAttribute("aria-label")).toBe("12% context used: 1,234 / 200,000 tokens");
+      },
+    ));
+
+  // pi reports tokens and percent as null after a compaction until the next reply.
+  it("shows the size as unknown after a compaction instead of 0%", () =>
+    withComposer(
+      { contextUsage: { percent: null, tokens: null, contextWindow: 200000 } },
+      (_input, _onSubmit, container) => {
+        const button = [...container.querySelectorAll("button")].find(
+          (b) => b.textContent === "?",
+        )!;
+        expect(button.getAttribute("aria-label")).toBe(
+          "Context used: unknown until the next reply",
+        );
       },
     ));
 });

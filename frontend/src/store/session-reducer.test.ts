@@ -195,3 +195,166 @@ describe("entries and runs the transcript fold relies on", () => {
     }
   });
 });
+
+describe("compaction and context overflow", () => {
+  const failedReply: PiEvent = {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [],
+      stopReason: "error",
+      errorMessage: "prompt is too long: 213462 tokens > 200000 maximum",
+      timestamp: 5,
+    },
+  };
+  const usage = { tokens: 190_000, contextWindow: 200_000, percent: 95 };
+  const compacted: PiEvent = {
+    type: "compaction_end",
+    reason: "manual",
+    result: { summary: "s", tokensBefore: 190_000, firstKeptEntryId: "a" },
+  };
+
+  it("marks a failed reply's error as a reply error", () => {
+    expect(reduceEvent(session(), failedReply)).toMatchObject({
+      error: "prompt is too long: 213462 tokens > 200000 maximum",
+      errorSource: "reply",
+    });
+  });
+
+  it("clears a reply error when pi starts overflow recovery and shows the reason", () => {
+    let s = reduceEvent(session(), failedReply);
+    s = reduceEvent(s, { type: "compaction_start", reason: "overflow" });
+    expect(s).toMatchObject({ compacting: true, compactionReason: "overflow" });
+    expect(s.error).toBeUndefined();
+    expect(s.errorSource).toBeUndefined();
+  });
+
+  it("keeps a reply error while a threshold compaction runs", () => {
+    let s = reduceEvent(session(), failedReply);
+    s = reduceEvent(s, { type: "compaction_start", reason: "threshold" });
+    expect(s).toMatchObject({ compactionReason: "threshold", errorSource: "reply" });
+  });
+
+  it("clears a stale reply, overflow, or compaction error after a successful compaction", () => {
+    for (const errorSource of ["reply", "overflow", "compaction"] as const) {
+      const s = reduceEvent(
+        session({ error: "old", errorSource, compacting: true, compactionReason: "manual" }),
+        compacted,
+      );
+      expect(s.error, errorSource).toBeUndefined();
+      expect(s.errorSource, errorSource).toBeUndefined();
+      expect(s.compacting).toBe(false);
+      expect(s.compactionReason).toBeUndefined();
+      expect(s.entries.at(-1)).toMatchObject({ type: "compaction", tokensBefore: 190_000 });
+    }
+  });
+
+  it("keeps an error that compaction cannot fix", () => {
+    const s = reduceEvent(session({ error: "ext.ts: boom" }), compacted);
+    expect(s.error).toBe("ext.ts: boom");
+  });
+
+  it("drops the context size after a compaction until pi reports a new one", () => {
+    const s = reduceEvent(session({ stats: { cost: 1, contextUsage: usage } }), compacted);
+    expect(s.stats).toEqual({
+      cost: 1,
+      contextUsage: { tokens: null, contextWindow: 200_000, percent: null },
+    });
+    expect(reduceEvent(session(), compacted).stats).toBeUndefined();
+  });
+
+  it("reports a failed overflow recovery as an overflow error", () => {
+    const message =
+      "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.";
+    const s = reduceEvent(session({ compacting: true, compactionReason: "overflow" }), {
+      type: "compaction_end",
+      reason: "overflow",
+      aborted: false,
+      errorMessage: message,
+    });
+    expect(s).toMatchObject({ error: message, errorSource: "overflow", compacting: false });
+    expect(s.compactionReason).toBeUndefined();
+  });
+
+  it("reports a failed manual or threshold compaction as a compaction error", () => {
+    for (const reason of ["manual", "threshold"]) {
+      const s = reduceEvent(session(), {
+        type: "compaction_end",
+        reason,
+        errorMessage: "Compaction failed: Nothing to compact (session too small)",
+      });
+      expect(s.errorSource, reason).toBe("compaction");
+    }
+  });
+
+  it("reports an aborted compaction", () => {
+    const s = reduceEvent(session(), { type: "compaction_end", reason: "manual", aborted: true });
+    expect(s).toMatchObject({ error: "compaction aborted", errorSource: "compaction" });
+  });
+
+  it("marks an exhausted retry as a reply error and a new run clears it", () => {
+    let s = reduceEvent(session(), { type: "auto_retry_end", success: false, finalError: "529" });
+    expect(s).toMatchObject({ error: "529", errorSource: "reply" });
+    s = reduceEvent(s, { type: "agent_start" });
+    expect(s.error).toBeUndefined();
+    expect(s.errorSource).toBeUndefined();
+  });
+
+  it("gives an extension error no source, so it is not cleared by compaction", () => {
+    const s = reduceEvent(session({ error: "old", errorSource: "reply" }), {
+      type: "extension_error",
+      extensionPath: "ext.ts",
+      error: "boom",
+    });
+    expect(s.errorSource).toBeUndefined();
+  });
+
+  it("stops compacting when pi exits and drops the source of an earlier error", () => {
+    const cur = session({
+      compacting: true,
+      compactionReason: "manual",
+      error: "e",
+      errorSource: "reply",
+    });
+    const exited = reduceExit(cur);
+    expect(exited).toMatchObject({ compacting: false, compactionReason: undefined, error: "e" });
+    expect(exited.errorSource).toBeUndefined();
+    expect(reduceExit(cur, "pi crashed")).toMatchObject({ error: "pi crashed" });
+    expect(reduceExit(cur, "pi crashed").errorSource).toBeUndefined();
+  });
+});
+
+describe("context edits", () => {
+  const edit = (id: string, targetId: string, replacement: unknown = null): PiEvent => ({
+    type: "entry_appended",
+    entry: { id, type: "context_edit", targetId, replacement },
+  });
+
+  it("appends an edit of a loaded entry", () => {
+    const s = reduceEvent(chatSession({ entries: longHistory(1) }), edit("x", "f0"));
+    expect(s.entries.at(-1)).toMatchObject({ id: "x", targetId: "f0", replacement: null });
+    expect(s.rereadAfterRun).toBeUndefined();
+  });
+
+  it("asks for a read after the run when the target has only a live id", () => {
+    let s = reduceEvent(chatSession(), {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [],
+        stopReason: "error",
+        errorMessage: "e",
+        timestamp: 9,
+      },
+    });
+    s = reduceEvent(s, edit("x", "persisted-id"));
+    expect(s.rereadAfterRun).toBe(true);
+    expect(s.entries.at(-1)?.type).toBe("context_edit");
+  });
+
+  it("ignores a repeated edit and one without a target", () => {
+    const s = reduceEvent(chatSession({ entries: longHistory(1) }), edit("x", "f0"));
+    expect(reduceEvent(s, edit("x", "f0"))).toBe(s);
+    expect(reduceEvent(s, edit("y", ""))).toBe(s);
+  });
+});
