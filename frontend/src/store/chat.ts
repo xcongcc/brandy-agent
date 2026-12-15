@@ -778,6 +778,12 @@ export const useChat = create<Store>((set, get) => ({
   },
 
   addAttachment(key, attachment) {
+    // A file read that finishes after Send put the message on hold would
+    // stay in the composer, unsent; the held message is read only.
+    if (get().sessions[key]?.held) {
+      toast(t("The message is waiting to send. Press Esc to change it, then attach."));
+      return;
+    }
     set((state) => {
       const s = state.sessions[key];
       if (!s) return state;

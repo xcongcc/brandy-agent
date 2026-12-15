@@ -104,7 +104,7 @@ export type ChatSession = {
   navigating?: boolean;
   /**
    * How many operations that make pi refuse prompts the page has seen end:
-   * compactions (compaction_end) and its tree navigations. A prompt pi
+   * compactions (compaction_end) and the page's tree navigations. A prompt pi
    * refused is sent again once one of them ended after it was sent.
    */
   blocksEnded?: number;

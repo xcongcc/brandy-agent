@@ -48,7 +48,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../lib/api", () => ({ api: mocks }));
 vi.mock("../lib/toast", () => ({
-  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), promise: vi.fn() },
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    promise: vi.fn(),
+  }),
 }));
 
 function entry(id: string): Entry {
@@ -921,6 +927,45 @@ describe("chat store", () => {
     });
     expect(useChat.getState().activeSession()).toMatchObject({ submitting: false, draft: "" });
     expect(useChat.getState().activeSession()?.held).toBeUndefined();
+  });
+
+  it("refuses a file whose read ends while the message is held", async () => {
+    const id = "attach-while-held";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const chat = useChat.getState();
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_start", reason: "manual" },
+    });
+    const sending = chat.send(id, "with a picture");
+    await Promise.resolve();
+    expect(useChat.getState().activeSession()?.held).toBe(true);
+    vi.mocked(toast).mockClear();
+    // The Composer read the image before Send and hands it over now.
+    chat.addAttachment(id, {
+      id: "late",
+      name: "late.png",
+      kind: "image",
+      mimeType: "image/png",
+      size: 3,
+      data: "cG5n",
+    });
+    expect(useChat.getState().activeSession()?.attachments).toEqual([]);
+    expect(toast).toHaveBeenCalledWith(
+      "The message is waiting to send. Press Esc to change it, then attach.",
+    );
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_end", reason: "manual", aborted: true },
+    });
+    await sending;
+    expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "with a picture", images: undefined }),
+    );
+    expect(useChat.getState().activeSession()?.attachments).toEqual([]);
   });
 
   it("keeps a held message in the composer when the hold is cancelled", async () => {
