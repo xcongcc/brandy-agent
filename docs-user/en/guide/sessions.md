@@ -129,7 +129,7 @@ Until you send the next message, Undo on that line brings the messages back. Aft
 - Delete is available only while pi is not running.
 - A message that a compaction summarized cannot be deleted: the summary already holds it.
 - The messages stay in the session file, so deleting frees no disk space.
-- The deletion belongs to the branch. Moving back before it in the session tree, or forking from an earlier message, sends the messages again.
+- The deletion is recorded at the end of the chat as it was when you deleted. Any point that existed before that moment does not have it, even one that comes after the deleted messages. For example, you delete the second exchange and then use Fork from here on the fourth message: the new session sends the second exchange again. Moving to an earlier point in the session tree does the same.
 
 ## Clone a branch
 

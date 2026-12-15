@@ -6,6 +6,7 @@ import {
   compactedEntries,
   deletedEntries,
   isDeleteRecord,
+  type DeletedMark,
   type DeletedState,
 } from "./deleted-messages";
 import {
@@ -129,11 +130,15 @@ export type ChatItem =
       id: string;
     }
   | {
-      /** Consecutive deleted rows, folded; `state` is shared by all of them. */
+      /**
+       * Consecutive rows of one deletion, folded. `restore` is the entry id
+       * an undo sends for the whole deletion.
+       */
       kind: "deleted";
       id: string;
       rows: ChatItem[];
       state: DeletedState;
+      restore: string;
     };
 
 export type LiveAssistant = {
@@ -598,7 +603,7 @@ export function liveItem(
 
 /** What the user deleted and what a compaction summarized, by entry id. */
 export type RowMarks = {
-  deleted: Map<string, DeletedState>;
+  deleted: Map<string, DeletedMark>;
   compacted: Set<string>;
 };
 
@@ -638,8 +643,8 @@ export function createRowMarker(): (entries: Entry[]) => RowMarks {
 }
 
 /**
- * Applies the marks to settled rows. A run of consecutive deleted rows with
- * the same state folds into one "deleted" row; a group whose rows are the
+ * Applies the marks to settled rows. A run of consecutive rows of one
+ * deletion folds into one "deleted" row, so each deletion has its own Undo; a group whose rows are the
  * same objects as in `previous` keeps its object, so the memoized row does
  * not render again. A compacted row becomes a marked copy, kept in `copies`
  * for as long as the folded row is the same object.
@@ -655,23 +660,26 @@ export function applyMarks(
   for (const item of previous) if (item.kind === "deleted") before.set(item.id, item);
   const out: ChatItem[] = [];
   let group: ChatItem[] = [];
-  let state: DeletedState = "pending";
+  let mark: DeletedMark | undefined;
   const flush = () => {
-    if (group.length === 0) return;
+    if (group.length === 0 || !mark) return;
     const id = `deleted-${group[0]!.id}`;
     const old = before.get(id);
     const same =
-      old?.state === state &&
+      old?.state === mark.state &&
+      old.restore === mark.record &&
       old.rows.length === group.length &&
       old.rows.every((row, i) => row === group[i]);
-    out.push(same ? old : { kind: "deleted", id, rows: group, state });
+    out.push(
+      same ? old : { kind: "deleted", id, rows: group, state: mark.state, restore: mark.record },
+    );
     group = [];
   };
   for (const item of items) {
     const deleted = marks.deleted.get(item.id);
     if (deleted) {
-      if (deleted !== state) flush();
-      state = deleted;
+      if (deleted !== mark) flush();
+      mark = deleted;
       group.push(item);
       continue;
     }

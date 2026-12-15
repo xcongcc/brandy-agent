@@ -3367,6 +3367,43 @@ describe("bridge message deletion", () => {
     expect(deletionSpan(branch, "a2", all(branch))).toEqual({ ids: ["a2"] });
   });
 
+  /** Two turns whose calls both have the id call_0, as local servers send them. */
+  const reusedCalls = () =>
+    [
+      user("u1", "first", 1),
+      reply("a1", "reading", 2, ["call_0"]),
+      { id: "p1", type: "custom", customType: "brandy-agent-approval", data: {} },
+      result("r1", "call_0", 3),
+      reply("a2", "done", 4),
+      user("u2", "second", 5),
+      reply("a3", "reading again", 6, ["call_0"]),
+      result("r3", "call_0", 7),
+      reply("a4", "done again", 8),
+    ] as any[];
+
+  it("takes only the results that follow a reply when call ids repeat", () => {
+    const branch = reusedCalls();
+    // The approval record between the call and its result is passed over.
+    expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1"] });
+    expect(deletionSpan(branch, "u1", all(branch))).toEqual({ ids: ["u1", "a1", "r1", "a2"] });
+    expect(deletionSpan(branch, "a3", all(branch))).toEqual({ ids: ["a3", "r3"] });
+    expect(deletionSpan(branch, "u2", all(branch))).toEqual({ ids: ["u2", "a3", "r3", "a4"] });
+  });
+
+  it("keeps a later turn's result with a repeated call id in requests and edits", async () => {
+    for (const target of ["a1", "u1"]) {
+      const branch = reusedCalls();
+      const { handlers, ctx, run } = deletionBridge(branch);
+      await run(`delete ${target}`);
+      const out = handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx);
+      expect(out.messages.map((message: any) => message.timestamp)).toContain(7);
+      const edits = handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+      const targets = edits.entries.map((draft: any) => draft.targetId);
+      expect(targets).not.toContain("r3");
+      expect(targets).toContain("r1");
+    }
+  });
+
   it("stops a turn at a ! command and skips entries outside the context", () => {
     const branch = [
       user("u1", "first", 1),
@@ -3456,6 +3493,23 @@ describe("bridge message deletion", () => {
     expect(fewer.ambiguous).toBe(true);
   });
 
+  it("reports an extra copy of a deleted message as ambiguous", () => {
+    const note = { role: "custom", customType: "note", content: "same", timestamp: 9 };
+    const projected = [{ id: "n1", messages: [note] }];
+    // A second identical message that the projection does not hold: it may
+    // be a kept message, so dropping it is reported.
+    const extra = withoutRemoved([note, { ...note }], projected, new Set(["n1"]));
+    expect(extra.messages).toEqual([]);
+    expect(extra.ambiguous).toBe(true);
+    // A copy another extension already dropped leaves nothing to tell apart.
+    const fewer = withoutRemoved(
+      [],
+      [...projected, { id: "n2", messages: [note] }],
+      new Set(["n1", "n2"]),
+    );
+    expect(fewer.ambiguous).toBe(false);
+  });
+
   it("drops the results of a removed call so no result is unpaired", () => {
     const branch = twoTurns();
     const projected = branch.map((entry) => ({ id: entry.id, messages: [entry.message] }));
@@ -3496,6 +3550,25 @@ describe("bridge message deletion", () => {
       "second",
       [{ type: "text", text: "again" }],
     ]);
+  });
+
+  it("warns about an ambiguous request once per turn", async () => {
+    const branch = [
+      user("u1", "first", 1),
+      { id: "n1", type: "custom_message", customType: "note", content: "same" },
+      reply("a1", "ok", 2),
+    ] as any[];
+    const { handlers, ctx, run, notices } = deletionBridge(branch);
+    await run("delete u1");
+    const note = { role: "custom", customType: "note", content: "same", timestamp: 3 };
+    const request = () => [...messages(branch), note, { ...note }];
+    handlers.get("context")!({ type: "context", messages: request() }, ctx);
+    handlers.get("context")!({ type: "context", messages: request() }, ctx);
+    expect(notices).toEqual([DELETE_NOTICES.ambiguous]);
+    // The turn ends with the deletion pending again (pi refused the drafts).
+    handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+    handlers.get("context")!({ type: "context", messages: request() }, ctx);
+    expect(notices).toEqual([DELETE_NOTICES.ambiguous, DELETE_NOTICES.ambiguous]);
   });
 
   it("refuses to delete during a run", async () => {

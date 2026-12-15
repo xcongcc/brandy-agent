@@ -23,6 +23,10 @@ import (
 // call before its text reply.
 const toolMarker = "USE-A-TOOL"
 
+// reuseMarker makes that call's id call_0, as local OpenAI-compatible
+// servers number calls per reply.
+const reuseMarker = "REUSE-CALL-ID"
+
 // TestDeleteMessagesRealPi deletes messages through the bundled bridge in a
 // real pi against a local fake provider (ADR-037). The next chat request
 // leaves out the deleted turn, keeps every tool call paired with its result,
@@ -84,6 +88,9 @@ func TestDeleteMessagesRealPi(t *testing.T) {
 			mu.Lock()
 			calls++
 			id := fmt.Sprintf("call_%d", calls)
+			if strings.Contains(string(last.Content), reuseMarker) {
+				id = "call_0"
+			}
 			mu.Unlock()
 			chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
 				"index": 0, "id": id, "type": "function",
@@ -303,6 +310,49 @@ func TestDeleteMessagesRealPi(t *testing.T) {
 		}
 		if !marked || edited != len(deleted) {
 			t.Fatalf("sessions.Read: marker %v, %d edits; entries %+v", marked, edited, tr.Entries)
+		}
+	})
+
+	t.Run("keeps a later result whose call id repeats a deleted one", func(t *testing.T) {
+		info := start(t)
+		run(t, info.ID, "alpha "+toolMarker+" "+reuseMarker)
+		run(t, info.ID, "beta "+toolMarker+" "+reuseMarker)
+		var calls, results []string
+		for _, e := range entries(t, info.ID) {
+			switch {
+			case e.Type == "message" && e.Message.Role == "assistant" && strings.Contains(string(e.Message.Content), "toolCall"):
+				calls = append(calls, e.ID)
+			case e.Type == "message" && e.Message.Role == "toolResult":
+				results = append(results, e.ID)
+			}
+		}
+		if len(calls) != 2 || len(results) != 2 {
+			t.Fatalf("calls %v, results %v; want two of each", calls, results)
+		}
+		if err := m.DeleteMessages(ctx, info.ID, calls[0]); err != nil {
+			t.Fatalf("DeleteMessages: %v", err)
+		}
+		for _, e := range entries(t, info.ID) {
+			if e.Type == "custom" && e.CustomType == "brandy-agent-delete" {
+				if want := []string{calls[0], results[0]}; strings.Join(e.Data.IDs, ",") != strings.Join(want, ",") {
+					t.Fatalf("deleted %v; want %v", e.Data.IDs, want)
+				}
+			}
+		}
+		body := run(t, info.ID, "gamma")
+		paired(t, body)
+		if strings.Count(body, `"tool_call_id":"call_0"`) != 1 || !strings.Contains(body, "NOTE-CONTENT") {
+			t.Fatalf("the request lost the kept turn's result:\n%s", body)
+		}
+		edits := settledEdits(t, info.ID)
+		if !edits[calls[0]] || !edits[results[0]] || edits[results[1]] {
+			t.Fatalf("pi's edits %v; want %s and %s, not %s", edits, calls[0], results[0], results[1])
+		}
+		// After pi applies the deletion the kept result is still the real one.
+		body = run(t, info.ID, "delta")
+		paired(t, body)
+		if !strings.Contains(body, "NOTE-CONTENT") {
+			t.Fatalf("the kept turn's result was replaced:\n%s", body)
 		}
 	})
 

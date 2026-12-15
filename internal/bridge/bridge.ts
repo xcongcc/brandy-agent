@@ -4762,6 +4762,34 @@ function toolCallIds(entry: any): string[] {
 }
 
 /**
+ * The tool results that answer the assistant message at `at`: the results
+ * pi appends right after it, before the next message of any other kind.
+ * Entries that are not messages (bridge records, labels, model changes) may
+ * sit in between and are passed over.
+ */
+function followingResults(branch: readonly any[], at: number): string[] {
+  const calls = new Set(toolCallIds(branch[at]));
+  const out: string[] = [];
+  if (calls.size === 0) return out;
+  for (const entry of branch.slice(at + 1)) {
+    const role = roleOf(entry);
+    if (role === "toolResult") {
+      if (calls.has(entry.message?.toolCallId)) out.push(entry.id);
+      continue;
+    }
+    if (
+      role !== undefined ||
+      entry?.type === "custom_message" ||
+      entry?.type === "branch_summary" ||
+      entry?.type === "compaction"
+    ) {
+      break;
+    }
+  }
+  return out;
+}
+
+/**
  * The entries one deletion of `targetId` removes, or the reason it cannot.
  * `inContext` holds the entries pi's projection still sends to the model;
  * anything else was compacted into a summary or removed already.
@@ -4771,6 +4799,10 @@ function toolCallIds(entry: any): string[] {
  *   message is gone would leave its replies answering nothing.
  * - An assistant message takes the tool results of its calls, as pi does when
  *   it removes a failed reply; an unpaired result fails the next request.
+ *   Only the results right after it count: providers reuse call ids across
+ *   turns (`call_0` from local OpenAI-compatible servers, Gemini ids unique
+ *   per message only), so a later result with the same id answers a later
+ *   call.
  */
 export function deletionSpan(
   branch: readonly any[],
@@ -4787,21 +4819,16 @@ export function deletionSpan(
   if (removed.has(targetId)) return { error: DELETE_NOTICES.deleted };
   if (!inContext.has(targetId)) return { error: DELETE_NOTICES.compacted };
   const take = new Set<string>([targetId]);
-  const calls = new Set(toolCallIds(target));
   if (role === "user") {
+    // The turn holds its replies' results, so they need no search of their own.
     for (const entry of branch.slice(at + 1)) {
       const next = roleOf(entry);
       if (next === "user" || next === "bashExecution" || entry?.type === "branch_summary") break;
       if (!editable(entry) || removed.has(entry.id) || !inContext.has(entry.id)) continue;
       take.add(entry.id);
-      for (const id of toolCallIds(entry)) calls.add(id);
     }
-  }
-  // Results can only follow their call; take each one wherever it is.
-  for (const entry of branch.slice(at + 1)) {
-    if (roleOf(entry) === "toolResult" && calls.has(entry.message?.toolCallId)) {
-      if (!removed.has(entry.id)) take.add(entry.id);
-    }
+  } else {
+    for (const id of followingResults(branch, at)) if (!removed.has(id)) take.add(id);
   }
   return { ids: branch.filter((entry) => take.has(entry?.id)).map((entry) => entry.id) };
 }
@@ -4897,9 +4924,14 @@ export function withoutRemoved(
     const list = owners.get(key);
     if (!list || !list.some((id) => removed.has(id))) return true;
     let drop: boolean;
-    if (counts.get(key) === list.length) drop = removed.has(list[rank]!);
-    else if (list.every((id) => removed.has(id))) drop = true;
-    else {
+    const count = counts.get(key) ?? 0;
+    if (count === list.length) drop = removed.has(list[rank]!);
+    else if (list.every((id) => removed.has(id))) {
+      // Fewer copies are deleted copies another extension already dropped;
+      // an extra copy may be a kept message identical to a deleted one.
+      drop = true;
+      if (count > list.length) ambiguous = true;
+    } else {
       drop = true;
       ambiguous = true;
     }
@@ -5287,6 +5319,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
 
   // Deletions pi does not yet apply on its own; see deletionSpan.
   const pendingOn = (ctx: any) => pendingDeletions(ctx.sessionManager?.getBranch?.() ?? []);
+  // At most one warning per turn; each turn's requests may drop again.
   let warnedAmbiguous = false;
   const filterRemoved = (messages: any[], ctx: any, pending: Set<string>) => {
     const result = withoutRemoved(messages, projectedMessages(ctx), pending);
@@ -5335,6 +5368,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // commit pi's projection leaves the entries out, and the deletion is
   // permanent.
   const commitDeletions = (event: any, ctx: any) => {
+    warnedAmbiguous = false;
     const branch = ctx.sessionManager?.getBranch?.() ?? [];
     const pending = pendingDeletions(branch);
     if (pending.size === 0) return;

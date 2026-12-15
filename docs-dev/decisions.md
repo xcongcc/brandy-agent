@@ -1682,7 +1682,10 @@ together with all of its tool results for that reason.
 The bridge computes the span from the branch: a user message takes its
 whole turn (every model-visible entry up to the next user message, `!`
 command, or branch summary), and an assistant message takes the tool
-results of its calls. A user message cannot be deleted without its replies:
+results that follow it before the next message. Providers reuse call ids
+across turns (`call_0` from local OpenAI-compatible servers; Gemini ids are
+unique per message only), so a result elsewhere with the same id belongs to
+another call and stays. A user message cannot be deleted without its replies:
 replies that answer nothing confuse the model, and the turn would no longer
 start with a user message. Only entries in pi's current projection can be
 deleted; a message a compaction summarized cannot be, and the page disables
@@ -1717,11 +1720,16 @@ applies the deletion, restoring would need a `context_edit` with the
 original content, which would mark the row "Edited in context" and could
 only be written at the next boundary; the page instead says the deletion is
 permanent once the next message is sent. Records and pi's edits are
-branch-local: tree navigation to an entry before the deletion, or a fork
-from before it, shows and sends the messages again, as for pi's own edits.
+branch-local and sit at the leaf of the moment of deletion, as for pi's own
+edits: tree navigation to, or a fork from, any entry older than the record
+shows and sends the messages again, even an entry after the deleted
+messages (delete turn 2, then fork from turn 4: turn 2 is back). The page
+does not warn about this; the user guide says so.
 `sessions.Read` passes the records like other custom entries; the page folds
-each run of deleted rows into one "N messages deleted" row that opens to the
-rows and offers Undo while it is pending. The judge, title, and plan
+the rows of each record into one "N messages deleted" row that opens to the
+rows and offers Undo while it is pending. Adjacent deletions stay separate
+rows, and Undo sends one entry id of its record, so a long turn stays within
+Go's 512-id limit. The judge, title, and plan
 approval read the branch without removed entries.
 
 **Consequences.** Deleted messages stay in the session file, so deletion

@@ -40,7 +40,13 @@ const user = (id: string, extra: Partial<UserRow> = {}): UserRow => ({
 });
 
 function group(state: "pending" | "permanent"): Extract<ChatItem, { kind: "deleted" }> {
-  return { kind: "deleted", id: "deleted-u1", state, rows: [user("u1"), user("u2")] };
+  return {
+    kind: "deleted",
+    id: "deleted-u1",
+    state,
+    rows: [user("u1"), user("u2")],
+    restore: "u1",
+  };
 }
 
 describe("DeleteMessageButton", () => {
@@ -82,7 +88,7 @@ describe("DeletedMessages", () => {
       createElement(DeletedMessages, { item: group("pending"), renderRow: () => null, onRestore }),
     );
     await userEvent.click(getByRole(view, "button", { name: "Undo deleting these messages" }));
-    expect(onRestore).toHaveBeenCalledExactlyOnceWith(["u1", "u2"]);
+    expect(onRestore).toHaveBeenCalledExactlyOnceWith(["u1"]);
     await act(async () =>
       root!.render(
         createElement(DeletedMessages, {

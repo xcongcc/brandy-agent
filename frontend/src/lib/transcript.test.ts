@@ -455,6 +455,19 @@ describe("deleted messages", () => {
     expect(kept.some((item) => "compacted" in item && item.compacted)).toBe(false);
   });
 
+  it("folds adjacent deletions into one row each, undone by one id", () => {
+    const items = buildTranscript(
+      [...base(), record("d1", { ids: ["u1", "a1"] }), record("d2", { ids: ["u2", "a2"] })],
+      null,
+    );
+    expect(
+      items.map((item) => (item.kind === "deleted" ? [item.restore, item.rows.length] : item.kind)),
+    ).toEqual([
+      ["u1", 2],
+      ["u2", 2],
+    ]);
+  });
+
   it("reads only appended entries until one changes the marks", () => {
     const mark = createRowMarker();
     const entries = base();
@@ -465,12 +478,12 @@ describe("deleted messages", () => {
     expect(counted.reads()).toBeLessThanOrEqual(2);
     const deleted = [...grown, record("d1", { ids: ["a2"] })];
     expect(mark(deleted)).toEqual(rowMarks(deleted));
-    expect(mark(deleted).deleted.get("a2")).toBe("pending");
+    expect(mark(deleted).deleted.get("a2")?.state).toBe("pending");
     const compacted: Entry[] = [
       ...deleted,
       { id: "c", type: "compaction", summary: "s", firstKeptEntryId: "u2" },
     ];
-    expect(mark(compacted).deleted.get("a2")).toBe("permanent");
+    expect(mark(compacted).deleted.get("a2")?.state).toBe("permanent");
     expect([...mark(compacted).compacted]).toEqual(["u1", "a1"]);
   });
 

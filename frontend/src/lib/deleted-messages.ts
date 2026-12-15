@@ -14,6 +14,13 @@ export const DELETE_ENTRY = "brandy-agent-delete";
  */
 export type DeletedState = "pending" | "permanent";
 
+/**
+ * A deleted entry: how its deletion stands, and `record`, the first entry id
+ * of the deletion that removed it. Undo sends that one id; the bridge
+ * restores the whole deletion it belongs to.
+ */
+export type DeletedMark = { state: DeletedState; record: string };
+
 function ids(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
 }
@@ -34,7 +41,7 @@ export function isDeleteRecord(entry: Entry): boolean {
  * every loaded entry's record is loaded too. The bridge applies the same
  * rules and has the last word.
  */
-export function deletedEntries(entries: readonly Entry[]): Map<string, DeletedState> {
+export function deletedEntries(entries: readonly Entry[]): Map<string, DeletedMark> {
   let records: { at: number; ids: string[] }[] = [];
   entries.forEach((entry, at) => {
     const record = recordOf(entry);
@@ -45,7 +52,7 @@ export function deletedEntries(entries: readonly Entry[]): Map<string, DeletedSt
       records = records.filter((r) => !r.ids.some((id) => restore.has(id)));
     }
   });
-  const out = new Map<string, DeletedState>();
+  const out = new Map<string, DeletedMark>();
   if (records.length === 0) return out;
   const edited = new Set<string>();
   for (const entry of entries) {
@@ -57,7 +64,8 @@ export function deletedEntries(entries: readonly Entry[]): Map<string, DeletedSt
     const compacted = entries.slice(record.at + 1).some((entry) => entry.type === "compaction");
     const state: DeletedState =
       compacted || record.ids.some((id) => edited.has(id)) ? "permanent" : "pending";
-    for (const id of record.ids) out.set(id, state);
+    const mark: DeletedMark = { state, record: record.ids[0]! };
+    for (const id of record.ids) out.set(id, mark);
   }
   return out;
 }

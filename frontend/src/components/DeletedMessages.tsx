@@ -107,7 +107,7 @@ export function DeletedMessages({
                 variant="ghost"
                 size="xs"
                 aria-label={t("Undo deleting these messages")}
-                onClick={() => onRestore(item.rows.map((row) => row.id))}
+                onClick={() => onRestore([item.restore])}
               >
                 <Undo2 size={11} />
                 {t("Undo")}
