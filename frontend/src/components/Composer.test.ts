@@ -9,6 +9,9 @@ import { COMPOSER_HINT_BELOW, COMPOSER_TOOLS_BELOW, Composer } from "./Composer"
 import type { PermissionOff } from "../lib/permission-mode";
 import { pressWithMouse } from "../lib/test-press";
 
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
+vi.mock("../lib/toast", () => ({ toast }));
+
 vi.mock("../lib/api", () => ({
   api: { searchFiles: async () => [{ path: "package.json", name: "package.json" }] },
 }));
@@ -63,8 +66,9 @@ async function withComposer(
     contextUsage?: { percent: number | null; tokens: number | null; contextWindow: number };
     imageInput?: string[];
     attachments?: Attachment[];
-    held?: boolean;
+    held?: "compaction" | "navigation";
     onCancelHeld?: () => void;
+    onAddAttachment?: (attachment: Attachment) => void;
     /** Puts the composer in the document, so focus can move in it. */
     attached?: boolean;
   },
@@ -89,12 +93,13 @@ async function withComposer(
       onStop: () => {},
       disabled: options.disabled ?? false,
       running: false,
-      submitting: held,
+      submitting: Boolean(held),
       held,
       onCancelHeld: () => {
         options.onCancelHeld?.();
-        setHeld(false);
+        setHeld(undefined);
       },
+      onAddAttachment: options.onAddAttachment,
       modelLabel: "Test model",
       imageInput: options.imageInput,
       attachments: options.attachments,
@@ -311,7 +316,7 @@ describe("Composer send hint", () => {
 
   it("is read only while a sent message waits for a compaction, and can cancel it", () => {
     const onCancelHeld = vi.fn();
-    return withComposer({ held: true, onCancelHeld }, (input, onSubmit, container) => {
+    return withComposer({ held: "compaction", onCancelHeld }, (input, onSubmit, container) => {
       expect(input.readOnly).toBe(true);
       expect(hint(container).textContent).toBe("Sends after the compaction · Esc cancels");
       expect(pressEnter(input)).toBe(true);
@@ -324,7 +329,7 @@ describe("Composer send hint", () => {
   });
 
   it("returns focus to the message when the cancel button leaves", () =>
-    withComposer({ held: true, attached: true }, async (input, _onSubmit, container) => {
+    withComposer({ held: "compaction", attached: true }, async (input, _onSubmit, container) => {
       const cancel = container.querySelector<HTMLElement>('[aria-label="Cancel sending"]')!;
       act(() => cancel.focus());
       expect(document.activeElement).toBe(cancel);
@@ -334,6 +339,49 @@ describe("Composer send hint", () => {
       expect(document.activeElement).toBe(input);
       expect(input.readOnly).toBe(false);
     }));
+
+  it("says when a held message waits for a tree navigation", () =>
+    withComposer({ held: "navigation" }, (_input, _onSubmit, container) => {
+      expect(hint(container).textContent).toBe(
+        "Sends after moving in the session tree · Esc cancels",
+      );
+    }));
+
+  const paste = (input: HTMLTextAreaElement) => {
+    const file = new File(["png"], "shot.png", { type: "image/png" });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { items: [{ kind: "file", getAsFile: () => file }] },
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  it("refuses files while a message is held, and says why", () => {
+    toast.mockClear();
+    const onAddAttachment = vi.fn();
+    return withComposer({ held: "compaction", onAddAttachment }, (input, _onSubmit, container) => {
+      expect(paste(input).defaultPrevented).toBe(true);
+      expect(onAddAttachment).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenCalledWith(
+        "The message is waiting to send. Press Esc to change it, then attach.",
+      );
+      const attach = container.querySelector<HTMLButtonElement>('[aria-label="Attach a file"]');
+      expect(attach?.disabled).toBe(true);
+    });
+  });
+
+  it("attaches a pasted file when no message is held", () => {
+    toast.mockClear();
+    const onAddAttachment = vi.fn();
+    return withComposer({ onAddAttachment }, async (input) => {
+      paste(input);
+      await vi.waitFor(() => expect(onAddAttachment).toHaveBeenCalledOnce());
+      expect(toast).not.toHaveBeenCalled();
+    });
+  });
 
   it("is editable otherwise", () =>
     withComposer({}, (input) => {

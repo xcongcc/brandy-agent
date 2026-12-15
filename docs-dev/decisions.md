@@ -1838,8 +1838,19 @@ runs: the composer shows "Sends after the compaction · Esc cancels" and is
 read only, so what is sent is what the user sees; Esc or the cancel button
 keeps the message in the composer unsent. The page recognises pi's refusal
 of a prompt that reached pi just after the compaction started and holds
-that prompt the same way. A reply that alone exceeds the threshold still waits
-for pi's limit. `TestThresholdCompactionRealPi` checks against pi 1.6.0
+that prompt the same way. pi's answer and its compaction events reach the
+page in no fixed order, so the page counts the compactions it has seen end
+(`blocksEnded`) and holds a refused prompt until one ends after that prompt
+was sent: one whose start came later, or none, if a compaction that failed at
+once already ended. Then the prompt goes again; a further refusal holds it
+again, so each attempt follows a compaction end and cannot loop. pi also
+refuses prompts during a tree navigation, which sends no event; the page
+holds a message while its own navigation runs (`navigating`) and counts the
+navigation's end the same way. A refusal neither explains, such as another
+extension's navigation, stays held until Esc. Files cannot be attached while
+a message is held: the composer refuses a paste, drop, or pick with a notice,
+since the message sent is the one shown. A reply that alone exceeds the
+threshold still waits for pi's limit. `TestThresholdCompactionRealPi` checks against pi 1.6.0
 and 1.8.0 that the compaction starts after the run's last reply with the
 run not aborted, happens once, adds nothing after pi's own compaction,
 starts nothing when the only prompt exceeds `keepRecentTokens`, and that pi
