@@ -694,6 +694,104 @@ func TestCloseWhileStreaming(t *testing.T) {
 	}
 }
 
+// TestCloseAllOnReload plays a page reload: every session stops, the
+// manager keeps starting sessions, and the new page's reopen of the last
+// file, which follows at once, waits until the old writer has exited. The
+// old writer's stdin close is held open, so the reopen can only succeed
+// early by launching a second writer beside it.
+func TestCloseAllOnReload(t *testing.T) {
+	answer := []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))}
+	m, log := newFakeManager(t, pitest.Script{
+		Sessions: map[string]pitest.Program{"stream": streamingPi},
+		Sequence: []pitest.Program{
+			{Rules: answer, OnEOF: []pitest.Step{pitest.Marker("exited-0")}},
+			{Rules: answer, Startup: []pitest.Step{pitest.Marker("replacement-launched"), pitest.MarkIfMissing("exited-0", "overlap")}},
+		},
+	})
+	streamProc, streamExit := startStreaming(t, m, log, "stream")
+	cwd := workDir(t, m)
+	path := writeSessionFile(t, cwd)
+	first, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("Start %s: %v", path, err)
+	}
+	fileProc := sessionProcess(t, m, first.ID)
+	fileExit := watchExit(t, fileProc)
+	closing, release := make(chan struct{}), make(chan struct{})
+	open := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(open)
+	fileProc.stdin = handoffCloseGate{fileProc.stdin, sync.OnceFunc(func() { close(closing) }), release}
+	if n := RunningCount(m); n != 1 {
+		t.Fatalf("RunningCount = %d before the reload", n)
+	}
+
+	done := CloseAll(m)
+	if n := RunningCount(m); n != 0 {
+		t.Fatalf("RunningCount = %d after CloseAll", n)
+	}
+	if m.info("stream").ID != "" || m.info(first.ID).ID != "" {
+		t.Fatal("CloseAll left a session registered")
+	}
+	waitHandoff(t, "old writer close entry", closing)
+
+	// The reloaded page reopens the same file while the old writer lives.
+	observed := make(chan struct{})
+	reopened := make(chan struct{})
+	var second SessionInfo
+	var reopenErr error
+	go func() {
+		defer close(reopened)
+		ctx := handoffContext{t.Context(), sync.OnceFunc(func() { close(observed) })}
+		second, reopenErr = m.Start(ctx, StartRequest{Path: path})
+	}()
+	t.Cleanup(func() {
+		open()
+		waitHandoff(t, "reopen cleanup", reopened)
+	})
+	// Start first consults Done while it waits for the old writer, or, with
+	// nothing to wait for, after it has registered a child and asked get_state.
+	waitHandoff(t, "reopen reaching the handoff or RPC", observed)
+	m.mu.Lock()
+	registered := len(m.sessions)
+	m.mu.Unlock()
+	if registered != 0 || fileExists(t, filepath.Join(cwd, "replacement-launched")) {
+		t.Fatalf("the reopen launched a second writer while the old one was alive (%d registered)", registered)
+	}
+	select {
+	case <-reopened:
+		t.Fatalf("the reopen returned before the old writer exited: %+v, %v", second, reopenErr)
+	default:
+	}
+
+	open()
+	waitHandoff(t, "reopen", reopened)
+	if reopenErr != nil {
+		t.Fatalf("reopen after CloseAll: %v", reopenErr)
+	}
+	if fileExists(t, filepath.Join(cwd, "overlap")) {
+		t.Fatal("the reopened pi started before the old writer had exited")
+	}
+	if _, err := m.fetchState(t.Context(), second.ID, 10*time.Second); err != nil {
+		t.Fatalf("the reopened session does not answer: %v", err)
+	}
+	waitHandoff(t, "close attempts", done)
+	waitProcessGone(t, streamProc, streamExit)
+	waitProcessGone(t, fileProc, fileExit)
+	startSession(t, m, "fresh")
+	m.mu.Lock()
+	sessions, detached := len(m.sessions), len(m.closing)
+	m.mu.Unlock()
+	if sessions != 2 || detached != 0 {
+		t.Fatalf("after the reload: %d sessions open, %d closing; want 2 and 0", sessions, detached)
+	}
+	log.settle(t, m)
+	for _, id := range []string{"stream", first.ID} {
+		if n := countStatus(log.statuses(id), "exited"); n != 0 {
+			t.Fatalf("closing %s on reload reported %d exited statuses", id, n)
+		}
+	}
+}
+
 func TestShutdownWhileStartResolvesPi(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
