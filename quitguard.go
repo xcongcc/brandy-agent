@@ -69,6 +69,19 @@ func (g *quitGuard) untrack(id int) {
 	delete(g.windows, id)
 }
 
+// first returns the id of an open brandy window, or 0 when none is open.
+func (g *quitGuard) first() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	first := 0
+	for id := range g.windows {
+		if first == 0 || id < first {
+			first = id
+		}
+	}
+	return first
+}
+
 // isLast reports whether no other brandy window stays open besides id.
 func (g *quitGuard) isLast(id int) bool {
 	g.mu.Lock()

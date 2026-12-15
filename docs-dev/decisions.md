@@ -713,7 +713,9 @@ outside the workspace); never follow links (breaks users who keep pi's
 configuration in a dotfile repository); a retry loop for Windows sharing
 violations (no evidence yet that it is needed); a single-instance lock instead
 of reloading app settings (does not cover `bun run dev` beside the packaged
-app, and changes what a second launch does).
+app). This rejected the lock only as a substitute for rereading settings
+under the file lock; brandy now takes it for another reason (ADR-039), and
+settings are still reread.
 
 ---
 
@@ -1860,3 +1862,56 @@ with `keepRecentTokens` (cheaper, but pi refuses when its cut lands on the
 first message after the summary, and the user saw "Nothing to compact").
 Disable sending while a manual-path compaction runs (the user would have to
 send again afterwards).
+
+## ADR-039 — One app instance; a page reload stops the page's sessions
+
+**Context.** Each open session is a pi process that Go's agent manager
+owns, and pi lets two processes write one session file (P-008). Nothing
+stopped a second app instance: a double launch on Windows or Linux, or the
+executable started again directly on macOS, ran a second manager over the
+same profile, which could resume the same file. A page reload (View →
+Reload, Reload window on the error screen) starts a page that knows none of
+the running sessions. It reopened only the last selected saved chat; every
+other session ran on unseen, spent tokens, held its approval requests, and
+counted in the quit prompt. Reattaching a new page to running sessions
+needs a snapshot of each session, sequence numbers, and a resync on gaps
+(#20); the project decided not to build that.
+
+**Decision.** `main.go` calls mygo's `RequestSingleInstanceLock` right
+after `SetName`, before the profile is touched. A later launch hands its
+command line to the running instance and exits; the running instance's
+`OnSecondInstance` restores and shows its window, or opens one when none is
+open. mygo keys the lock by the app identifier and name, so the `mygo dev`
+build (`<identifier>.dev`) and a `go run` build hold other locks than the
+packaged app. The main window counts the documents its page commits
+(`Page.OnDidNavigate`); on every commit after the first it calls
+`agent.CloseAll`. That detaches every registered session at once and closes
+the processes in the background as Close does (stdin, then a kill after the
+grace period, P-007); the manager keeps starting sessions. View → Reload
+stays in the menu.
+
+**Consequences.** A reload stops runs the user started: a reply in
+progress ends and pending approvals go away. Saved chats stay on disk and
+can be resumed; the reloaded page reopens the last selected one, and that
+start waits for the old writer of the file, which `CloseAll` left tracked as
+closing. The order holds without a handshake: mygo commits the navigation
+on the main thread, cancels the old page's calls, and only then fires
+`OnDidNavigate`, and every call of the new page is received after that. A
+`Start` the old page left running has either registered its session, which
+`CloseAll` closes, or is refused by its cancelled context. Navigations
+within the page (`history.pushState`, fragments) and Vite's hot module
+replacement commit no document and stop nothing; Vite's full reload in
+development does. A crashed web content process that is reloaded counts as
+a reload. All sessions belong to the one main window; a second window would
+need its own bookkeeping. Two writers are still possible across instances
+with different identifiers, such as `bun run dev` beside the installed app,
+which share `~/.brandy-agent/`.
+
+**Alternatives.** Reattach to running sessions after a reload with a
+snapshot and sequence numbers (#20; larger than the problem it solves now).
+Remove View → Reload (the error screen still has to reload, and developers
+use it). Lease files next to session files (would also cover the dev build;
+needs stale-lease handling after a crash). Close on `OnDOMReady` (it also
+fires when Back or Forward shows a cached page, which kept its state). Close
+from the page with an IPC call at boot (exposes a close-everything method to
+the renderer, and the page's own start could already be in flight).

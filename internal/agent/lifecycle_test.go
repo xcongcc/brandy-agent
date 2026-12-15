@@ -694,6 +694,72 @@ func TestCloseWhileStreaming(t *testing.T) {
 	}
 }
 
+// TestCloseAllOnReload plays a page reload: every session stops, the
+// manager keeps starting sessions, and the new page's reopen of the last
+// file, which follows at once, waits for the old writer to exit.
+func TestCloseAllOnReload(t *testing.T) {
+	m, log := newFakeManager(t, pitest.Script{
+		Sessions: map[string]pitest.Program{"stream": streamingPi},
+		Sequence: []pitest.Program{
+			{Rules: []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))}, OnEOF: []pitest.Step{pitest.Marker("exited-0")}},
+			{
+				Startup: []pitest.Step{pitest.MarkIfMissing("exited-0", "overlap")},
+				Rules:   []pitest.Rule{pitest.On("get_state", pitest.Reply(`{}`))},
+			},
+		},
+	})
+	streamProc, streamExit := startStreaming(t, m, log, "stream")
+	cwd := workDir(t, m)
+	path := writeSessionFile(t, cwd)
+	first, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("Start %s: %v", path, err)
+	}
+	fileProc := sessionProcess(t, m, first.ID)
+	fileExit := watchExit(t, fileProc)
+	if n := RunningCount(m); n != 1 {
+		t.Fatalf("RunningCount = %d before the reload", n)
+	}
+
+	done := CloseAll(m)
+	if n := RunningCount(m); n != 0 {
+		t.Fatalf("RunningCount = %d after CloseAll", n)
+	}
+	if m.info("stream").ID != "" || m.info(first.ID).ID != "" {
+		t.Fatal("CloseAll left a session registered")
+	}
+	second, err := m.Start(t.Context(), StartRequest{Path: path})
+	if err != nil {
+		t.Fatalf("reopen after CloseAll: %v", err)
+	}
+	if fileExists(t, filepath.Join(cwd, "overlap")) {
+		t.Fatal("the reopened pi started before the old writer had exited")
+	}
+	if _, err := m.fetchState(t.Context(), second.ID, 10*time.Second); err != nil {
+		t.Fatalf("the reopened session does not answer: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the close attempts did not return within 10s")
+	}
+	waitProcessGone(t, streamProc, streamExit)
+	waitProcessGone(t, fileProc, fileExit)
+	startSession(t, m, "fresh")
+	m.mu.Lock()
+	open, closing := len(m.sessions), len(m.closing)
+	m.mu.Unlock()
+	if open != 2 || closing != 0 {
+		t.Fatalf("after the reload: %d sessions open, %d closing; want 2 and 0", open, closing)
+	}
+	log.settle(t, m)
+	for _, id := range []string{"stream", first.ID} {
+		if n := countStatus(log.statuses(id), "exited"); n != 0 {
+			t.Fatalf("closing %s on reload reported %d exited statuses", id, n)
+		}
+	}
+}
+
 func TestShutdownWhileStartResolvesPi(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())

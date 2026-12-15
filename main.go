@@ -36,6 +36,13 @@ const (
 
 func main() {
 	mygo.App.SetName(appName)
+	// One instance owns the private profile and its pi processes: a second
+	// launch hands over to it (OnSecondInstance below) and exits before it
+	// touches the profile. The lock is keyed by the app identifier, so the
+	// mygo dev build ("<identifier>.dev") still runs beside an installed app.
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatalf("brandy-agent: home directory: %v", err)
@@ -138,14 +145,25 @@ func main() {
 	})
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(buildMenu(mygo.App.Locale()))
-		openWindow(guard)
+		openWindow(guard, mgr)
+	})
+	mygo.App.OnSecondInstance(func([]string, string) {
+		win := mygo.WindowByID(guard.first())
+		if win == nil {
+			openWindow(guard, mgr)
+			return
+		}
+		if win.IsMinimized() {
+			win.Restore()
+		}
+		win.Show()
 	})
 	mygo.App.OnWindowAllClosed(func() {
 		mygo.App.Quit()
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if !hasVisibleWindows {
-			openWindow(guard)
+			openWindow(guard, mgr)
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -177,7 +195,7 @@ var (
 	AuthExit   = mygo.NewEvent[auth.Exit]("authExit")
 )
 
-func openWindow(guard *quitGuard) {
+func openWindow(guard *quitGuard, mgr *agent.Manager) {
 	pageURL := "/"
 	if mygo.IsDev() {
 		if session := os.Getenv("BRANDY_AGENT_OPEN_SESSION"); session != "" {
@@ -206,6 +224,11 @@ func openWindow(guard *quitGuard) {
 		Page:                 mygo.PageOptions{DevTools: mygo.DevToolsAuto},
 	})
 	win.OnReadyToShow(win.Show)
+	// A reload (View → Reload, the error screen's Reload window) starts a
+	// page that knows none of the old page's sessions. Their pi processes
+	// would run on unseen, so every page load after the first stops them.
+	loads := &pageLoads{closeAll: func() { agent.CloseAll(mgr) }}
+	win.Page().OnDidNavigate(func(string) { loads.committed() })
 	guard.track(win.ID())
 	win.OnClosed(func() { guard.untrack(win.ID()) })
 	// Ask before the window is destroyed, so Cancel keeps it and its state.

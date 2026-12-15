@@ -51,3 +51,20 @@ func TestQuitGuardCountsOnlyAppWindows(t *testing.T) {
 		t.Fatal("isLast(main) = false after the second app window closed")
 	}
 }
+
+func TestQuitGuardFirstWindow(t *testing.T) {
+	var g quitGuard
+	if id := g.first(); id != 0 {
+		t.Fatalf("first() with no window = %d, want 0", id)
+	}
+	g.track(3)
+	g.track(2)
+	if id := g.first(); id != 2 {
+		t.Fatalf("first() = %d, want 2", id)
+	}
+	g.untrack(2)
+	g.untrack(3)
+	if id := g.first(); id != 0 {
+		t.Fatalf("first() after closing every window = %d, want 0", id)
+	}
+}
