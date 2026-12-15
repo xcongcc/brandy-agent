@@ -31,6 +31,7 @@ import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { localizeStartError } from "../lib/start-errors";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
 import { ContextEditMark } from "./ContextEditMark";
+import { DeleteMessageButton, DeletedMessages, type DeleteRequest } from "./DeletedMessages";
 import { EarlierNotice } from "./EarlierNotice";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
@@ -41,6 +42,8 @@ export function SessionTranscript({
   uiFontSize,
   findSignal = 0,
   onFork,
+  onDelete,
+  onRestore,
   onLoadEarlier,
 }: {
   session: SessionShell;
@@ -50,6 +53,10 @@ export function SessionTranscript({
   /** Changes when the user asks to find in the chat; the find bar opens or takes focus. */
   findSignal?: number;
   onFork?: (entryId: string) => void;
+  /** Asks to delete a message; absent while messages cannot be deleted (a run is active). */
+  onDelete?: (request: DeleteRequest) => void;
+  /** Undoes deletions that pi has not applied yet; absent while a run is active. */
+  onRestore?: (entryIds: string[]) => void;
   /** Loads the page of history before the loaded entries (ADR-031). */
   onLoadEarlier?: () => void;
 }) {
@@ -357,7 +364,12 @@ export function SessionTranscript({
                       />
                     )}
                   >
-                    <TranscriptRow item={item} onFork={onFork} />
+                    <TranscriptRow
+                      item={item}
+                      onFork={onFork}
+                      onDelete={onDelete}
+                      onRestore={onRestore}
+                    />
                   </ErrorBoundary>
                 </div>
               </div>
@@ -416,19 +428,33 @@ const LOAD_EARLIER_HEIGHT = 40;
 const TranscriptRow = memo(function TranscriptRow({
   item,
   onFork,
+  onDelete,
+  onRestore,
 }: {
   item: ChatItem;
   onFork?: (entryId: string) => void;
+  onDelete?: (request: DeleteRequest) => void;
+  onRestore?: (entryIds: string[]) => void;
 }) {
   useSyncExternalStore(subscribeLocale, getLocale);
   switch (item.kind) {
     case "user":
-      return <UserMessage item={item} onFork={onFork} />;
+      return <UserMessage item={item} onFork={onFork} onDelete={onDelete} />;
     case "assistant":
       return (
         <div className="pb-1 pt-4">
-          <AssistantMessage item={item} />
+          <AssistantMessage item={item} onDelete={item.live ? undefined : onDelete} />
         </div>
+      );
+    case "deleted":
+      // The deleted messages show without actions: they cannot be forked
+      // from or deleted again.
+      return (
+        <DeletedMessages
+          item={item}
+          onRestore={onRestore}
+          renderRow={(row) => <TranscriptRow item={row} />}
+        />
       );
     case "tool":
       return (
@@ -535,9 +561,11 @@ function statusLabel(status: string): string {
 export function UserMessage({
   item,
   onFork,
+  onDelete,
 }: {
   item: Extract<ChatItem, { kind: "user" }>;
   onFork?: (entryId: string) => void;
+  onDelete?: (request: DeleteRequest) => void;
 }) {
   const time = messageTime(item.timestamp);
   return (
@@ -578,6 +606,7 @@ export function UserMessage({
                 {t("Fork from here")}
               </Button>
             ) : null}
+            {onDelete ? <DeleteMessageButton item={item} onDelete={onDelete} /> : null}
           </span>
           {time ? (
             <time dateTime={item.timestamp} className="text-micro tabular-nums text-faint">

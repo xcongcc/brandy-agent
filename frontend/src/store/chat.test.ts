@@ -42,6 +42,8 @@ const mocks = vi.hoisted(() => ({
   respondUI: vi.fn(),
   prepareThinkingOff: vi.fn(),
   compactSession: vi.fn(),
+  deleteMessages: vi.fn(),
+  restoreMessages: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({ api: mocks }));
@@ -1820,6 +1822,72 @@ describe("chat store", () => {
 
     expect(mocks.getEntries).toHaveBeenCalledWith("live-fork");
     expect(mocks.forkSession).toHaveBeenCalledExactlyOnceWith("live-fork", "a1b2c3d4");
+  });
+
+  it("deletes a live reply by pi's persisted entry and reads the branch again", async () => {
+    mocks.startSession.mockResolvedValue(info("live-delete"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const end = (message: Record<string, unknown>) =>
+      useChat.getState().applyEvent({
+        sessionId: "live-delete",
+        kind: "event",
+        raw: { type: "message_end", message },
+      });
+    end({ role: "user", content: "hello", timestamp: 7 });
+    end({ role: "assistant", content: [{ type: "text", text: "hi" }], timestamp: 7 });
+    useChat.getState().applyEvent({
+      sessionId: "live-delete",
+      kind: "event",
+      raw: { type: "agent_settled" },
+    });
+    const reply = useChat.getState().items("live-delete")[1]!;
+    expect(reply.kind).toBe("assistant");
+    // The user message has the same time; the role picks the reply.
+    mocks.getEntries
+      .mockResolvedValueOnce({
+        entries: [
+          { id: "u1", type: "message", message: { role: "user", timestamp: 7 } },
+          { id: "a1", type: "message", message: { role: "assistant", timestamp: 7 } },
+        ],
+      })
+      .mockResolvedValueOnce({ leafId: "d1" });
+    mocks.readSessionAt.mockResolvedValueOnce({
+      path: "/sessions/live-delete.jsonl",
+      leafId: "d1",
+      entries: [
+        entry("u1"),
+        { id: "d1", type: "custom", customType: "brandy-agent-delete", data: { ids: ["u1"] } },
+      ],
+    });
+
+    await expect(useChat.getState().deleteMessages("live-delete", reply.id)).resolves.toBe(true);
+
+    expect(mocks.deleteMessages).toHaveBeenCalledExactlyOnceWith("live-delete", "a1");
+    expect(mocks.readSessionAt).toHaveBeenCalledWith(
+      "/sessions/live-delete.jsonl",
+      "d1",
+      expect.anything(),
+    );
+    expect(
+      useChat
+        .getState()
+        .items("live-delete")
+        .map((item) => item.kind),
+    ).toEqual(["deleted"]);
+  });
+
+  it("does not delete or restore messages during a run", async () => {
+    mocks.startSession.mockResolvedValue(info("busy-delete"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "busy-delete",
+      kind: "event",
+      raw: { type: "agent_start" },
+    });
+    await expect(useChat.getState().deleteMessages("busy-delete", "a1")).resolves.toBe(false);
+    await useChat.getState().restoreMessages("busy-delete", ["a1"]);
+    expect(mocks.deleteMessages).not.toHaveBeenCalled();
+    expect(mocks.restoreMessages).not.toHaveBeenCalled();
   });
 
   it("does not send a live id when pi has no matching entry", async () => {

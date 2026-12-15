@@ -322,7 +322,7 @@ While pi compacts, a row above the composer says why:
 - The context is nearly full.
 - The last request did not fit in the context window. pi compacts and then tries the request once more.
 
-pi can remove a failed reply from the context, for example before it tries again. The reply stays in the transcript as a folded "Failed reply, removed from context" line; open it to see the error. Other messages pi removed or edited carry a "Removed from context" or "Edited in context" mark.
+pi can remove a failed reply from the context, for example before it tries again. The reply stays in the transcript as a folded "Failed reply, removed from context" line; open it to see the error. Other messages pi removed or edited carry a "Removed from context" or "Edited in context" mark. Messages you deleted fold into an "N messages deleted" line; see [Delete messages](./sessions.md#delete-messages).
 
 If compaction fails, or the request still does not fit after pi tried again, a banner above the transcript says what to do next. Compact context compacts again, and Dismiss hides the banner and keeps the chat open. See [The context is full](../reference/troubleshooting.md#the-context-is-full).
 

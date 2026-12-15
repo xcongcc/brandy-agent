@@ -14,7 +14,15 @@ import loadExtension, {
   type CompanionEnv,
   createBridge,
   createPolicy,
+  DELETE_KEY,
+  DELETE_NOTICES,
+  deletedIds,
+  deletionSpan,
   JUDGE_PROMPT,
+  messageKey,
+  pendingDeletions,
+  visibleBranch,
+  withoutRemoved,
   parseVerdict,
   REASONING_HEADROOM,
   readCompanionPrompt,
@@ -188,9 +196,46 @@ function context(
       getEntries: () => entries,
       getSessionId: () => id,
       getSessionFile: () => file,
+      buildSessionProjection: () => project(entries),
+    },
+    idle: true,
+    isIdle() {
+      return this.idle;
     },
     waitForIdle: async () => {},
   };
+}
+
+/**
+ * A small stand-in for pi's buildSessionProjection: every message and custom
+ * message on the branch, without compaction, honoring context_edit removals.
+ */
+function project(entries: readonly any[]) {
+  const removed = new Set<string>();
+  for (const entry of entries) {
+    if (entry?.type !== "context_edit") continue;
+    if (entry.replacement === null) removed.add(entry.targetId);
+    else removed.delete(entry.targetId);
+  }
+  const projected = entries
+    .filter((entry) => entry?.type === "message" || entry?.type === "custom_message")
+    .map((entry) => ({
+      sourceEntry: entry,
+      messages: removed.has(entry.id)
+        ? []
+        : entry.type === "message"
+          ? [entry.message]
+          : [
+              {
+                role: "custom",
+                customType: entry.customType,
+                content: entry.content,
+                details: entry.details,
+                timestamp: 0,
+              },
+            ],
+    }));
+  return { entries: projected, messages: projected.flatMap((entry) => entry.messages) };
 }
 
 describe("bridge guard", () => {
@@ -3269,5 +3314,375 @@ describe("bridge handshake", () => {
       bare,
     ) as Promise<unknown>);
     expect(bareResult).toBeUndefined();
+  });
+});
+
+describe("bridge message deletion", () => {
+  const user = (id: string, text: string, timestamp: number) => ({
+    id,
+    type: "message" as const,
+    message: { role: "user", content: text, timestamp },
+  });
+  const reply = (id: string, text: string, timestamp: number, calls: string[] = []) => ({
+    id,
+    type: "message" as const,
+    message: {
+      role: "assistant",
+      content: [
+        { type: "text", text },
+        ...calls.map((call) => ({ type: "toolCall", id: call, name: "read", arguments: {} })),
+      ],
+      stopReason: calls.length ? "toolUse" : "stop",
+      timestamp,
+    },
+  });
+  const result = (id: string, call: string, timestamp: number) => ({
+    id,
+    type: "message" as const,
+    message: { role: "toolResult", toolCallId: call, content: "ok", timestamp },
+  });
+  /** Two turns; the first reads a file before it answers. */
+  const twoTurns = () =>
+    [
+      user("u1", "first", 1),
+      reply("a1", "reading", 2, ["c1"]),
+      result("r1", "c1", 3),
+      reply("a2", "done", 4),
+      user("u2", "second", 5),
+      reply("a3", "again", 6),
+    ] as any[];
+  const all = (branch: any[]) => new Set(branch.map((entry) => entry.id));
+  const messages = (branch: any[]) =>
+    structuredClone(branch.filter((e) => e.type === "message").map((e) => e.message));
+
+  it("deletes a user message with its whole turn", () => {
+    const branch = twoTurns();
+    expect(deletionSpan(branch, "u1", all(branch))).toEqual({ ids: ["u1", "a1", "r1", "a2"] });
+    expect(deletionSpan(branch, "u2", all(branch))).toEqual({ ids: ["u2", "a3"] });
+  });
+
+  it("deletes an assistant message with the results of its calls", () => {
+    const branch = twoTurns();
+    expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1"] });
+    expect(deletionSpan(branch, "a2", all(branch))).toEqual({ ids: ["a2"] });
+  });
+
+  /** Two turns whose calls both have the id call_0, as local servers send them. */
+  const reusedCalls = () =>
+    [
+      user("u1", "first", 1),
+      reply("a1", "reading", 2, ["call_0"]),
+      { id: "p1", type: "custom", customType: "brandy-agent-approval", data: {} },
+      result("r1", "call_0", 3),
+      reply("a2", "done", 4),
+      user("u2", "second", 5),
+      reply("a3", "reading again", 6, ["call_0"]),
+      result("r3", "call_0", 7),
+      reply("a4", "done again", 8),
+    ] as any[];
+
+  it("takes only the results that follow a reply when call ids repeat", () => {
+    const branch = reusedCalls();
+    // The approval record between the call and its result is passed over.
+    expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1"] });
+    expect(deletionSpan(branch, "u1", all(branch))).toEqual({ ids: ["u1", "a1", "r1", "a2"] });
+    expect(deletionSpan(branch, "a3", all(branch))).toEqual({ ids: ["a3", "r3"] });
+    expect(deletionSpan(branch, "u2", all(branch))).toEqual({ ids: ["u2", "a3", "r3", "a4"] });
+  });
+
+  it("takes results after an extension message or a ! command between them", () => {
+    const branch = [
+      user("u1", "first", 1),
+      reply("a1", "reading", 2, ["call_0", "call_1"]),
+      result("r1", "call_0", 3),
+      { id: "n1", type: "custom_message", customType: "note", content: "steer" },
+      { id: "b1", type: "message", message: { role: "bashExecution", timestamp: 4 } },
+      result("r2", "call_1", 5),
+      reply("a2", "done", 6),
+      user("u2", "second", 7),
+      reply("a3", "again", 8, ["call_0"]),
+      result("r3", "call_0", 9),
+    ] as any[];
+    expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1", "r2"] });
+  });
+
+  it("keeps a later turn's result with a repeated call id in requests and edits", async () => {
+    for (const target of ["a1", "u1"]) {
+      const branch = reusedCalls();
+      const { handlers, ctx, run } = deletionBridge(branch);
+      await run(`delete ${target}`);
+      const out = handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx);
+      expect(out.messages.map((message: any) => message.timestamp)).toContain(7);
+      const edits = handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+      const targets = edits.entries.map((draft: any) => draft.targetId);
+      expect(targets).not.toContain("r3");
+      expect(targets).toContain("r1");
+    }
+  });
+
+  it("stops a turn at a ! command and skips entries outside the context", () => {
+    const branch = [
+      user("u1", "first", 1),
+      reply("a1", "one", 2),
+      { id: "b1", type: "message", message: { role: "bashExecution", timestamp: 3 } },
+      reply("a2", "two", 4),
+    ] as any[];
+    expect(deletionSpan(branch, "u1", all(branch))).toEqual({ ids: ["u1", "a1"] });
+    const kept = new Set(["u1"]);
+    expect(deletionSpan(branch, "u1", kept)).toEqual({ ids: ["u1"] });
+  });
+
+  it("refuses targets that cannot be deleted", () => {
+    const branch = twoTurns();
+    expect(deletionSpan(branch, "nope", all(branch))).toEqual({ error: DELETE_NOTICES.missing });
+    expect(deletionSpan(branch, "r1", all(branch))).toEqual({ error: DELETE_NOTICES.kind });
+    expect(deletionSpan(branch, "u1", new Set(["u2"]))).toEqual({
+      error: DELETE_NOTICES.compacted,
+    });
+    const edited = [
+      ...branch,
+      { id: "e1", type: "context_edit", targetId: "a3", replacement: null },
+    ];
+    expect(deletionSpan(edited, "a3", all(edited))).toEqual({ error: DELETE_NOTICES.deleted });
+    const marked = [
+      ...branch,
+      { id: "d1", type: "custom", customType: DELETE_KEY, data: { ids: ["a3"] } },
+    ];
+    expect(deletionSpan(marked, "a3", all(marked))).toEqual({ error: DELETE_NOTICES.deleted });
+  });
+
+  it("reads deletions and undos from the branch only", () => {
+    const branch = [
+      ...twoTurns(),
+      { id: "d1", type: "custom", customType: DELETE_KEY, data: { ids: ["a1", "r1"] } },
+      { id: "d2", type: "custom", customType: DELETE_KEY, data: { ids: ["u2", "a3"] } },
+    ] as any[];
+    expect([...deletedIds(branch)]).toEqual(["a1", "r1", "u2", "a3"]);
+    // An undo restores whole records.
+    const undone = [
+      ...branch,
+      { id: "d3", type: "custom", customType: DELETE_KEY, data: { restore: ["u2", "a3"] } },
+    ];
+    expect([...deletedIds(undone)]).toEqual(["a1", "r1"]);
+    // A branch without the marker, as after tree navigation to an earlier entry.
+    expect(deletedIds(twoTurns()).size).toBe(0);
+    const native = [
+      ...branch,
+      { id: "e1", type: "context_edit", targetId: "a1", replacement: null },
+    ];
+    expect([...pendingDeletions(native)]).toEqual(["r1", "u2", "a3"]);
+    expect(visibleBranch(native).map((entry) => entry.id)).toEqual(["u1", "a2", "d1", "d2", "e1"]);
+  });
+
+  it("keys messages by role, time, and call, and custom messages by content", () => {
+    expect(messageKey({ role: "user", timestamp: 5 })).not.toBe(
+      messageKey({ role: "assistant", timestamp: 5 }),
+    );
+    expect(messageKey({ role: "toolResult", timestamp: 5, toolCallId: "a" })).not.toBe(
+      messageKey({ role: "toolResult", timestamp: 5, toolCallId: "b" }),
+    );
+    // pi stamps a projected custom message again; the key ignores the time.
+    expect(messageKey({ role: "custom", customType: "x", content: "hi", timestamp: 1 })).toBe(
+      messageKey({ role: "custom", customType: "x", content: "hi", timestamp: 2 }),
+    );
+  });
+
+  it("matches repeated keys by their order", () => {
+    const same = (id: string) => ({
+      id,
+      type: "custom_message",
+      customType: "note",
+      content: "same",
+    });
+    const branch = [same("n1"), same("n2"), same("n3")] as any[];
+    const projected = branch.map((entry) => ({
+      id: entry.id,
+      messages: [{ role: "custom", customType: "note", content: "same", timestamp: 9 }],
+    }));
+    const request = projected.map((entry, i) => ({ ...entry.messages[0], marker: i }));
+    const out = withoutRemoved(request, projected, new Set(["n2"]));
+    expect(out.messages.map((message) => message.marker)).toEqual([0, 2]);
+    expect(out.ambiguous).toBe(false);
+    // Another extension dropped a copy: which one is unknown, so all go.
+    const fewer = withoutRemoved(request.slice(1), projected, new Set(["n2"]));
+    expect(fewer.messages).toEqual([]);
+    expect(fewer.ambiguous).toBe(true);
+  });
+
+  it("reports an extra copy of a deleted message as ambiguous", () => {
+    const note = { role: "custom", customType: "note", content: "same", timestamp: 9 };
+    const projected = [{ id: "n1", messages: [note] }];
+    // A second identical message that the projection does not hold: it may
+    // be a kept message, so dropping it is reported.
+    const extra = withoutRemoved([note, { ...note }], projected, new Set(["n1"]));
+    expect(extra.messages).toEqual([]);
+    expect(extra.ambiguous).toBe(true);
+    // A copy another extension already dropped leaves nothing to tell apart.
+    const fewer = withoutRemoved(
+      [],
+      [...projected, { id: "n2", messages: [note] }],
+      new Set(["n1", "n2"]),
+    );
+    expect(fewer.ambiguous).toBe(false);
+  });
+
+  it("drops the results of a removed call so no result is unpaired", () => {
+    const branch = twoTurns();
+    const projected = branch.map((entry) => ({ id: entry.id, messages: [entry.message] }));
+    // Only the call is listed as removed; its result goes with it.
+    const out = withoutRemoved(messages(branch), projected, new Set(["a1"]));
+    expect(out.messages.map((message: any) => message.timestamp)).toEqual([1, 4, 5, 6]);
+  });
+
+  /** A bridge on `branch` after session_start; deletion commands run through it. */
+  function deletionBridge(branch: any[]) {
+    // Like pi, appendEntry adds to the branch the bridge reads at once.
+    const loaded = loadBridge({}, undefined, {
+      appendEntry(customType: string, data: unknown) {
+        branch.push({ id: `x${branch.length}`, type: "custom", customType, data });
+      },
+    });
+    const notices: string[] = [];
+    const ctx = context(() => {}, branch as Entry[]) as any;
+    ctx.ui.notify = (message: string) => notices.push(message);
+    loaded.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    const run = (args: string) => loaded.commands.get(DELETE_KEY)!(args, ctx);
+    return { ...loaded, ctx, notices, run };
+  }
+
+  it("records a deletion and leaves it out of every model request", async () => {
+    const branch = twoTurns();
+    const { handlers, ctx, run, notices } = deletionBridge(branch);
+    await run("delete u1");
+    expect(notices).toEqual([]);
+    const marker = branch.at(-1);
+    expect(marker).toMatchObject({
+      type: "custom",
+      customType: DELETE_KEY,
+      data: { ids: ["u1", "a1", "r1", "a2"] },
+    });
+    const out = handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx);
+    expect(out.messages.map((message: any) => message.content)).toEqual([
+      "second",
+      [{ type: "text", text: "again" }],
+    ]);
+  });
+
+  it("warns about an ambiguous request once per turn", async () => {
+    const branch = [
+      user("u1", "first", 1),
+      { id: "n1", type: "custom_message", customType: "note", content: "same" },
+      reply("a1", "ok", 2),
+    ] as any[];
+    const { handlers, ctx, run, notices } = deletionBridge(branch);
+    await run("delete u1");
+    const note = { role: "custom", customType: "note", content: "same", timestamp: 3 };
+    const request = () => [...messages(branch), note, { ...note }];
+    handlers.get("context")!({ type: "context", messages: request() }, ctx);
+    handlers.get("context")!({ type: "context", messages: request() }, ctx);
+    expect(notices).toEqual([DELETE_NOTICES.ambiguous]);
+    // The turn ends with the deletion pending again (pi refused the drafts).
+    handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+    handlers.get("context")!({ type: "context", messages: request() }, ctx);
+    expect(notices).toEqual([DELETE_NOTICES.ambiguous, DELETE_NOTICES.ambiguous]);
+  });
+
+  it("refuses to delete during a run", async () => {
+    const branch = twoTurns();
+    const { ctx, run, notices } = deletionBridge(branch);
+    ctx.idle = false;
+    await run("delete u1");
+    expect(notices).toEqual([DELETE_NOTICES.busy]);
+    expect(deletedIds(branch).size).toBe(0);
+  });
+
+  it("rejects malformed commands", async () => {
+    const branch = twoTurns();
+    const { run, notices } = deletionBridge(branch);
+    await run("delete");
+    await run("delete u1 u2");
+    await run("drop u1");
+    await run("delete u1;rm");
+    expect(notices).toEqual(Array(4).fill(DELETE_NOTICES.usage));
+  });
+
+  it("makes a deletion durable at the next turn end", async () => {
+    const branch = twoTurns();
+    const { handlers, ctx, run } = deletionBridge(branch);
+    await run("delete a1");
+    const other = { type: "custom", customType: "other" };
+    const out = handlers.get("turn_end")!({ type: "turn_end", entries: [other] }, ctx);
+    expect(out.entries).toEqual([
+      other,
+      { type: "context_edit", targetId: "a1", replacement: null },
+      { type: "context_edit", targetId: "r1", replacement: null },
+    ]);
+    // pi commits the drafts; nothing is pending afterwards.
+    for (const draft of out.entries.slice(1)) branch.push({ id: `e-${draft.targetId}`, ...draft });
+    expect(handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx)).toBeUndefined();
+    expect(
+      handlers.get("agent_before_settle")!({ type: "agent_before_settle", entries: [] }, ctx),
+    ).toBeUndefined();
+    expect(
+      handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx),
+    ).toBeUndefined();
+  });
+
+  it("undoes a deletion only until pi applies it", async () => {
+    const branch = twoTurns();
+    const { handlers, ctx, run, notices } = deletionBridge(branch);
+    await run("delete u2");
+    await run("restore a3");
+    expect(branch.at(-1)).toMatchObject({ data: { restore: ["u2", "a3"] } });
+    expect(deletedIds(branch).size).toBe(0);
+    expect(
+      handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx),
+    ).toBeUndefined();
+
+    await run("delete u2");
+    const out = handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+    for (const draft of out.entries) branch.push({ id: `e-${draft.targetId}`, ...draft });
+    await run("restore u2");
+    expect(notices).toEqual([DELETE_NOTICES.permanent]);
+
+    const compacted = twoTurns();
+    const second = deletionBridge(compacted);
+    await second.run("delete a2");
+    compacted.push({ id: "c1", type: "compaction" });
+    await second.run("restore a2");
+    expect(second.notices).toEqual([DELETE_NOTICES.permanent]);
+  });
+
+  it("keeps deleted messages out of compaction and tree summaries", async () => {
+    const branch = twoTurns();
+    const { handlers, ctx, run } = deletionBridge(branch);
+    await run("delete a1");
+    const summarize = messages(branch);
+    const prefix = messages(branch).slice(0, 2);
+    const preparation = { messagesToSummarize: summarize, turnPrefixMessages: prefix };
+    handlers.get("session_before_compact")!({ type: "session_before_compact", preparation }, ctx);
+    // The same arrays, changed in place: pi reads them after the handlers.
+    expect(preparation.messagesToSummarize).toBe(summarize);
+    expect(summarize.map((message: any) => message.timestamp)).toEqual([1, 4, 5, 6]);
+    expect(prefix.map((message: any) => message.timestamp)).toEqual([1]);
+    const entriesToSummarize = [...branch];
+    handlers.get("session_before_tree")!(
+      { type: "session_before_tree", preparation: { entriesToSummarize } },
+      ctx,
+    );
+    expect(entriesToSummarize.some((entry) => entry.id === "a1" || entry.id === "r1")).toBe(false);
+    expect(entriesToSummarize).toHaveLength(branch.length - 2);
+  });
+
+  it("hides a deleted plan reply from plan approval", async () => {
+    const branch = [
+      { id: "p0", type: "custom", customType: "brandy-agent-plan", data: { plan: true } },
+      user("u1", "plan it", 1),
+      reply("a1", "the plan", 2),
+    ] as any[];
+    const { ctx, run } = deletionBridge(branch);
+    expect(ctx.statuses.get("brandy-agent:plan-candidate")).toBe("a1");
+    await run("delete a1");
+    expect(ctx.statuses.get("brandy-agent:plan-candidate")).toBeUndefined();
   });
 });

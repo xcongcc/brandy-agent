@@ -114,6 +114,15 @@ type Store = {
   fork: (key: string, entryId: string) => Promise<boolean>;
   clone: (key: string) => Promise<boolean>;
   navigateTree: (key: string, entryId: string, summarize: boolean) => Promise<void>;
+  /**
+   * Deletes a message from the model context through the bridge (ADR-037)
+   * and reads the branch again. Resolves false when nothing was sent: the
+   * chat is busy or the message is not saved yet. A refusal from the bridge
+   * arrives as a notice.
+   */
+  deleteMessages: (key: string, entryId: string) => Promise<boolean>;
+  /** Undoes the deletions holding `entryIds`, then reads the branch again. */
+  restoreMessages: (key: string, entryIds: string[]) => Promise<void>;
   /** Resolves false without a live pi process; nothing is renamed then. */
   rename: (key: string, name: string) => Promise<boolean>;
   refreshModels: (key: string) => Promise<void>;
@@ -887,6 +896,28 @@ export const useChat = create<Store>((set, get) => ({
     }
   },
 
+  async deleteMessages(key, entryId) {
+    const s = get().sessions[key];
+    if (!s?.appId || !canEditMessages(s)) return false;
+    let id = entryId;
+    if (entryId.startsWith(LIVE_ENTRY_PREFIX)) {
+      const resolved = await persistedEntryId(key, entryId);
+      if (!resolved) {
+        toast.error(t("This message is not saved yet. Try again in a moment."));
+        return false;
+      }
+      id = resolved;
+    }
+    await editMessages(get, set, key, s.appId, () => api.deleteMessages(s.appId!, id));
+    return true;
+  },
+
+  async restoreMessages(key, entryIds) {
+    const s = get().sessions[key];
+    if (!s?.appId || !canEditMessages(s) || entryIds.length === 0) return;
+    await editMessages(get, set, key, s.appId, () => api.restoreMessages(s.appId!, entryIds));
+  },
+
   async rename(key, name) {
     const s = get().sessions[key];
     if (!s?.appId || !name.trim()) return false;
@@ -1343,16 +1374,57 @@ async function persistedEntryId(key: string, liveId: string): Promise<string | u
   const s = useChat.getState().sessions[key];
   if (!s?.appId) return undefined;
   const live = s.entries.find((entry) => entry.id === liveId);
-  const timestamp = (live?.message as { timestamp?: unknown } | undefined)?.timestamp;
+  const message = live?.message as { timestamp?: unknown; role?: unknown } | undefined;
+  const timestamp = message?.timestamp;
   if (typeof timestamp !== "number") return undefined;
+  const role = typeof message?.role === "string" ? message.role : "user";
   const raw = (await api.getEntries(s.appId)) as PiEntries | null;
   const match = (raw?.entries ?? []).findLast(
     (entry) =>
       entry.type === "message" &&
-      entry.message?.role === "user" &&
+      entry.message?.role === role &&
       entry.message.timestamp === timestamp,
   );
   return match?.id;
+}
+
+/**
+ * Messages can be deleted or restored only while pi is idle: the bridge
+ * refuses during a run, and the entries of a run are still changing.
+ */
+export function canEditMessages(
+  s: Pick<ChatSession, "appId" | "status" | "streaming" | "submitting" | "compacting" | "retry">,
+): boolean {
+  return (
+    Boolean(s.appId) &&
+    s.status === "ready" &&
+    !s.streaming &&
+    !s.submitting &&
+    !s.compacting &&
+    !s.retry
+  );
+}
+
+/** Runs a delete or restore command, then reads the branch and the stats again. */
+async function editMessages(
+  get: () => Store,
+  set: (fn: (state: Store) => Partial<Store>) => void,
+  key: string,
+  appId: string,
+  run: () => Promise<void>,
+): Promise<void> {
+  await run();
+  const s = get().sessions[key];
+  if (s?.appId !== appId) return;
+  invalidateContext(key);
+  statsRequests.delete(key);
+  try {
+    const raw = (await api.getEntries(appId)) as { leafId?: string } | null;
+    await get().refreshTranscript(key, raw?.leafId ?? "");
+  } finally {
+    const latest = get().sessions[key];
+    if (latest?.appId === appId && latest.path === s.path) void refreshStats(set, key, appId);
+  }
 }
 
 function applyExtensionUI(key: string, cur: ChatSession, req: ExtensionUIRequest) {

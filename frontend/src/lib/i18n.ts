@@ -1123,6 +1123,33 @@ export const zh = {
   "The speech service stopped partway through.": "语音服务中途停止了。",
   "The speech service sent more audio than brandy plays at once.":
     "语音服务返回的音频超过了 brandy 单次播放的上限。",
+  "Delete message": "删除消息",
+  "Delete reply": "删除回复",
+  "This message is part of a compaction summary and can no longer be deleted.":
+    "这条消息已被压缩进摘要，无法再删除。",
+  "1 message deleted": "已删除 1 条消息",
+  "{count} messages deleted": "已删除 {count} 条消息",
+  Undo: "撤销",
+  "Undo deleting these messages": "撤销删除这些消息",
+  "pi no longer sends these messages to the model. You can undo this until you send the next message. They stay in the session file.":
+    "pi 不再把这些消息发给模型。在你发送下一条消息之前可以撤销。它们仍保留在会话文件中。",
+  "pi no longer sends these messages to the model. They stay in the session file.":
+    "pi 不再把这些消息发给模型。它们仍保留在会话文件中。",
+  "Delete this message and its replies?": "删除这条消息及其回复？",
+  "Delete this reply?": "删除这条回复？",
+  "pi stops sending this message, the replies to it, and their tool calls to the model. You can undo this until you send the next message.":
+    "pi 将不再把这条消息、对它的回复及其中的工具调用发给模型。在你发送下一条消息之前可以撤销。",
+  "pi stops sending this reply and the results of its tool calls to the model. You can undo this until you send the next message.":
+    "pi 将不再把这条回复及其工具调用的结果发给模型。在你发送下一条消息之前可以撤销。",
+  "The messages stay in the session file, so this frees no disk space.":
+    "消息仍保留在会话文件中，因此不会释放磁盘空间。",
+  "Wait for the current run to finish before deleting messages.": "请等当前运行结束后再删除消息。",
+  "This message is not on the current branch.": "这条消息不在当前分支上。",
+  "Only your messages and pi's replies can be deleted.": "只能删除你的消息和 pi 的回复。",
+  "This message is already removed from the model context.": "这条消息已经移出模型上下文。",
+  "This deletion can no longer be undone.": "这次删除已无法撤销。",
+  "A deleted message could not be told apart from another message, so both were left out of the request.":
+    "无法把一条已删除的消息与另一条消息区分开，因此两条都没有发给模型。",
 } satisfies Record<string, string>;
 
 /** An English source string that has a Chinese entry. `t` takes only these. */

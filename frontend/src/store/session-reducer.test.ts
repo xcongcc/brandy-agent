@@ -358,3 +358,15 @@ describe("context edits", () => {
     expect(reduceEvent(s, edit("y", ""))).toBe(s);
   });
 });
+
+describe("deletion records", () => {
+  it("keeps a deletion record that pi appends and ignores a repeat", () => {
+    const record: PiEvent = {
+      type: "entry_appended",
+      entry: { id: "d1", type: "custom", customType: "brandy-agent-delete", data: { ids: ["f0"] } },
+    };
+    const s = reduceEvent(chatSession({ entries: longHistory(1) }), record);
+    expect(s.entries.at(-1)).toMatchObject({ id: "d1", customType: "brandy-agent-delete" });
+    expect(reduceEvent(s, record)).toBe(s);
+  });
+});

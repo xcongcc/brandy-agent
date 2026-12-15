@@ -239,7 +239,7 @@ brandy does not wait for pi to rebuild context. When a session opens:
 
 1. Read the newest page of the active branch from the end of the pi session JSONL (ADR-031).
 2. Build the rows of that page.
-3. Show messages, tool results, compaction summaries, and branch summaries. pi's `context_edit` entries pass through with their target, so the page can mark what pi removed from the model context (ADR-035).
+3. Show messages, tool results, compaction summaries, and branch summaries. pi's `context_edit` entries pass through with their target, so the page can mark what pi removed from the model context (ADR-035). The bridge's `brandy-agent-delete` records pass through like other custom entries, so the page can fold the messages a user deleted (ADR-037).
 4. Start the pi process in parallel.
 
 Read limits:

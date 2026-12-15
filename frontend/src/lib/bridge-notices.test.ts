@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { companionNotice, PLAN_CHANGED } from "../../../internal/bridge/bridge";
+import { companionNotice, DELETE_NOTICES, PLAN_CHANGED } from "../../../internal/bridge/bridge";
 import { localizeNotice } from "./bridge-notices";
 import { setLocale } from "./i18n";
 
@@ -48,4 +48,16 @@ describe("localizeNotice", () => {
       `伙伴 ${name} 已变化，项目通过信任审核后才会再次应用`,
     );
   });
+
+  // Every refusal of the delete command reaches the user translated, except
+  // its usage line, which only a malformed command from brandy itself shows.
+  it.each(Object.entries(DELETE_NOTICES).filter(([key]) => key !== "usage"))(
+    "translates the delete command's %s notice",
+    (_key, notice) => {
+      setLocale("zh");
+      expect(localizeNotice(notice)).not.toBe(notice);
+      setLocale("en");
+      expect(localizeNotice(notice)).toBe(notice);
+    },
+  );
 });
