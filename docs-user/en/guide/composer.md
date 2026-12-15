@@ -23,7 +23,7 @@ brandy shows “Sending…” while pi confirms submission. Pressing Send again 
 
 While pi runs, Enter adds the message to the current run. The hint shows "Enter queues · Esc stops".
 
-While pi compacts the context between replies, pi accepts no message. A message you send then waits: the composer turns read only and the hint shows "Sends after the compaction · Esc cancels". It goes when the compaction ends. Press Esc or click the cancel button in place of Send to keep the message in the composer unsent.
+While pi compacts the context between replies, pi accepts no message. A message you send then waits: the composer turns read only and the hint shows "Sends after the compaction · Esc cancels". It goes when the compaction ends. Press Esc or click the cancel button in place of Send to keep the message in the composer unsent. A message you send while the session tree moves to another point waits the same way ("Sends after moving in the session tree · Esc cancels"). While a message waits you cannot attach files; press Esc first, then attach and send again.
 
 ## Queued messages
 

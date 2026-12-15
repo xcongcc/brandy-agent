@@ -35,7 +35,7 @@ export function TextSection({
       )}
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-label text-subtle">
-        <InlineField className="gap-[8px]" label={t("Code font size")}>
+        <InlineField label={t("Code font size")}>
           <Select
             value={String(boot.settings.codeFontSize)}
             options={CODE_FONT_SIZES.map((size) => ({
@@ -48,7 +48,7 @@ export function TextSection({
             className="w-24"
           />
         </InlineField>
-        <InlineField className="gap-[8px]" label={t("Interface size")}>
+        <InlineField label={t("Interface size")}>
           <Select
             value={String(boot.settings.uiFontSize)}
             options={UI_SIZES.map((size) => ({

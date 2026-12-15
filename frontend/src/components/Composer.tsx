@@ -75,7 +75,7 @@ export function Composer({
   onSubmit,
   running,
   submitting,
-  held,
+  held: heldFor,
   onCancelHeld,
   onStop,
   disabled,
@@ -112,10 +112,11 @@ export function Composer({
   running: boolean;
   submitting?: boolean;
   /**
-   * The sent message waits for a compaction to end. The draft and its
-   * attachments are read only until it is sent or onCancelHeld keeps it.
+   * The sent message waits for a compaction or a tree navigation to end. The
+   * draft and its attachments are read only until it is sent or onCancelHeld
+   * keeps it: files pasted, dropped, or picked meanwhile are refused.
    */
-  held?: boolean;
+  held?: "compaction" | "navigation";
   onCancelHeld?: () => void;
   onStop: () => void;
   disabled: boolean;
@@ -164,6 +165,7 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   const [fileHits, setFileHits] = useState<{ path: string; name: string }[]>([]);
   const [fileLoading, setFileLoading] = useState(false);
+  const held = heldFor !== undefined;
   const fileInput = useRef<HTMLInputElement>(null);
   // The wrapper's width comes from the page, not from the toolbar.
   const [widthRef, stage] = useWidthStage<HTMLDivElement, ComposerStage>(
@@ -307,6 +309,10 @@ export function Composer({
 
   const readFiles = async (files: FileList | File[]) => {
     if (disabled) return;
+    if (held) {
+      toast(t("The message is waiting to send. Press Esc to change it, then attach."));
+      return;
+    }
     for (const file of Array.from(files)) {
       const id = crypto.randomUUID();
       if (file.type.startsWith("image/")) {
@@ -533,9 +539,9 @@ export function Composer({
             </Tooltip>
             <Tooltip>
               <TooltipTrigger
-                render={<button type="button" disabled={disabled} />}
+                render={<button type="button" disabled={disabled || held} />}
                 onClick={() => {
-                  if (!disabled) fileInput.current?.click();
+                  if (!disabled && !held) fileInput.current?.click();
                 }}
                 className="flex size-7 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-surface-2 hover:text-fg"
                 aria-label={t("Attach a file")}
@@ -642,17 +648,19 @@ export function Composer({
 
             <div className="ml-auto flex shrink-0 items-center gap-2">
               <span className={cn("text-micro text-faint", stage > 0 && "hidden")} role="status">
-                {held
-                  ? t("Sends after the compaction · Esc cancels")
-                  : submitting
-                    ? t("Sending…")
-                    : running
-                      ? t("Enter queues · Esc stops")
-                      : sendOnEnter
-                        ? t("Enter sends · Shift+Enter newline")
-                        : t("{shortcut} sends · Enter newline", {
-                            shortcut: formatShortcut("Mod+Enter"),
-                          })}
+                {heldFor === "navigation"
+                  ? t("Sends after moving in the session tree · Esc cancels")
+                  : held
+                    ? t("Sends after the compaction · Esc cancels")
+                    : submitting
+                      ? t("Sending…")
+                      : running
+                        ? t("Enter queues · Esc stops")
+                        : sendOnEnter
+                          ? t("Enter sends · Shift+Enter newline")
+                          : t("{shortcut} sends · Enter newline", {
+                              shortcut: formatShortcut("Mod+Enter"),
+                            })}
               </span>
               <Popover onOpenChange={(open) => open && onContextOpen?.()}>
                 <PopoverTrigger

@@ -50,10 +50,7 @@ export function SessionsSection({
           </span>
         </span>
       </CheckboxField>
-      <InlineField
-        className="mt-3 gap-[8px] text-label text-subtle"
-        label={t("Compact the context at")}
-      >
+      <InlineField className="mt-3 text-label text-subtle" label={t("Compact the context at")}>
         <Select
           value={String(boot.settings.compactAt)}
           options={compactAtOptions(boot.settings.compactAt)}

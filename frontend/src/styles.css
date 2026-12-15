@@ -9,6 +9,8 @@
 @source "../../node_modules/@streamdown/math/dist/*.js";
 @source "../../node_modules/@streamdown/cjk/dist/*.js";
 @source "../../node_modules/@streamdown/mermaid/dist/*.js";
+/* Tests hold class names as fixtures, not as UI. */
+@source not "./**/*.test.ts";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -210,6 +212,21 @@
   --text-display--line-height: 1.15;
 
   --tracking-label: 0.08em;
+
+  /* Gap steps in CSS px. Tailwind's default gap is a multiple of --spacing, a
+     rem length, and WKWebView does not apply the interface zoom to rem in
+     gap (P-076), so gaps between controls would not grow with the interface
+     size. The steps keep the 4 px scale; use-width-stage.test.ts requires a
+     step here for every gap utility in use. */
+  --gap-0_5: 2px;
+  --gap-1: 4px;
+  --gap-1_5: 6px;
+  --gap-2: 8px;
+  --gap-2_5: 10px;
+  --gap-3: 12px;
+  --gap-4: 16px;
+  --gap-5: 20px;
+  --gap-6: 24px;
 
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -476,7 +493,7 @@
  */
 .streamdown-scope :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(8rem) auto;
+  grid-template-columns: minmax(0, 1fr) fit-content(128px) auto;
   gap: 0;
 
   > :first-child {
@@ -505,7 +522,7 @@
     align-self: start;
 
     > div {
-      gap: 0.125rem;
+      gap: 2px;
       padding: 0.25rem;
       border: 0;
       background: transparent;
@@ -527,7 +544,7 @@
     inset-block-start: 0;
     inset-inline-end: 0;
     z-index: 10;
-    gap: 0.125rem;
+    gap: 2px;
     padding: 0.25rem;
   }
 }

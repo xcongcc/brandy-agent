@@ -131,7 +131,11 @@ describe("browser preview session history", () => {
     );
     expect(await api.getEntries(key)).toMatchObject({ leafId: "a1" });
     expect(await api.getTree(key)).toEqual({ ...initialTree, leafId: "a1" });
-    expect(useChat.getState().sessions[key]).toBe(before);
+    // The failed move keeps the shown history; only the navigation's own state changed.
+    const after = useChat.getState().sessions[key]!;
+    expect(after.entries).toBe(before?.entries);
+    expect(after.earlier).toBe(before?.earlier);
+    expect(after.navigating).toBeUndefined();
     const copy = await api.cloneSession(key);
     expect(copy.id).toBe(key);
     expect(await api.getEntries(key)).toMatchObject({ leafId: "a3" });
