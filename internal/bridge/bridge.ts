@@ -4762,10 +4762,12 @@ function toolCallIds(entry: any): string[] {
 }
 
 /**
- * The tool results that answer the assistant message at `at`: the results
- * pi appends right after it, before the next message of any other kind.
- * Entries that are not messages (bridge records, labels, model changes) may
- * sit in between and are passed over.
+ * The tool results that answer the assistant message at `at`: the matching
+ * results before the next user or assistant message. A later call with the
+ * same id belongs to a later reply, so the search stops there. Anything else
+ * in between (an extension's message, a `!` command, bridge records, labels)
+ * is passed over: a result left behind would answer a call that is gone,
+ * and the provider rejects the request.
  */
 function followingResults(branch: readonly any[], at: number): string[] {
   const calls = new Set(toolCallIds(branch[at]));
@@ -4773,18 +4775,8 @@ function followingResults(branch: readonly any[], at: number): string[] {
   if (calls.size === 0) return out;
   for (const entry of branch.slice(at + 1)) {
     const role = roleOf(entry);
-    if (role === "toolResult") {
-      if (calls.has(entry.message?.toolCallId)) out.push(entry.id);
-      continue;
-    }
-    if (
-      role !== undefined ||
-      entry?.type === "custom_message" ||
-      entry?.type === "branch_summary" ||
-      entry?.type === "compaction"
-    ) {
-      break;
-    }
+    if (role === "user" || role === "assistant") break;
+    if (role === "toolResult" && calls.has(entry.message?.toolCallId)) out.push(entry.id);
   }
   return out;
 }

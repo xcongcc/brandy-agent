@@ -3390,6 +3390,22 @@ describe("bridge message deletion", () => {
     expect(deletionSpan(branch, "u2", all(branch))).toEqual({ ids: ["u2", "a3", "r3", "a4"] });
   });
 
+  it("takes results after an extension message or a ! command between them", () => {
+    const branch = [
+      user("u1", "first", 1),
+      reply("a1", "reading", 2, ["call_0", "call_1"]),
+      result("r1", "call_0", 3),
+      { id: "n1", type: "custom_message", customType: "note", content: "steer" },
+      { id: "b1", type: "message", message: { role: "bashExecution", timestamp: 4 } },
+      result("r2", "call_1", 5),
+      reply("a2", "done", 6),
+      user("u2", "second", 7),
+      reply("a3", "again", 8, ["call_0"]),
+      result("r3", "call_0", 9),
+    ] as any[];
+    expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1", "r2"] });
+  });
+
   it("keeps a later turn's result with a repeated call id in requests and edits", async () => {
     for (const target of ["a1", "u1"]) {
       const branch = reusedCalls();

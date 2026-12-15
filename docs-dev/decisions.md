@@ -1682,7 +1682,8 @@ together with all of its tool results for that reason.
 The bridge computes the span from the branch: a user message takes its
 whole turn (every model-visible entry up to the next user message, `!`
 command, or branch summary), and an assistant message takes the tool
-results that follow it before the next message. Providers reuse call ids
+results of its calls that follow it before the next user or assistant
+message. Providers reuse call ids
 across turns (`call_0` from local OpenAI-compatible servers; Gemini ids are
 unique per message only), so a result elsewhere with the same id belongs to
 another call and stays. A user message cannot be deleted without its replies:

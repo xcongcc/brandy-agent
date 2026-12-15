@@ -509,7 +509,7 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 **背景。** 用户希望删除一条用户消息或回复，让模型不再看到它（#300）。pi 用 `context_edit` 条目（`replacement: null`）表达这一点，pi 的投影、压缩和分支摘要都会遵守它；但 pi 1.6 到 1.8 没有随时追加这种条目的入口：扩展上下文的 `sessionManager` 只读，RPC 也没有对应命令。扩展只能在 `turn_end` 和 `agent_before_settle` 这两个边界返回 `context_edit` 草稿。brandy 从不写会话文件（ADR-005）。缺少调用的工具结果、或缺少结果的工具调用会让下一次请求失败；pi 去掉失败的回答时也因此连同它的全部工具结果一起去掉。
 
-**决定。** bridge 命令 `/brandy-agent-delete delete <entryId>`（Go：`Agent.DeleteMessages`）只在 pi 空闲时用 `pi.appendEntry` 记一条 bridge 自定义条目 `brandy-agent-delete` `{ ids }`。删除范围由 bridge 按分支计算：用户消息带走整轮（直到下一条用户消息、`!` 命令或分支摘要之前的所有模型可见条目），助手消息带走紧随其后、下一条消息之前的工具结果。服务商会在不同轮次中复用调用 id（本地 OpenAI 兼容服务的 `call_0`；Gemini 的 id 只在单条消息内唯一），所以别处同 id 的结果属于另一次调用，予以保留。不能只删用户消息而保留回复：没有问题的回复会误导模型，这一轮也不再以用户消息开头。只有仍在 pi 当前投影中的条目可以删除；已被压缩进摘要的消息不能删除，页面会禁用「删除」并说明原因。
+**决定。** bridge 命令 `/brandy-agent-delete delete <entryId>`（Go：`Agent.DeleteMessages`）只在 pi 空闲时用 `pi.appendEntry` 记一条 bridge 自定义条目 `brandy-agent-delete` `{ ids }`。删除范围由 bridge 按分支计算：用户消息带走整轮（直到下一条用户消息、`!` 命令或分支摘要之前的所有模型可见条目），助手消息带走其后、下一条用户或助手消息之前与其调用匹配的工具结果。服务商会在不同轮次中复用调用 id（本地 OpenAI 兼容服务的 `call_0`；Gemini 的 id 只在单条消息内唯一），所以别处同 id 的结果属于另一次调用，予以保留。不能只删用户消息而保留回复：没有问题的回复会误导模型，这一轮也不再以用户消息开头。只有仍在 pi 当前投影中的条目可以删除；已被压缩进摘要的消息不能删除，页面会禁用「删除」并说明原因。
 
 在 pi 拥有自己的编辑之前，由 bridge 执行待生效的删除：`context` 从每次请求中去掉被删消息，`session_before_compact` 从 pi 要摘要的消息中去掉它们，`session_before_tree` 从分支摘要的条目中去掉它们（后两者原地修改事件 preparation 中的数组，pi 在处理器返回后读取）。在下一个 `turn_end`（没有轮次的运行则在 `agent_before_settle`），bridge 为每个待生效条目返回一个 `context_edit` 草稿；此后由 pi 自己的投影排除它们。
 
