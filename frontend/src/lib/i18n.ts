@@ -437,6 +437,9 @@ export const zh = {
   Send: "发送",
   "Sending…": "发送中…",
   "Sends after the compaction · Esc cancels": "压缩结束后发送 · Esc 取消",
+  "Sends after moving in the session tree · Esc cancels": "会话树移动完成后发送 · Esc 取消",
+  "The message is waiting to send. Press Esc to change it, then attach.":
+    "消息正在等待发送。按 Esc 取回修改后再添加附件。",
   "Cancel sending": "取消发送",
   "Compaction at the threshold could not start: {name}": "无法开始按阈值压缩：{name}",
   "Cancel sending; keep the message": "取消发送，保留消息",

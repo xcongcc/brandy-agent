@@ -636,15 +636,17 @@ export const useChat = create<Store>((set, get) => ({
     }));
 
     // pi refuses a prompt during a compaction outside a run (the user's, or
-    // the bridge's at brandy's threshold, ADR-038); the message is held until
-    // it ends, as pi itself delivers a message queued during its own. A
-    // prompt pi refused because such a compaction started meanwhile is held
-    // the same way.
+    // the bridge's at brandy's threshold, ADR-038) and during a tree
+    // navigation; the message is held until it ends, as pi itself delivers a
+    // message queued during its own compaction. A prompt pi refused because
+    // such an operation started meanwhile is held the same way.
     let failure: string | undefined;
-    let refused = false;
+    // After a refusal: how many of these operations had ended when the
+    // prompt was sent.
+    let refusedAfter: number | undefined;
     for (;;) {
-      if (refused || blocksPrompt(get().sessions[key], s.appId)) {
-        if (!(await holdForCompaction(key, s.appId, refused))) {
+      if (refusedAfter !== undefined || blocksPrompt(get().sessions[key], s.appId)) {
+        if (!(await holdForCompaction(key, s.appId, refusedAfter))) {
           set((state) => {
             const cur = state.sessions[key];
             if (!cur || cur.appId !== s.appId) return state;
@@ -654,6 +656,7 @@ export const useChat = create<Store>((set, get) => ({
         }
       }
       failure = undefined;
+      const ended = get().sessions[key]?.blocksEnded ?? 0;
       try {
         await api.prompt({
           sessionId: s.appId,
@@ -665,8 +668,8 @@ export const useChat = create<Store>((set, get) => ({
       } catch (err) {
         failure = err instanceof Error ? err.message : String(err);
       }
-      refused = failure?.includes(COMPACTION_REFUSED) ?? false;
-      if (!refused) break;
+      refusedAfter = failure?.includes(COMPACTION_REFUSED) ? ended : undefined;
+      if (refusedAfter === undefined) break;
     }
     set((state) => {
       const cur = state.sessions[key];
@@ -782,6 +785,12 @@ export const useChat = create<Store>((set, get) => ({
   },
 
   addAttachment(key, attachment) {
+    // A file read that finishes after Send put the message on hold would
+    // stay in the composer, unsent; the held message is read only.
+    if (get().sessions[key]?.held) {
+      toast(t("The message is waiting to send. Press Esc to change it, then attach."));
+      return;
+    }
     set((state) => {
       const s = state.sessions[key];
       if (!s) return state;
@@ -925,18 +934,35 @@ export const useChat = create<Store>((set, get) => ({
   async navigateTree(key, entryId, summarize) {
     const s = get().sessions[key];
     if (!s?.appId) return;
-    await api.navigateTree(s.appId, entryId, summarize);
-    const cur = get().sessions[key];
-    if (cur?.appId === s.appId && cur.path === s.path) {
-      invalidateContext(key);
-      statsRequests.delete(key);
-    }
+    const appId = s.appId;
+    // pi refuses a prompt while it moves the leaf and sends no event that
+    // says so; send holds a message until the new branch is shown.
+    const setNavigating = (on: boolean) =>
+      set((state) => {
+        const cur = state.sessions[key];
+        if (cur?.appId !== appId) return state;
+        const ended = on ? {} : { blocksEnded: (cur.blocksEnded ?? 0) + 1 };
+        return {
+          sessions: { ...state.sessions, [key]: { ...cur, navigating: on || undefined, ...ended } },
+        };
+      });
+    setNavigating(true);
     try {
-      const raw = (await api.getEntries(s.appId)) as { leafId?: string } | null;
-      await get().refreshTranscript(key, raw?.leafId ?? "");
+      await api.navigateTree(appId, entryId, summarize);
+      const cur = get().sessions[key];
+      if (cur?.appId === appId && cur.path === s.path) {
+        invalidateContext(key);
+        statsRequests.delete(key);
+      }
+      try {
+        const raw = (await api.getEntries(appId)) as { leafId?: string } | null;
+        await get().refreshTranscript(key, raw?.leafId ?? "");
+      } finally {
+        const latest = get().sessions[key];
+        if (latest?.appId === appId && latest.path === s.path) void refreshStats(set, key, appId);
+      }
     } finally {
-      const latest = get().sessions[key];
-      if (latest?.appId === s.appId && latest.path === s.path) void refreshStats(set, key, s.appId);
+      setNavigating(false);
     }
   },
 
@@ -1240,37 +1266,49 @@ export function discardDraft(path: string) {
 }
 
 function blocksPrompt(s: ChatSession | undefined, appId: string): boolean {
-  return s?.appId === appId && s.compacting && Boolean(s.compactionBlocksPrompt);
+  return (
+    s?.appId === appId &&
+    ((s.compacting && Boolean(s.compactionBlocksPrompt)) || Boolean(s.navigating))
+  );
 }
 
 /**
- * Marks the chat's message held and resolves once the compaction that blocks
- * prompts ends: true to send it, false when the user cancelled the hold or
- * the chat closed or exited. With `started`, pi has refused the prompt, and
- * the compaction may not have reached the page yet: the hold waits for it to
- * start first.
+ * Marks the chat's message held and resolves once nothing that makes pi
+ * refuse prompts runs: true to send it, false when the user cancelled the
+ * hold or the chat closed or exited.
+ *
+ * `refusedAfter` is set when pi has refused the prompt; it counts the
+ * operations that had ended when the prompt was sent (`blocksEnded`). The
+ * one that refused it ends after that, whether its start reached the page
+ * before pi's answer, after it, or, for a compaction that failed at once,
+ * together with its end. The hold waits for such an end; if it already came,
+ * the prompt goes again at once. A further refusal holds it again, counted
+ * from the new attempt, so each attempt follows an end the page has seen.
  */
-function holdForCompaction(key: string, appId: string, started: boolean): Promise<boolean> {
+function holdForCompaction(
+  key: string,
+  appId: string,
+  refusedAfter: number | undefined,
+): Promise<boolean> {
+  const verdict = (cur: ChatSession | undefined): boolean | undefined => {
+    if (cur?.appId !== appId || cur.status !== "ready") return false;
+    if (blocksPrompt(cur, appId)) return undefined;
+    if (refusedAfter !== undefined && (cur.blocksEnded ?? 0) <= refusedAfter) return undefined;
+    return true;
+  };
+  const now = verdict(useChat.getState().sessions[key]);
+  if (now !== undefined) return Promise.resolve(now);
   const setHeld = (held: true | undefined) =>
-    useChat.setState((state) => {
-      const cur = state.sessions[key];
-      if (cur?.appId !== appId || cur.held === held) return state;
-      return { sessions: { ...state.sessions, [key]: { ...cur, held } } };
+    useChat.setState((store) => {
+      const cur = store.sessions[key];
+      if (cur?.appId !== appId || cur.held === held) return store;
+      return { sessions: { ...store.sessions, [key]: { ...cur, held } } };
     });
   setHeld(true);
-  let seen = !started || blocksPrompt(useChat.getState().sessions[key], appId);
   return new Promise((resolve) => {
-    const check = (state: Store) => {
-      const cur = state.sessions[key];
-      if (cur?.appId !== appId || !cur.held || cur.status !== "ready") return false;
-      if (blocksPrompt(cur, appId)) {
-        seen = true;
-        return undefined;
-      }
-      return seen ? true : undefined;
-    };
-    const unsubscribe = useChat.subscribe((state) => {
-      const send = check(state);
+    const unsubscribe = useChat.subscribe((store) => {
+      const cur = store.sessions[key];
+      const send = cur?.held ? verdict(cur) : false;
       if (send === undefined) return;
       unsubscribe();
       setHeld(undefined);

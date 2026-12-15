@@ -49,7 +49,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../lib/api", () => ({ api: mocks }));
 vi.mock("../lib/toast", () => ({
-  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), promise: vi.fn() },
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    promise: vi.fn(),
+  }),
 }));
 
 function entry(id: string): Entry {
@@ -924,6 +930,45 @@ describe("chat store", () => {
     expect(useChat.getState().activeSession()?.held).toBeUndefined();
   });
 
+  it("refuses a file whose read ends while the message is held", async () => {
+    const id = "attach-while-held";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const chat = useChat.getState();
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_start", reason: "manual" },
+    });
+    const sending = chat.send(id, "with a picture");
+    await Promise.resolve();
+    expect(useChat.getState().activeSession()?.held).toBe(true);
+    vi.mocked(toast).mockClear();
+    // The Composer read the image before Send and hands it over now.
+    chat.addAttachment(id, {
+      id: "late",
+      name: "late.png",
+      kind: "image",
+      mimeType: "image/png",
+      size: 3,
+      data: "cG5n",
+    });
+    expect(useChat.getState().activeSession()?.attachments).toEqual([]);
+    expect(toast).toHaveBeenCalledWith(
+      "The message is waiting to send. Press Esc to change it, then attach.",
+    );
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_end", reason: "manual", aborted: true },
+    });
+    await sending;
+    expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "with a picture", images: undefined }),
+    );
+    expect(useChat.getState().activeSession()?.attachments).toEqual([]);
+  });
+
   it("keeps a held message in the composer when the hold is cancelled", async () => {
     const id = "cancel-held-send";
     mocks.startSession.mockResolvedValueOnce(info(id));
@@ -986,6 +1031,111 @@ describe("chat store", () => {
     expect(mocks.prompt).toHaveBeenCalledTimes(2);
     expect(useChat.getState().activeSession()).toMatchObject({ submitting: false });
     expect(useChat.getState().activeSession()?.error).toBeUndefined();
+  });
+
+  const REFUSAL =
+    "pi prompt: Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.";
+  const compactionEvent = (id: string, type: "compaction_start" | "compaction_end") =>
+    useChat.getState().applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw:
+        type === "compaction_start"
+          ? { type, reason: "manual" }
+          : { type, reason: "manual", errorMessage: "Compaction failed" },
+    });
+
+  it("sends a refused prompt again at once when the compaction already ended", async () => {
+    const id = "refused-after-compaction-ended";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    // The compaction fails at once; both events reach the page before pi's answer.
+    mocks.prompt.mockImplementationOnce(async () => {
+      compactionEvent(id, "compaction_start");
+      compactionEvent(id, "compaction_end");
+      throw new Error(REFUSAL);
+    });
+    mocks.prompt.mockResolvedValueOnce(undefined);
+    const seen: (boolean | undefined)[] = [];
+    const unsubscribe = useChat.subscribe((state) => seen.push(state.sessions[id]?.held));
+    try {
+      await useChat.getState().send(id, "raced");
+    } finally {
+      unsubscribe();
+    }
+    expect(mocks.prompt).toHaveBeenCalledTimes(2);
+    expect(seen).not.toContain(true);
+    expect(useChat.getState().activeSession()).toMatchObject({ submitting: false });
+  });
+
+  it("holds a refused prompt again when it is refused after a resend", async () => {
+    const id = "refused-twice";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.prompt.mockImplementationOnce(async () => {
+      compactionEvent(id, "compaction_start");
+      compactionEvent(id, "compaction_end");
+      throw new Error(REFUSAL);
+    });
+    // A second compaction began before the resend; its start has not reached the page.
+    mocks.prompt.mockRejectedValueOnce(new Error(REFUSAL));
+    mocks.prompt.mockResolvedValueOnce(undefined);
+    const sending = useChat.getState().send(id, "raced");
+    await vi.waitFor(() => expect(useChat.getState().activeSession()?.held).toBe(true));
+    await Promise.resolve();
+    expect(mocks.prompt).toHaveBeenCalledTimes(2);
+    compactionEvent(id, "compaction_start");
+    compactionEvent(id, "compaction_end");
+    await sending;
+    expect(mocks.prompt).toHaveBeenCalledTimes(3);
+    expect(useChat.getState().activeSession()?.held).toBeUndefined();
+  });
+
+  it("holds a message during a tree navigation and sends it once the branch is shown", async () => {
+    const id = "send-during-navigation";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const moved = deferred<undefined>();
+    mocks.navigateTree.mockReturnValueOnce(moved.promise);
+    mocks.getEntries.mockResolvedValue({ leafId: "c" });
+    mocks.readSessionAt.mockResolvedValue({ entries: [], name: "" });
+    const navigation = useChat.getState().navigateTree(id, "c", true);
+    expect(useChat.getState().activeSession()?.navigating).toBe(true);
+    const sending = useChat.getState().send(id, "after the move");
+    await Promise.resolve();
+    expect(mocks.prompt).not.toHaveBeenCalled();
+    expect(useChat.getState().activeSession()?.held).toBe(true);
+    moved.resolve(undefined);
+    await navigation;
+    await sending;
+    expect(mocks.readSessionAt).toHaveBeenCalled();
+    expect(mocks.prompt).toHaveBeenCalledOnce();
+    expect(useChat.getState().activeSession()).toMatchObject({ submitting: false, draft: "" });
+    expect(useChat.getState().activeSession()?.navigating).toBeUndefined();
+  });
+
+  it("holds a prompt pi refused during a tree navigation until it ends", async () => {
+    const id = "refused-during-navigation";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const moved = deferred<undefined>();
+    mocks.navigateTree.mockReturnValueOnce(moved.promise);
+    mocks.getEntries.mockResolvedValue({ leafId: "c" });
+    mocks.readSessionAt.mockResolvedValue({ entries: [], name: "" });
+    // The prompt reached pi before the page marked the navigation.
+    const asked = deferred<undefined>();
+    mocks.prompt.mockReturnValueOnce(asked.promise.then(() => Promise.reject(new Error(REFUSAL))));
+    const sending = useChat.getState().send(id, "raced");
+    await Promise.resolve();
+    const navigation = useChat.getState().navigateTree(id, "c", true);
+    asked.resolve(undefined);
+    await vi.waitFor(() => expect(useChat.getState().activeSession()?.held).toBe(true));
+    expect(mocks.prompt).toHaveBeenCalledOnce();
+    moved.resolve(undefined);
+    await navigation;
+    await sending;
+    expect(mocks.prompt).toHaveBeenCalledTimes(2);
+    expect(useChat.getState().activeSession()?.held).toBeUndefined();
   });
 
   it("knows a compaction outside a run blocks prompts after reattaching", async () => {

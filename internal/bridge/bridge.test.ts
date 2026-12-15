@@ -3427,6 +3427,49 @@ describe("bridge message deletion", () => {
     expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1", "r2"] });
   });
 
+  /** A ! command's output lands between the results of one reply's calls (#311). */
+  const commandBetweenResults = () =>
+    [
+      user("u1", "first", 1),
+      reply("a1", "reading", 2, ["call_0", "call_1"]),
+      { id: "cm", type: "custom_message", customType: "note", content: "steer" },
+      result("r1", "call_0", 3),
+      { id: "b1", type: "message", message: { role: "bashExecution", timestamp: 4 } },
+      result("r1b", "call_1", 5),
+      reply("a2", "done", 6),
+      user("u2", "second", 7),
+      reply("a3", "again", 8, ["call_1"]),
+      result("r3", "call_1", 9),
+    ] as any[];
+
+  it("takes a deleted turn's results that follow a ! command", () => {
+    const branch = commandBetweenResults();
+    expect(deletionSpan(branch, "u1", all(branch))).toEqual({
+      ids: ["u1", "a1", "cm", "r1", "r1b"],
+    });
+    expect(deletionSpan(branch, "a1", all(branch))).toEqual({ ids: ["a1", "r1", "r1b"] });
+    expect(deletionSpan(branch, "u2", all(branch))).toEqual({ ids: ["u2", "a3", "r3"] });
+    // A result already deleted with its reply is not taken twice.
+    const marked = [
+      ...branch,
+      { id: "d1", type: "custom", customType: DELETE_KEY, data: { ids: ["r1b"] } },
+    ];
+    expect(deletionSpan(marked, "u1", all(marked))).toEqual({ ids: ["u1", "a1", "cm", "r1"] });
+  });
+
+  it("leaves no result of a deleted turn in requests or edits past a ! command", async () => {
+    const branch = commandBetweenResults();
+    const { handlers, ctx, run } = deletionBridge(branch);
+    await run("delete u1");
+    const out = handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx);
+    const sent = out.messages.map((message: any) => message.timestamp);
+    expect(sent).not.toContain(5);
+    expect(sent).toEqual(expect.arrayContaining([4, 6, 7, 8, 9]));
+    const edits = handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+    const targets = edits.entries.map((draft: any) => draft.targetId);
+    expect(targets).toEqual(["u1", "a1", "cm", "r1", "r1b"]);
+  });
+
   it("keeps a later turn's result with a repeated call id in requests and edits", async () => {
     for (const target of ["a1", "u1"]) {
       const branch = reusedCalls();

@@ -4793,7 +4793,8 @@ function followingResults(branch: readonly any[], at: number): string[] {
  * anything else was compacted into a summary or removed already.
  *
  * - A user message takes its whole turn: every model-visible entry up to the
- *   next user message, `!` command, or branch summary. A turn whose user
+ *   next user message, `!` command, or branch summary, and the results of the
+ *   replies it takes, found as for an assistant message. A turn whose user
  *   message is gone would leave its replies answering nothing.
  * - An assistant message takes the tool results of its calls, as pi does when
  *   it removes a failed reply; an unpaired result fails the next request.
@@ -4817,16 +4818,21 @@ export function deletionSpan(
   if (removed.has(targetId)) return { error: DELETE_NOTICES.deleted };
   if (!inContext.has(targetId)) return { error: DELETE_NOTICES.compacted };
   const take = new Set<string>([targetId]);
+  const takeResults = (reply: number) => {
+    for (const id of followingResults(branch, reply)) if (!removed.has(id)) take.add(id);
+  };
   if (role === "user") {
-    // The turn holds its replies' results, so they need no search of their own.
-    for (const entry of branch.slice(at + 1)) {
+    for (let i = at + 1; i < branch.length; i++) {
+      const entry = branch[i];
       const next = roleOf(entry);
       if (next === "user" || next === "bashExecution" || entry?.type === "branch_summary") break;
       if (!editable(entry) || removed.has(entry.id) || !inContext.has(entry.id)) continue;
       take.add(entry.id);
+      // A result can come after the turn's end, past a `!` command.
+      if (next === "assistant") takeResults(i);
     }
   } else {
-    for (const id of followingResults(branch, at)) if (!removed.has(id)) take.add(id);
+    takeResults(at);
   }
   return { ids: branch.filter((entry) => take.has(entry?.id)).map((entry) => entry.id) };
 }

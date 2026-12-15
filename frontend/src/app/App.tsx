@@ -1820,7 +1820,7 @@ export function App() {
                 onSubmit={() => void submit()}
                 running={running}
                 submitting={active?.submitting}
-                held={active?.held}
+                held={active?.held ? (active.navigating ? "navigation" : "compaction") : undefined}
                 onCancelHeld={() => active && useChat.getState().cancelHeld(active.key)}
                 onStop={stop}
                 disabled={!boot.pi.compatible || active?.status === "loading"}
