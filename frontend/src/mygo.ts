@@ -432,6 +432,7 @@ export interface Preferences {
   showWidgets?: boolean;
   notifications?: boolean;
   autoTitle?: boolean;
+  compactAt?: number;
   palette?: string;
   codeFontSize?: number;
   uiFontSize?: number;
@@ -663,6 +664,7 @@ export interface Settings {
   showWidgets: boolean;
   notifications: boolean;
   autoTitle: boolean;
+  compactAt: number;
   codeFontSize: number;
   uiFontSize: number;
   sendOnEnter: boolean;

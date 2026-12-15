@@ -3,9 +3,10 @@
  *
  * Loaded with `-e` for every session. It only fills gaps in the RPC protocol:
  * session-tree navigation, companions, plan mode, approvals, generated
- * session titles, and deleting messages from the model context. It never
- * registers a generic tool or command name that can collide with a user
- * extension. All commands are namespaced `brandy-agent-*`.
+ * session titles, deleting messages from the model context, and compacting
+ * at brandy's threshold. It never registers a generic tool or command name
+ * that can collide with a user extension. All commands are namespaced
+ * `brandy-agent-*`.
  *
  * Env:
  *   BRANDY_AGENT_GUARD                 on | off: built-in approvals (default off)
@@ -17,6 +18,7 @@
  *   BRANDY_AGENT_COMPANION_ID          initial companion for a new brandy session
  *   BRANDY_AGENT_COMPANION_SESSION_ID  pi session eligible for the initial companion
  *   BRANDY_AGENT_AUTO_TITLE            on | off: title a new session after its first exchange
+ *   BRANDY_AGENT_COMPACT_AT            50 to 95: compact after a run at this percent of the context window; 0 is off
  *   PI_CODING_AGENT_DIR       pi agent directory (default ~/.pi/agent)
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -85,6 +87,7 @@ export function missingApis(pi: any, ctx: any): string[] {
     ["pi.setSessionName", pi?.setSessionName],
     ["pi.getActiveTools", pi?.getActiveTools],
     ["pi.setActiveTools", pi?.setActiveTools],
+    ["pi.getSettings", pi?.getSettings],
     ["ctx.ui.select", ctx?.ui?.select],
     ["ctx.ui.notify", ctx?.ui?.notify],
     ["ctx.ui.setStatus", ctx?.ui?.setStatus],
@@ -94,6 +97,9 @@ export function missingApis(pi: any, ctx: any): string[] {
     ["ctx.sessionManager.getSessionId", ctx?.sessionManager?.getSessionId],
     ["ctx.sessionManager.buildSessionProjection", ctx?.sessionManager?.buildSessionProjection],
     ["ctx.isIdle", ctx?.isIdle],
+    ["ctx.hasPendingMessages", ctx?.hasPendingMessages],
+    ["ctx.getContextUsage", ctx?.getContextUsage],
+    ["ctx.compact", ctx?.compact],
   ];
   return apis.filter(([, fn]) => typeof fn !== "function").map(([name]) => name);
 }
@@ -4955,6 +4961,111 @@ function replaceInPlace(list: any[], next: any[]) {
   list.splice(0, list.length, ...next);
 }
 
+/**
+ * Set while a compaction the bridge started at brandy's threshold runs
+ * (ADR-038); the value is the threshold in percent. pi reports that
+ * compaction with reason "manual", so the page reads this status to show it
+ * as a threshold compaction.
+ */
+export const COMPACTION_STATUS = "brandy-agent:compaction";
+/** Bounds of BRANDY_AGENT_COMPACT_AT; settings.CompactAtMin/Max in Go. */
+const COMPACT_AT_MIN = 50;
+const COMPACT_AT_MAX = 95;
+/** pi's default compaction.keepRecentTokens (1.6 to 1.8). */
+const DEFAULT_KEEP_RECENT_TOKENS = 20000;
+/** pi counts an image as this many characters (estimateTokens, 1.6 to 1.8). */
+const IMAGE_CHARS = 4800;
+
+/** The threshold in BRANDY_AGENT_COMPACT_AT, or 0 for off or an invalid value. */
+export function compactAtPercent(value: string | undefined): number {
+  const percent = Number(value);
+  return Number.isInteger(percent) && percent >= COMPACT_AT_MIN && percent <= COMPACT_AT_MAX
+    ? percent
+    : 0;
+}
+
+/**
+ * pi's compaction.keepRecentTokens for `model`: the model's override, the
+ * ordinary value, then pi's default, as SettingsManager resolves it.
+ */
+export function keepRecentTokens(settings: any, model: any): number {
+  const compaction = settings?.compaction;
+  const key = model ? `${model.provider}/${model.id}` : undefined;
+  const override = key === undefined ? undefined : compaction?.modelOverrides?.[key];
+  for (const value of [override?.keepRecentTokens, compaction?.keepRecentTokens]) {
+    if (Number.isSafeInteger(value) && value >= 0) return value;
+  }
+  return DEFAULT_KEEP_RECENT_TOKENS;
+}
+
+function contentChars(content: unknown): number {
+  if (typeof content === "string") return content.length;
+  if (!Array.isArray(content)) return 0;
+  let chars = 0;
+  for (const block of content) {
+    if (block?.type === "text" && typeof block.text === "string") chars += block.text.length;
+    else if (block?.type === "image") chars += IMAGE_CHARS;
+  }
+  return chars;
+}
+
+/** pi's estimateTokens for one message: four characters per token. */
+function messageChars(message: any): number {
+  switch (message?.role) {
+    case "user":
+    case "custom":
+    case "toolResult":
+      return contentChars(message.content);
+    case "assistant": {
+      let chars = 0;
+      for (const block of Array.isArray(message.content) ? message.content : []) {
+        if (block?.type === "text") chars += String(block.text ?? "").length;
+        else if (block?.type === "thinking") chars += String(block.thinking ?? "").length;
+        else if (block?.type === "toolCall") {
+          chars += String(block.name ?? "").length + (JSON.stringify(block.arguments) ?? "").length;
+        }
+      }
+      return chars;
+    }
+    case "bashExecution":
+      return message.excludeFromContext
+        ? 0
+        : String(message.command ?? "").length + String(message.output ?? "").length;
+    case "branchSummary":
+    case "compactionSummary":
+      return String(message.summary ?? "").length;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * The estimated tokens of the projected messages after the newest
+ * compaction summary: what a compaction could summarize or keep. pi finds
+ * nothing to compact while this fits in keepRecentTokens.
+ */
+export function tokensSinceSummary(projection: any): number {
+  const entries: any[] = Array.isArray(projection?.entries) ? projection.entries : [];
+  let start = 0;
+  entries.forEach((entry, i) => {
+    if (entry?.sourceEntry?.type === "compaction" && entry.messages?.length > 0) start = i + 1;
+  });
+  let tokens = 0;
+  for (const entry of entries.slice(start)) {
+    for (const message of Array.isArray(entry?.messages) ? entry.messages : []) {
+      tokens += Math.ceil(messageChars(message) / 4);
+    }
+  }
+  return tokens;
+}
+
+/** The id of the newest compaction entry on the branch, or null. */
+function latestCompactionId(branch: readonly any[]): string | null {
+  let id: string | null = null;
+  for (const entry of branch) if (entry?.type === "compaction") id = entry.id ?? null;
+  return id;
+}
+
 /** Test seams; pi loads the default export, which uses the host values. */
 export type BridgeOptions = {
   path?: PathApi;
@@ -4993,6 +5104,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   let savedTools: string[] | null = null;
   const grants = new Set<string>();
   const autoTitle = process.env.BRANDY_AGENT_AUTO_TITLE === "on";
+  const compactAt = compactAtPercent(process.env.BRANDY_AGENT_COMPACT_AT);
   const countEvents = process.env.BRANDY_AGENT_TEST_EVENTS === "1";
   const eventCounts: Record<string, number> = {};
   const counted = (name: string, ctx: any) => {
@@ -5309,6 +5421,60 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     },
   });
 
+  // Compaction at brandy's threshold (ADR-038). pi compacts at its own
+  // limit, contextWindow - reserveTokens, between the turns of a run and
+  // after it. The bridge adds a check only once a run has settled: pi's
+  // ctx.compact() aborts the current run first, so it is never called while
+  // a run is active.
+  // A compaction pi started since the last settle, successful or not; the
+  // bridge does not add a second one after it.
+  let piCompacted = false;
+  // The bridge's own compaction is running.
+  let compacting = false;
+  // After a failed or stopped threshold compaction: the newest compaction
+  // entry at that time. The bridge tries again only once a later compaction
+  // exists.
+  let failedAfter: string | null | undefined;
+  const compactAtThreshold = (ctx: any) => {
+    const attempted = piCompacted;
+    piCompacted = false;
+    if (compactAt === 0 || attempted || compacting) return;
+    if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+    const settings = pi.getSettings();
+    // The Auto-compact switch turns off both pi's limit and this one.
+    if (settings?.compaction?.enabled === false) return;
+    const branch = ctx.sessionManager.getBranch();
+    const latest = latestCompactionId(branch);
+    if (failedAfter !== undefined) {
+      if (latest === failedAfter) return;
+      failedAfter = undefined;
+    }
+    // A failed reply is pi's to recover from; it may not fit any context.
+    const last = branch.findLast(
+      (entry: any) => entry?.type === "message" && entry.message?.role === "assistant",
+    );
+    if (last?.message?.stopReason === "error" || last?.message?.stopReason === "aborted") return;
+    // percent is null right after a compaction, until the next reply.
+    const usage = ctx.getContextUsage();
+    if (typeof usage?.percent !== "number" || usage.percent < compactAt) return;
+    // pi would refuse with "Nothing to compact" and show it as an error.
+    const projection = ctx.sessionManager.buildSessionProjection();
+    if (tokensSinceSummary(projection) <= keepRecentTokens(settings, ctx.model)) return;
+    compacting = true;
+    ctx.ui.setStatus(COMPACTION_STATUS, String(compactAt));
+    const done = (ok: boolean) => {
+      compacting = false;
+      if (!ok) failedAfter = latest;
+      try {
+        ctx.ui.setStatus(COMPACTION_STATUS, undefined);
+      } catch {
+        // The session was replaced meanwhile; its page state went with it.
+      }
+    };
+    // pi reports the outcome itself with compaction_end.
+    ctx.compact({ onComplete: () => done(true), onError: () => done(false) });
+  };
+
   // Deletions pi does not yet apply on its own; see deletionSpan.
   const pendingOn = (ctx: any) => pendingDeletions(ctx.sessionManager?.getBranch?.() ?? []);
   // At most one warning per turn; each turn's requests may drop again.
@@ -5334,6 +5500,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // return; a compaction must not carry deleted text into its summary.
   pi.on("session_before_compact", (event: any, ctx: any) => {
     counted("session_before_compact", ctx);
+    if (!compacting) piCompacted = true;
     const pending = pendingOn(ctx);
     const preparation = event?.preparation;
     if (pending.size === 0 || !preparation) return;
@@ -5517,6 +5684,11 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     counted("agent_settled", ctx);
     runPrompt = undefined;
     if (titleState === "eligible" && !event?.aborted) startTitle(ctx);
+    // Called without awaiting, like the title: the compaction starts before
+    // pi handles the next RPC command, so a prompt sent now is refused
+    // instead of starting a run beside it.
+    if (!event?.aborted) compactAtThreshold(ctx);
+    else piCompacted = false;
   });
 
   // A rename or clear by the user or another extension wins over a title.

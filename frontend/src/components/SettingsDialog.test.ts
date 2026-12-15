@@ -40,6 +40,7 @@ function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
       showWidgets: false,
       notifications: true,
       autoTitle: true,
+      compactAt: 0,
       codeFontSize: 13,
       uiFontSize: 14,
       sendOnEnter: true,
@@ -304,6 +305,49 @@ describe("session title setting", () => {
     await click(button("会话"));
     expect(checkbox("自动生成会话标题")).toBeTruthy();
     expect(document.body.textContent).toContain("这部分用量不计入会话的用量显示");
+  });
+});
+
+describe("compaction threshold setting", () => {
+  const trigger = () => {
+    const el = document.body.querySelector<HTMLElement>('[aria-label="Compact the context at"]');
+    if (!el) throw new Error("no compaction threshold select");
+    return el;
+  };
+  const options = async () => {
+    await pressWithMouse(trigger());
+    return [...document.body.querySelectorAll<HTMLElement>("[role=option]")];
+  };
+
+  it("offers pi's own limit and 50 to 90 percent, and sends only compactAt", async () => {
+    render(discovered);
+    await click(button("Sessions"));
+    expect(trigger().textContent).toContain("Only when nearly full");
+    const shown = await options();
+    expect(shown.map((el) => el.textContent?.trim())).toEqual([
+      "Only when nearly full",
+      "50%",
+      "60%",
+      "70%",
+      "80%",
+      "90%",
+    ]);
+    await act(async () => {
+      shown.find((el) => el.textContent?.trim() === "80%")!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    expect(mocks.api.setPreferences.mock.calls).toEqual([[{ compactAt: 80 }]]);
+  });
+
+  it("keeps a saved value that is not in the list", async () => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.compactAt = 75;
+    render(boot);
+    await click(button("Sessions"));
+    expect(trigger().textContent).toContain("75%");
+    expect((await options()).map((el) => el.textContent?.trim())).toContain("75%");
   });
 });
 

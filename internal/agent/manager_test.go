@@ -262,6 +262,39 @@ func TestStartPassesAutoTitleSetting(t *testing.T) {
 	}
 }
 
+func TestStartPassesCompactAtSetting(t *testing.T) {
+	exe := fakePiProgram(t, envRecordingPi)
+	start := func(t *testing.T, store *settings.Store) string {
+		t.Helper()
+		m := newTestManager(t, store, exe, func(Event) {})
+		t.Cleanup(m.shutdown)
+		cwd := workDir(t, m)
+		if _, err := m.Start(t.Context(), StartRequest{Cwd: cwd}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		return recordedEnv(t, cwd)["BRANDY_AGENT_COMPACT_AT"]
+	}
+	if got := start(t, nil); got != "0" {
+		t.Fatalf("compact at without a settings store = %q, want 0", got)
+	}
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := start(t, store); got != "0" {
+		t.Fatalf("default compact at = %q, want 0", got)
+	}
+	if err := store.Update(func(c *settings.Settings) error {
+		c.CompactAt = 70
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := start(t, store); got != "70" {
+		t.Fatalf("compact at after setting 70%% = %q, want 70", got)
+	}
+}
+
 func TestStartRejectsPermissionModeBeforeSpawning(t *testing.T) {
 	m := newTestManager(t, nil, nil, func(Event) {})
 	t.Cleanup(m.shutdown)

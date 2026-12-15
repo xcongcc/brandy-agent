@@ -741,3 +741,57 @@ func TestSpeechRoundTrip(t *testing.T) {
 		t.Fatalf("Speech = %+v, want %+v", got, want)
 	}
 }
+
+func TestCompactAtDefaultsAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		want       int
+	}{
+		{"missing file", "", 0},
+		{"older file without the key", `{"version":7,"theme":"dark"}`, 0},
+		{"current file without the key", `{"version":8}`, 0},
+		{"off", `{"version":8,"compactAt":0}`, 0},
+		{"minimum", `{"version":8,"compactAt":50}`, 50},
+		{"maximum", `{"version":8,"compactAt":95}`, 95},
+		{"below the minimum", `{"version":8,"compactAt":49}`, 0},
+		{"above the maximum", `{"version":8,"compactAt":96}`, 0},
+		{"negative", `{"version":8,"compactAt":-80}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.Snapshot().CompactAt; got != tc.want {
+				t.Fatalf("CompactAt = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompactAtRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *Settings) error {
+		c.CompactAt = 80
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Snapshot().CompactAt; got != 80 {
+		t.Fatalf("CompactAt after reload = %d, want 80", got)
+	}
+}

@@ -305,12 +305,24 @@ pi can compact the context automatically near the limit.
 - When you turn it off, a run can fail at the context limit.
 - You can also select Compact context… from the menu to compact manually.
 
+### Compact earlier {#compact-earlier}
+
+By default pi compacts when fewer than 16,384 tokens of the context window are free: at about 87% of a 128,000-token window, and at over 98% of a 1,000,000-token window. To compact earlier, open Settings → Sessions and choose a share in **Compact the context at**, from 50% to 90%.
+
+- After a reply finishes, if the context uses that share of the model's context window or more, pi summarizes the older messages.
+- brandy never compacts in the middle of a reply. During a long run with many tool calls, pi's own limit still applies.
+- Each compaction is one more request to your provider.
+- If you send a message while it compacts, the message waits in the composer and goes when the compaction ends.
+- Turning off the automatic compaction switch in the model picker turns off this threshold too.
+- The setting applies to chats opened after the change.
+- If a compaction at the threshold fails or you stop it, brandy does not try again in that chat until a compaction succeeds or you open the chat again.
+
 After compaction, the transcript shows a summary. brandy keeps the history on screen. pi continues with the summary.
 
 While pi compacts, a row above the composer says why:
 
 - You asked for it.
-- The context is nearly full.
+- The context reached the compaction threshold: pi's own limit, or the share you set in Settings → Sessions.
 - The last request did not fit in the context window. pi compacts and then tries the request once more.
 
 pi can remove a failed reply from the context, for example before it tries again. The reply stays in the transcript as a folded "Failed reply, removed from context" line; open it to see the error. Other messages pi removed or edited carry a "Removed from context" or "Edited in context" mark. Messages you deleted fold into an "N messages deleted" line; see [Delete messages](./sessions.md#delete-messages).

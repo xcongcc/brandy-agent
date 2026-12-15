@@ -43,6 +43,19 @@ import { VoiceSettings } from "./VoiceSettings";
 const sizesFrom = (min: number, max: number) =>
   Array.from({ length: max - min + 1 }, (_, i) => min + i);
 const CODE_FONT_SIZES = sizesFrom(CODE_FONT_MIN, CODE_FONT_MAX);
+/** Compaction thresholds offered; Go accepts 0 or 50 to 95 (settings.ValidCompactAt). */
+const COMPACT_AT_CHOICES = [50, 60, 70, 80, 90];
+
+function compactAtOptions(current: number) {
+  const percents =
+    COMPACT_AT_CHOICES.includes(current) || current === 0
+      ? COMPACT_AT_CHOICES
+      : [...COMPACT_AT_CHOICES, current].sort((a, b) => a - b);
+  return [
+    { value: "0", label: tr("Only when nearly full") },
+    ...percents.map((percent) => ({ value: String(percent), label: `${percent}%` })),
+  ];
+}
 const UI_SIZES = sizesFrom(UI_SIZE_MIN, UI_SIZE_MAX);
 
 type SettingsSection = {
@@ -85,8 +98,8 @@ const SECTIONS: SettingsSection[] = [
     id: "sessions",
     group: "general",
     label: "Sessions",
-    keywords: ["Generate session titles"],
-    aliases: ["title", "name", "provider"],
+    keywords: ["Generate session titles", "Compact the context at", "Auto-compact"],
+    aliases: ["title", "name", "provider", "compaction", "context", "threshold"],
   },
   {
     id: "voice",
@@ -611,6 +624,22 @@ export function SettingsDialog({
                           </span>
                         </span>
                       </CheckboxField>
+                      <label className="mt-3 flex items-center gap-[8px] text-label text-subtle">
+                        <span>{tr("Compact the context at")}</span>
+                        <Select
+                          value={String(boot.settings.compactAt)}
+                          options={compactAtOptions(boot.settings.compactAt)}
+                          onValueChange={(value) => void savePref({ compactAt: Number(value) })}
+                          ariaLabel={tr("Compact the context at")}
+                          disabled={busy}
+                          className="w-44"
+                        />
+                      </label>
+                      <p className="mt-1.5 text-micro leading-4 text-faint">
+                        {tr(
+                          "After a reply, when the context uses this share of the model's context window, pi summarizes older messages. Each compaction is a model request. pi still compacts on its own when the context is nearly full, and turning off Auto-compact in the model picker turns off both.",
+                        )}
+                      </p>
                     </FormSection>
                   ) : null}
 

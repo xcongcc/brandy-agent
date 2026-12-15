@@ -11,6 +11,8 @@ import loadExtension, {
   callModelOnce,
   capUtf8,
   cleanTitle,
+  compactAtPercent,
+  COMPACTION_STATUS,
   type CompanionEnv,
   createBridge,
   createPolicy,
@@ -19,6 +21,7 @@ import loadExtension, {
   deletedIds,
   deletionSpan,
   JUDGE_PROMPT,
+  keepRecentTokens,
   messageKey,
   pendingDeletions,
   visibleBranch,
@@ -32,6 +35,7 @@ import loadExtension, {
   planReply,
   type SuppressKind,
   titleInput,
+  tokensSinceSummary,
 } from "./bridge";
 import {
   ADDED,
@@ -101,6 +105,7 @@ function loadBridge(
       handlers.set(name, handler);
     },
     getActiveTools: () => ["bash", "read"],
+    getSettings: () => ({}),
     setActiveTools: (tools: string[]) => activeTools.splice(0, activeTools.length, ...tools),
     appendEntry(customType: string, data: unknown) {
       entries.push({ type: "custom", customType, data });
@@ -203,6 +208,10 @@ function context(
       return this.idle;
     },
     waitForIdle: async () => {},
+    hasPendingMessages: () => false,
+    getContextUsage: (): { tokens: number | null; percent: number | null } | undefined => undefined,
+    compact: (_options?: { onComplete?: () => void; onError?: (error: Error) => void }) => {},
+    model: undefined as { provider: string; id: string } | undefined,
   };
 }
 
@@ -3684,5 +3693,240 @@ describe("bridge message deletion", () => {
     expect(ctx.statuses.get("brandy-agent:plan-candidate")).toBe("a1");
     await run("delete a1");
     expect(ctx.statuses.get("brandy-agent:plan-candidate")).toBeUndefined();
+  });
+});
+
+describe("bridge threshold compaction", () => {
+  const long = "x".repeat(400); // 100 tokens
+
+  /** A branch with `turns` exchanges of 200 estimated tokens each. */
+  function branch(turns: number, stopReason = "stop"): Entry[] {
+    const out: Entry[] = [];
+    for (let i = 0; i < turns; i++) {
+      out.push({ id: `u${i}`, type: "message", message: { role: "user", content: long } });
+      out.push({
+        id: `a${i}`,
+        type: "message",
+        message: { role: "assistant", content: [{ type: "text", text: long }], stopReason },
+      });
+    }
+    return out;
+  }
+
+  function setup({
+    env = "80",
+    percent = 85 as number | null,
+    entries = branch(3),
+    settings = { compaction: { keepRecentTokens: 100 } } as Record<string, unknown>,
+  } = {}) {
+    const { handlers } = loadBridge({ BRANDY_AGENT_COMPACT_AT: env }, undefined, {
+      getSettings: () => settings,
+    });
+    const ctx = context(() => {}, entries);
+    const statusLog: [string, string | undefined][] = [];
+    const setStatus = ctx.ui.setStatus;
+    ctx.ui.setStatus = (key: string, status?: string) => {
+      if (key === COMPACTION_STATUS) statusLog.push([key, status]);
+      return setStatus(key, status);
+    };
+    const calls: { onComplete?: () => void; onError?: (error: Error) => void }[] = [];
+    ctx.getContextUsage = () => ({ tokens: percent === null ? null : percent * 10, percent });
+    ctx.compact = (options) => {
+      calls.push(options ?? {});
+      // Like pi: the status set before the call is already out.
+      expect(statusLog.at(-1)).toEqual([COMPACTION_STATUS, env]);
+    };
+    handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    const settle = (aborted = false) =>
+      handlers.get("agent_settled")!({ type: "agent_settled", aborted }, ctx);
+    return { handlers, ctx, calls, statusLog, settle, entries };
+  }
+
+  it("reads the threshold from the environment", () => {
+    expect(compactAtPercent("80")).toBe(80);
+    expect(compactAtPercent("50")).toBe(50);
+    expect(compactAtPercent("95")).toBe(95);
+    for (const value of [undefined, "", "0", "49", "96", "80.5", "eighty", "-80"]) {
+      expect(compactAtPercent(value)).toBe(0);
+    }
+  });
+
+  it("resolves keepRecentTokens like pi", () => {
+    const model = { provider: "p", id: "a/b" };
+    expect(keepRecentTokens({}, model)).toBe(20000);
+    expect(keepRecentTokens({ compaction: { keepRecentTokens: 500 } }, model)).toBe(500);
+    expect(
+      keepRecentTokens(
+        {
+          compaction: {
+            keepRecentTokens: 500,
+            modelOverrides: { "p/a/b": { keepRecentTokens: 7 } },
+          },
+        },
+        model,
+      ),
+    ).toBe(7);
+    expect(
+      keepRecentTokens(
+        {
+          compaction: { keepRecentTokens: 500, modelOverrides: { "p/a/b": { reserveTokens: 1 } } },
+        },
+        model,
+      ),
+    ).toBe(500);
+    expect(keepRecentTokens({ compaction: { keepRecentTokens: 500 } }, undefined)).toBe(500);
+  });
+
+  it("estimates the messages after the newest summary like pi", () => {
+    const projection = {
+      entries: [
+        {
+          sourceEntry: { type: "message" },
+          messages: [{ role: "user", content: "x".repeat(4000) }],
+        },
+        {
+          sourceEntry: { type: "compaction" },
+          messages: [{ role: "compactionSummary", summary: "s".repeat(4000) }],
+        },
+        {
+          sourceEntry: { type: "message" },
+          messages: [
+            { role: "user", content: [{ type: "text", text: "abcde" }, { type: "image" }] },
+          ],
+        },
+        {
+          sourceEntry: { type: "message" },
+          messages: [
+            {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "abcd" },
+                { type: "toolCall", name: "read", arguments: { path: "a" } },
+              ],
+            },
+          ],
+        },
+        {
+          sourceEntry: { type: "message" },
+          messages: [
+            { role: "bashExecution", command: "ls", output: "x", excludeFromContext: true },
+          ],
+        },
+      ],
+    };
+    // ceil((5 + 4800) / 4) + ceil((4 + 4 + 12) / 4)
+    expect(tokensSinceSummary(projection)).toBe(1202 + 5);
+    expect(tokensSinceSummary({ entries: projection.entries.slice(0, 1) })).toBe(1000);
+    expect(tokensSinceSummary(undefined)).toBe(0);
+  });
+
+  it("compacts once after a run settles at the threshold", () => {
+    const { calls, statusLog, settle } = setup();
+    settle();
+    expect(calls).toHaveLength(1);
+    // A second settle while it runs starts nothing.
+    settle();
+    expect(calls).toHaveLength(1);
+    calls[0]!.onComplete!();
+    expect(statusLog).toEqual([
+      [COMPACTION_STATUS, "80"],
+      [COMPACTION_STATUS, undefined],
+    ]);
+  });
+
+  it("does nothing below the threshold, when off, or with an unknown size", () => {
+    for (const options of [{ percent: 79.9 }, { env: "0" }, { env: "" }, { percent: null }]) {
+      const { calls, statusLog, settle } = setup(options);
+      settle();
+      expect(calls).toEqual([]);
+      expect(statusLog).toEqual([]);
+    }
+  });
+
+  it("leaves a stopped or failed run alone", () => {
+    const stopped = setup();
+    stopped.settle(true);
+    expect(stopped.calls).toEqual([]);
+    for (const stopReason of ["error", "aborted"]) {
+      const failed = setup({ entries: branch(3, stopReason) });
+      failed.settle();
+      expect(failed.calls).toEqual([]);
+    }
+  });
+
+  it("respects pi's Auto-compact switch", () => {
+    const { calls, settle } = setup({ settings: { compaction: { enabled: false } } });
+    settle();
+    expect(calls).toEqual([]);
+  });
+
+  it("waits while pi is busy or has queued messages", () => {
+    const busy = setup();
+    busy.ctx.idle = false;
+    busy.settle();
+    expect(busy.calls).toEqual([]);
+    const queued = setup();
+    queued.ctx.hasPendingMessages = () => true;
+    queued.settle();
+    expect(queued.calls).toEqual([]);
+  });
+
+  it("skips a context that pi would find nothing to compact in", () => {
+    // 600 estimated tokens fit pi's default keepRecentTokens of 20000.
+    const { calls, settle } = setup({ settings: {} });
+    settle();
+    expect(calls).toEqual([]);
+  });
+
+  it("adds no compaction after one pi started in the same run", () => {
+    const { handlers, ctx, calls, settle } = setup();
+    handlers.get("session_before_compact")!(
+      { type: "session_before_compact", reason: "threshold" },
+      ctx,
+    );
+    settle();
+    expect(calls).toEqual([]);
+    // The next run is checked again.
+    settle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not count its own compaction as pi's", () => {
+    const { handlers, ctx, calls, settle } = setup();
+    settle();
+    handlers.get("session_before_compact")!(
+      { type: "session_before_compact", reason: "manual" },
+      ctx,
+    );
+    calls[0]!.onComplete!();
+    settle();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("tries again after a failure only once a later compaction exists", () => {
+    const { calls, statusLog, settle, entries } = setup();
+    settle();
+    calls[0]!.onError!(new Error("Compaction failed: provider down"));
+    expect(statusLog.at(-1)).toEqual([COMPACTION_STATUS, undefined]);
+    settle();
+    expect(calls).toHaveLength(1);
+    entries.push({ id: "c1", type: "compaction" } as unknown as Entry);
+    entries.push(...branch(3).map((entry, i) => ({ ...entry, id: `n${i}` }) as Entry));
+    settle();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("is listed as a pi API the bridge needs", () => {
+    const { handlers } = loadBridge({}, undefined, { getSettings: undefined });
+    const ctx = context(() => {}) as any;
+    delete ctx.compact;
+    delete ctx.getContextUsage;
+    delete ctx.hasPendingMessages;
+    handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    expect(ctx.statuses.get(BRIDGE_STATUS_KEY)).toBe(
+      JSON.stringify({
+        missing: ["pi.getSettings", "ctx.hasPendingMessages", "ctx.getContextUsage", "ctx.compact"],
+      }),
+    );
   });
 });

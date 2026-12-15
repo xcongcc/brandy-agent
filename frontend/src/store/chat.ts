@@ -619,6 +619,13 @@ export const useChat = create<Store>((set, get) => ({
       },
     }));
 
+    // pi refuses a prompt during a compaction outside a run (the user's, or
+    // the bridge's at brandy's threshold, ADR-038); the message goes once
+    // it ends, as pi itself delivers a message queued during its own.
+    if (blocksPrompt(get().sessions[key], s.appId)) {
+      await compactionEnded(key, s.appId);
+      if (get().sessions[key]?.appId !== s.appId) return;
+    }
     let failure: string | undefined;
     try {
       await api.prompt({
@@ -1185,6 +1192,21 @@ export function discardDraft(path: string) {
   } catch {
     // Drafts are a convenience; storage failures are ignored.
   }
+}
+
+function blocksPrompt(s: ChatSession | undefined, appId: string): boolean {
+  return s?.appId === appId && s.compacting && Boolean(s.compactionBlocksPrompt);
+}
+
+/** Resolves when the compaction that blocks prompts ends, or the chat closes. */
+function compactionEnded(key: string, appId: string): Promise<void> {
+  return new Promise((resolve) => {
+    const unsubscribe = useChat.subscribe((state) => {
+      if (blocksPrompt(state.sessions[key], appId)) return;
+      unsubscribe();
+      resolve();
+    });
+  });
 }
 
 function retryWaiting(s: ChatSession): boolean {

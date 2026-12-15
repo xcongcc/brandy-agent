@@ -1751,3 +1751,73 @@ middle); keep the deletion bridge-only (pi's compaction and summaries would
 not honor it, and every other reader would need the bridge's rules); allow
 deleting a user message alone (consecutive replies with no question); wait
 for an upstream on-demand `context_edit` API (not offered by pi 1.8).
+
+## ADR-038 — Compact at a share of the context window, after a run settles
+
+**Context.** pi compacts by itself when the context exceeds
+`contextWindow - reserveTokens` (`compaction.reserveTokens`, 16,384 by
+default): on a 128k model at 87.5%, on a 1M model at 98.4%. Users want to
+compact earlier, at a share of the model's window (#303). pi's settings hold
+only an absolute reserve, global or per `provider/model` in
+`compaction.modelOverrides`; an extension can read the settings
+(`pi.getSettings()` returns a copy) but cannot change them, and has no hook
+that decides whether pi compacts. Its only lever is `ctx.compact()`, which
+runs pi's manual compaction: it first calls `abort()`, which cancels an
+active run, and reports `compaction_start.reason` "manual". PiS calls it at
+`turn_end` and `tool_execution_end`, which in pi 1.6 to 1.8 cancels the run
+it means to help. During a manual compaction pi refuses a prompt ("Cannot
+submit a prompt while compaction is in progress"); during its own threshold
+compaction, which runs inside the run, it queues the prompt.
+
+**Decision.** The setting `settings.CompactAt` is a percent of the model's
+context window: 0 (default) leaves compaction to pi's limit; otherwise 50
+to 95, chosen in Settings → Sessions from 50, 60, 70, 80, and 90. A missing
+key loads as 0, so the schema version stays. `Manager.Start` passes it as
+`BRANDY_AGENT_COMPACT_AT`, so it applies to sessions started afterwards.
+The bridge checks only in `agent_settled` with `aborted: false`, after pi's
+own post-run check, when `ctx.isIdle()` and no message is pending. It calls
+`ctx.compact()` when `ctx.getContextUsage().percent` is at or above the
+threshold, unless: pi's `compaction.enabled` is false (the Auto-compact
+switch turns off both limits); a `session_before_compact` from pi arrived
+since the last settle (pi already compacted or tried); the last reply
+failed or was aborted; the size is unknown (`percent` null, as right after a
+compaction); or the messages after the newest summary, estimated as pi does
+(four characters per token), fit in `keepRecentTokens` (model override,
+ordinary value, default 20,000), where pi would refuse with "Nothing to
+compact". The call is not awaited, so pi has begun the compaction before it
+reads the next RPC command. Before the call the bridge sets the status
+`brandy-agent:compaction` to the threshold and clears it when the compaction
+ends; the page labels a "manual" `compaction_start` under that status as
+"threshold" and hides the status from the extension rail. A failed or
+stopped threshold compaction stays visible like any compaction error, and
+the bridge tries again only after a newer compaction entry exists. While a
+manual-path compaction runs (pi's reason "manual"), the page's `send` waits
+for `compaction_end` and then sends, as pi delivers a message queued during
+its own compaction.
+
+**Consequences.** Between runs the context drops to pi's summary plus
+`keepRecentTokens` once it reaches the threshold; within a long run only
+pi's own limit applies, which pi handles between turns without cancelling
+anything. There is never a second compaction for the same settle, because
+pi's own compactions come first and leave the size unknown. Each
+compaction is a model request the user did not start; the setting is off
+by default and its description says so. The compaction row reads "The
+context reached the compaction threshold" for both pi's limit and brandy's.
+A message the user sends right after a reply waits in the composer while
+the compaction runs. A reply that alone exceeds the threshold still waits
+for pi's limit. `TestThresholdCompactionRealPi` checks against pi 1.6.0
+and 1.8.0 that the compaction starts after the run's last reply with the
+run not aborted, happens once, adds nothing after pi's own compaction, and
+that pi refuses a prompt while it runs. The bridge requires
+`pi.getSettings`, `ctx.getContextUsage`, `ctx.compact`, and
+`ctx.hasPendingMessages` (ADR-030).
+
+**Alternatives.** Expose `compaction.reserveTokens` in brandy's settings
+and write pi's `settings.json` (no double compaction and safe within a
+run, but an absolute reserve suits one window size only; a share would
+need a `modelOverrides` entry for every model, and new models would have
+none). Call `ctx.compact()` at `turn_end` or `tool_execution_end` as PiS
+does (cancels the run). Await the compaction in `agent_settled` (pi defers
+prompts that arrive during that event and never answers them if they then
+fail, so Go waits out its timeout). Disable sending while a manual-path
+compaction runs (the user would have to send again afterwards).

@@ -878,6 +878,62 @@ describe("chat store", () => {
     ).toEqual(["next"]);
   });
 
+  it("sends a message once a compaction that pi refuses prompts during ends", async () => {
+    const id = "send-after-compaction";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const chat = useChat.getState();
+    chat.applyEvent({
+      sessionId: id,
+      kind: "extension-ui",
+      raw: {
+        id: "s1",
+        method: "setStatus",
+        statusKey: "brandy-agent:compaction",
+        statusText: "80",
+      },
+    });
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_start", reason: "manual" },
+    });
+    expect(useChat.getState().activeSession()).toMatchObject({
+      compacting: true,
+      compactionReason: "threshold",
+    });
+    const sending = chat.send(id, "next question");
+    await Promise.resolve();
+    expect(mocks.prompt).not.toHaveBeenCalled();
+    expect(useChat.getState().activeSession()?.submitting).toBe(true);
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_end", reason: "manual", aborted: true },
+    });
+    await sending;
+    expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith({
+      sessionId: id,
+      message: "next question",
+      images: undefined,
+      behavior: "steer",
+    });
+  });
+
+  it("sends at once during a compaction pi runs inside a run", async () => {
+    const id = "send-during-auto-compaction";
+    mocks.startSession.mockResolvedValueOnce(info(id));
+    await useChat.getState().startNew({ cwd: "/work" });
+    const chat = useChat.getState();
+    chat.applyEvent({
+      sessionId: id,
+      kind: "event",
+      raw: { type: "compaction_start", reason: "threshold" },
+    });
+    await chat.send(id, "queued by pi");
+    expect(mocks.prompt).toHaveBeenCalledOnce();
+  });
+
   it.each(["composer", "extension"])(
     "does not consume a later %s draft with the same text",
     async (source) => {

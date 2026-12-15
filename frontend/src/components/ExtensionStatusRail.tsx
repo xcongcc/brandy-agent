@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
+import { COMPACTION_STATUS } from "../lib/compaction-notices";
 import { PLAN_CANDIDATE_STATUS, PLAN_STATUS } from "../lib/plan-approval";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -9,7 +10,12 @@ const ANSI =
   /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g;
 
 /** Statuses that brandy shows in its own controls instead of the rail. */
-const OWN_STATUSES = new Set(["brandy-agent:guard", PLAN_STATUS, PLAN_CANDIDATE_STATUS]);
+const OWN_STATUSES = new Set([
+  "brandy-agent:guard",
+  PLAN_STATUS,
+  PLAN_CANDIDATE_STATUS,
+  COMPACTION_STATUS,
+]);
 
 function clean(text: string): string {
   return text.replace(ANSI, "").replace(/\s+/g, " ").trim();

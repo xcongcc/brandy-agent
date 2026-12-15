@@ -58,6 +58,8 @@ Notifications controls system notifications when a background run finishes.
 
 **Generate session titles** is on by default. After the first reply in a new chat, the chat's model writes a short title. The first message and reply, up to 1,500 characters each, go to your provider once more, and that usage is not shown in the session's usage. Turn it off to keep the first message as the title. The switch applies to chats started after the change. See [Generated titles](/guide/sessions#generated-titles).
 
+**Compact the context at** chooses when pi compacts the context. **Only when nearly full**, the default, leaves it to pi, which compacts when fewer than 16,384 tokens are free. With 50% to 90%, pi also compacts after a reply once the context uses that share of the model's context window. Each compaction is one more request to your provider. The choice applies to chats opened after the change. See [Compact earlier](/guide/models#compact-earlier).
+
 ## Voice
 
 Voice sets the speech service brandy uses to read replies aloud, and lets you hear it first.

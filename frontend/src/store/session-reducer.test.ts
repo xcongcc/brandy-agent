@@ -235,6 +235,32 @@ describe("compaction and context overflow", () => {
     expect(s).toMatchObject({ compactionReason: "threshold", errorSource: "reply" });
   });
 
+  it("shows the bridge's compaction at brandy's threshold as a threshold compaction", () => {
+    const s = reduceEvent(session({ statuses: { "brandy-agent:compaction": "80" } }), {
+      type: "compaction_start",
+      reason: "manual",
+    });
+    expect(s).toMatchObject({ compactionReason: "threshold", compactionBlocksPrompt: true });
+    const done = reduceEvent(s, compacted);
+    expect(done.compactionReason).toBeUndefined();
+    expect(done.compactionBlocksPrompt).toBeUndefined();
+    const failed = reduceEvent(s, { type: "compaction_end", reason: "manual", aborted: true });
+    expect(failed.compactionBlocksPrompt).toBeUndefined();
+  });
+
+  it("marks only a manual-path compaction as blocking prompts", () => {
+    const manual = reduceEvent(session(), { type: "compaction_start", reason: "manual" });
+    expect(manual).toMatchObject({ compactionReason: "manual", compactionBlocksPrompt: true });
+    for (const reason of ["threshold", "overflow"]) {
+      const s = reduceEvent(session({ statuses: { "brandy-agent:compaction": "80" } }), {
+        type: "compaction_start",
+        reason,
+      });
+      expect(s.compactionReason).toBe(reason);
+      expect(s.compactionBlocksPrompt).toBeUndefined();
+    }
+  });
+
   it("clears a stale reply, overflow, or compaction error after a successful compaction", () => {
     for (const errorSource of ["reply", "overflow", "compaction"] as const) {
       const s = reduceEvent(

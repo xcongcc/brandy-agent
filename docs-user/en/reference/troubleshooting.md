@@ -182,6 +182,8 @@ Steps:
 
 Some gateways rewrite the provider's error. pi then does not recognise the overflow, the banner shows the provider's error, and pi does not compact by itself. Compact context still works.
 
+If the context often fills up during a chat, choose a share in Settings → Sessions → Compact the context at, so that pi compacts after a reply before the context is nearly full. See [Compact earlier](/guide/models#compact-earlier).
+
 ## Part of the window shows an error
 
 If brandy cannot display part of the window, only that part shows an error. The rest of the window, your drafts, and running chats keep working.

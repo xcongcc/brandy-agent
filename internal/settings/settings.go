@@ -126,7 +126,12 @@ type Settings struct {
 	Notifications  bool              `json:"notifications"`
 	// AutoTitle lets new sessions ask their model for a title after the
 	// first exchange. Each session reads it once when it starts.
-	AutoTitle    bool `json:"autoTitle"`
+	AutoTitle bool `json:"autoTitle"`
+	// CompactAt is the share of the model's context window, in percent, at
+	// which the bridge asks pi to compact after a run settles (ADR-038). 0
+	// leaves compaction to pi's own limit. Each session reads it once when it
+	// starts. Files without the key load as 0, the default.
+	CompactAt    int  `json:"compactAt"`
 	CodeFontSize int  `json:"codeFontSize"`
 	UIFontSize   int  `json:"uiFontSize"`
 	SendOnEnter  bool `json:"sendOnEnter"`
@@ -140,6 +145,19 @@ type Settings struct {
 	// API key: a provider's key stays in pi's models.json, and a separate
 	// address names an environment variable.
 	Speech Speech `json:"speech"`
+}
+
+// Bounds of Settings.CompactAt when it is not 0. Below the minimum pi would
+// summarize most of a short context; above the maximum too little room is
+// left for the reply.
+const (
+	CompactAtMin = 50
+	CompactAtMax = 95
+)
+
+// ValidCompactAt reports whether percent can be stored as CompactAt.
+func ValidCompactAt(percent int) bool {
+	return percent == 0 || (percent >= CompactAtMin && percent <= CompactAtMax)
 }
 
 // Speech limits. The speed bounds are the OpenAI speech API's.
@@ -402,6 +420,9 @@ func merge(def, cfg Settings) Settings {
 	}
 	if !cfg.Language.Valid() {
 		cfg.Language = def.Language
+	}
+	if !ValidCompactAt(cfg.CompactAt) {
+		cfg.CompactAt = def.CompactAt
 	}
 	// Files written before speech existed have no speech record; it loads
 	// as off with the default speed. A stored record that cannot be kept

@@ -60,7 +60,7 @@ describe("compactionReasonText", () => {
   it("describes pi's reasons and shows an unknown one as is", () => {
     expect(compactionReasonText("manual")).toBe("Compacting the context as requested");
     expect(compactionReasonText("threshold")).toBe(
-      "The context is nearly full; pi is compacting it",
+      "The context reached the compaction threshold; pi is compacting it",
     );
     expect(compactionReasonText("overflow")).toContain("did not fit in the context window");
     expect(compactionReasonText("custom")).toBe("custom");
