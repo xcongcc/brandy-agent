@@ -5,6 +5,7 @@ import type { AgentMessage } from "./pi-types";
 import { normalizeUsage } from "./pi-types";
 import {
   buildTranscript,
+  createTranscriptFolder,
   foldEntries,
   liveItem,
   toolTarget,
@@ -303,5 +304,68 @@ describe("normalizeUsage", () => {
   });
   it("returns undefined for missing usage", () => {
     expect(normalizeUsage(undefined)).toBeUndefined();
+  });
+});
+
+describe("context edits", () => {
+  const edit = (id: string, targetId: string, replacement: unknown = null): Entry => ({
+    id,
+    type: "context_edit",
+    targetId,
+    replacement,
+  });
+  const failed = entry("a", {
+    role: "assistant",
+    content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "big.log" } }],
+    stopReason: "error",
+    errorMessage: "prompt is too long",
+  });
+  const history: Entry[] = [
+    entry("u", { role: "user", content: "Read the log" }),
+    failed,
+    entry("r", {
+      role: "toolResult",
+      toolCallId: "c2",
+      toolName: "read",
+      content: [{ type: "text", text: "orphan result" }],
+    }),
+  ];
+
+  it("marks the rows whose entries pi removed or replaced in the model context", () => {
+    const items = foldEntries([
+      ...history,
+      edit("e1", "a"),
+      edit("e2", "r"),
+      edit("e3", "u", { content: "Read the log, briefly" }),
+    ]).items;
+    expect(items.map((item) => [item.id, "contextEdit" in item ? item.contextEdit : "-"])).toEqual([
+      ["u", "replaced"],
+      ["a", "removed"],
+      ["r", "removed"],
+    ]);
+  });
+
+  it("uses the latest edit of a target", () => {
+    const items = foldEntries([
+      ...history,
+      edit("e1", "a"),
+      edit("e2", "a", { content: "x" }),
+    ]).items;
+    expect(items.find((item) => item.id === "a")).toMatchObject({ contextEdit: "replaced" });
+  });
+
+  it("leaves rows without an edit unmarked and adds no row for the edit", () => {
+    const items = foldEntries(history).items;
+    expect(items.every((item) => !("contextEdit" in item) || item.contextEdit === undefined)).toBe(
+      true,
+    );
+    expect(foldEntries([...history, edit("e1", "a")]).items).toHaveLength(items.length);
+  });
+
+  it("folds an appended edit like the whole history", () => {
+    const folder = createTranscriptFolder();
+    folder.fold(history, {});
+    const next = [...history, edit("e1", "a")];
+    expect(folder.fold(next, {}).items).toEqual(foldEntries(next).items);
   });
 });

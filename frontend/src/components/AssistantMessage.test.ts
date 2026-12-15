@@ -376,3 +376,35 @@ describe("AssistantMessage read aloud", () => {
     expect(container.textContent).toContain("朗读");
   });
 });
+
+describe("context edits", () => {
+  const failed = (contextEdit?: "removed" | "replaced"): AssistantItem => ({
+    kind: "assistant",
+    id: "m3",
+    blocks: [],
+    error: "prompt is too long",
+    stopReason: "error",
+    contextEdit,
+  });
+
+  it("folds a failed reply that pi removed from the context", async () => {
+    const container = await render({ ...failed("removed"), blocks: [{ kind: "text", text: "x" }] });
+    expect(container.querySelector("[data-removed-failure]")?.textContent).toContain(
+      "Failed reply, removed from context",
+    );
+    expect(container.querySelector("[data-slot=bubble]")).toBeNull();
+  });
+
+  it("shows a failed reply still in the context as an error", async () => {
+    const container = await render({ ...failed(), blocks: [{ kind: "text", text: "x" }] });
+    expect(container.querySelector("[data-removed-failure]")).toBeNull();
+    expect(container.textContent).toContain("prompt is too long");
+  });
+
+  it("marks an edited reply", async () => {
+    const container = await render(answer({ contextEdit: "replaced" }));
+    expect(container.querySelector("[data-context-edit=replaced]")?.textContent).toBe(
+      "Edited in context",
+    );
+  });
+});

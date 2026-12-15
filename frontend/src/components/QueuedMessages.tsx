@@ -1,6 +1,7 @@
 import { Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { compactionReasonText } from "../lib/compaction-notices";
 import { t } from "../lib/i18n";
 import type { ChatSession } from "../store/chat";
 import { Button } from "./ui/button";
@@ -12,25 +13,49 @@ type Props = {
   retry?: ChatSession["retry"];
   /** Stop retrying was sent; pi has not ended the retry yet. */
   cancelling?: boolean;
+  /** pi is compacting the context. */
+  compacting?: boolean;
+  /** pi's compaction_start reason. */
+  compactionReason?: string;
   onEdit: () => void;
   onStopRetry: () => void;
 };
 
 /**
- * The messages pi has queued while it streams and its automatic retry, shown
- * above the composer. A sent message leaves the queue and appears in the
- * transcript, so there is no separate "sent" state.
+ * The messages pi has queued while it streams, its automatic retry, and a
+ * compaction in progress with its reason, shown above the composer. A sent
+ * message leaves the queue and appears in the transcript, so there is no
+ * separate "sent" state.
  */
-export function QueuedMessages({ queues, retry, cancelling, onEdit, onStopRetry }: Props) {
+export function QueuedMessages({
+  queues,
+  retry,
+  cancelling,
+  compacting,
+  compactionReason,
+  onEdit,
+  onStopRetry,
+}: Props) {
   const items = [
     ...queues.steering.map((text) => ({ text, label: t("Queued") })),
     ...queues.followUp.map((text) => ({ text, label: t("After this run") })),
   ];
-  if (items.length === 0 && !retry) return null;
+  if (items.length === 0 && !retry && !compacting) return null;
 
   return (
     <div className="mx-auto w-full max-w-chat px-5 pb-1">
       <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface/70 px-2.5 py-1.5">
+        {compacting ? (
+          // SessionAnnouncer reads the start of a compaction; this row is not live.
+          <div className="flex min-w-0 items-center gap-2">
+            <StatusPill tone="brand" className="h-5">
+              {t("Compacting context")}
+            </StatusPill>
+            <span data-compaction-reason className="min-w-0 truncate text-micro text-subtle">
+              {compactionReasonText(compactionReason)}
+            </span>
+          </div>
+        ) : null}
         {retry ? (
           <RetryRow retry={retry} cancelling={cancelling} onStopRetry={onStopRetry} />
         ) : null}

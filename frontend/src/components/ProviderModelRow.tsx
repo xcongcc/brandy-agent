@@ -145,6 +145,15 @@ export function ProviderModelRow({
           {t("Image input")}
         </CheckboxField>
       </div>
+      {!model.contextWindow ? (
+        // pi reads a missing contextWindow as 128000 (models-configuration.md),
+        // and both its compaction threshold and output cap use that value.
+        <p data-context-window-hint className="text-micro leading-4 text-faint">
+          {t(
+            "Without a context window, pi assumes 128,000 tokens. If the model's real limit is smaller, automatic compaction starts too late and replies fail with a context overflow.",
+          )}
+        </p>
+      ) : null}
       {note && note.issues.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusPill tone="warning">{t("Needs manual check")}</StatusPill>

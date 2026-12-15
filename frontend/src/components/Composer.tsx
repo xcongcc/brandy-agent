@@ -247,6 +247,9 @@ export function Composer({
     (draft.trim().length > 0 || (attachments?.length ?? 0) > 0) && !disabled && !submitting;
   const percentShown = Math.round(contextUsage?.percent ?? 0);
   const contextTotal = contextUsage?.tokens ?? null;
+  // pi reports no size after a compaction until the next reply.
+  const sizeUnknown = contextUsage != null && contextTotal == null;
+  const percentText = sizeUnknown ? "?" : `${percentShown}%`;
   const contextWindow = contextUsage?.contextWindow ?? null;
   const systemTokens = contextBreakdown
     ? contextBreakdown.system +
@@ -260,17 +263,20 @@ export function Composer({
     contextTotal != null && contextWindow != null
       ? Math.max(0, contextWindow - contextTotal)
       : null;
-  const totalLabel =
-    contextTotal == null
+  const totalLabel = sizeUnknown
+    ? t("Context compacted; the size is known after the next reply")
+    : contextTotal == null
       ? t("Waiting for usage data")
       : t("Context: {used} / {max} tokens ({percent}%)", {
           used: contextTotal.toLocaleString(localeTag()),
           max: contextWindow?.toLocaleString(localeTag()) ?? "?",
           percent: percentShown,
         });
-  // The name starts with the percentage the button shows (WCAG 2.5.3).
-  const contextButtonLabel =
-    contextTotal == null
+  // The name starts with the percentage the button shows (WCAG 2.5.3); the
+  // "?" shown while the size is unknown is a symbol, not a label.
+  const contextButtonLabel = sizeUnknown
+    ? t("Context used: unknown until the next reply")
+    : contextTotal == null
       ? t("{percent}% context used: waiting for usage data", { percent: percentShown })
       : t("{percent}% context used: {used} / {max} tokens", {
           percent: percentShown,
@@ -636,12 +642,12 @@ export function Composer({
                   aria-label={contextButtonLabel}
                   className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border text-nano font-medium tabular-nums text-faint transition-colors hover:border-border-strong hover:bg-surface-2 hover:text-fg"
                 >
-                  {`${percentShown}%`}
+                  {percentText}
                 </PopoverTrigger>
                 <PopoverContent className="w-72">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="text-label font-medium text-fg">{t("Context")}</span>
-                    <span className="text-micro tabular-nums text-faint">{`${percentShown}%`}</span>
+                    <span className="text-micro tabular-nums text-faint">{percentText}</span>
                   </div>
                   <div className="mt-0.5 text-micro tabular-nums text-faint">{totalLabel}</div>
                   {contextBreakdown ? (

@@ -71,6 +71,8 @@ pi 把 token 增量作为 `message_update` 事件发送。Go coalescer 按会话
 
 工具调用和工具结果按 id 配对。孤立工具结果单独成行。压缩摘要和分支摘要显示为分隔行。扩展 `custom_message` 按顶层 `content` 渲染；旧的 `{role, content}` 对象也支持。`background-task-notification` 条目显示为紧凑提示，包含任务名、状态、错误和退出码，不再显示原始 XML。
 
+pi 的 `context_edit` 条目改变模型看到的某条较早的用户、助手、工具结果或扩展消息，但不改动消息本身（ADR-035）。`sessions.Read` 把它们连同 `targetId` 和原始 `replacement` 一起传给页面；它们本身不占一行。已加载分支上对某个目标最新的编辑，把该行标记为「已移出上下文」（`replacement: null`）或「上下文中已修改」。被 pi 在自动重试或超限压缩前移出的失败回答，折叠成一行灰色的「失败的回答，已移出上下文」，展开后显示错误。没有内容的失败回答仍不占一行。运行期间收到的编辑，其目标在页面中仍是 live id；reducer 设置 `rereadAfterRun`，store 在 `agent_settled` 后重新读取最新一页。读取期间条目有变化时放弃这次结果，在下一次运行结束后再读。
+
 `SessionTranscript` 使用 TanStack Virtual。它渲染可见区域和 overscan，测量动态行，并在读者停留在底部时固定视口。
 
 思考行把助手消息的 `durationMs` 显示为近似时长；pi 没有单独的思考计时。伴随工具调用的中间文本折叠到该段思考行中，最后的回答单独显示。每条消息的页脚显示本地时间；助手的模型、token、费用和耗时信息在悬停或焦点位于消息内时显示。提前停止的运行会显示停止原因。
@@ -81,7 +83,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 
 历史从末尾按页到达（ADR-031）。打开的会话保存最新的几页和 `earlier`，即它们之前一页的游标。首次滚动到最新消息稳定之后，到达顶部（第一行进入虚拟范围）或点击行上方的“加载更早的消息”会调用一次 `loadEarlier`；加载期间按钮显示“正在加载更早的消息…”，仍可获得焦点（`aria-disabled`）。只有会话的路径和游标仍然一致时，store 才应用这一页：插入到前面并采用这一页的游标。`session history changed` 会重新读取最新一页并提示；其他错误显示 toast 并保留游标。树导航之后重新读取时，如果新页最早的条目已经加载，已加载的页保留。行插入到前面时，滚动偏移按原第一行移动的距离移动，已显示的行位置不变；如果焦点原在“加载更早的消息”上，焦点移到第一条新行（P-092）。“计划”标签页先折叠 `todoSnapshot`，再折叠已加载的条目。在对话中查找和“代理”标签页只覆盖已加载的条目：`earlier` 存在时它们显示“更早的消息尚未加载。”和“加载更早内容”操作。
 
-已结束的历史按增量折叠（`lib/transcript.ts` 的 `createTranscriptFolder`，由 `lib/use-transcript-items.ts` 使用）。它依赖 `ChatSession.entries` 的一条约定：条目只会在同一数组的副本末尾追加（保留之前的条目对象），或者被一次重新读取整体替换（条目都是新对象）。一个 O(1) 检查（第一个条目和上次的最后一个条目仍是同一对象，且数组变长）判断新条目是否为追加；此时只构建新行，toolResult 或授权条目、以及变化的工具运行，只重建显示该调用的行。其他情况都完整折叠：打开会话、分支导航、加载更多、分叉或克隆、数组变短、工具运行被移除，或者助手的调用与之前单独显示的结果配对。未变化的行保留原对象，`TranscriptRow` 经过 `memo`，所以流式输出时这些行不会重新渲染。`memo` 会挡住切换语言时根组件的重新渲染，因此每行自己订阅语言，切换语言时行会重新渲染。
+已结束的历史按增量折叠（`lib/transcript.ts` 的 `createTranscriptFolder`，由 `lib/use-transcript-items.ts` 使用）。它依赖 `ChatSession.entries` 的一条约定：条目只会在同一数组的副本末尾追加（保留之前的条目对象），或者被一次重新读取整体替换（条目都是新对象）。一个 O(1) 检查（第一个条目和上次的最后一个条目仍是同一对象，且数组变长）判断新条目是否为追加；此时只构建新行，toolResult 或授权条目、以及变化的工具运行，只重建显示该调用的行。其他情况都完整折叠：打开会话、分支导航、加载更多、分叉或克隆、数组变短、工具运行被移除、助手的调用与之前单独显示的结果配对，或者出现上下文编辑。未变化的行保留原对象，`TranscriptRow` 经过 `memo`，所以流式输出时这些行不会重新渲染。`memo` 会挡住切换语言时根组件的重新渲染，因此每行自己订阅语言，切换语言时行会重新渲染。
 
 测试：`frontend/src/lib/transcript.test.ts`、`frontend/src/lib/transcript-folder.test.ts`、`frontend/src/lib/use-transcript-items.test.ts`、`frontend/src/lib/transcript-search.test.ts`、`frontend/src/lib/transcript-viewport.test.ts`、`frontend/src/components/SessionTranscript.test.ts`、`frontend/src/app/App.remount.test.ts`。
 
@@ -126,9 +128,13 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 停止遵循 pi 文档中的 Esc 行为：会话流式输出期间总是先发 `clear_queue`（本地队列可能落后于 pi 刚排队的 prompt），恢复返回的文字，再发 `abort`；`clear_queue` 失败也照样发 `abort`。不先清队列时，`abort` 之后 pi 会继续运行剩余的排队消息。
 - 「停止重试」调用 `Agent.AbortRetry`（`abort_retry`）。pi 只能取消下一次尝试之前的等待，所以按钮只在倒计时期间显示，等待结束后 store 也不再发送。store 给会话打上标记（`retryCancelling`；等待期间和尝试进行中点停止都会打上，因为 pi 的 abort 在这两种情况下都以「Retry cancelled」结束重试）；pi 结束重试时只有错误为「Retry cancelled」才隐藏，下一次 `auto_retry_start` 会清除标记，之后真实的失败仍会显示。重试期间，模型错误显示在重试行里，不再显示横幅；与重试无关的先前错误仍留在横幅中。倒计时以收到 `auto_retry_start` 的时刻加 `delayMs` 为终点。
 - 删除会话文件时一并删除它保存的草稿（`discardDraft`），之后同一路径出现的新文件从空草稿开始。
+- `QueuedMessages.tsx` 还显示正在进行的压缩及 pi 的 `compaction_start.reason`：manual（手动）、threshold（上下文快满）或 overflow（请求超出上下文窗口，pi 压缩后重试一次）。未知原因原样显示。`SessionAnnouncer` 播报压缩开始及其原因；压缩行本身不是实时区域。
+- 错误横幅记录错误来源（`errorSource`，ADR-035）：失败的回答（`stopReason` 为 "error" 的 `message_end`，或重试次数用完）、pi 未能恢复的超限（reason 为 "overflow" 且带 `errorMessage` 的 `compaction_end`），或失败、被中止的压缩。对这些错误，横幅提供「压缩上下文」和「关闭提示」；pi 表示没有可压缩内容或已经压缩过时，不提供「压缩上下文」。其他错误仍提供「关闭」，即关闭会话；pi 退出后的任何错误也是如此，因为 `reduceExit` 会丢弃 `errorSource`，且只有会话就绪时横幅才拿到来源。横幅在持有焦点时离开，会把焦点还给输入框（`useFocusLeave`）；「压缩上下文」在按钮禁用之前就把焦点移到输入框。`lib/compaction-notices.ts` 把 pi 的压缩消息映射为说明下一步做法的文案，未知消息原样显示。reason 为 "overflow" 的 `compaction_start` 会清除失败回答的错误，因为 pi 正在恢复；成功的 `compaction_end` 清除任何带来源的错误。页面不匹配 pi 的超限规则，只从这些 reason 得知错误是否属于超限。
+- 「压缩上下文」（菜单、快捷键、上下文面板或横幅）调用 `useChat.compact`。成功时清除带来源的错误，把上下文用量标为未知，并重新读取统计，因为 pi 在手动压缩后不发 `agent_settled`；任何成功的 `compaction_end` 也会刷新统计。pi 拒绝压缩（`pi compact: …`）时不弹 toast，因为它的 `compaction_end` 已把原因放进横幅。超过 `Manager.Compact` 期限（180 秒；toast 不写时长，以免与之不一致）的压缩弹出警告 toast：pi 可能仍会完成并发送 `compaction_end`。
+- 压缩后，直到下一次回答前，pi 报告的 `contextUsage.tokens` 和 `percent` 为 null。reducer 在成功的 `compaction_end` 时丢弃旧用量，上下文按钮显示「?」和「上下文已压缩，下一次回答后才能得知用量」，而不是 0% 或旧百分比。
 - 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。伙伴对话中，页面用 `sessions.Read` 返回的分段估算减去该伙伴屏蔽的段（`lib/companion-hide.ts`）。
 
-测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`。
+测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`frontend/src/components/SessionErrorBanner.test.ts`、`frontend/src/lib/compaction-notices.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`；`TestContextOverflowRealPi` 检查 pi 的超限恢复事件及其写入的 `context_edit`。
 
 ## 项目信任
 

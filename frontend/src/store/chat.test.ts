@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   getEntries: vi.fn(),
   respondUI: vi.fn(),
   prepareThinkingOff: vi.fn(),
+  compactSession: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({ api: mocks }));
@@ -2650,5 +2651,132 @@ describe("streamed events on a long history", () => {
 
   it("reads as many entries on 2,000 turns as on 50", () => {
     expect(readsFor(2000)).toBe(readsFor(50));
+  });
+});
+
+describe("compaction", () => {
+  const usage = { tokens: 190000, contextWindow: 200000, percent: 95 };
+  const unknown = { tokens: null, contextWindow: 200000, percent: null };
+
+  function patch(id: string, change: Record<string, unknown>) {
+    useChat.setState((state) => ({
+      sessions: { ...state.sessions, [id]: { ...state.sessions[id]!, ...change } },
+    }));
+  }
+
+  function event(id: string, raw: Record<string, unknown>) {
+    useChat.getState().applyEvent({ sessionId: id, kind: "event", raw });
+  }
+
+  it("clears a reply error and the stale context size after a manual compaction", async () => {
+    await pagedSession("cp-1", ["a"]);
+    patch("cp-1", {
+      error: "prompt is too long",
+      errorSource: "reply",
+      stats: { contextUsage: usage },
+    });
+    mocks.compactSession.mockResolvedValue({ summary: "s" });
+    mocks.getStats.mockResolvedValue({ contextUsage: unknown });
+
+    await expect(useChat.getState().compact("cp-1")).resolves.toBe("compacted");
+
+    const s = useChat.getState().sessions["cp-1"]!;
+    expect(s.error).toBeUndefined();
+    expect(s.stats?.contextUsage).toEqual(unknown);
+    expect(mocks.getStats).toHaveBeenLastCalledWith("cp-1");
+  });
+
+  it("keeps an error compaction does not fix", async () => {
+    await pagedSession("cp-2", ["a"]);
+    patch("cp-2", { error: "ext.ts: boom" });
+    mocks.compactSession.mockResolvedValue({});
+    await useChat.getState().compact("cp-2");
+    expect(useChat.getState().sessions["cp-2"]?.error).toBe("ext.ts: boom");
+  });
+
+  it("names the outcome of a refused or timed-out compaction", async () => {
+    await pagedSession("cp-3", ["a"]);
+    mocks.compactSession.mockRejectedValueOnce(new Error("pi compact: Already compacted"));
+    await expect(useChat.getState().compact("cp-3")).resolves.toBe("reported");
+    mocks.compactSession.mockRejectedValueOnce(
+      new Error("pi compact timed out after 3m0s: context deadline exceeded"),
+    );
+    await expect(useChat.getState().compact("cp-3")).resolves.toBe("timeout");
+    mocks.compactSession.mockRejectedValueOnce(new Error("session not found"));
+    await expect(useChat.getState().compact("cp-3")).rejects.toThrow("session not found");
+    await expect(useChat.getState().compact("missing")).resolves.toBe("no-session");
+  });
+
+  it("refreshes the stats after an automatic compaction", async () => {
+    await pagedSession("cp-4", ["a"]);
+    mocks.getStats.mockClear();
+    event("cp-4", {
+      type: "compaction_end",
+      reason: "threshold",
+      result: { summary: "s", tokensBefore: 10 },
+    });
+    expect(mocks.getStats).toHaveBeenCalledWith("cp-4");
+  });
+
+  it("dismisses the error banner without closing the session", async () => {
+    await pagedSession("cp-5", ["a"]);
+    patch("cp-5", { error: "e", errorSource: "reply" });
+    useChat.getState().dismissError("cp-5");
+    const s = useChat.getState().sessions["cp-5"]!;
+    expect(s.error).toBeUndefined();
+    expect(s.status).not.toBe("exited");
+    expect(mocks.closeSession).not.toHaveBeenCalled();
+  });
+
+  it("reads the newest page after a run in which pi removed a live reply from the context", async () => {
+    await pagedSession("cp-6", ["a"]);
+    event("cp-6", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [],
+        stopReason: "error",
+        errorMessage: "e",
+        timestamp: 9,
+      },
+    });
+    event("cp-6", {
+      type: "entry_appended",
+      entry: { id: "x", type: "context_edit", targetId: "b", replacement: null },
+    });
+    const written = [
+      entry("a"),
+      { id: "b", type: "message", role: "assistant", message: { role: "assistant", content: [] } },
+      { id: "x", type: "context_edit", targetId: "b", replacement: null },
+    ];
+    mocks.readSessionAt.mockResolvedValue({ entries: written, name: "", firstMessage: "" });
+    mocks.readSessionAt.mockClear();
+    event("cp-6", { type: "agent_settled" });
+    await vi.waitFor(() =>
+      expect(ids(useChat.getState().sessions["cp-6"]!.entries)).toEqual(["a", "b", "x"]),
+    );
+    expect(mocks.readSessionAt).toHaveBeenCalledWith(
+      "/sessions/cp-6.jsonl",
+      "",
+      expect.any(AbortSignal),
+    );
+    expect(useChat.getState().sessions["cp-6"]?.rereadAfterRun).toBeUndefined();
+  });
+
+  it("drops the read when the history changed meanwhile and reads after the next run", async () => {
+    await pagedSession("cp-7", ["a"]);
+    patch("cp-7", { rereadAfterRun: true });
+    const pending = deferred<unknown>();
+    mocks.readSessionAt.mockReturnValueOnce(pending.promise);
+    event("cp-7", { type: "agent_settled" });
+    event("cp-7", {
+      type: "message_end",
+      message: { role: "user", content: "next", timestamp: 3 },
+    });
+    pending.resolve({ entries: [entry("a")], name: "", firstMessage: "" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const s = useChat.getState().sessions["cp-7"]!;
+    expect(s.entries).toHaveLength(2);
+    expect(s.rereadAfterRun).toBe(true);
   });
 });
