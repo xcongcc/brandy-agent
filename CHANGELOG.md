@@ -15,7 +15,7 @@ The entries describe release contents, not whether installers have been publishe
 - Compact hover and keyboard-accessible controls and a single content border for Markdown code blocks, Mermaid diagrams, and tables.
 - Fix an empty fullscreen Mermaid chart on macOS WebKit.
 - Keep an exited chat's status visible if a delayed ready notification arrives for the same session.
-- Scale the label-to-control gaps of the code font and interface size settings with the interface size.
+- Scale the gaps between controls, such as the top bar buttons and the settings labels, with the interface size in the macOS app.
 - Fix thinking staying on after choosing Off for a custom OpenAI-compatible model: brandy now finds how the provider turns thinking off, saves it in `models.json`, and stops offering Off for a model that can't turn it off.
 - Settings → Voice: choose an OpenAI-compatible speech service (an existing provider, or another address with its key in an environment variable), a model, a voice, and a speed, and preview the voice.
 - Read a reply aloud: with "Read replies aloud" on in Settings → Voice, each finished reply has a Read aloud button. Stopping and reading the same reply again reuses the audio already fetched. On a speech service with voice sessions (MOSS-TTS-Realtime served by codec.cpp), a long reply is read in one session, so the voice no longer resets its intonation between parts. An Auto read switch in the composer reads what pi writes in answer to each message you send while it is on, a sentence at a time as it is written.
