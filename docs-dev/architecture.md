@@ -471,6 +471,8 @@ Main techniques:
 - Incremental transcript fold: settled rows keep their objects across streaming and tool events.
 - Lazy Markdown, code grammars, Mermaid, and KaTeX.
 - Streamdown block memo: settled Markdown blocks do not render again while the reply streams; every option passed to `Streamdown` keeps its identity across renders.
+- Narrow streaming subscriptions: the App reads session shells without the streaming message (`store/session-shell.ts`), so a delta renders only `ActiveTranscript` and the transcript (#25, #301).
+- Paced reveal: a streamed text block renders at most once per animation frame, at an even pace (`lib/stream-reveal.ts`, ADR-036).
 - First paint from JSONL without a full context rebuild.
 - Session summary cache.
 - Bounded search reads.
