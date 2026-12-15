@@ -60,6 +60,7 @@ The transcript shows the current session.
   notices appear as separators.
 - You can select and copy text while a reply is streaming. Automatic scrolling pauses until you release the mouse and clear the selection. The reply keeps streaming.
 - When you scroll away from the bottom, new messages do not pull you back. Click the down button at the bottom to return to the latest message.
+- Press `⌘[` and `⌘]` (`Ctrl+[` and `Ctrl+]` on Windows and Linux) to move to the previous or next reply. See [Move between replies](#move-between-replies).
 
 Long sessions use a virtual list. brandy renders only the messages near the visible area.
 
@@ -85,6 +86,16 @@ To have replies read without clicking, turn on **Auto read** in the composer. Th
 - Turn the switch off to stop. It is off again each time you start brandy.
 
 The speech service may charge for each reply it reads.
+
+### Move between replies
+
+Press `⌘[` for the previous reply and `⌘]` for the next one (`Ctrl+[` and `Ctrl+]` on Windows and Linux). They are also in the Session menu and the command palette.
+
+- The view moves to where a reply starts: pi's first message or tool call after your message. Your own messages are not stops; each one sits just above the reply it starts. A reply that continues after a context compaction is one stop.
+- Previous goes to the start of the reply the top of the view is in, then to the one before. Before the first loaded reply, it loads earlier messages; press it again to continue.
+- Moving up stops following new output, so a running reply does not pull the view away. Next past the last reply returns to the latest message and follows new output again.
+- The view jumps without animation.
+- If you are typing in the composer, focus stays there. If focus is in the message list, it moves to the reply, so Tab continues from there. A screen reader announces "Reply 3 of 12", counting the loaded replies.
 
 ### Find in chat
 
@@ -145,7 +156,7 @@ The menu bar provides common actions:
 
 - File: New chat, Open project, Close session, Settings.
 - View: Command palette, sidebar, right panel, reload, developer tools, zoom, full screen.
-- Session: Find in chat, Stop run, Compact context, Compact with focus, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
+- Session: Find in chat, Previous reply, Next reply, Stop run, Compact context, Compact with focus, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
 - Help: Check for updates, pi documentation, mygo documentation.
 
 Windows and Linux use a window menu with the same text. The menu bar follows the interface language. On macOS, menu items macOS adds itself (dictation, emoji, Services) switch the next time brandy starts.

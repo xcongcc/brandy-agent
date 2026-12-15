@@ -8,6 +8,7 @@ import { ArrowDown, Check, CircleAlert, Copy, GitFork, History, Loader2 } from "
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -26,6 +27,7 @@ import { copyText } from "../lib/clipboard";
 import { messageTime } from "../lib/format";
 import { focusIsLost } from "../lib/focus-return";
 import { getLocale, subscribeLocale, t } from "../lib/i18n";
+import { replyJumpTarget, replyStarts } from "../lib/reply-jump";
 import type { ChatItem } from "../lib/transcript";
 import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { localizeStartError } from "../lib/start-errors";
@@ -36,11 +38,16 @@ import { EarlierNotice } from "./EarlierNotice";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
 
+/** A press of Previous reply (-1) or Next reply (1); each press is a new object. */
+export type ReplyJumpRequest = { direction: 1 | -1 };
+
 export function SessionTranscript({
   session,
   items,
   uiFontSize,
   findSignal = 0,
+  replyJump = null,
+  onAnnounce,
   onFork,
   onDelete,
   onRestore,
@@ -52,6 +59,10 @@ export function SessionTranscript({
   uiFontSize?: number;
   /** Changes when the user asks to find in the chat; the find bar opens or takes focus. */
   findSignal?: number;
+  /** The latest reply jump the user asked for; one made before this transcript mounted is ignored. */
+  replyJump?: ReplyJumpRequest | null;
+  /** Reads a message out through the session announcer. */
+  onAnnounce?: (text: string) => void;
   onFork?: (entryId: string) => void;
   /** Asks to delete a message; absent while messages cannot be deleted (a run is active). */
   onDelete?: (request: DeleteRequest) => void;
@@ -74,6 +85,8 @@ export function SessionTranscript({
     loadFromTop.current = canLoadEarlier && !session.loadingEarlier ? onLoadEarlier : undefined;
   }, [canLoadEarlier, session.loadingEarlier, onLoadEarlier]);
   const [focusFirstRow, setFocusFirstRow] = useState(false);
+  // The reply a jump moves keyboard focus to; it is rendered until it takes focus.
+  const [jumpFocus, setJumpFocus] = useState<{ index: number; id: string } | null>(null);
   // The row that holds keyboard focus stays mounted when it scrolls out of the
   // window, or its focused Copy or Fork button would drop focus to the page
   // (P-095). Focus is tracked in a ref, so focus moves render nothing.
@@ -89,6 +102,12 @@ export function SessionTranscript({
       const indexes = defaultRangeExtractor(range);
       // The first row is about to take focus from the Load earlier button.
       if (focusFirstRow && items.length > 0 && !indexes.includes(0)) indexes.unshift(0);
+      if (jumpFocus && items[jumpFocus.index]?.id === jumpFocus.id) {
+        if (!indexes.includes(jumpFocus.index)) {
+          indexes.push(jumpFocus.index);
+          indexes.sort((a, b) => a - b);
+        }
+      }
       const focused = focusedRow.current;
       if (!focused) return indexes;
       // Rows shift when a standalone result row is folded into its call, so
@@ -102,7 +121,7 @@ export function SessionTranscript({
       if (indexes.includes(index)) return indexes;
       return [...indexes, index].sort((a, b) => a - b);
     },
-    [items, focusFirstRow],
+    [items, focusFirstRow, jumpFocus],
   );
   const trackFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const row = (event.target as Element).closest<HTMLElement>("[data-index]");
@@ -168,6 +187,71 @@ export function SessionTranscript({
     virtualizer,
     reveal,
   });
+
+  // Previous reply and Next reply. The jump is instant, like find and
+  // Home/End: a smooth scroll over rows with estimated heights lands short,
+  // and an instant jump needs no reduced-motion variant. Moving up leaves
+  // follow mode through `reveal`; moving past the last reply follows the
+  // latest output again. Keyboard focus moves to the reply only when it was
+  // already in the message list or nowhere, so a jump from the composer
+  // keeps the caret there; the announcer says where the jump landed.
+  const seenJump = useRef(replyJump);
+  useEffect(() => {
+    if (replyJump === seenJump.current) return;
+    seenJump.current = replyJump;
+    const viewport = scrollRef.current;
+    const binding = viewportBinding.current;
+    if (!replyJump || !viewport || !binding) return;
+    const replies = replyStarts(items);
+    const target = replyJumpTarget(
+      replies.map((index) => ({ index, start: virtualizer.measurementsCache[index]?.start ?? 0 })),
+      viewport.scrollTop,
+      viewport.scrollHeight - viewport.clientHeight,
+      replyJump.direction,
+    );
+    const active = document.activeElement;
+    const moveFocus = focusIsLost() || (active instanceof Node && viewport.contains(active));
+    if (target.kind === "row") {
+      reveal(() => virtualizer.scrollToIndex(target.index, { align: "start" }));
+    } else if (target.kind === "latest") {
+      binding.scrollToLatest();
+    }
+    const index = target.kind === "none" ? undefined : target.index;
+    if (moveFocus && index !== undefined) setJumpFocus({ index, id: items[index]!.id });
+    // Before the first loaded reply, the earlier page loads, so the next
+    // press continues into it.
+    const loadEarlier = target.kind === "none" && replyJump.direction === -1 && canLoadEarlier;
+    if (loadEarlier && !session.loadingEarlier) onLoadEarlier?.();
+    onAnnounce?.(
+      loadEarlier
+        ? t("Loading earlier messages…")
+        : target.kind === "none"
+          ? replyJump.direction === -1
+            ? t("No earlier replies")
+            : t("No later replies")
+          : target.ordinal !== undefined
+            ? t("Reply {current} of {total}", { current: target.ordinal, total: replies.length })
+            : t("Showing the latest messages"),
+    );
+  }, [
+    replyJump,
+    items,
+    virtualizer,
+    reveal,
+    onAnnounce,
+    canLoadEarlier,
+    session.loadingEarlier,
+    onLoadEarlier,
+  ]);
+  useLayoutEffect(() => {
+    if (!jumpFocus) return;
+    const row = contentRef.current?.querySelector<HTMLElement>(`[data-index="${jumpFocus.index}"]`);
+    if (row) {
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+    }
+    setJumpFocus(null);
+  }, [jumpFocus]);
 
   // Not a dependency of the binding: rebinding would resume following.
   useLayoutEffect(() => {
@@ -343,7 +427,9 @@ export function SessionTranscript({
                 data-index={virtualRow.index}
                 data-find-current={isFindCurrent || undefined}
                 ref={virtualizer.measureElement}
-                className="absolute left-0 top-0 w-full"
+                // A row takes focus from a reply jump or Load earlier; the
+                // scroller clips its overflow, so the ring is drawn inside.
+                className="absolute left-0 top-0 w-full focus-visible:-outline-offset-2"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <div

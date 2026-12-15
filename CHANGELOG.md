@@ -28,6 +28,7 @@ The entries describe release contents, not whether installers have been publishe
 - Compact earlier (#303): Settings → Sessions → Compact the context at chooses a share of the model's context window, from 50% to 90%. After a reply that brings the context to that share, pi summarizes older messages, without interrupting a run; pi still compacts by itself when the context is nearly full. The row above the composer says when a compaction was started by the threshold, and a message sent during a compaction between replies, or while the session tree moves to another point, now waits, read only, and goes when it ends, instead of failing; Esc keeps it in the composer unsent, and files cannot be attached while it waits.
 - Starting brandy again while it runs brings the open window to the front instead of starting a second copy, so two copies can no longer write the same session.
 - Reloading the window (View → Reload, or Reload window after an error) stops every session's pi process; before, sessions other than the reopened chat kept running out of sight, using tokens and holding approval requests. Saved chats stay on disk and can be reopened.
+- Move between replies (#139): `⌘[` and `⌘]` (`Ctrl+[` and `Ctrl+]` on Windows and Linux), Session → Previous Reply and Next Reply, or the command palette move the view to the start of the previous or next reply. Moving up stops following a running reply; Next past the last reply returns to the latest message. Typing in the composer is not interrupted, and a screen reader announces which reply is shown.
 
 ## 0.1.0
 

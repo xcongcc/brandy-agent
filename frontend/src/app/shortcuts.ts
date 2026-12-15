@@ -17,6 +17,8 @@ export const shortcuts = {
   newChat: "Mod+N",
   openProject: "Mod+O",
   find: "Mod+F",
+  previousReply: "Mod+[",
+  nextReply: "Mod+]",
 } as const;
 
 export type ShortcutCommand = keyof typeof shortcuts;

@@ -25,6 +25,8 @@ var menuZh = map[string]string{
 	"Toggle Changes":      "显示/隐藏更改面板",
 	"Session":             "会话",
 	"Find in Chat…":       "在对话中查找…",
+	"Previous Reply":      "上一条回复",
+	"Next Reply":          "下一条回复",
 	"Stop Run":            "停止运行",
 	"Compact Context":     "压缩上下文",
 	"Compact with Focus…": "带关注点压缩…",
@@ -117,6 +119,8 @@ func menuItems(lang, goos string, update *mygo.MenuItem) []*mygo.MenuItem {
 		}},
 		{Label: tr("Session"), Submenu: []*mygo.MenuItem{
 			{Label: tr("Find in Chat…"), Accelerator: "CmdOrCtrl+F", Click: emit("find")},
+			{Label: tr("Previous Reply"), Accelerator: "CmdOrCtrl+[", Click: emit("previousReply")},
+			{Label: tr("Next Reply"), Accelerator: "CmdOrCtrl+]", Click: emit("nextReply")},
 			mygo.Separator(),
 			{Label: tr("Stop Run"), Click: emit("stop")},
 			{Label: tr("Compact Context"), Accelerator: "CmdOrCtrl+Shift+C", Click: emit("compact")},
