@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const scoped = "GHSA-w3gc-668g-rf8f";
+const latestScoped = "GHSA-3924-r96c-gp9w";
 const legacy = "GHSA-m6qr-m48x-3xhh";
 const issue = "https://github.com/xcongcc/brandy-agent/issues/145";
 const minLock = "scripts/pi-contract/min/bun.lock";
@@ -34,7 +35,7 @@ function audit({
     "GHSA-c859-jr93-m5j4",
     "GHSA-hqmv-qgp3-jx75",
   ),
-  latest = advisories(scoped),
+  latest = advisories(latestScoped),
   rootExit = root === "{}" ? 0 : 1,
   go = "",
   goExit = 0,
@@ -127,7 +128,7 @@ test(
     const { status, output } = audit({ root: advisories(legacy) });
     expect(status).toBe(0);
     expect(output).toContain(`::warning::acknowledged ${scoped} ${minLock} ${issue}`);
-    expect(output).toContain(`::warning::acknowledged ${scoped} ${latestLock} ${issue}`);
+    expect(output).toContain(`::warning::acknowledged ${latestScoped} ${latestLock} ${issue}`);
     expect(output.split(`::warning::acknowledged ${legacy} ${issue}`).length - 1).toBe(1);
     expect(output).toContain("== ok");
   },
@@ -149,7 +150,14 @@ test(
 test(
   "an entry goes stale when its own fixture stops reporting the advisory",
   () => {
-    const { status, output } = audit({ latest: "{}" });
+    const { status, output } = audit({
+      min: advisories(scoped),
+      latest: "{}",
+      allow: [
+        `${scoped} ${minLock} ${issue} reason`,
+        `${scoped} ${latestLock} ${issue} reason`,
+      ].join("\n"),
+    });
     expect(status).toBe(1);
     expect(output).toContain(`::warning::acknowledged ${scoped} ${minLock} ${issue}`);
     expect(output).toContain(`${scoped} ${latestLock} is no longer reported`);
