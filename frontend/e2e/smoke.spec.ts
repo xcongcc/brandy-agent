@@ -381,12 +381,26 @@ test("shows compact Markdown actions on hover and keyboard focus", async ({ page
   await expect(shortActions).toHaveCSS("opacity", "0");
 
   const main = page.getByRole("main");
+  // The open code block shows only while its fence streams, about 0.4 s of
+  // the mock reply, so check it on every frame: the retries of `toHaveCSS`
+  // back off to 1 s and can miss it.
+  const streamingDisplay = page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        const check = () => {
+          const block = document.querySelector(
+            'main [data-streamdown="code-block"][data-language="go"][data-incomplete]',
+          );
+          if (block) resolve(getComputedStyle(block).display);
+          else requestAnimationFrame(check);
+        };
+        check();
+      }),
+  );
   await composer(page).fill("Check the rename path again");
   await composer(page).press("Enter");
   await expect(main.getByText("Working", { exact: true })).toBeVisible();
-  await expect(
-    main.locator('[data-streamdown="code-block"][data-language="go"][data-incomplete]'),
-  ).toHaveCSS("display", "grid");
+  expect(await streamingDisplay).toBe("grid");
   await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
   const diagram = main.locator('[data-streamdown="mermaid-block"]');
   const diagramBody = diagram.locator(":scope > :last-child");
