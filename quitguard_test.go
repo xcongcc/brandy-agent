@@ -52,19 +52,32 @@ func TestQuitGuardCountsOnlyAppWindows(t *testing.T) {
 	}
 }
 
-func TestQuitGuardFirstWindow(t *testing.T) {
+func TestQuitGuardReveal(t *testing.T) {
 	var g quitGuard
-	if id := g.first(); id != 0 {
-		t.Fatalf("first() with no window = %d, want 0", id)
+	if id, action := g.reveal(); id != 0 || action != revealOpen {
+		t.Fatalf("reveal() with no window = %d, %d; want open", id, action)
+	}
+	// A second instance that handed over during startup runs its handler
+	// first and opens the window; the launch's own reveal then waits for it.
+	g.track(1)
+	if id, action := g.reveal(); id != 1 || action != revealWait {
+		t.Fatalf("reveal() while the window loads = %d, %d; want wait on 1", id, action)
+	}
+	g.shown(1)
+	if id, action := g.reveal(); id != 1 || action != revealShow {
+		t.Fatalf("reveal() after the window showed = %d, %d; want show 1", id, action)
 	}
 	g.track(3)
-	g.track(2)
-	if id := g.first(); id != 2 {
-		t.Fatalf("first() = %d, want 2", id)
+	if id, action := g.reveal(); id != 1 || action != revealShow {
+		t.Fatalf("reveal() with two windows = %d, %d; want show the oldest, 1", id, action)
 	}
-	g.untrack(2)
+	g.untrack(1)
+	if id, action := g.reveal(); id != 3 || action != revealWait {
+		t.Fatalf("reveal() after closing 1 = %d, %d; want wait on 3", id, action)
+	}
+	g.shown(7) // not tracked: ignored
 	g.untrack(3)
-	if id := g.first(); id != 0 {
-		t.Fatalf("first() after closing every window = %d, want 0", id)
+	if id, action := g.reveal(); id != 0 || action != revealOpen {
+		t.Fatalf("reveal() after closing every window = %d, %d; want open", id, action)
 	}
 }

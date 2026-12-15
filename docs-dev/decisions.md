@@ -1879,9 +1879,12 @@ needs a snapshot of each session, sequence numbers, and a resync on gaps
 
 **Decision.** `main.go` calls mygo's `RequestSingleInstanceLock` right
 after `SetName`, before the profile is touched. A later launch hands its
-command line to the running instance and exits; the running instance's
-`OnSecondInstance` restores and shows its window, or opens one when none is
-open. mygo keys the lock by the app identifier and name, so the `mygo dev`
+command line to the running instance and exits. The launch, the running
+instance's `OnSecondInstance`, and a Dock click with no visible window
+(`OnActivate`) all reveal the one window: restore and show it, wait while
+it is still loading, or open it when none is open. A second launch during
+startup therefore opens no second window, and a minimized window is
+restored rather than joined by another. mygo keys the lock by the app identifier and name, so the `mygo dev`
 build (`<identifier>.dev`) and a `go run` build hold other locks than the
 packaged app. The main window counts the documents its page commits
 (`Page.OnDidNavigate`); on every commit after the first it calls

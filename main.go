@@ -143,27 +143,23 @@ func main() {
 	mygo.App.OnLocaleChanged(func(locale string) {
 		mygo.App.SetMenu(buildMenu(locale))
 	})
+	// A second instance can hand over before the app is ready; its handler
+	// then runs in WhenReady ahead of the launch's, so both reveal the one
+	// window instead of opening their own.
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(buildMenu(mygo.App.Locale()))
-		openWindow(guard, mgr)
+		revealWindow(guard, mgr)
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {
-		win := mygo.WindowByID(guard.first())
-		if win == nil {
-			openWindow(guard, mgr)
-			return
-		}
-		if win.IsMinimized() {
-			win.Restore()
-		}
-		win.Show()
+		revealWindow(guard, mgr)
 	})
 	mygo.App.OnWindowAllClosed(func() {
 		mygo.App.Quit()
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if !hasVisibleWindows {
-			openWindow(guard, mgr)
+			// A minimized window is not visible: restore it, not a second one.
+			revealWindow(guard, mgr)
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -195,6 +191,27 @@ var (
 	AuthExit   = mygo.NewEvent[auth.Exit]("authExit")
 )
 
+// revealWindow restores and shows brandy's window, or opens it when none is
+// open. A window still loading shows itself when ready.
+func revealWindow(guard *quitGuard, mgr *agent.Manager) {
+	id, action := guard.reveal()
+	switch action {
+	case revealOpen:
+		openWindow(guard, mgr)
+	case revealShow:
+		win := mygo.WindowByID(id)
+		if win == nil {
+			// Closed meanwhile; OnClosed untracks it.
+			openWindow(guard, mgr)
+			return
+		}
+		if win.IsMinimized() {
+			win.Restore()
+		}
+		win.Show()
+	}
+}
+
 func openWindow(guard *quitGuard, mgr *agent.Manager) {
 	pageURL := "/"
 	if mygo.IsDev() {
@@ -223,7 +240,10 @@ func openWindow(guard *quitGuard, mgr *agent.Manager) {
 		Hidden:               true,
 		Page:                 mygo.PageOptions{DevTools: mygo.DevToolsAuto},
 	})
-	win.OnReadyToShow(win.Show)
+	win.OnReadyToShow(func() {
+		guard.shown(win.ID())
+		win.Show()
+	})
 	// A reload (View → Reload, the error screen's Reload window) starts a
 	// page that knows none of the old page's sessions. Their pi processes
 	// would run on unseen, so every page load after the first stops them.
