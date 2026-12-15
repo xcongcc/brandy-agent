@@ -175,7 +175,7 @@ When pi recognises the error, it compacts the context and tries the request once
 
 Steps:
 
-1. Click Compact context in the banner, or select Compact context… from the menu. Dismiss hides the banner without closing the chat.
+1. Click Compact context in the banner, or select Session → Compact Context from the menu. To keep specific work in the summary, use [Compact with focus](../guide/models.md#compact-with-focus). Dismiss hides the banner without closing the chat.
 2. Send your message again.
 3. If the banner says there is nothing to compact or the context is already compacted, one message is too large for the model. Start a new chat without the large content, such as a long paste, a large image, or a large tool output, or switch to a model with a larger context window.
 4. For a custom provider, open Settings → Models and providers and check the model's context window. Without one, pi assumes 128,000 tokens; if the real limit is smaller, automatic compaction starts too late.

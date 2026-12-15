@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { frontendSources } from "../lib/source-files";
 import type { ExtensionDialog } from "../lib/pi-types";
 import { CommandPalette } from "./CommandPalette";
+import { CompactFocusDialog } from "./CompactFocusDialog";
 import { DialogDockBoundary } from "./DialogDock";
 import { ModelPickerDialog } from "./ModelPickerDialog";
 import { RenameDialog } from "./RenameDialog";
@@ -63,6 +64,11 @@ const dialogs: Array<[string, FunctionComponent<Props>, Record<string, unknown>]
     RenameDialog as unknown as FunctionComponent<Props>,
     { initial: "", placeholder: "", onSave: async () => {} },
   ],
+  [
+    "CompactFocusDialog",
+    CompactFocusDialog as unknown as FunctionComponent<Props>,
+    { onCompact: () => {} },
+  ],
 ];
 
 describe("a dialog opened from the composer", () => {
@@ -73,7 +79,7 @@ describe("a dialog opened from the composer", () => {
     composer.focus();
     render(true);
     await frames(2);
-    const field = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+    const field = document.querySelector('[role="dialog"] :is(input, textarea)');
     expect(document.activeElement).toBe(field);
     await act(() => userEvent.keyboard("{Escape}"));
     await frames(3);

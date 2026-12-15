@@ -528,10 +528,11 @@ export const api = {
     if (!insideShell) return;
     await Agent.respondUI(sessionId, resp);
   },
-  async compactSession(id: string): Promise<unknown> {
+  /** Compacts the context; a focus that is not blank directs pi's summary. */
+  async compactSession(id: string, focus = ""): Promise<unknown> {
     if (!insideShell && MOCK) return mockCompact(id);
     if (!insideShell) return null;
-    return Agent.compact(id);
+    return Agent.compact(id, focus);
   },
   async getModels(id: string): Promise<Model[]> {
     if (!insideShell && MOCK) return (await loadMock()).mockModels();

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"brandy-agent/internal/ostest"
 	"brandy-agent/internal/pitest"
@@ -520,5 +521,79 @@ func TestDeleteMessagesRunsBridgeCommand(t *testing.T) {
 	}
 	if strings.Count(string(recorded), "brandy-agent-delete") != 2 {
 		t.Fatalf("recorded commands = %q; want two delete commands", recorded)
+	}
+}
+
+func TestCompactFocusTrimsAndCutsByRune(t *testing.T) {
+	han := strings.Repeat("压", MaxCompactFocus)
+	for _, tc := range []struct{ name, in, want string }{
+		{"blank", " \n\t ", ""},
+		{"trimmed", "  keep the failing test  \n", "keep the failing test"},
+		{"at the limit", han, han},
+		{"cut after the limit", han + "缩", han},
+		{"cut before a trailing space", strings.Repeat("a", MaxCompactFocus-1) + " tail", strings.Repeat("a", MaxCompactFocus-1)},
+		{"multiline kept", "Goal\nNext steps", "Goal\nNext steps"},
+		{"invalid UTF-8 replaced", "a\xffb", "a�b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := compactFocus(tc.in)
+			if got != tc.want {
+				t.Fatalf("compactFocus = %q (%d runes), want %q (%d runes)", got, utf8.RuneCountInString(got), tc.want, utf8.RuneCountInString(tc.want))
+			}
+			if !utf8.ValidString(got) {
+				t.Fatalf("compactFocus returned invalid UTF-8: %q", got)
+			}
+		})
+	}
+}
+
+func TestCompactSendsFocusOnlyWhenGiven(t *testing.T) {
+	exe := fakePiProgram(t, pitest.Program{
+		Record: "commands",
+		Rules: []pitest.Rule{
+			pitest.On("compact", pitest.Reply(`{"summary":"s","tokensBefore":1}`)),
+			pitest.On("get_state", pitest.Reply(`{"sessionId":"c"}`)),
+		},
+	})
+	cwd := t.TempDir()
+	path := writeSessionFile(t, cwd)
+	m := newTestManager(t, nil, exe, func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: path, Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	for _, focus := range []string{"", "  ", " 保留失败的测试 " + strings.Repeat("压", MaxCompactFocus)} {
+		if _, err := m.Compact(t.Context(), info.ID, focus); err != nil {
+			t.Fatalf("Compact(%.20q): %v", focus, err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, "commands"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("pi received %q", lines)
+	}
+	var sent []map[string]any
+	for _, line := range lines[1:] {
+		var cmd map[string]any
+		if err := json.Unmarshal([]byte(line), &cmd); err != nil {
+			t.Fatal(err)
+		}
+		if cmd["type"] != "compact" {
+			t.Fatalf("pi received %s, want compact", line)
+		}
+		sent = append(sent, cmd)
+	}
+	for i, cmd := range sent[:2] {
+		if _, ok := cmd["customInstructions"]; ok {
+			t.Fatalf("compact %d with a blank focus sent customInstructions: %v", i, cmd)
+		}
+	}
+	got, _ := sent[2]["customInstructions"].(string)
+	if want := compactFocus("保留失败的测试 " + strings.Repeat("压", MaxCompactFocus)); got != want || utf8.RuneCountInString(got) != MaxCompactFocus {
+		t.Fatalf("customInstructions has %d runes, want the %d-rune cut", utf8.RuneCountInString(got), MaxCompactFocus)
 	}
 }

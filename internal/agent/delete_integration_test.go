@@ -397,7 +397,7 @@ func TestDeleteMessagesRealPi(t *testing.T) {
 		mu.Lock()
 		before := len(summaries)
 		mu.Unlock()
-		if _, err := m.Compact(ctx, info.ID); err != nil {
+		if _, err := m.Compact(ctx, info.ID, ""); err != nil {
 			t.Fatalf("Compact: %v", err)
 		}
 		bridgeEvents.eventFired(ctx, t, "session_before_compact")

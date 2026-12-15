@@ -18,6 +18,7 @@ export function SessionActions({
   onClone,
   onTree,
   onCompact,
+  onCompactFocus,
   onExport,
   onReveal,
   onClose,
@@ -27,6 +28,7 @@ export function SessionActions({
   onClone: () => void;
   onTree: () => void;
   onCompact: () => void;
+  onCompactFocus: () => void;
   onExport: () => void;
   onReveal: () => void;
   onClose: () => void;
@@ -61,6 +63,9 @@ export function SessionActions({
           </Item>
           <Item icon={Minimize2} onSelect={onCompact}>
             {t("Compact context")}
+          </Item>
+          <Item icon={Minimize2} onSelect={onCompactFocus}>
+            {t("Compact with focus…")}
           </Item>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
           <Item icon={Download} onSelect={onExport}>

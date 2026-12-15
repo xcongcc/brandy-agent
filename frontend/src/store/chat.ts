@@ -88,9 +88,10 @@ type Store = {
   /**
    * Compacts the context. Success clears a reply or compaction error and
    * refreshes the stats, since pi sends no agent_settled after a manual
-   * compaction. Other failures than the outcomes reject.
+   * compaction. Other failures than the outcomes reject. A focus that is not
+   * blank tells pi's summary what to keep.
    */
-  compact: (key: string) => Promise<CompactOutcome>;
+  compact: (key: string, focus?: string) => Promise<CompactOutcome>;
   /** Hides the session's error banner; the session stays open. */
   dismissError: (key: string) => void;
   setDraft: (key: string, draft: string) => void;
@@ -668,12 +669,12 @@ export const useChat = create<Store>((set, get) => ({
     await takeQueued(key, s.appId);
   },
 
-  async compact(key) {
+  async compact(key, focus = "") {
     const s = get().sessions[key];
     const appId = s?.appId;
     if (!appId) return "no-session";
     try {
-      await api.compactSession(appId);
+      await api.compactSession(appId, focus);
     } catch (err) {
       const text = errorText(err);
       if (text.startsWith(COMPACT_REJECTED)) return "reported";

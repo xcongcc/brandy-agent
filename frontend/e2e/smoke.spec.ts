@@ -240,6 +240,41 @@ test("deletes a turn after confirming, folds it, and undoes it", async ({ page }
   await expect(composer(page)).toBeFocused();
 });
 
+test("compacts with a focus from the context panel", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+
+  const contextButton = main.getByRole("button", { name: /context used/i });
+  await contextButton.click();
+  await page.getByRole("button", { name: "Compact with focus…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Compact with focus" });
+  const field = dialog.getByRole("textbox", { name: "Focus" });
+  await expect(field).toBeFocused();
+  const compact = dialog.getByRole("button", { name: "Compact", exact: true });
+  await expect(compact).toBeDisabled();
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map((violation) => `${violation.id} (${violation.impact})`);
+  expect(report, report.join("\n")).toEqual([]);
+
+  // Enter is a new line; Ctrl+Enter compacts and closes the dialog.
+  await page.keyboard.type("the failing tests");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("重命名的缓存");
+  await page.keyboard.press("Control+Enter");
+  await expect(dialog).toBeHidden();
+  await expect(contextButton).toBeFocused();
+  await expect(main.locator("[data-compaction-reason]")).toHaveText(
+    "Compacting the context as requested",
+  );
+  await expect(page.getByText("Context compacted", { exact: true }).last()).toBeVisible();
+});
+
 test("keeps a failed send as a draft and sends it once on retry", async ({ page }) => {
   const draft = "Check the preview send failure path";
   const failure = "Injected preview prompt rejection";

@@ -82,6 +82,7 @@ export function Composer({
   contextBreakdown,
   compacting,
   onCompact,
+  onCompactFocus,
   onContextOpen,
   onOpenModelPicker,
   workspace,
@@ -120,6 +121,8 @@ export function Composer({
   contextBreakdown?: ContextBreakdown | null;
   compacting?: boolean;
   onCompact?: () => void;
+  /** Opens the dialog that asks what the compaction summary must keep. */
+  onCompactFocus?: () => void;
   onContextOpen?: () => void;
   onOpenModelPicker?: () => void;
   workspace?: string;
@@ -692,6 +695,19 @@ export function Composer({
                   >
                     {compacting ? t("Compacting…") : t("Compact context")}
                   </PopoverClose>
+                  {onCompactFocus ? (
+                    <PopoverClose
+                      onClick={onCompactFocus}
+                      disabled={compacting}
+                      className={buttonVariants({
+                        variant: "ghost",
+                        size: "sm",
+                        className: "mt-1 w-full",
+                      })}
+                    >
+                      {t("Compact with focus…")}
+                    </PopoverClose>
+                  ) : null}
                 </PopoverContent>
               </Popover>
               {running ? (

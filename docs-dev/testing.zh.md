@@ -207,7 +207,7 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
 
 `TestPermissionModeSurvivesRestartWithRealPi` 把内置 bridge 加载到一个已有用户消息的会话文件中，用 bridge 命令切换到完全权限，重启会话，再克隆和分叉；默认值为默认权限时，每一步都必须报告 `allow`。命令不需要模型调用。
 
-`TestAutoTitleRealPi` 让临时 pi 档案指向本地假的 OpenAI 兼容服务（写入 `models.json` 和 `settings.json` 默认值），不消耗 token。新会话第一次回复后得到服务返回的标题，重启后保留且不再请求标题；第一条消息前已改名的会话不发送标题请求。每次 prompt 都必须返回 `started` 处置，流式输出能被合并器解码的文本增量，每个 `message_update` 都带顶层 `usage` 对象，以 `message_end.message` 结束消息，并以布尔值 `agent_settled.aborted` 结束运行。已改名的会话还会用 `set_model` 切换模型，检查原始 `get_state` 数据包含 `SessionState` 读取的每个字段，把会话导出为 HTML（必须包含 `<html`），并请求一次压缩。用 `BRANDY_AGENT_PI` 指定要测试的 pi。
+`TestAutoTitleRealPi` 让临时 pi 档案指向本地假的 OpenAI 兼容服务（写入 `models.json` 和 `settings.json` 默认值），不消耗 token。新会话第一次回复后得到服务返回的标题，重启后保留且不再请求标题；第一条消息前已改名的会话不发送标题请求。每次 prompt 都必须返回 `started` 处置，流式输出能被合并器解码的文本增量，每个 `message_update` 都带顶层 `usage` 对象，以 `message_end.message` 结束消息，并以布尔值 `agent_settled.aborted` 结束运行。已改名的会话还会用 `set_model` 切换模型，检查原始 `get_state` 数据包含 `SessionState` 读取的每个字段，把会话导出为 HTML（必须包含 `<html`），并请求一次压缩。档案把 `compaction.keepRecentTokens` 设为 1，因此第三个会话有两轮简短对话时就有一轮可压缩：它带关注点的压缩必须成功，且关注点必须出现在 pi 发出的摘要请求中（`customInstructions`）。用 `BRANDY_AGENT_PI` 指定要测试的 pi。
 
 `TestAutoApprovalRealPi` 使用同类假服务，它还会返回工具调用和 AI 判断的回答。在自动授权会话中，`ls /etc` 被标记、判断一次、不弹对话框直接执行，并为 `call_1` 留下一条 `brandy-agent-approval` 条目；`sudo ls` 以底线代码 `privilege` 询问且没有 AI 判断请求，选择拒绝后不记录放行。
 

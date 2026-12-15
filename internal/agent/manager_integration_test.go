@@ -356,7 +356,8 @@ func TestAutoTitleRealPi(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(agentDir, "models.json"), []byte(models), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"defaultProvider":"fake","defaultModel":"fake-model"}`), 0o600); err != nil {
+	// keepRecentTokens 1 lets a session of two short turns compact the first.
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"defaultProvider":"fake","defaultModel":"fake-model","compaction":{"keepRecentTokens":1}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
@@ -547,8 +548,55 @@ func TestAutoTitleRealPi(t *testing.T) {
 		if html, err := os.ReadFile(exported); err != nil || !strings.Contains(string(html), "<html") {
 			t.Fatalf("export_html wrote %q: %v", exported, err)
 		}
-		_, err = m.Compact(ctx, info.ID)
+		_, err = m.Compact(ctx, info.ID, "")
 		c.check(t, "compact", err)
+		m.Close(info.ID)
+	})
+
+	t.Run("a focused compaction puts the focus in pi's summary prompt", func(t *testing.T) {
+		info, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		// A named session asks for no title, so every request is pi's.
+		if err := m.SetName(ctx, info.ID, "Focus"); err != nil {
+			t.Fatal(err)
+		}
+		prompt(t, info.ID, "first")
+		prompt(t, info.ID, "second")
+		drain()
+		const focus = "Keep the 压缩 marker 7f3a"
+		// This compaction must succeed, not be refused as too small: pi
+		// sends the summary request only when there is a turn to cut.
+		_, err = m.Compact(ctx, info.ID, "  "+focus+"\n")
+		if err != nil {
+			t.Fatalf("compact with a focus: %v", err)
+		}
+		c.check(t, "compact", err)
+		sent := drain()
+		found := false
+		for _, body := range sent {
+			var req struct {
+				Messages []struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal([]byte(body), &req); err != nil {
+				t.Fatalf("request body: %v", err)
+			}
+			for _, msg := range req.Messages {
+				var text string
+				if json.Unmarshal(msg.Content, &text) != nil {
+					text = string(msg.Content)
+				}
+				if strings.Contains(text, focus) {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("no request of the compaction carries the focus %q: %q", focus, sent)
+		}
 		m.Close(info.ID)
 	})
 }
