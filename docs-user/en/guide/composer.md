@@ -23,6 +23,8 @@ brandy shows “Sending…” while pi confirms submission. Pressing Send again 
 
 While pi runs, Enter adds the message to the current run. The hint shows "Enter queues · Esc stops".
 
+While pi compacts the context between replies, pi accepts no message. A message you send then waits: the composer turns read only and the hint shows "Sends after the compaction · Esc cancels". It goes when the compaction ends. Press Esc or click the cancel button in place of Send to keep the message in the composer unsent.
+
 ## Queued messages
 
 A message sent while pi runs waits in pi's queue. The queue shows above the composer:
@@ -130,7 +132,7 @@ The model list comes from pi configuration and sign-in state. If no model is ava
 The bottom right of the composer shows the context usage percentage. Click it to see the used and total token counts, an estimated split by system prompt, tools, skills, project context, and messages, the free space, and a Compact context button.
 
 - The percentage comes from pi session statistics and is refreshed after moving to another point in the session tree. The estimated split uses the selected branch.
-- pi can compact the context automatically near the limit.
+- pi can compact the context automatically near the limit, or after a reply at a share you choose in Settings → Sessions; see [Compact earlier](/guide/models#compact-earlier).
 - You can turn off automatic compaction in the model picker, or compact manually from the menu or the context usage panel, with or without a [focus](./models.md#compact-with-focus).
 
 After compaction, the transcript shows a summary. Old messages stay on disk. pi uses the summary for the older context.

@@ -13,5 +13,6 @@ declare module "@earendil-works/pi-coding-agent" {
       options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
     ): void;
     setSessionName(name: string): void;
+    getSettings(): any;
   }
 }

@@ -39,6 +39,9 @@ const HISTORY_CHANGED = "session history changed";
 // command deadline reads "pi compact timed out after <timeout>: ...".
 const COMPACT_REJECTED = "pi compact: ";
 const COMPACT_TIMED_OUT = "pi compact timed out";
+// pi's refusal of a prompt during a compaction outside a run (pi 1.6 to 1.8):
+// "Cannot submit a prompt while compaction is in progress. ...".
+const COMPACTION_REFUSED = "compaction is in progress";
 
 /**
  * How a manual compaction ended. "reported": pi refused or failed it and
@@ -85,6 +88,8 @@ type Store = {
   takeQueue: (key: string) => Promise<void>;
   /** Cancels pi's pending automatic retry. */
   abortRetry: (key: string) => Promise<void>;
+  /** Keeps a message held during a compaction in the composer, unsent. */
+  cancelHeld: (key: string) => void;
   /**
    * Compacts the context. Success clears a reply or compaction error and
    * refreshes the stats, since pi sends no agent_settled after a manual
@@ -413,6 +418,8 @@ export const useChat = create<Store>((set, get) => ({
           thinkingLevels: s.thinkingLevels,
           streaming: info.streaming,
           compacting: info.compacting,
+          // A compaction outside a run can only be pi's manual one.
+          compactionBlocksPrompt: (info.compacting && !info.streaming) || undefined,
           status: "ready",
           startToken: undefined,
           droppedEarlyEvents: dropped,
@@ -524,6 +531,7 @@ export const useChat = create<Store>((set, get) => ({
           thinkingLevels: s.thinkingLevels,
           streaming: info.streaming,
           compacting: info.compacting,
+          compactionBlocksPrompt: (info.compacting && !info.streaming) || undefined,
           status: "ready",
           droppedEarlyEvents: dropped,
         };
@@ -620,17 +628,38 @@ export const useChat = create<Store>((set, get) => ({
       },
     }));
 
+    // pi refuses a prompt during a compaction outside a run (the user's, or
+    // the bridge's at brandy's threshold, ADR-038); the message is held until
+    // it ends, as pi itself delivers a message queued during its own. A
+    // prompt pi refused because such a compaction started meanwhile is held
+    // the same way.
     let failure: string | undefined;
-    try {
-      await api.prompt({
-        sessionId: s.appId,
-        message,
-        images: images.length ? images : undefined,
-        // pi can be busy before it broadcasts agent_start, and ignores this when idle.
-        behavior: behavior ?? "steer",
-      });
-    } catch (err) {
-      failure = err instanceof Error ? err.message : String(err);
+    let refused = false;
+    for (;;) {
+      if (refused || blocksPrompt(get().sessions[key], s.appId)) {
+        if (!(await holdForCompaction(key, s.appId, refused))) {
+          set((state) => {
+            const cur = state.sessions[key];
+            if (!cur || cur.appId !== s.appId) return state;
+            return { sessions: { ...state.sessions, [key]: { ...cur, submitting: false } } };
+          });
+          return;
+        }
+      }
+      failure = undefined;
+      try {
+        await api.prompt({
+          sessionId: s.appId,
+          message,
+          images: images.length ? images : undefined,
+          // pi can be busy before it broadcasts agent_start, and ignores this when idle.
+          behavior: behavior ?? "steer",
+        });
+      } catch (err) {
+        failure = err instanceof Error ? err.message : String(err);
+      }
+      refused = failure?.includes(COMPACTION_REFUSED) ?? false;
+      if (!refused) break;
     }
     set((state) => {
       const cur = state.sessions[key];
@@ -706,6 +735,14 @@ export const useChat = create<Store>((set, get) => ({
           [key]: { ...cur, error: undefined, errorSource: undefined },
         },
       };
+    });
+  },
+
+  cancelHeld(key) {
+    set((state) => {
+      const cur = state.sessions[key];
+      if (!cur?.held) return state;
+      return { sessions: { ...state.sessions, [key]: { ...cur, held: undefined } } };
     });
   },
 
@@ -1186,6 +1223,46 @@ export function discardDraft(path: string) {
   } catch {
     // Drafts are a convenience; storage failures are ignored.
   }
+}
+
+function blocksPrompt(s: ChatSession | undefined, appId: string): boolean {
+  return s?.appId === appId && s.compacting && Boolean(s.compactionBlocksPrompt);
+}
+
+/**
+ * Marks the chat's message held and resolves once the compaction that blocks
+ * prompts ends: true to send it, false when the user cancelled the hold or
+ * the chat closed or exited. With `started`, pi has refused the prompt, and
+ * the compaction may not have reached the page yet: the hold waits for it to
+ * start first.
+ */
+function holdForCompaction(key: string, appId: string, started: boolean): Promise<boolean> {
+  const setHeld = (held: true | undefined) =>
+    useChat.setState((state) => {
+      const cur = state.sessions[key];
+      if (cur?.appId !== appId || cur.held === held) return state;
+      return { sessions: { ...state.sessions, [key]: { ...cur, held } } };
+    });
+  setHeld(true);
+  let seen = !started || blocksPrompt(useChat.getState().sessions[key], appId);
+  return new Promise((resolve) => {
+    const check = (state: Store) => {
+      const cur = state.sessions[key];
+      if (cur?.appId !== appId || !cur.held || cur.status !== "ready") return false;
+      if (blocksPrompt(cur, appId)) {
+        seen = true;
+        return undefined;
+      }
+      return seen ? true : undefined;
+    };
+    const unsubscribe = useChat.subscribe((state) => {
+      const send = check(state);
+      if (send === undefined) return;
+      unsubscribe();
+      setHeld(undefined);
+      resolve(send);
+    });
+  });
 }
 
 function retryWaiting(s: ChatSession): boolean {

@@ -148,8 +148,14 @@ describe("session reducer", () => {
       retryCancelling: true,
       dialogs: [{ type: "extension_ui_request", id: "d", method: "confirm", title: "Run?" }],
       error: "earlier",
+      compacting: true,
+      compactionReason: "threshold",
+      compactionBlocksPrompt: true,
     });
     expect(reduceExit(cur)).toMatchObject({
+      compacting: false,
+      compactionReason: undefined,
+      compactionBlocksPrompt: undefined,
       status: "exited",
       streaming: false,
       dialogs: [],
@@ -233,6 +239,32 @@ describe("compaction and context overflow", () => {
     let s = reduceEvent(session(), failedReply);
     s = reduceEvent(s, { type: "compaction_start", reason: "threshold" });
     expect(s).toMatchObject({ compactionReason: "threshold", errorSource: "reply" });
+  });
+
+  it("shows the bridge's compaction at brandy's threshold as a threshold compaction", () => {
+    const s = reduceEvent(session({ statuses: { "brandy-agent:compaction": "80" } }), {
+      type: "compaction_start",
+      reason: "manual",
+    });
+    expect(s).toMatchObject({ compactionReason: "threshold", compactionBlocksPrompt: true });
+    const done = reduceEvent(s, compacted);
+    expect(done.compactionReason).toBeUndefined();
+    expect(done.compactionBlocksPrompt).toBeUndefined();
+    const failed = reduceEvent(s, { type: "compaction_end", reason: "manual", aborted: true });
+    expect(failed.compactionBlocksPrompt).toBeUndefined();
+  });
+
+  it("marks only a manual-path compaction as blocking prompts", () => {
+    const manual = reduceEvent(session(), { type: "compaction_start", reason: "manual" });
+    expect(manual).toMatchObject({ compactionReason: "manual", compactionBlocksPrompt: true });
+    for (const reason of ["threshold", "overflow"]) {
+      const s = reduceEvent(session({ statuses: { "brandy-agent:compaction": "80" } }), {
+        type: "compaction_start",
+        reason,
+      });
+      expect(s.compactionReason).toBe(reason);
+      expect(s.compactionBlocksPrompt).toBeUndefined();
+    }
   });
 
   it("clears a stale reply, overflow, or compaction error after a successful compaction", () => {

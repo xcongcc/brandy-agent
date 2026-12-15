@@ -1,7 +1,7 @@
 import type { ContextBreakdown, Cursor, Entry, Model } from "../mygo";
 import { DELETE_ENTRY } from "../lib/deleted-messages";
 import { APPROVAL_ENTRY } from "../lib/approval";
-import { COMPACTION_ABORTED } from "../lib/compaction-notices";
+import { COMPACTION_ABORTED, COMPACTION_STATUS } from "../lib/compaction-notices";
 import type { PermissionPolicy } from "../lib/types";
 import { oneLineTitle, userText } from "../lib/session-title";
 import {
@@ -87,9 +87,21 @@ export type ChatSession = {
   compacting: boolean;
   /**
    * Why pi is compacting: pi's compaction_start reason ("manual",
-   * "threshold", or "overflow"; another value is shown as is).
+   * "threshold", or "overflow"; another value is shown as is). A compaction
+   * the bridge started at brandy's threshold is "threshold" although pi
+   * says "manual" (ADR-038).
    */
   compactionReason?: string;
+  /**
+   * pi runs the compaction outside a run, through its manual path, and
+   * refuses a prompt until it ends; `send` waits for it instead.
+   */
+  compactionBlocksPrompt?: boolean;
+  /**
+   * A sent message waits for such a compaction to end. The composer is read
+   * only meanwhile; cancelHeld keeps the message in the composer instead.
+   */
+  held?: boolean;
   status: SessionStatus;
   error?: string;
   /**
@@ -159,6 +171,7 @@ export function reduceExit(cur: ChatSession, error?: string): ChatSession {
     retryCancelling: undefined,
     compacting: false,
     compactionReason: undefined,
+    compactionBlocksPrompt: undefined,
     error: error || cur.error,
     // An exited pi cannot compact, so the banner offers Close instead.
     errorSource: undefined,
@@ -423,7 +436,11 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
       return {
         ...cur,
         compacting: true,
-        compactionReason: event.reason || undefined,
+        compactionReason:
+          event.reason === "manual" && cur.statuses[COMPACTION_STATUS]
+            ? "threshold"
+            : event.reason || undefined,
+        compactionBlocksPrompt: event.reason === "manual" || undefined,
         // pi recognised the failed reply as a context overflow and recovers
         // from it; the compaction row says so while it runs.
         ...(event.reason === "overflow" && cur.errorSource === "reply"
@@ -443,6 +460,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
           ...cur,
           compacting: false,
           compactionReason: undefined,
+          compactionBlocksPrompt: undefined,
           entries: [...cur.entries, entry],
           stats: withUnknownContextUsage(cur.stats),
           ...clearedByCompaction(cur),
@@ -453,6 +471,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         ...cur,
         compacting: false,
         compactionReason: undefined,
+        compactionBlocksPrompt: undefined,
         ...(error
           ? {
               error,

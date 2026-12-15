@@ -35,6 +35,8 @@ import { formatShortcut, matchesShortcut } from "../lib/platform";
 import { useWidthStage } from "../lib/use-width-stage";
 import type { PermissionPolicy } from "../lib/types";
 import type { PermissionOff } from "../lib/permission-mode";
+import { returnFocusTo } from "../lib/focus-return";
+import { FocusReturn } from "./FocusReturn";
 import { PermissionChip } from "./PermissionChip";
 
 /**
@@ -73,6 +75,8 @@ export function Composer({
   onSubmit,
   running,
   submitting,
+  held,
+  onCancelHeld,
   onStop,
   disabled,
   modelLabel,
@@ -107,6 +111,12 @@ export function Composer({
   onSubmit: () => void;
   running: boolean;
   submitting?: boolean;
+  /**
+   * The sent message waits for a compaction to end. The draft and its
+   * attachments are read only until it is sent or onCancelHeld keeps it.
+   */
+  held?: boolean;
+  onCancelHeld?: () => void;
   onStop: () => void;
   disabled: boolean;
   modelLabel: string;
@@ -379,6 +389,7 @@ export function Composer({
                   </AttachmentContent>
                   <AttachmentActions>
                     <AttachmentAction
+                      disabled={held}
                       onClick={() => onRemoveAttachment?.(a.id)}
                       aria-label={t("Remove {name}", { name: a.name })}
                     >
@@ -459,6 +470,7 @@ export function Composer({
             rows={1}
             placeholder={t("Ask pi to inspect, change, or explain…")}
             disabled={disabled}
+            readOnly={held}
             className="max-h-[260px] min-h-[64px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-body leading-6 outline-none placeholder:text-faint disabled:opacity-60"
           />
 
@@ -630,15 +642,17 @@ export function Composer({
 
             <div className="ml-auto flex shrink-0 items-center gap-2">
               <span className={cn("text-micro text-faint", stage > 0 && "hidden")} role="status">
-                {submitting
-                  ? t("Sending…")
-                  : running
-                    ? t("Enter queues · Esc stops")
-                    : sendOnEnter
-                      ? t("Enter sends · Shift+Enter newline")
-                      : t("{shortcut} sends · Enter newline", {
-                          shortcut: formatShortcut("Mod+Enter"),
-                        })}
+                {held
+                  ? t("Sends after the compaction · Esc cancels")
+                  : submitting
+                    ? t("Sending…")
+                    : running
+                      ? t("Enter queues · Esc stops")
+                      : sendOnEnter
+                        ? t("Enter sends · Shift+Enter newline")
+                        : t("{shortcut} sends · Enter newline", {
+                            shortcut: formatShortcut("Mod+Enter"),
+                          })}
               </span>
               <Popover onOpenChange={(open) => open && onContextOpen?.()}>
                 <PopoverTrigger
@@ -721,6 +735,21 @@ export function Composer({
                   </TooltipTrigger>
                   <TooltipContent>{t("Stop")}</TooltipContent>
                 </Tooltip>
+              ) : held ? (
+                // The button leaves once the hold ends, cancelled or sent;
+                // focus returns to the message instead of falling to body.
+                <FocusReturn onLeave={() => returnFocusTo(() => ref.current)}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      onClick={onCancelHeld}
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-3 text-subtle transition-colors hover:text-fg"
+                      aria-label={t("Cancel sending")}
+                    >
+                      <X size={15} />
+                    </TooltipTrigger>
+                    <TooltipContent>{t("Cancel sending; keep the message")}</TooltipContent>
+                  </Tooltip>
+                </FocusReturn>
               ) : (
                 <Tooltip>
                   <TooltipTrigger

@@ -215,6 +215,10 @@ export const zh = {
   Sessions: "会话",
   "Changes apply to sessions started afterwards.": "更改只对之后新开的会话生效。",
   "Generate session titles": "自动生成会话标题",
+  "Compact the context at": "上下文压缩时机",
+  "Only when nearly full": "仅在快满时",
+  "After a reply, when the context uses this share of the model's context window, pi summarizes older messages. Each compaction is a model request. pi still compacts on its own when the context is nearly full, and turning off Auto-compact in the model picker turns off both.":
+    "回复结束后，如果上下文占用达到模型上下文窗口的这一比例，pi 会总结较早的消息。每次压缩都会发起一次模型请求。上下文快满时 pi 仍会自行压缩；在模型选择器中关闭「自动压缩」会同时关闭两者。",
   "After the first reply, the session's model writes a short title. This sends the first message and reply to your provider again, and that usage is not shown in the session's usage.":
     "第一次回复后，由会话所用的模型写一个简短标题。第一条消息和回复会再发给你的模型提供方一次，这部分用量不计入会话的用量显示。",
   "Notifications are working.": "通知工作正常。",
@@ -404,6 +408,10 @@ export const zh = {
   Stop: "停止",
   Send: "发送",
   "Sending…": "发送中…",
+  "Sends after the compaction · Esc cancels": "压缩结束后发送 · Esc 取消",
+  "Cancel sending": "取消发送",
+  "Compaction at the threshold could not start: {name}": "无法开始按阈值压缩：{name}",
+  "Cancel sending; keep the message": "取消发送，保留消息",
   "Connect a provider to start": "连接提供商以开始",
   "Starting brandy…": "正在启动 brandy…",
   "Try again": "重试",
@@ -705,7 +713,8 @@ export const zh = {
   "Compaction stopped. The context did not change.": "压缩已停止，上下文没有变化。",
   "Compacting context": "正在压缩上下文",
   "Compacting the context as requested": "正在按你的要求压缩上下文",
-  "The context is nearly full; pi is compacting it": "上下文快满了，pi 正在压缩",
+  "The context reached the compaction threshold; pi is compacting it":
+    "上下文达到压缩阈值，pi 正在压缩",
   "The last request did not fit in the context window; pi is compacting and will try again":
     "上一次请求超出了上下文窗口，pi 正在压缩，完成后会重试",
   "Compaction is taking longer than brandy waits for it. pi may still finish it; the chat updates when it does.":

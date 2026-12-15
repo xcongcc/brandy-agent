@@ -119,7 +119,9 @@ it("announces the start of a compaction with pi's reason, once", async () => {
   render({});
   render({ compacting: true, compactionReason: "threshold" });
   await nextFrame();
-  expect(region().textContent).toBe("The context is nearly full; pi is compacting it");
+  expect(region().textContent).toBe(
+    "The context reached the compaction threshold; pi is compacting it",
+  );
   const log = record();
   render({ compacting: true, compactionReason: "threshold" });
   render({ compacting: false, compactionReason: undefined });

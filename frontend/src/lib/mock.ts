@@ -55,6 +55,7 @@ let settings: Settings = {
   showWidgets: false,
   notifications: true,
   autoTitle: true,
+  compactAt: 0,
   codeFontSize: 13,
   uiFontSize: 14,
   sendOnEnter: true,
@@ -82,6 +83,7 @@ export function setMockPreferences(p: Preferences): void {
   if (typeof p.showWidgets === "boolean") settings.showWidgets = p.showWidgets;
   if (typeof p.notifications === "boolean") settings.notifications = p.notifications;
   if (typeof p.autoTitle === "boolean") settings.autoTitle = p.autoTitle;
+  if (typeof p.compactAt === "number") settings.compactAt = p.compactAt;
   if (p.palette) settings.palette = p.palette;
   if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
   if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;

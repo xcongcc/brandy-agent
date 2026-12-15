@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -306,10 +307,14 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	// Without a settings store no title is generated; the bridge treats
 	// anything but "on" as off.
 	autoTitle := "off"
+	// 0 leaves compaction to pi's own limit (ADR-038).
+	compactAt := 0
 	if m.settings != nil {
-		if m.settings.Snapshot().AutoTitle {
+		snap := m.settings.Snapshot()
+		if snap.AutoTitle {
 			autoTitle = "on"
 		}
+		compactAt = snap.CompactAt
 	}
 	testEvents := ""
 	if eventCounts != nil {
@@ -327,6 +332,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		"BRANDY_AGENT_COMPANION_ID="+req.CompanionID,
 		"BRANDY_AGENT_COMPANION_SESSION_ID="+companionSessionID,
 		"BRANDY_AGENT_AUTO_TITLE="+autoTitle,
+		"BRANDY_AGENT_COMPACT_AT="+strconv.Itoa(compactAt),
 		// Always set, so a value in the user's environment never turns the
 		// bridge's test-only event counts on.
 		"BRANDY_AGENT_TEST_EVENTS="+testEvents,

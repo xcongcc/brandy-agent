@@ -63,6 +63,10 @@ async function withComposer(
     contextUsage?: { percent: number | null; tokens: number | null; contextWindow: number };
     imageInput?: string[];
     attachments?: Attachment[];
+    held?: boolean;
+    onCancelHeld?: () => void;
+    /** Puts the composer in the document, so focus can move in it. */
+    attached?: boolean;
   },
   check: (
     input: HTMLTextAreaElement,
@@ -77,6 +81,7 @@ async function withComposer(
     const [draft, setDraft] = useState(options.draft ?? "检查 api");
     const [planMode, setPlanMode] = useState(false);
     const [mode, setMode] = useState(options.permissionMode);
+    const [held, setHeld] = useState(options.held);
     return createElement(Composer, {
       draft,
       onDraft: setDraft,
@@ -84,6 +89,12 @@ async function withComposer(
       onStop: () => {},
       disabled: options.disabled ?? false,
       running: false,
+      submitting: held,
+      held,
+      onCancelHeld: () => {
+        options.onCancelHeld?.();
+        setHeld(false);
+      },
       modelLabel: "Test model",
       imageInput: options.imageInput,
       attachments: options.attachments,
@@ -105,6 +116,7 @@ async function withComposer(
     });
   }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  if (options.attached) document.body.append(container);
   try {
     act(() => root.render(createElement(Harness)));
     const input = container.querySelector("textarea");
@@ -114,6 +126,7 @@ async function withComposer(
     try {
       act(() => root.unmount());
     } finally {
+      container.remove();
       vi.unstubAllGlobals();
     }
   }
@@ -295,6 +308,37 @@ describe("Composer while disabled", () => {
 
 describe("Composer send hint", () => {
   const hint = (container: HTMLElement) => container.querySelector('[role="status"]')!;
+
+  it("is read only while a sent message waits for a compaction, and can cancel it", () => {
+    const onCancelHeld = vi.fn();
+    return withComposer({ held: true, onCancelHeld }, (input, onSubmit, container) => {
+      expect(input.readOnly).toBe(true);
+      expect(hint(container).textContent).toBe("Sends after the compaction · Esc cancels");
+      expect(pressEnter(input)).toBe(true);
+      expect(onSubmit).not.toHaveBeenCalled();
+      const cancel = container.querySelector<HTMLElement>('[aria-label="Cancel sending"]');
+      expect(cancel).not.toBeNull();
+      act(() => cancel!.click());
+      expect(onCancelHeld).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("returns focus to the message when the cancel button leaves", () =>
+    withComposer({ held: true, attached: true }, async (input, _onSubmit, container) => {
+      const cancel = container.querySelector<HTMLElement>('[aria-label="Cancel sending"]')!;
+      act(() => cancel.focus());
+      expect(document.activeElement).toBe(cancel);
+      act(() => cancel.click());
+      expect(container.querySelector('[aria-label="Cancel sending"]')).toBeNull();
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(document.activeElement).toBe(input);
+      expect(input.readOnly).toBe(false);
+    }));
+
+  it("is editable otherwise", () =>
+    withComposer({}, (input) => {
+      expect(input.readOnly).toBe(false);
+    }));
 
   it.each([
     ["windows", "en", "Ctrl+Enter sends · Enter newline"],

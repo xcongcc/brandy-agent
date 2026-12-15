@@ -1,6 +1,13 @@
 import { t } from "./i18n";
 
 /**
+ * The bridge's status while it compacts at brandy's threshold (ADR-038,
+ * COMPACTION_STATUS in internal/bridge/bridge.ts); the value is the
+ * threshold in percent.
+ */
+export const COMPACTION_STATUS = "brandy-agent:compaction";
+
+/**
  * The error the session shows for a compaction that pi ended with
  * aborted:true and no errorMessage: after abort, abortCompaction, or an
  * extension's cancel.
@@ -101,7 +108,7 @@ export function compactionReasonText(reason: string | undefined): string {
     case "manual":
       return t("Compacting the context as requested");
     case "threshold":
-      return t("The context is nearly full; pi is compacting it");
+      return t("The context reached the compaction threshold; pi is compacting it");
     case "overflow":
       return t(
         "The last request did not fit in the context window; pi is compacting and will try again",
