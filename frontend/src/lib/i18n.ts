@@ -332,6 +332,19 @@ export const zh = {
   "Session tree…": "会话树…",
   "Clone branch": "克隆分支",
   "Compact context": "压缩上下文",
+  "Compact with focus…": "带关注点压缩…",
+  "Compact with focus": "带关注点压缩",
+  "pi summarizes the earlier conversation and keeps the recent messages. Say what the summary must keep.":
+    "pi 会总结较早的对话，并保留最近的消息。说明摘要必须保留哪些内容。",
+  "Close compact dialog": "关闭压缩对话框",
+  Focus: "关注点",
+  "For example: the failing tests, the API decisions, and the next steps":
+    "例如：失败的测试、API 方面的决定和下一步",
+  "{count} of {limit} characters. Shorten the focus to compact.":
+    "{count} / {limit} 个字符。请缩短关注点后再压缩。",
+  "pi is compacting this chat. Wait for it to finish.": "pi 正在压缩这个对话，请等它完成。",
+  "{shortcut} compacts": "{shortcut} 开始压缩",
+  Compact: "压缩",
   "Rename session…": "重命名会话…",
   "Connect a provider…": "连接提供商…",
   "Manage MCP servers…": "管理 MCP 服务器…",

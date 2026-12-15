@@ -997,8 +997,13 @@ export const Agent = {
   clone: bind<[string], SessionInfo>("Agent.Clone", (id: string) => [id]),
   /** Close stops one session. */
   close: bind<[string], void>("Agent.Close", (id: string) => [id]),
-  /** Compact compacts the context manually. */
-  compact: bind<[string], unknown>("Agent.Compact", (id: string) => [id]),
+  /**
+   * Compact compacts the context manually. A focus that is not blank goes to pi
+   * as the compact command's customInstructions, which pi appends to its
+   * summary prompt. The focus is trimmed and cut to MaxCompactFocus characters
+   * (runes).
+   */
+  compact: bind<[string, string], unknown>("Agent.Compact", (id: string, focus: string) => [id, focus]),
   /** Fork creates a new independent session from an earlier user message. */
   fork: bind<[string, string], SessionInfo>("Agent.Fork", (id: string, entryID: string) => [id, entryID]),
   /** GetCommands returns pi's extension commands, prompt templates, and skills. */

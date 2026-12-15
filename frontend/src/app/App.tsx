@@ -37,6 +37,7 @@ import { ActiveTranscript } from "../components/ActiveTranscript";
 import { BrandMark } from "../components/BrandMark";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
 import { Composer } from "../components/Composer";
+import { CompactFocusDialog } from "../components/CompactFocusDialog";
 import { CompanionDialog, type CompanionForm } from "../components/CompanionDialog";
 import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -192,6 +193,7 @@ export function App() {
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [compactFocusOpen, setCompactFocusOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // Bumped to open find in chat or move focus back to it.
   const [findSignal, setFindSignal] = useState(0);
@@ -782,10 +784,10 @@ export function App() {
     if (key) void useChat.getState().stop(key);
   }, []);
 
-  const handleCompact = useCallback(async () => {
+  const handleCompact = useCallback(async (focus?: string) => {
     const key = useChat.getState().activeKey;
     try {
-      const outcome = key ? await useChat.getState().compact(key) : "no-session";
+      const outcome = key ? await useChat.getState().compact(key, focus) : "no-session";
       if (outcome === "compacted") toast.success(t("Context compacted"));
       else if (outcome === "no-session") toast(t("No live session to compact"));
       else if (outcome === "timeout") {
@@ -799,6 +801,14 @@ export function App() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("Compaction failed"));
     }
+  }, []);
+
+  // The focus dialog opens only for a session pi runs, as Compact context
+  // reports a missing one at once rather than after the user has typed.
+  const openCompactFocus = useCallback(() => {
+    const { activeKey: key, sessions } = useChat.getState();
+    if (key && sessions[key]?.appId) setCompactFocusOpen(true);
+    else toast(t("No live session to compact"));
   }, []);
 
   const handleClone = useCallback(async () => {
@@ -920,6 +930,9 @@ export function App() {
         case "compact":
           void handleCompact();
           break;
+        case "compactFocus":
+          openCompactFocus();
+          break;
         case "sessionTree":
           setTreeOpen(true);
           break;
@@ -949,6 +962,7 @@ export function App() {
       handleNewChat,
       handleOpenProject,
       handleReveal,
+      openCompactFocus,
       requestFind,
       stop,
     ],
@@ -1067,6 +1081,13 @@ export function App() {
         icon: Minimize2,
         shortcut: formatShortcut(shortcuts.compact),
         run: () => void handleCompact(),
+      },
+      {
+        id: "compact-focus",
+        label: "Compact with focus…",
+        group: "Session",
+        icon: Minimize2,
+        run: openCompactFocus,
       },
       {
         id: "rename",
@@ -1277,6 +1298,7 @@ export function App() {
     handleCompact,
     handleNewChat,
     handleOpenProject,
+    openCompactFocus,
     choosePalette,
     requestFind,
   ]);
@@ -1506,6 +1528,7 @@ export function App() {
                     onClone={() => void handleClone()}
                     onTree={() => setTreeOpen(true)}
                     onCompact={() => void handleCompact()}
+                    onCompactFocus={openCompactFocus}
                     onExport={() => void handleExport()}
                     onReveal={() => void handleReveal()}
                     onClose={() => void useChat.getState().close(active.key)}
@@ -1735,6 +1758,7 @@ export function App() {
                 }
                 compacting={active?.compacting}
                 onCompact={() => void handleCompact()}
+                onCompactFocus={openCompactFocus}
                 onContextOpen={() => {
                   const key = useChat.getState().activeKey;
                   if (key) void useChat.getState().refreshContext(key);
@@ -2098,6 +2122,18 @@ export function App() {
             const key = useChat.getState().activeKey;
             if (key) await useChat.getState().refreshModels(key);
           }}
+        />
+      </DialogBoundary>
+      <DialogBoundary
+        region="compact-focus"
+        open={compactFocusOpen}
+        onOpenChange={setCompactFocusOpen}
+      >
+        <CompactFocusDialog
+          open={compactFocusOpen}
+          onOpenChange={setCompactFocusOpen}
+          busy={active?.compacting}
+          onCompact={(focus) => void handleCompact(focus)}
         />
       </DialogBoundary>
       <DialogBoundary region="rename" open={renameOpen} onOpenChange={setRenameOpen}>

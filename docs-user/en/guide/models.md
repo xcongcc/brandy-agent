@@ -303,9 +303,18 @@ pi can compact the context automatically near the limit.
 
 - The switch is on by default.
 - When you turn it off, a run can fail at the context limit.
-- You can also select Compact context… from the menu to compact manually.
+- You can also select Session → Compact Context from the menu to compact manually.
 
 After compaction, the transcript shows a summary. brandy keeps the history on screen. pi continues with the summary.
+
+### Compact with focus {#compact-with-focus}
+
+To tell pi what the summary must keep, choose **Compact with focus…** from the Session menu, the command palette, the session actions menu, or the context usage panel. Write the focus, for example "the failing tests, the API decisions, and the next steps", and click **Compact** or press `⌘Enter` (`Ctrl+Enter` on Windows and Linux). Enter starts a new line.
+
+- pi adds the focus to the instructions it uses to write the summary. pi's summary already lists the goal, constraints, progress, decisions, and next steps, so the focus is for what must not be lost.
+- The focus can be up to 4,000 characters. Above that, the dialog shows the count and Compact is unavailable.
+- The dialog closes when the compaction starts; the row above the composer shows the progress.
+- Compact context everywhere else compacts at once, without a focus.
 
 While pi compacts, a row above the composer says why:
 
@@ -327,7 +336,7 @@ After a compaction the size is not known until the next reply, so the button sho
 
 When usage is high, you can:
 
-- Compact the context manually.
+- Compact the context manually, with or without a focus.
 - Create a new session.
 - Switch to a model with a larger context window.
 
