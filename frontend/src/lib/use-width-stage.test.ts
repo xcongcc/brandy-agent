@@ -214,3 +214,63 @@ describe("the zoomed UI", () => {
     ).toEqual([]);
   });
 });
+
+// WKWebView does not apply the interface zoom to rem lengths in gap, row-gap, and column-gap
+// (P-076), while widths and paddings scale. Tailwind resolves a gap step from a --gap-* token in
+// styles.css (CSS px) before it falls back to a multiple of --spacing, a rem length, so every
+// gap step in use needs a token, and no gap is written in rem.
+const gapTokens = new Set(
+  [...(sources["../styles.css"] ?? "").matchAll(/^\s*--gap-([\d_]+)\s*:/gm)].map(([, key]) =>
+    key!.replace("_", "."),
+  ),
+);
+const gapStep = /(?<![\w-])gap(?:-[xy])?-(\d+(?:\.\d+)?)(?![\w.%/-])/g;
+const remGaps = [
+  /(?<![\w-])gap(?:-[xy])?-\[[^\]\s]*(?:\drem\b|--spacing\b)/g,
+  /(?<![\w-])(?:row-|column-)?gap\s*:[^;{}]*(?:\drem\b|--spacing\b)/g,
+];
+
+function findRemGaps(text: string, tokens = gapTokens): string[] {
+  const steps = [...text.matchAll(gapStep)]
+    .filter(([, step]) => step !== "0" && !tokens.has(step!))
+    .map(([match]) => match);
+  return [...steps, ...remGaps.flatMap((pattern) => [...text.matchAll(pattern)].map(([m]) => m))];
+}
+
+describe("gaps in the zoomed UI", () => {
+  it("recognizes gap steps without a token and rem gaps", () => {
+    const tokens = new Set(["1.5", "2"]);
+    expect(findRemGaps('"flex gap-2 gap-0 hover:gap-x-1.5 gap-px"', tokens)).toEqual([]);
+    expect(findRemGaps('"flex gap-7 data-[open]:gap-y-3.5"', tokens)).toEqual([
+      "gap-7",
+      "gap-y-3.5",
+    ]);
+    expect(findRemGaps('"gap-[8px] gap-x-[var(--gutter)]"', tokens)).toEqual([]);
+    expect(findRemGaps('"gap-[0.5rem]"', tokens)).toEqual(["gap-[0.5rem"]);
+    expect(findRemGaps('"gap-y-[calc(var(--spacing)*3)]"', tokens)).toEqual([
+      "gap-y-[calc(var(--spacing",
+    ]);
+    expect(findRemGaps(".row { gap: 0.125rem; column-gap: 2px; }", tokens)).toEqual([
+      "gap: 0.125rem",
+    ]);
+    expect(findRemGaps(".row { row-gap: calc(var(--spacing) * 2); }", tokens)).toEqual([
+      "row-gap: calc(var(--spacing",
+    ]);
+    // Tokens, other properties, and words that end in "gap" are not gaps.
+    expect(findRemGaps("--gap-2: 8px; padding: 0.25rem; overlap-2 data-gap-3", tokens)).toEqual([]);
+  });
+
+  it("reads the gap tokens from the stylesheet", () => {
+    expect([...gapTokens]).toEqual(expect.arrayContaining(["0.5", "1", "1.5", "2", "3"]));
+  });
+
+  it("uses gap steps that have a CSS px token and no rem gaps", () => {
+    const found = Object.entries(sources)
+      .filter(([path]) => !skipped.has(path))
+      .flatMap(([path, text]) => findRemGaps(text).map((gap) => `${path}: ${gap}`));
+    expect(
+      found,
+      "WKWebView does not zoom rem gaps (P-076); add a --gap-* step in styles.css or use px.",
+    ).toEqual([]);
+  });
+});

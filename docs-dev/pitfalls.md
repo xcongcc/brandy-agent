@@ -616,6 +616,16 @@ take more CSS px at small interface sizes and fewer at large ones (#111).
 `ResizeObserver` `contentRect` is not (padding is unzoomed), and the rect APIs
 differ: `getBoundingClientRect` is zoomed CSS px in WebKit and screen px in
 Chrome, while WebKit's `elementFromPoint` takes screen px.
+Which properties skip the zoom for `rem` depends on the WebKit version. In
+WKWebView on macOS 26.6.2 at UI 11/14/22, `rem` widths scaled (the top bar
+buttons were 22/28/44 screen px) but `rem` gaps did not: the gap between
+Commands and the right panel button was 6 px and the settings label gaps 8 px
+at every size, while an 8 CSS px gap measured 6.28/8/12.56 (#41). Playwright
+WebKit 26.4 (Playwright 1.60) reproduces this and, in computed styles, also
+leaves `rem` unzoomed in border and outline widths, `outline-offset`,
+`translate`, and grid track sizes; WebKit 26.0 (Playwright 1.57) zooms no
+`rem` length, and WebKit 27.2 (Playwright 1.65) and Chrome zoom all of them,
+so current Playwright WebKit does not show the gap defect.
 **Rule.** Size-dependent collapse inside the zoomed UI reads the element's own
 `clientWidth` from a `ResizeObserver` callback, as the top bar does; do not use
 viewport breakpoints or container queries for it. Set thresholds from widths
@@ -624,6 +634,9 @@ Viewport units (`vh`, `vw`) are also resolved differently under body zoom by the
 two engines, and refer to the window rather than the region; size against a
 measured `clientHeight` instead (`--transcript-height`, #44). The guard in
 `use-width-stage.test.ts` rejects viewport units as well as breakpoints.
+Write lengths for the properties above in CSS px, not `rem`: gaps use the
+`--gap-*` steps in `styles.css`, and the same test rejects a gap utility
+without a step and a `rem` gap.
 
 ### P-077 — A failed settings load was overwritten by the next save
 **Evidence.** `settings.Open` returned defaults with an error for an

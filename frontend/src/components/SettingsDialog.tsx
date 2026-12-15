@@ -624,7 +624,7 @@ export function SettingsDialog({
                           </span>
                         </span>
                       </CheckboxField>
-                      <label className="mt-3 flex items-center gap-[8px] text-label text-subtle">
+                      <label className="mt-3 flex items-center gap-2 text-label text-subtle">
                         <span>{tr("Compact the context at")}</span>
                         <Select
                           value={String(boot.settings.compactAt)}
@@ -655,7 +655,7 @@ export function SettingsDialog({
                       )}
                     >
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-label text-subtle">
-                        <label className="flex items-center gap-[8px]">
+                        <label className="flex items-center gap-2">
                           <span>{tr("Code font size")}</span>
                           <Select
                             value={String(boot.settings.codeFontSize)}
@@ -671,7 +671,7 @@ export function SettingsDialog({
                             className="w-24"
                           />
                         </label>
-                        <label className="flex items-center gap-[8px]">
+                        <label className="flex items-center gap-2">
                           <span>{tr("Interface size")}</span>
                           <Select
                             value={String(boot.settings.uiFontSize)}
