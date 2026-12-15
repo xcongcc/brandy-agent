@@ -2808,6 +2808,14 @@ describe("compaction", () => {
     expect(s.error).toBeUndefined();
     expect(s.stats?.contextUsage).toEqual(unknown);
     expect(mocks.getStats).toHaveBeenLastCalledWith("cp-1");
+    expect(mocks.compactSession).toHaveBeenLastCalledWith("cp-1", "");
+  });
+
+  it("passes the focus to pi's compact command", async () => {
+    await pagedSession("cp-4", ["a"]);
+    mocks.compactSession.mockResolvedValue({ summary: "s" });
+    await expect(useChat.getState().compact("cp-4", "keep the tests")).resolves.toBe("compacted");
+    expect(mocks.compactSession).toHaveBeenLastCalledWith("cp-4", "keep the tests");
   });
 
   it("keeps an error compaction does not fix", async () => {

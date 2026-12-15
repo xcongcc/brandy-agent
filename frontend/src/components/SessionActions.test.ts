@@ -33,6 +33,7 @@ describe("SessionActions", () => {
           onClone: noop,
           onTree: noop,
           onCompact: noop,
+          onCompactFocus: noop,
           onExport: noop,
           onReveal: noop,
           onClose: noop,

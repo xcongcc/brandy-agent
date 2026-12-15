@@ -67,6 +67,16 @@ Tab reaches the message list before the messages in it.
 
 An Enter that confirms an input method candidate does not move to a result. See [Find in chat](./interface.md#find-in-chat).
 
+## Compact with focus
+
+| Action | Key |
+|---|---|
+| Compact | `⌘Enter` / `Ctrl+Enter` |
+| New line | Enter |
+| Cancel | Esc |
+
+Compact with focus has no shortcut of its own; open it from the Session menu or the command palette. See [Compact with focus](./models.md#compact-with-focus).
+
 ## Sidebar
 
 The projects and chats in the sidebar are one stop for Tab. Tab enters at the item you last used, or at the open chat.

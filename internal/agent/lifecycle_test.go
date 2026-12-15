@@ -383,7 +383,7 @@ func TestAbortWhileAwaitingResponse(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		_, err := m.Compact(ctx, "compact")
+		_, err := m.Compact(ctx, "compact", "")
 		result <- err
 	}()
 	// The fake reports the command before ignoring it, so the call is
@@ -793,7 +793,7 @@ func TestShutdownWithSessionsInEveryPhase(t *testing.T) {
 	procs["pending"] = watched{p, exitRan}
 	callResult := make(chan error, 1)
 	go func() {
-		_, err := m.Compact(t.Context(), "pending")
+		_, err := m.Compact(t.Context(), "pending", "")
 		callResult <- err
 	}()
 	log.waitFor(t, "compaction_start", isRecord("pending", `{"type":"compaction_start"}`))

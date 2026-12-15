@@ -993,13 +993,40 @@ func (m *Manager) SetName(ctx context.Context, id, name string) error {
 	return err
 }
 
-// Compact compacts the context manually.
-func (m *Manager) Compact(ctx context.Context, id string) (RawJSON, error) {
-	resp, err := m.call(ctx, id, map[string]any{"type": "compact"}, 180*time.Second)
+// MaxCompactFocus is the most runes of focus text Compact sends to pi. The
+// page's COMPACT_FOCUS_LIMIT (frontend/src/lib/compact-focus.ts) matches it.
+const MaxCompactFocus = 4000
+
+// Compact compacts the context manually. A focus that is not blank goes to pi
+// as the compact command's customInstructions, which pi appends to its
+// summary prompt. The focus is trimmed and cut to MaxCompactFocus characters
+// (runes).
+func (m *Manager) Compact(ctx context.Context, id, focus string) (RawJSON, error) {
+	command := map[string]any{"type": "compact"}
+	if focus := compactFocus(focus); focus != "" {
+		command["customInstructions"] = focus
+	}
+	resp, err := m.call(ctx, id, command, 180*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	return RawJSON(resp.Data), nil
+}
+
+// compactFocus trims focus, replaces invalid UTF-8, and keeps at most
+// MaxCompactFocus runes, so a cut never splits a character. The page counts
+// the same limit in code points and refuses longer text; the cut guards the
+// IPC boundary against other callers.
+func compactFocus(focus string) string {
+	focus = strings.TrimSpace(strings.ToValidUTF8(focus, "\uFFFD"))
+	n := 0
+	for i := range focus {
+		if n == MaxCompactFocus {
+			return strings.TrimSpace(focus[:i])
+		}
+		n++
+	}
+	return focus
 }
 
 // Close stops one session.

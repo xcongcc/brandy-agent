@@ -131,7 +131,7 @@ The bottom right of the composer shows the context usage percentage. Click it to
 
 - The percentage comes from pi session statistics and is refreshed after moving to another point in the session tree. The estimated split uses the selected branch.
 - pi can compact the context automatically near the limit, or after a reply at a share you choose in Settings → Sessions; see [Compact earlier](/guide/models#compact-earlier).
-- You can turn off automatic compaction in the model picker, or compact manually from the menu.
+- You can turn off automatic compaction in the model picker, or compact manually from the menu or the context usage panel, with or without a [focus](./models.md#compact-with-focus).
 
 After compaction, the transcript shows a summary. Old messages stay on disk. pi uses the summary for the older context.
 

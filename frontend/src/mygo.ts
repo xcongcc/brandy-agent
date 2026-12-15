@@ -999,8 +999,13 @@ export const Agent = {
   clone: bind<[string], SessionInfo>("Agent.Clone", (id: string) => [id]),
   /** Close stops one session. */
   close: bind<[string], void>("Agent.Close", (id: string) => [id]),
-  /** Compact compacts the context manually. */
-  compact: bind<[string], unknown>("Agent.Compact", (id: string) => [id]),
+  /**
+   * Compact compacts the context manually. A focus that is not blank goes to pi
+   * as the compact command's customInstructions, which pi appends to its
+   * summary prompt. The focus is trimmed and cut to MaxCompactFocus characters
+   * (runes).
+   */
+  compact: bind<[string, string], unknown>("Agent.Compact", (id: string, focus: string) => [id, focus]),
   /**
    * DeleteMessages removes a message from the model context through the bridge
    * (ADR-037): a user message with its whole turn, an assistant message with
