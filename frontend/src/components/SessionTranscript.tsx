@@ -33,6 +33,7 @@ import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
 import { ContextEditMark } from "./ContextEditMark";
 import { DeleteMessageButton, DeletedMessages, type DeleteRequest } from "./DeletedMessages";
 import { EarlierNotice } from "./EarlierNotice";
+import { PlanApproved } from "./PlanApproved";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
 
@@ -505,16 +506,7 @@ const TranscriptRow = memo(function TranscriptRow({
         </Marker>
       );
     case "plan-approved":
-      return (
-        <Marker variant="separator" className="my-5">
-          <MarkerIcon className="text-success">
-            <Check size={13} />
-          </MarkerIcon>
-          <MarkerContent data-find-text className="text-label leading-5">
-            {t("Plan approved. Starting.")}
-          </MarkerContent>
-        </Marker>
-      );
+      return <PlanApproved item={item} />;
     case "notification": {
       const failed = item.status === "failed" || item.status === "killed";
       return (

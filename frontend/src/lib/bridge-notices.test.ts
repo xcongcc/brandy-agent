@@ -4,6 +4,7 @@ import {
   companionNotice,
   DELETE_NOTICES,
   PLAN_CHANGED,
+  PLAN_REVIEW_INVALID,
   thresholdFailedNotice,
 } from "../../../internal/bridge/bridge";
 import { localizeNotice } from "./bridge-notices";
@@ -42,6 +43,8 @@ describe("localizeNotice", () => {
     expect(localizeNotice(PLAN_CHANGED)).toBe("计划已变更，请查看最新的计划。");
     setLocale("en");
     expect(localizeNotice(PLAN_CHANGED)).toBe("The plan changed. Review the latest plan.");
+    setLocale("zh");
+    expect(localizeNotice(PLAN_REVIEW_INVALID)).toBe("无法读取计划审阅内容，未批准任何内容。");
   });
 
   // The page matches the bridge's exact English. Build the notices with the

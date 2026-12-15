@@ -126,9 +126,63 @@ const PLAN_INSTRUCTIONS = `Plan mode is active.
 /** Notice for an approval of a reply that is no longer the plan; the page translates it. */
 export const PLAN_CHANGED = "The plan changed. Review the latest plan.";
 
+/** Notice for an approval whose review the bridge cannot read; the page translates it. */
+export const PLAN_REVIEW_INVALID = "The plan review could not be read. Nothing was approved.";
+
 /** The model input of an approved plan's run (`PLAN_EXECUTE_KEY`). */
 const EXECUTE_PROMPT =
   "The user approved the plan above. Plan mode is off. Carry out the plan now, step by step. If part of the plan turns out to be wrong, say so before deviating from it.";
+
+/**
+ * What the user changed before approving a plan: a replacement plan text and
+ * notes for the implementation. An absent field means no change.
+ */
+export type PlanReview = { plan?: string; notes?: string };
+
+/**
+ * Reads the review an approve request carries after the entry id: a JSON
+ * object with optional string `plan` and `notes`. Blank fields count as
+ * absent. Returns `{}` for no text, and undefined when the text is not such
+ * an object, so a damaged request approves nothing.
+ */
+export function parsePlanReview(text: string): PlanReview | undefined {
+  if (text.trim() === "") return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const review: PlanReview = {};
+  for (const field of ["plan", "notes"] as const) {
+    const value = (raw as Record<string, unknown>)[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string") return undefined;
+    if (value.trim() !== "") review[field] = value.trim();
+  }
+  return review;
+}
+
+/**
+ * The model input of an approved plan's run. An edited plan and the notes
+ * follow the instruction; the plan reply itself is never changed (ADR-005),
+ * so the edited text says it replaces the plan above.
+ */
+export function executePrompt(review: PlanReview = {}): string {
+  const parts = [EXECUTE_PROMPT];
+  if (review.plan) {
+    parts.push(
+      `The user edited the plan before approving it. Follow this edited plan instead of the plan above:\n\n<edited-plan>\n${review.plan}\n</edited-plan>`,
+    );
+  }
+  if (review.notes) {
+    parts.push(
+      `The user added these notes for the implementation:\n\n<implementation-notes>\n${review.notes}\n</implementation-notes>`,
+    );
+  }
+  return parts.join("\n\n");
+}
 
 function hasText(content: unknown): boolean {
   if (typeof content === "string") return content.trim() !== "";
@@ -5409,14 +5463,17 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     },
   });
 
-  // `approve <entryId>` turns plan mode off and starts the plan's run with a
-  // custom message that records the approval. It does nothing when plan mode
-  // is already off (a repeated request) and only warns when the reply is no
-  // longer the plan reply.
+  // `approve <entryId> [review]` turns plan mode off and starts the plan's
+  // run with a custom message that records the approval and carries the
+  // user's edited plan and notes, if any (`parsePlanReview`). It does
+  // nothing when plan mode is already off (a repeated request), only warns
+  // when the reply is no longer the plan reply, and approves nothing when
+  // the review cannot be read.
   pi.registerCommand(PLAN_KEY, {
     description: "Turn read-only plan mode on or off, or approve the plan (used by brandy)",
     handler: async (args: string, ctx: any) => {
-      const [verb = "", id = ""] = args.trim().split(/\s+/);
+      // The review JSON may hold spaces; it is the rest of the arguments.
+      const [, verb = "", id = "", rest = ""] = /^\s*(\S*)\s*(\S*)\s*([\s\S]*)$/.exec(args) ?? [];
       const next = verb.toLowerCase();
       await ctx.waitForIdle?.();
       if (next === "on" || next === "off") {
@@ -5425,7 +5482,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
         return;
       }
       if (next !== "approve") {
-        ctx.ui.notify("Usage: /brandy-agent-plan on|off|approve <entry-id>", "error");
+        ctx.ui.notify("Usage: /brandy-agent-plan on|off|approve <entry-id> [review JSON]", "error");
         return;
       }
       if (!plan) {
@@ -5438,15 +5495,21 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
         publishCandidate(ctx, current);
         return;
       }
+      const review = parsePlanReview(rest);
+      if (!review) {
+        ctx.ui.notify(PLAN_REVIEW_INVALID, "error");
+        return;
+      }
       setPlan(false, ctx, false);
       publishCandidate(ctx, undefined);
       // pi saves the message and starts the run; it reports a failure itself.
+      // The details keep the edited plan and the notes for the transcript.
       pi.sendMessage(
         {
           customType: PLAN_EXECUTE_KEY,
-          content: EXECUTE_PROMPT,
+          content: executePrompt(review),
           display: true,
-          details: { planEntryId: id },
+          details: { planEntryId: id, ...review },
         },
         { triggerTurn: true },
       );

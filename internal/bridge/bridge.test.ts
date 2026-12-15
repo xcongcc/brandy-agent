@@ -33,6 +33,9 @@ import loadExtension, {
   HIDE_SECTIONS,
   companionNotice,
   planReply,
+  parsePlanReview,
+  executePrompt,
+  PLAN_REVIEW_INVALID,
   type SuppressKind,
   titleInput,
   hasSomethingToCompact,
@@ -439,6 +442,85 @@ describe("bridge plan approval", () => {
     expect(reopened.ctx.statuses.get(CANDIDATE)).toBeUndefined();
     expect(reopened.sent).toEqual([]);
     expect(await reopened.edit()).toBeUndefined();
+  });
+
+  it("approves with an edited plan and notes as a new message, leaving the reply alone", async () => {
+    const session = await planned();
+    const original = structuredClone(session.entries);
+    const review = { plan: '1. Change b.ts\n2. Say "done"', notes: "  Keep the API.\n中文备注  " };
+    await session.plan(`approve a1 ${JSON.stringify(review)}`);
+    expect(session.notices).toEqual([]);
+    expect(session.ctx.statuses.get(PLAN)).toBeUndefined();
+    // The plan reply and everything before it are unchanged; only the mode
+    // change follows.
+    expect(session.entries.slice(0, original.length)).toEqual(original);
+    expect(session.entries.slice(original.length)).toEqual([planEntry(false)]);
+    expect(session.sent).toHaveLength(1);
+    const { message, options } = session.sent[0]!;
+    expect(options).toEqual({ triggerTurn: true });
+    expect(message.details).toEqual({
+      planEntryId: "a1",
+      plan: review.plan,
+      notes: "Keep the API.\n中文备注",
+    });
+    expect(message.content).toBe(
+      executePrompt({ plan: review.plan, notes: "Keep the API.\n中文备注" }),
+    );
+    expect(message.content).toContain("The user approved the plan above.");
+    expect(message.content).toContain(`<edited-plan>\n${review.plan}\n</edited-plan>`);
+    expect(message.content).toContain(
+      "<implementation-notes>\nKeep the API.\n中文备注\n</implementation-notes>",
+    );
+  });
+
+  it("approves as before when the review is empty or blank", async () => {
+    for (const rest of ["", "{}", '{"plan":"  ","notes":""}']) {
+      const session = await planned();
+      await session.plan(`approve a1 ${rest}`);
+      expect(session.sent).toEqual([
+        {
+          message: {
+            customType: "brandy-agent-plan-execute",
+            content: executePrompt(),
+            display: true,
+            details: { planEntryId: "a1" },
+          },
+          options: { triggerTurn: true },
+        },
+      ]);
+    }
+  });
+
+  it("approves nothing when the review cannot be read", async () => {
+    for (const rest of ["not json", "[]", '{"plan":3}', '"text"', "{"]) {
+      const session = await planned();
+      const before = session.entries.length;
+      await session.plan(`approve a1 ${rest}`);
+      expect(session.notices).toEqual([{ message: PLAN_REVIEW_INVALID, type: "error" }]);
+      expect(session.ctx.statuses.get(PLAN)).toBe("plan");
+      expect(session.ctx.statuses.get(CANDIDATE)).toBe("a1");
+      expect(session.entries).toHaveLength(before);
+      expect(session.sent).toEqual([]);
+      expect((await session.edit())?.block).toBe(true);
+    }
+  });
+
+  it("sends one execute message for a repeated reviewed approval", async () => {
+    const session = await planned();
+    const args = `approve a1 ${JSON.stringify({ notes: "n" })}`;
+    await Promise.all([session.plan(args), session.plan(args)]);
+    await session.plan(args);
+    expect(session.sent).toHaveLength(1);
+  });
+
+  it("parses a review", () => {
+    expect(parsePlanReview("")).toEqual({});
+    expect(parsePlanReview(' {"plan":" p ","notes":"n","extra":1} ')).toEqual({
+      plan: "p",
+      notes: "n",
+    });
+    expect(parsePlanReview('{"notes":null}')).toBeUndefined();
+    expect(executePrompt({})).toBe(executePrompt());
   });
 
   it("warns when the approve request names no reply", async () => {

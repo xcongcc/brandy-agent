@@ -54,6 +54,7 @@ import {
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
 import { PlanApprovalDock } from "../components/PlanApprovalDock";
+import { type PlanReviewTarget, SessionPlanReviewDialog } from "../components/PlanReviewDialog";
 import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
@@ -91,7 +92,7 @@ import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { shownBreakdown } from "../lib/companion-hide";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
-import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
+import { planCandidate, PLAN_STATUS, planText } from "../lib/plan-approval";
 import { localizeExportError } from "../lib/export-errors";
 import { canEditMessages, discardDraft, useChat } from "../store/chat";
 import { useSessionShells } from "../store/session-shell";
@@ -199,6 +200,19 @@ export function App() {
   const [compactFocusKey, setCompactFocusKey] = useState<string | null>(null);
   const closeCompactFocus = useCallback(() => setCompactFocusKey(null), []);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  // The plan review and its draft; kept closed until another plan is offered.
+  const [planReviewTarget, setPlanReviewTarget] = useState<PlanReviewTarget | null>(null);
+  const closePlanReview = useCallback(
+    (open: boolean) => setPlanReviewTarget((cur) => (cur ? { ...cur, open } : cur)),
+    [],
+  );
+  // The plan is no longer offered (approved, a run started, the chat closed).
+  // An open dialog unmounts without its close, so focus that fell to the page
+  // goes to the composer.
+  const dropPlanReview = useCallback(() => {
+    setPlanReviewTarget(null);
+    requestAnimationFrame(() => returnFocusTo(composerField));
+  }, []);
   // Bumped to open find in chat or move focus back to it.
   const [findSignal, setFindSignal] = useState(0);
   /** Opens find in chat (Mod+F, the menu, the palette) unless a modal dialog holds focus. */
@@ -1381,6 +1395,7 @@ export function App() {
             : "idle";
   const running = Boolean(active?.streaming);
   const planReply = planCandidate(active);
+  const planReplyText = active && planReply ? planText(active.entries, planReply) : null;
   const permission = composerPermission({
     session: active ?? undefined,
     guard: boot.guard,
@@ -1755,6 +1770,21 @@ export function App() {
                   <PlanApprovalDock
                     key={planReply}
                     onApprove={() => useChat.getState().approvePlan(active.key, planReply)}
+                    onReview={
+                      planReplyText === null
+                        ? undefined
+                        : () =>
+                            setPlanReviewTarget((cur) =>
+                              cur?.key === active.key && cur.entryId === planReply
+                                ? { ...cur, open: true }
+                                : {
+                                    key: active.key,
+                                    entryId: planReply,
+                                    plan: planReplyText,
+                                    open: true,
+                                  },
+                            )
+                    }
                     onKeepPlanning={focusComposer}
                     onExit={() =>
                       void useChat
@@ -2177,6 +2207,20 @@ export function App() {
           }}
         />
       </DialogBoundary>
+      {planReviewTarget ? (
+        <DialogBoundary
+          region="plan-review"
+          open={planReviewTarget.open}
+          onOpenChange={closePlanReview}
+        >
+          <SessionPlanReviewDialog
+            key={`${planReviewTarget.key}:${planReviewTarget.entryId}`}
+            target={planReviewTarget}
+            onOpenChange={closePlanReview}
+            onGone={dropPlanReview}
+          />
+        </DialogBoundary>
+      ) : null}
       <DialogBoundary
         region="compact-focus"
         open={compactFocusKey !== null}

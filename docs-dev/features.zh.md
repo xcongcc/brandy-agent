@@ -181,6 +181,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 计划模式限制活动工具，注入指令，并阻止修改类工具和常见修改 shell 命令。
 - 计划状态保存在 `brandy-agent-plan` 条目中，并在会话启动时恢复，恢复时不追加条目。
 - 批准计划：bridge 把计划回复的条目 id 发布为 `brandy-agent:plan-candidate`；会话空闲时由 `PlanApprovalDock` 提供批准（`lib/plan-approval.ts`）。「批准并开始」发送 `/brandy-agent-plan approve <entryId>`；bridge 复核 id、关闭计划模式，并发送 `brandy-agent-plan-execute` 自定义消息开始执行。会话记录中这条消息显示为「计划已批准，开始执行。」标记，不显示其模型输入。见 ADR-009。
+- 计划审阅：`PlanReviewDialog.tsx`（`SessionPlanReviewDialog`，在 `App.tsx` 中以对话和计划条目为键）以 `planText` 为起点（最后一条消息条目是所提供的回复时取它，也包括页面重新读取文件前添加的那条回复）。`planReview` 只保留修改过的计划和非空备注；`approveCommand` 把它们以 JSON 追加到命令后，所以未修改的审阅发送的是普通命令。`approvePlan` 先通过 `chooseModel`（模型选择器的路径）切换到不同的模型，pi 拒绝或报告了另一个模型时抛出错误且不批准。bridge 的 `parsePlanReview` 读取 JSON，`executePrompt` 把修改后的计划和备注加入模型输入，execute 消息的 `details`（Go 传为 `data`）把它们带到会话记录的 `plan-approved` 行（`PlanApproved.tsx`）。
 
 测试：`internal/bridge/bridge.test.ts`。
 

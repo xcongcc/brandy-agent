@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
 import { localizeNotice } from "../lib/bridge-notices";
-import { PLAN_STATUS } from "../lib/plan-approval";
+import { approveCommand, PLAN_STATUS, type PlanReview } from "../lib/plan-approval";
 import { THINKING_OFF, thinkingOffProblemText } from "../lib/thinking-off";
 import type {
   Attachment,
@@ -139,8 +139,15 @@ type Store = {
   /**
    * Approves the plan reply `entryId`: the bridge turns plan mode off and
    * starts the plan's run, or warns when that reply is no longer the plan.
+   * A review's edited plan and notes go with the approval as a new message.
+   * A review's model is switched first, as in the model picker; when pi does
+   * not confirm it, this throws and nothing is approved.
    */
-  approvePlan: (key: string, entryId: string) => Promise<void>;
+  approvePlan: (
+    key: string,
+    entryId: string,
+    review?: PlanReview & { model?: Pick<Model, "provider" | "id"> },
+  ) => Promise<void>;
   /** Switches a live session's permission mode; the bridge saves it in the session. */
   setPermissionMode: (key: string, mode: PermissionPolicy) => Promise<void>;
   applyEvent: (ev: Event) => void;
@@ -1136,10 +1143,20 @@ export const useChat = create<Store>((set, get) => ({
     await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan ${on ? "on" : "off"}` });
   },
 
-  async approvePlan(key, entryId) {
+  async approvePlan(key, entryId, review = {}) {
     const s = get().sessions[key];
     if (!s?.appId) return;
-    await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan approve ${entryId}` });
+    const { model, ...changes } = review;
+    if (model && (model.provider !== s.model?.provider || model.id !== s.model?.id)) {
+      const choice = s.models.find((m) => m.provider === model.provider && m.id === model.id);
+      if (!choice) throw new Error(t("The selected model is not available"));
+      await get().chooseModel(key, choice);
+      const now = get().sessions[key]?.model;
+      if (now?.provider !== model.provider || now?.id !== model.id) {
+        throw new Error(t("The selected model was not confirmed"));
+      }
+    }
+    await api.prompt({ sessionId: s.appId, message: approveCommand(entryId, changes) });
   },
 
   async setPermissionMode(key, mode) {

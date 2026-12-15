@@ -221,6 +221,30 @@ handler) leaves plan mode off, saves no message, and runs nothing. Restoring
 plan mode on `session_start` no longer appends an entry, so opening a session
 does not write to it and does not hide its plan.
 
+**Plan review (#303).** Edit plan… on the card opens a dialog with the plan
+reply's text, a notes field, and the session's model list. The plan reply is
+never changed (ADR-005): an edited plan and the notes travel as
+`/brandy-agent-plan approve <entryId> <JSON>` (`{plan?, notes?}`, sent only
+for fields that changed), and the bridge appends them to the execute
+message's model input ("follow this edited plan instead of the plan above")
+and keeps them in its `details`, which the transcript shows under the
+approval marker. The bridge runs the same candidate check first and approves
+nothing when the JSON cannot be read. With no change the command and the
+message are the same as a plain approval. A chosen model other than the
+current one is switched first through `set_model`, exactly as the model
+picker does (this chat, and saved as the personal default); if pi refuses it
+or reports another model, the approve command is never sent. A switched model
+is not switched back when the approval that follows only warns (the plan
+changed). It is a dialog, not an expanded card: the dock does not cover the
+transcript, and a long plan needs the 900 px body that scrolls while the
+footer stays; it follows the Compact with focus… precedent of a one-step
+action beside a dialog for the variant. The draft lives in the app, keyed by
+the chat and the plan entry, so Esc keeps it for the same plan. The card's
+Approve and start remains the one-click path, and neither surface has an
+approve shortcut. A model switch inside the bridge (`pi.setModel`) was not
+used: the page's existing `set_model` path already reports errors, refreshes
+the session's model, and saves the default.
+
 **Consequences.** Safe exploration and explicit approval. Bash is still powerful;
 in Plan mode mutating bash commands are denied/asked. Plan mode is not a security
 boundary; approvals and the OS remain the boundary.

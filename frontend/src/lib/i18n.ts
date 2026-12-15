@@ -392,6 +392,27 @@ export const zh = {
   "Plan approved. Starting.": "计划已批准，开始执行。",
   "Could not show the plan approval": "无法显示计划审批",
   "The plan changed. Review the latest plan.": "计划已变更，请查看最新的计划。",
+  "The plan review could not be read. Nothing was approved.":
+    "无法读取计划审阅内容，未批准任何内容。",
+  "Edit plan…": "编辑计划…",
+  "Review the plan": "审阅计划",
+  "Edit the plan, add notes, and choose the model before pi starts. Plan mode stays on until you approve.":
+    "在 pi 开始前编辑计划、添加备注并选择模型。批准前计划模式保持开启。",
+  "Close plan review": "关闭计划审阅",
+  "Notes for the implementation": "实现备注",
+  "For example: keep the public API, add tests first": "例如：保持公开 API 不变，先补测试",
+  "Model for the implementation": "实现所用模型",
+  "No models are available. The current model carries out the plan.":
+    "没有可用的模型，将由当前模型执行计划。",
+  "Another model is switched for this chat before the approval, as in the model picker.":
+    "选择其他模型时，会在批准前为此对话切换模型，与模型选择器相同。",
+  "The plan is not waiting for approval now. Your edits are kept.":
+    "计划当前不在等待批准。你的修改会保留。",
+  "Enter a plan to approve it.": "请输入计划后再批准。",
+  "The plan reply stays as pi wrote it; your edits and notes go with the approval.":
+    "pi 写的计划回复保持不变；你的修改和备注会随批准一起发送。",
+  "Edited plan": "修改后的计划",
+  "The selected model is not available": "所选模型不可用",
   "Enter queues · Esc stops": "Enter 排队 · Esc 停止",
   "Queued messages": "排队消息",
   Queued: "排队中",
