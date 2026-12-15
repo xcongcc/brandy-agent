@@ -114,7 +114,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 
 ## 设置
 
-`SettingsDialog.tsx` 保存分区表、搜索和通用分区。「外观」和「通知」是独立分区；独立的「提供商」页已删除，登录入口放在 pi 配置 →「模型和提供商」。pi 配置分区通过 `PiConfigPanel` 的 `section` 参数渲染。首次访问后面板保持挂载，切换分区不会丢失编辑。
+`SettingsDialog.tsx` 保存当前分区、搜索、pi 路径草稿和对话框的保存状态。`components/settings/` 包含分区表和搜索匹配（`sections.ts`）、分区列表（`SettingsNav.tsx`），以及每个通用分区各自的组件。「外观」和「通知」是独立分区；独立的「提供商」页已删除，登录入口放在 pi 配置 →「模型和提供商」。pi 配置分区通过 `PiConfigPanel` 的 `section` 参数渲染，各分区组件在 `components/pi-config/`。首次访问后面板保持挂载，并保存所有分区的草稿，切换分区不会丢失编辑。设置对话框和该面板各自通过 `useSaveAction`（`lib/use-save-action.ts`）执行写入：一个忙碌状态禁用依赖它的控件，写入失败时显示错误提示。
 
 搜索按当前语言匹配分区标签和设置关键词，并打开第一个匹配项。
 
@@ -229,7 +229,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 朗读（[语音合成](architecture.zh.md#语音合成)）：`speech.enabled` 为真且服务配置完整时，`AssistantMessage` 在「复制」旁显示「朗读」按钮，条件与「复制」相同（已完成、文字未折叠进思考的回复），并且 `speechText` 之后还有可读内容。按钮依次为「朗读」、首段音频排入前带转圈的「停止朗读」、之后的停止方块。它和「复制」一样在悬停或聚焦时才显示，正在朗读的那条回复上则始终显示。同一时刻只朗读一条：朗读另一条会停止前一条，点击正在朗读的那条即停止。显示另一个会话或关闭朗读会停止并取消请求。失败时弹出提示「朗读失败」并附原因。服务提供语音会话时，一条回复的各段作为同一个会话的各轮朗读，声音在段与段之间保持语调；没有对应的设置项。
 - 自动朗读：朗读可用时，输入区有「自动朗读」开关（`readAloud.setAuto`），每次启动时为关，不保存。开关打开期间从输入区发出消息后，助手为它写下的内容会在当前显示的对话中边写边读：`App` 在发送消息时调用 `readAloud.prime()` 和 `arm(key)`，`ActiveTranscript` 在对话记录每次变化时调用 `follow(key, runMessages(items), running, stopped)`。它跟随已到达的文本，而不是转录区平滑显示出的文本（ADR-036）。`runMessages`（`lib/transcript-search.ts`）列出最后一条用户消息之后的助手消息及其全部文字，因此工具步骤之前的过渡话也会朗读。仍在输出的消息只取已经完整的句子，其余部分在消息结束时取走。一次朗读覆盖整次运行。打开开关不会朗读已有的内容；加载会话、重连和重新渲染都不会朗读，因为只取消息发出之后写下的文字。运行被停止或失败、点击正在朗读的回复或停止朗读、关闭开关、显示另一个对话时，朗读结束。下一条消息的回复会接替仍在朗读的上一条。运行只要被看到过（处于运行中，或出现了它写下的消息），之后再被看到已结束，朗读就算完整：页面渲染的是快照，很快结束的运行可能从未被看到处于运行中。发送失败的消息会解除朗读（`unsent`）。这样朗读的运行不保留音频：之后在其中某条回复上点「朗读」会重新向服务请求。
 
-测试：`internal/piconf/piconf_test.go`、`internal/piconf/listmodels_test.go`、`internal/piconf/listparams_test.go`、`frontend/src/lib/fetched-params.test.ts`、`internal/piconf/configvalue_test.go`、`internal/piconf/speech_test.go`、`internal/piconf/speech_session_test.go`、`frontend/src/lib/speech.test.ts`、`frontend/src/lib/speech-player.test.ts`、`frontend/src/lib/speech-text.test.ts`、`frontend/src/lib/read-aloud.test.ts`、`frontend/src/lib/transcript-answer.test.ts`、`frontend/src/components/VoiceSettings.test.ts`、`frontend/src/components/ProviderModelFetch.test.ts`、`frontend/src/components/ui/combobox.test.ts`。
+测试：`internal/piconf/piconf_test.go`、`internal/piconf/listmodels_test.go`、`internal/piconf/listparams_test.go`、`frontend/src/lib/fetched-params.test.ts`、`internal/piconf/configvalue_test.go`、`internal/piconf/speech_test.go`、`internal/piconf/speech_session_test.go`、`frontend/src/lib/speech.test.ts`、`frontend/src/lib/speech-player.test.ts`、`frontend/src/lib/speech-text.test.ts`、`frontend/src/lib/read-aloud.test.ts`、`frontend/src/lib/transcript-answer.test.ts`、`frontend/src/components/settings/VoiceSettings.test.ts`、`frontend/src/components/pi-config/ProviderModelFetch.test.ts`、`frontend/src/components/ui/combobox.test.ts`。
 
 ## MCP
 

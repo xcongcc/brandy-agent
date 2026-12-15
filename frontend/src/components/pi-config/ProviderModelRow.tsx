@@ -1,13 +1,13 @@
 import { CheckboxField } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { TextInput } from "@/components/ui/field";
+import { InlineField, TextInput } from "@/components/ui/field";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChevronRight, Trash2 } from "lucide-react";
 
-import { issueMessage, type FetchNote } from "../lib/fetched-params";
-import { t } from "../lib/i18n";
+import { issueMessage, type FetchNote } from "../../lib/fetched-params";
+import { t } from "../../lib/i18n";
 import {
   isOptIn,
   levelState,
@@ -19,8 +19,8 @@ import {
   type LevelError,
   type LevelMap,
   type LevelState,
-} from "../lib/thinking-levels";
-import type { ConfiguredModel, ProviderModel } from "../mygo";
+} from "../../lib/thinking-levels";
+import type { ConfiguredModel, ProviderModel } from "../../mygo";
 
 /**
  * The model's input with image toggled on or off; text is always kept.
@@ -98,8 +98,7 @@ export function ProviderModelRow({
         </Tooltip>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-micro text-subtle">
-        <label className="flex items-center gap-1">
-          {t("Context")}
+        <InlineField className="gap-1" label={t("Context")}>
           <TextInput
             type="number"
             min={0}
@@ -111,9 +110,8 @@ export function ProviderModelRow({
             aria-description={undeclaredHint("contextWindow")}
             className="w-28 text-label"
           />
-        </label>
-        <label className="flex items-center gap-1">
-          {t("Max output")}
+        </InlineField>
+        <InlineField className="gap-1" label={t("Max output")}>
           <TextInput
             type="number"
             min={0}
@@ -123,7 +121,7 @@ export function ProviderModelRow({
             aria-description={undeclaredHint("maxTokens")}
             className="w-28 text-label"
           />
-        </label>
+        </InlineField>
         <CheckboxField
           checked={model.reasoning}
           onCheckedChange={(checked) => onChange({ reasoning: checked })}

@@ -203,7 +203,7 @@ Go 服务的导出方法会被绑定到页面。
 3. 在 `merge` 增加校验或迁移。
 4. 在 `app.Preferences` 增加可空字段。
 5. 在 `SetPreferences` 应用字段。
-6. 在 `frontend/src/components/SettingsDialog.tsx` 增加控件。
+6. 在 `frontend/src/components/settings/` 中对应分区的组件里增加控件，并在 `settings/sections.ts` 增加搜索关键词。
 7. 如果设置影响样式，在 `App.tsx` 应用 CSS 变量或属性。
 8. 运行 `bun run generate`。
 9. 增加设置加载和迁移测试。

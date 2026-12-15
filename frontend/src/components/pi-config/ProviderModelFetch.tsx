@@ -5,10 +5,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ListPlus, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { api } from "../lib/api";
-import { addFetched, declaredSummary, listedToRow } from "../lib/fetched-params";
-import { t, localeTag, type MessageKey } from "../lib/i18n";
-import type { ListedModel, ListModelsResult, ProviderInput, ProviderModel } from "../mygo";
+import { api } from "../../lib/api";
+import { addFetched, declaredSummary, listedToRow } from "../../lib/fetched-params";
+import { t, localeTag, type MessageKey } from "../../lib/i18n";
+import type { ListedModel, ListModelsResult, ProviderInput, ProviderModel } from "../../mygo";
 
 /** `SaveProvider` refuses more models than this. */
 export const MAX_PROVIDER_MODELS = 500;
