@@ -296,7 +296,9 @@ describe("panels and focus", () => {
 
   it("focuses the selected tab when the overlay changes panel opens", async () => {
     overrides.listFiles = async () => [];
-    onTestFinished(() => void delete overrides.listFiles);
+    onTestFinished(() => {
+      delete overrides.listFiles;
+    });
     await mount();
     const changes = document.querySelector<HTMLElement>('[data-panel-toggle="changes"]')!;
     changes.focus();
@@ -313,7 +315,9 @@ describe("panels and focus", () => {
         .mockReturnValue(1000);
       onTestFinished(() => clientWidth.mockRestore());
       overrides.listFiles = async () => [];
-      onTestFinished(() => void delete overrides.listFiles);
+      onTestFinished(() => {
+        delete overrides.listFiles;
+      });
       await mount();
       const layout = document.querySelector("[data-layout-stage]")!;
       expect(layout.getAttribute("data-layout-stage")).toBe("1");
