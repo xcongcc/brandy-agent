@@ -518,6 +518,53 @@ export function mockNavigateTree(id: string, leafId: string): void {
   mockLeaves.set(id, leafId);
 }
 
+let nextDeletion = 0;
+
+/**
+ * Records a deletion like the bridge: a user message takes its turn, an
+ * assistant message the results of its calls. Layout only; the bridge's
+ * rules are tested against a real pi.
+ */
+export function mockDeleteMessages(id: string, entryId: string): void {
+  const entries = fixtureEntries(openTranscript(id));
+  const at = entries.findIndex((entry) => entry.id === entryId);
+  const target = entries[at]?.message as AgentMessage | undefined;
+  if (!target) throw new Error("This message is not on the current branch.");
+  const ids = [entryId];
+  const calls = new Set<string>();
+  const collect = (msg: AgentMessage) => {
+    if (msg.role !== "assistant") return;
+    for (const block of msg.content) if (block.type === "toolCall") calls.add(block.id);
+  };
+  collect(target);
+  for (const entry of entries.slice(at + 1)) {
+    const msg = entry.message as AgentMessage | undefined;
+    if (entry.type !== "message" || !msg) continue;
+    if (msg.role === "toolResult" && calls.has(msg.toolCallId)) ids.push(entry.id);
+    else if (target.role === "user" && msg.role !== "user") {
+      ids.push(entry.id);
+      collect(msg);
+    } else if (msg.role === "user" || target.role === "assistant") break;
+  }
+  appendDeletion(id, { ids });
+}
+
+export function mockRestoreMessages(id: string, entryIds: string[]): void {
+  appendDeletion(id, { restore: entryIds });
+}
+
+function appendDeletion(id: string, data: { ids?: string[]; restore?: string[] }): void {
+  const entry: Entry = {
+    id: `mock-delete-${++nextDeletion}`,
+    type: "custom",
+    customType: "brandy-agent-delete",
+    data,
+    timestamp: new Date().toISOString(),
+  };
+  mockAppendEntries(id, [entry]);
+  mockLeaves.set(id, entry.id);
+}
+
 export function mockTree(id: string): unknown {
   const transcript = openTranscript(id);
   type Node = { entry: Entry; children: Node[] };

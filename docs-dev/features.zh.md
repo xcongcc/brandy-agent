@@ -73,6 +73,8 @@ pi 把 token 增量作为 `message_update` 事件发送。Go coalescer 按会话
 
 pi 的 `context_edit` 条目改变模型看到的某条较早的用户、助手、工具结果或扩展消息，但不改动消息本身（ADR-035）。`sessions.Read` 把它们连同 `targetId` 和原始 `replacement` 一起传给页面；它们本身不占一行。已加载分支上对某个目标最新的编辑，把该行标记为「已移出上下文」（`replacement: null`）或「上下文中已修改」。被 pi 在自动重试或超限压缩前移出的失败回答，折叠成一行灰色的「失败的回答，已移出上下文」，展开后显示错误。没有内容的失败回答仍不占一行。运行期间收到的编辑，其目标在页面中仍是 live id；reducer 设置 `rereadAfterRun`，store 在 `agent_settled` 后重新读取最新一页。读取期间条目有变化时放弃这次结果，在下一次运行结束后再读。
 
+用户消息或回复可以从模型上下文中删除（ADR-037）。页脚的「删除」打开确认框，说明消息仍保留在会话文件中、不释放磁盘空间；只有会话就绪且空闲时才提供「删除」，已被压缩进摘要的消息「删除」不可用，并用提示说明原因。store 像「从这里分叉」一样把 live id 解析成 pi 的条目（`persistedEntryId`，按角色和时间戳匹配），调用 `Agent.DeleteMessages`，再按 pi 的 leaf 读取最新一页。Go 发送 `/brandy-agent-delete delete <entryId>`；bridge 在 pi 运行时拒绝，记一条 `brandy-agent-delete` `{ ids }`，用户消息带上整轮，回复带上它的工具结果；在下一个 `turn_end` 返回 pi 自己的 `context_edit` 草稿之前，bridge 在 `context`、`session_before_compact` 和 `session_before_tree` 事件中执行删除。`lib/deleted-messages.ts` 汇总已加载分支上的记录和编辑。`applyMarks` 在增量折叠之后执行，所以删除或压缩不会重新折叠整个历史：它把连续的被删行折叠成一行「已删除 N 条消息」（`kind: "deleted"`），展开后显示这些行，不带操作，并标记已压缩的行；`createRowMarker` 只读取新追加的条目，直到其中出现删除记录、编辑或压缩。整段都仍待生效（没有 pi 的编辑，之后也没有压缩）时提供「撤销」（`Agent.RestoreMessages`，`{ restore }`）。
+
 `SessionTranscript` 使用 TanStack Virtual。它渲染可见区域和 overscan，测量动态行，并在读者停留在底部时固定视口。
 
 思考行把助手消息的 `durationMs` 显示为近似时长；pi 没有单独的思考计时。伴随工具调用的中间文本折叠到该段思考行中，最后的回答单独显示。每条消息的页脚显示本地时间；助手的模型、token、费用和耗时信息在悬停或焦点位于消息内时显示。提前停止的运行会显示停止原因。
@@ -134,7 +136,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 压缩后，直到下一次回答前，pi 报告的 `contextUsage.tokens` 和 `percent` 为 null。reducer 在成功的 `compaction_end` 时丢弃旧用量，上下文按钮显示「?」和「上下文已压缩，下一次回答后才能得知用量」，而不是 0% 或旧百分比。
 - 点击上下文百分比打开面板，显示精确的已用/总 token 数，以及按系统提示词、工具、技能、项目上下文和消息估算的拆分、可用空间和「压缩上下文」操作。`sessions.Read` 从系统消息补丁和最近的压缩快照重建当前系统提示词；分类值使用 pi 的字符估算，并标注为估算。伙伴对话中，页面用 `sessions.Read` 返回的分段估算减去该伙伴屏蔽的段（`lib/companion-hide.ts`）。
 
-测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`frontend/src/components/SessionErrorBanner.test.ts`、`frontend/src/lib/compaction-notices.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`；`TestContextOverflowRealPi` 检查 pi 的超限恢复事件及其写入的 `context_edit`。
+测试：`frontend/src/store/chat.test.ts`、`frontend/src/store/session-reducer.test.ts`、`frontend/src/components/QueuedMessages.test.ts`、`frontend/src/components/SessionErrorBanner.test.ts`、`frontend/src/lib/compaction-notices.test.ts`、`internal/agent/manager_test.go`、`internal/files/files_test.go`、`internal/sessions/sessions_test.go`；`TestContextOverflowRealPi` 检查 pi 的超限恢复事件及其写入的 `context_edit`。删除消息：`frontend/src/lib/transcript.test.ts`、`frontend/src/components/DeletedMessages.test.ts`、`internal/bridge/bridge.test.ts`、`internal/sessions/sessions_test.go`；`TestDeleteMessagesRealPi` 针对 pi 检查请求、压缩、编辑、撤销和分支范围。
 
 ## 项目信任
 

@@ -114,6 +114,23 @@ A fork keeps the content before the user message. Messages after the fork point 
 
 If you fork from a message you just sent and pi has not saved it yet, brandy shows "This message is not saved yet. Try again in a moment." and does not fork. If pi refuses a fork, brandy shows the error and the current session stays open.
 
+## Delete messages
+
+Delete a message to stop sending it to the model, for example a wrong instruction, a long paste, or a reply that went off track.
+
+1. Move the mouse over a message.
+2. Click Delete.
+3. Confirm.
+
+Deleting your message also deletes the replies to it, up to your next message, with their tool calls. Deleting a reply also deletes the results of its tool calls. The deleted messages fold into one "N messages deleted" line; open it to read them.
+
+Until you send the next message, Undo on that line brings the messages back. After that the deletion is permanent.
+
+- Delete is available only while pi is not running.
+- A message that a compaction summarized cannot be deleted: the summary already holds it.
+- The messages stay in the session file, so deleting frees no disk space.
+- The deletion belongs to the branch. Moving back before it in the session tree, or forking from an earlier message, sends the messages again.
+
 ## Clone a branch
 
 Clone copies the current active branch.

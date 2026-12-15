@@ -1616,3 +1616,83 @@ drift, and the page would still miss what pi misses); resend the last
 prompt after a compaction (duplicates the user message); keep the error
 until the next run (the bug); keep live ids and resolve the edit's target
 through `get_entries` (reads every entry of the session for each edit).
+
+## ADR-037 — Delete messages through the bridge, then through pi's context_edit
+
+**Context.** Users want to delete a user message or a reply so that the
+model no longer sees it (#300). pi expresses this with a `context_edit`
+entry (`replacement: null`) that its projection, compaction, and branch
+summaries honor, but pi 1.6 to 1.8 offer no way to append one on demand:
+the extension context's `sessionManager` is read-only, and RPC has no such
+command. Extensions can return `context_edit` drafts only from the
+`turn_end` and `agent_before_settle` boundaries. brandy never writes the
+session file (ADR-005). A tool result without its call, or a call without
+its result, fails the next provider request; pi removes a failed reply
+together with all of its tool results for that reason.
+
+**Decision.** The bridge command `/brandy-agent-delete delete <entryId>`
+(Go: `Agent.DeleteMessages`) records a deletion as a bridge custom entry
+`brandy-agent-delete` `{ ids }` with `pi.appendEntry`, only while pi is idle.
+The bridge computes the span from the branch: a user message takes its
+whole turn (every model-visible entry up to the next user message, `!`
+command, or branch summary), and an assistant message takes the tool
+results of its calls. A user message cannot be deleted without its replies:
+replies that answer nothing confuse the model, and the turn would no longer
+start with a user message. Only entries in pi's current projection can be
+deleted; a message a compaction summarized cannot be, and the page disables
+Delete with an explanation.
+
+Until pi holds its own edit, the bridge applies a pending deletion itself:
+`context` removes the deleted messages from each request,
+`session_before_compact` removes them from the messages pi summarizes, and
+`session_before_tree` removes the entries from a branch summary (the last
+two change the arrays of the event's preparation in place; pi reads them
+after the handlers). At the next `turn_end`, or `agent_before_settle` for a
+run without a turn, the bridge returns one `context_edit` draft per pending
+entry; from then on pi's own projection leaves them out.
+
+The request's messages are clones of pi's agent state, which pi rebuilds
+from the session projection, and carry no entry id. The bridge matches them
+to entries through `ctx.sessionManager.buildSessionProjection()`: a message
+is identified by role, timestamp, and call id (pi stamps user, assistant,
+and tool result messages once and saves that object), or for a custom
+message, whose projection gets a new timestamp, by type, content, and
+details. The n-th request message with a key is the n-th projected message
+with that key. When another extension changed the count of a key that a
+deleted and a kept entry share, the bridge drops every message with the key
+and notifies once: a deleted message is never sent. It then drops a tool
+result whose call went with a deleted message.
+
+Undo is `/brandy-agent-delete restore <entryId>…` (`Agent.RestoreMessages`),
+a `{ restore }` record that cancels whole deletion records. It is allowed
+only while the deletion is pending: no native edit of its entries, no
+compaction after it, and its entries still in the projection. After pi
+applies the deletion, restoring would need a `context_edit` with the
+original content, which would mark the row "Edited in context" and could
+only be written at the next boundary; the page instead says the deletion is
+permanent once the next message is sent. Records and pi's edits are
+branch-local: tree navigation to an entry before the deletion, or a fork
+from before it, shows and sends the messages again, as for pi's own edits.
+`sessions.Read` passes the records like other custom entries; the page folds
+each run of deleted rows into one "N messages deleted" row that opens to the
+rows and offers Undo while it is pending. The judge, title, and plan
+approval read the branch without removed entries.
+
+**Consequences.** Deleted messages stay in the session file, so deletion
+frees no disk space, and usage statistics keep their tokens. The next
+request no longer matches the cached prompt prefix. Between the deletion
+and the next turn end, pi's own reads of the branch, such as `export_html`
+or another extension's model call, still see the messages; the compaction
+and tree-summary filters depend on pi reading the preparation arrays after
+`session_before_*`, which `TestDeleteMessagesRealPi` checks against the
+pinned pi versions together with the request filter, pairing, the native
+edits, undo, and branch scope. File operations that a deleted message read
+or wrote can still appear in a compaction's file list. The bridge requires
+`ctx.sessionManager.buildSessionProjection` and `ctx.isIdle` (ADR-030).
+
+**Alternatives.** Rewrite the JSONL (ADR-005); delete only up to the
+branch point with tree navigation (cannot remove one message in the
+middle); keep the deletion bridge-only (pi's compaction and summaries would
+not honor it, and every other reader would need the bridge's rules); allow
+deleting a user message alone (consecutive replies with no question); wait
+for an upstream on-demand `context_edit` API (not offered by pi 1.8).

@@ -21,10 +21,12 @@ import {
   userEnd,
 } from "./test-transcript";
 import {
+  applyMarks,
   buildTranscript,
   createTranscriptFolder,
   foldEntries,
   liveItem,
+  rowMarks,
   type ChatItem,
   type FoldedEntries,
   type ToolRunView,
@@ -116,7 +118,8 @@ const cases: Case[] = [
 /** The App's composition: folded settled rows plus the live tail. */
 function compose(folded: FoldedEntries, s: ChatSession): ChatItem[] {
   const tail = liveItem(s.live, folded.results, s.runs, folded.approvals);
-  return tail ? [...folded.items, tail] : folded.items;
+  const rows = applyMarks(folded.items, rowMarks(s.entries));
+  return tail ? [...rows, tail] : rows;
 }
 
 describe("createTranscriptFolder on a 2,000-entry history", () => {

@@ -262,6 +262,18 @@ export const api = {
     if (!insideShell) return;
     await Agent.navigateTree(id, entryId, summarize);
   },
+  /** Deletes a message from the model context through the bridge (ADR-037). */
+  async deleteMessages(id: string, entryId: string): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockDeleteMessages(id, entryId);
+    if (!insideShell) return;
+    await Agent.deleteMessages(id, entryId);
+  },
+  /** Undoes the deletions holding `entryIds` while pi has not applied them. */
+  async restoreMessages(id: string, entryIds: string[]): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockRestoreMessages(id, entryIds);
+    if (!insideShell) return;
+    await Agent.restoreMessages(id, entryIds);
+  },
   async setName(id: string, name: string): Promise<void> {
     if (!insideShell) {
       if (MOCK) (await loadMock()).mockNamed(id, name);

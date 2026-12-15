@@ -7,11 +7,16 @@ import {
   buildTranscript,
   createTranscriptFolder,
   foldEntries,
+  applyMarks,
+  createRowMarker,
+  rowMarks,
   liveItem,
   toolTarget,
+  type ChatItem,
   type LiveAssistant,
   type ToolRunView,
 } from "./transcript";
+import { countingEntries } from "./test-transcript";
 
 function entry(id: string, message: AgentMessage): Entry {
   return { id, type: "message", role: (message as { role: string }).role, message };
@@ -367,5 +372,131 @@ describe("context edits", () => {
     folder.fold(history, {});
     const next = [...history, edit("e1", "a")];
     expect(folder.fold(next, {}).items).toEqual(foldEntries(next).items);
+  });
+});
+
+describe("deleted messages", () => {
+  const user = (id: string, text: string) => entry(id, { role: "user", content: text });
+  const reply = (id: string, text: string) =>
+    entry(id, { role: "assistant", content: [{ type: "text", text }] });
+  const record = (id: string, data: unknown): Entry => ({
+    id,
+    type: "custom",
+    customType: "brandy-agent-delete",
+    data,
+  });
+  const edit = (id: string, targetId: string): Entry => ({
+    id,
+    type: "context_edit",
+    targetId,
+    replacement: null,
+  });
+  const base = () => [
+    user("u1", "one"),
+    reply("a1", "first"),
+    user("u2", "two"),
+    reply("a2", "second"),
+  ];
+
+  it("folds a deleted turn into one row that can be undone until pi applies it", () => {
+    const items = buildTranscript([...base(), record("d1", { ids: ["u1", "a1"] })], null);
+    expect(items.map((item) => item.kind)).toEqual(["deleted", "user", "assistant"]);
+    const group = items[0]!;
+    expect(group.kind === "deleted" && group.state).toBe("pending");
+    expect(group.kind === "deleted" && group.rows.map((row) => row.id)).toEqual(["u1", "a1"]);
+
+    const applied = buildTranscript(
+      [...base(), record("d1", { ids: ["u1", "a1"] }), edit("e1", "u1"), edit("e2", "a1")],
+      null,
+    );
+    expect(applied[0]!.kind === "deleted" && applied[0]!.state).toBe("permanent");
+  });
+
+  it("restores whole records and treats a later compaction as permanent", () => {
+    const undone = buildTranscript(
+      [...base(), record("d1", { ids: ["u2", "a2"] }), record("d2", { restore: ["a2"] })],
+      null,
+    );
+    expect(undone.map((item) => item.kind)).toEqual(["user", "assistant", "user", "assistant"]);
+    const compacted = buildTranscript(
+      [
+        ...base(),
+        record("d1", { ids: ["a1"] }),
+        { id: "c", type: "compaction", summary: "s", firstKeptEntryId: "a1" },
+      ],
+      null,
+    );
+    const group = compacted.find((item) => item.kind === "deleted");
+    expect(group?.kind === "deleted" && group.state).toBe("permanent");
+  });
+
+  it("marks rows a compaction summarized", () => {
+    const items = buildTranscript(
+      [...base(), { id: "c", type: "compaction", summary: "s", firstKeptEntryId: "u2" }],
+      null,
+    );
+    expect(
+      items.flatMap((item) =>
+        item.kind === "user" || item.kind === "assistant"
+          ? [[item.id, Boolean(item.compacted)]]
+          : [],
+      ),
+    ).toEqual([
+      ["u1", true],
+      ["a1", true],
+      ["u2", false],
+      ["a2", false],
+    ]);
+    // The kept entry is on an earlier page: everything loaded is kept.
+    const kept = buildTranscript(
+      [...base(), { id: "c", type: "compaction", summary: "s", firstKeptEntryId: "older" }],
+      null,
+    );
+    expect(kept.some((item) => "compacted" in item && item.compacted)).toBe(false);
+  });
+
+  it("reads only appended entries until one changes the marks", () => {
+    const mark = createRowMarker();
+    const entries = base();
+    const first = mark(entries);
+    const grown = [...entries, user("u3", "three")];
+    const counted = countingEntries(grown);
+    expect(mark(counted.entries)).toBe(first);
+    expect(counted.reads()).toBeLessThanOrEqual(2);
+    const deleted = [...grown, record("d1", { ids: ["a2"] })];
+    expect(mark(deleted)).toEqual(rowMarks(deleted));
+    expect(mark(deleted).deleted.get("a2")).toBe("pending");
+    const compacted: Entry[] = [
+      ...deleted,
+      { id: "c", type: "compaction", summary: "s", firstKeptEntryId: "u2" },
+    ];
+    expect(mark(compacted).deleted.get("a2")).toBe("permanent");
+    expect([...mark(compacted).compacted]).toEqual(["u1", "a1"]);
+  });
+
+  it("keeps the objects of groups and compacted rows while their rows are unchanged", () => {
+    const entries: Entry[] = [
+      ...base(),
+      record("d1", { ids: ["u2"] }),
+      { id: "c", type: "compaction", summary: "s", firstKeptEntryId: "u2" },
+    ];
+    const { items } = foldEntries(entries);
+    const marks = rowMarks(entries);
+    const copies = new WeakMap<ChatItem, ChatItem>();
+    const first = applyMarks(items, marks, [], copies);
+    expect(first.map((item) => item.kind)).toEqual([
+      "user",
+      "assistant",
+      "deleted",
+      "assistant",
+      "compaction",
+    ]);
+    expect(first[0]!.kind === "user" && first[0]!.compacted).toBe(true);
+    const again = applyMarks(items, marks, first, copies);
+    expect(again.every((item, i) => item === first[i])).toBe(true);
+    // A fresh fold has new rows, so the marked objects are new too.
+    const refolded = applyMarks(foldEntries(entries).items, marks, first, copies);
+    expect(refolded[0]).not.toBe(first[0]);
+    expect(refolded[2]).not.toBe(first[2]);
   });
 });

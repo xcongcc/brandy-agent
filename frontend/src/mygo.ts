@@ -999,6 +999,13 @@ export const Agent = {
   close: bind<[string], void>("Agent.Close", (id: string) => [id]),
   /** Compact compacts the context manually. */
   compact: bind<[string], unknown>("Agent.Compact", (id: string) => [id]),
+  /**
+   * DeleteMessages removes a message from the model context through the bridge
+   * (ADR-037): a user message with its whole turn, an assistant message with
+   * its tool results. The bridge refuses while a run is active and reports a
+   * refusal as a notification; the session file keeps the messages.
+   */
+  deleteMessages: bind<[string, string], void>("Agent.DeleteMessages", (id: string, entryID: string) => [id, entryID]),
   /** Fork creates a new independent session from an earlier user message. */
   fork: bind<[string, string], SessionInfo>("Agent.Fork", (id: string, entryID: string) => [id, entryID]),
   /** GetCommands returns pi's extension commands, prompt templates, and skills. */
@@ -1027,6 +1034,11 @@ export const Agent = {
    * be answered.
    */
   respondUI: bind<[string, UIResponse], void>("Agent.RespondUI", (sessionID: string, resp: UIResponse) => [sessionID, resp]),
+  /**
+   * RestoreMessages undoes the deletions that hold entryIDs, which the bridge
+   * allows only until pi has applied them.
+   */
+  restoreMessages: bind<[string, string[]], void>("Agent.RestoreMessages", (id: string, entryIDs: string[]) => [id, entryIDs]),
   /** SetAutoCompaction turns automatic context compaction on or off. */
   setAutoCompaction: bind<[string, boolean], void>("Agent.SetAutoCompaction", (id: string, enabled: boolean) => [id, enabled]),
   /** SetModel switches the session model. */

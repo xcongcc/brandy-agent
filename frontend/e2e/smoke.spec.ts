@@ -205,6 +205,41 @@ test("shows an overflow recovery, its failure, and compacting from the banner", 
   ).toHaveText("?");
 });
 
+test("deletes a turn after confirming, folds it, and undoes it", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+  const question = main.getByText("The cache invalidation is wrong when a file is renamed.");
+  await question.hover();
+  await main.getByRole("button", { name: "Delete message" }).last().click();
+  const dialog = page.getByRole("dialog", { name: "Delete this message and its replies?" });
+  await expect(dialog).toContainText("this frees no disk space");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  // The turn folds into one row; the row it came from is gone, so focus is
+  // in the composer.
+  const deleted = main.locator("[data-deleted-messages]");
+  await expect(deleted).toHaveCount(1);
+  await expect(deleted).toContainText("5 messages deleted");
+  await expect(question).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  await deleted.getByRole("button", { name: "5 messages deleted" }).click();
+  await expect(deleted.locator("[data-deleted-rows]")).toContainText(
+    "The cache invalidation is wrong when a file is renamed.",
+  );
+  // Deleted messages cannot be forked from or deleted again.
+  await expect(deleted.getByRole("button", { name: "Fork from here" })).toHaveCount(0);
+  await expect(deleted.getByRole("button", { name: "Delete message" })).toHaveCount(0);
+
+  await deleted.getByRole("button", { name: "Undo deleting these messages" }).click();
+  await expect(deleted).toHaveCount(0);
+  await expect(question).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+});
+
 test("keeps a failed send as a draft and sends it once on retry", async ({ page }) => {
   const draft = "Check the preview send failure path";
   const failure = "Injected preview prompt rejection";

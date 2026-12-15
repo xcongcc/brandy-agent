@@ -2,8 +2,8 @@
  * brandy's bridge into pi's RPC mode.
  *
  * Loaded with `-e` for every session. It only fills gaps in the RPC protocol:
- * session-tree navigation, companions, plan mode, approvals, and generated
- * session titles. It never
+ * session-tree navigation, companions, plan mode, approvals, generated
+ * session titles, and deleting messages from the model context. It never
  * registers a generic tool or command name that can collide with a user
  * extension. All commands are namespaced `brandy-agent-*`.
  *
@@ -92,6 +92,8 @@ export function missingApis(pi: any, ctx: any): string[] {
     ["ctx.sessionManager.getBranch", ctx?.sessionManager?.getBranch],
     ["ctx.sessionManager.getSessionFile", ctx?.sessionManager?.getSessionFile],
     ["ctx.sessionManager.getSessionId", ctx?.sessionManager?.getSessionId],
+    ["ctx.sessionManager.buildSessionProjection", ctx?.sessionManager?.buildSessionProjection],
+    ["ctx.isIdle", ctx?.isIdle],
   ];
   return apis.filter(([, fn]) => typeof fn !== "function").map(([name]) => name);
 }
@@ -4649,6 +4651,286 @@ function readSmall(path: string): Buffer | undefined {
   }
 }
 
+// Deleting messages (ADR-037).
+//
+// pi has no on-demand way to append a context_edit, so a deletion is first a
+// bridge custom entry (DELETE_KEY) on the branch. Until pi holds a native
+// edit for every deleted entry, the bridge keeps the deleted messages out of
+// each model request (`context`), out of a compaction summary
+// (`session_before_compact`), and out of a tree summary
+// (`session_before_tree`). At the next turn_end, or agent_before_settle when a
+// run has no turn, it returns one `context_edit` draft with replacement null
+// per deleted entry, so pi's own projection, compaction, and summaries drop
+// them from then on. Undo is possible only before that.
+
+/**
+ * Custom entry and command for deleting messages. Entry data is either
+ * `{ ids }`, the entries one deletion removed, or `{ restore }`, entries an
+ * undo put back. Both are branch-local, like pi's context_edit.
+ */
+export const DELETE_KEY = "brandy-agent-delete";
+
+/** Notices of the delete command; the page translates them. */
+export const DELETE_NOTICES = {
+  busy: "Wait for the current run to finish before deleting messages.",
+  missing: "This message is not on the current branch.",
+  kind: "Only your messages and pi's replies can be deleted.",
+  compacted: "This message is part of a compaction summary and can no longer be deleted.",
+  deleted: "This message is already removed from the model context.",
+  permanent: "This deletion can no longer be undone.",
+  ambiguous:
+    "A deleted message could not be told apart from another message, so both were left out of the request.",
+  usage: "Usage: /brandy-agent-delete delete <entry-id> | restore <entry-id>...",
+} as const;
+
+const DELETE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function stringIds(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** One deletion still in effect on the branch: its marker's index and entry ids. */
+export type DeletionRecord = { at: number; ids: string[] };
+
+/**
+ * The deletions in effect on `branch`, oldest first. An undo removes whole
+ * records, so each record either stands complete or is gone.
+ */
+export function deletionRecords(branch: readonly any[]): DeletionRecord[] {
+  let records: DeletionRecord[] = [];
+  branch.forEach((entry, at) => {
+    if (entry?.type !== "custom" || entry.customType !== DELETE_KEY) return;
+    const ids = stringIds(entry.data?.ids);
+    if (ids.length > 0) records.push({ at, ids });
+    const restore = new Set(stringIds(entry.data?.restore));
+    if (restore.size > 0) records = records.filter((r) => !r.ids.some((id) => restore.has(id)));
+  });
+  return records;
+}
+
+/** Entry ids the user deleted on `branch` and did not restore. */
+export function deletedIds(branch: readonly any[]): Set<string> {
+  return new Set(deletionRecords(branch).flatMap((record) => record.ids));
+}
+
+/** Targets whose latest context_edit on `branch` removes them, as pi's projection reads it. */
+export function contextRemovedIds(branch: readonly any[]): Set<string> {
+  const removed = new Set<string>();
+  for (const entry of branch) {
+    if (entry?.type !== "context_edit" || typeof entry.targetId !== "string") continue;
+    if (entry.replacement === null) removed.add(entry.targetId);
+    else removed.delete(entry.targetId);
+  }
+  return removed;
+}
+
+/** Deleted entries that pi does not yet leave out on its own. */
+export function pendingDeletions(branch: readonly any[]): Set<string> {
+  const native = contextRemovedIds(branch);
+  const pending = new Set<string>();
+  for (const id of deletedIds(branch)) if (!native.has(id)) pending.add(id);
+  return pending;
+}
+
+/** The branch without the entries that are removed from model context. */
+export function visibleBranch(branch: readonly any[]): any[] {
+  const removed = deletedIds(branch);
+  for (const id of contextRemovedIds(branch)) removed.add(id);
+  return removed.size === 0 ? [...branch] : branch.filter((entry) => !removed.has(entry?.id));
+}
+
+const roleOf = (entry: any): string | undefined =>
+  entry?.type === "message" ? entry.message?.role : undefined;
+
+/** Entries pi's appendContextEdit accepts as a target. */
+function editable(entry: any): boolean {
+  const role = roleOf(entry);
+  return (
+    entry?.type === "custom_message" ||
+    role === "user" ||
+    role === "assistant" ||
+    role === "toolResult"
+  );
+}
+
+function toolCallIds(entry: any): string[] {
+  const content = entry?.message?.content;
+  if (roleOf(entry) !== "assistant" || !Array.isArray(content)) return [];
+  return content
+    .filter((block: any) => block?.type === "toolCall" && typeof block.id === "string")
+    .map((block: any) => block.id);
+}
+
+/**
+ * The entries one deletion of `targetId` removes, or the reason it cannot.
+ * `inContext` holds the entries pi's projection still sends to the model;
+ * anything else was compacted into a summary or removed already.
+ *
+ * - A user message takes its whole turn: every model-visible entry up to the
+ *   next user message, `!` command, or branch summary. A turn whose user
+ *   message is gone would leave its replies answering nothing.
+ * - An assistant message takes the tool results of its calls, as pi does when
+ *   it removes a failed reply; an unpaired result fails the next request.
+ */
+export function deletionSpan(
+  branch: readonly any[],
+  targetId: string,
+  inContext: ReadonlySet<string>,
+): { ids: string[] } | { error: string } {
+  const at = branch.findIndex((entry) => entry?.id === targetId);
+  if (at < 0) return { error: DELETE_NOTICES.missing };
+  const target = branch[at];
+  const role = roleOf(target);
+  if (role !== "user" && role !== "assistant") return { error: DELETE_NOTICES.kind };
+  const removed = deletedIds(branch);
+  for (const id of contextRemovedIds(branch)) removed.add(id);
+  if (removed.has(targetId)) return { error: DELETE_NOTICES.deleted };
+  if (!inContext.has(targetId)) return { error: DELETE_NOTICES.compacted };
+  const take = new Set<string>([targetId]);
+  const calls = new Set(toolCallIds(target));
+  if (role === "user") {
+    for (const entry of branch.slice(at + 1)) {
+      const next = roleOf(entry);
+      if (next === "user" || next === "bashExecution" || entry?.type === "branch_summary") break;
+      if (!editable(entry) || removed.has(entry.id) || !inContext.has(entry.id)) continue;
+      take.add(entry.id);
+      for (const id of toolCallIds(entry)) calls.add(id);
+    }
+  }
+  // Results can only follow their call; take each one wherever it is.
+  for (const entry of branch.slice(at + 1)) {
+    if (roleOf(entry) === "toolResult" && calls.has(entry.message?.toolCallId)) {
+      if (!removed.has(entry.id)) take.add(entry.id);
+    }
+  }
+  return { ids: branch.filter((entry) => take.has(entry?.id)).map((entry) => entry.id) };
+}
+
+/**
+ * The deletion records to undo for `ids`, or the reason they cannot be
+ * undone. An undo is possible while pi holds no native edit of the record,
+ * no compaction followed it, and its entries are still in model context.
+ */
+export function restoreSpan(
+  branch: readonly any[],
+  ids: readonly string[],
+  inContext: ReadonlySet<string>,
+): { ids: string[] } | { error: string } {
+  const wanted = new Set(ids);
+  const records = deletionRecords(branch).filter((r) => r.ids.some((id) => wanted.has(id)));
+  if (records.length === 0) return { error: DELETE_NOTICES.missing };
+  const native = contextRemovedIds(branch);
+  for (const record of records) {
+    const compacted = branch.slice(record.at + 1).some((entry) => entry?.type === "compaction");
+    if (compacted || record.ids.some((id) => native.has(id) || !inContext.has(id))) {
+      return { error: DELETE_NOTICES.permanent };
+    }
+  }
+  return { ids: records.flatMap((record) => record.ids) };
+}
+
+/**
+ * Identifies a model-visible message across pi's copies of it: the request's
+ * messages are clones of the agent state, which pi rebuilds from the session
+ * projection. pi stamps user, assistant, and tool result messages when it
+ * creates them and saves that object, so role, timestamp, and call id carry
+ * over. A custom message gets a new timestamp when pi projects its entry, so
+ * its type, content, and details identify it instead.
+ */
+export function messageKey(message: any): string {
+  if (message?.role === "custom") {
+    return `custom\u0000${message.customType}\u0000${JSON.stringify(message.content ?? null)}\u0000${JSON.stringify(message.details ?? null)}`;
+  }
+  const call = message?.role === "toolResult" ? String(message.toolCallId) : "";
+  return `${message?.role}\u0000${message?.timestamp}\u0000${call}`;
+}
+
+/** The entry ids of pi's projected messages, in projection order. */
+export type ProjectedMessages = { id: string; messages: readonly any[] }[];
+
+export function projectedMessages(ctx: any): ProjectedMessages {
+  const projection = ctx?.sessionManager?.buildSessionProjection?.();
+  const entries = Array.isArray(projection?.entries) ? projection.entries : [];
+  return entries
+    .filter((entry: any) => typeof entry?.sourceEntry?.id === "string")
+    .map((entry: any) => ({
+      id: entry.sourceEntry.id,
+      messages: Array.isArray(entry.messages) ? entry.messages : [],
+    }));
+}
+
+/**
+ * `messages` without the messages of `removed` entries. The n-th message with
+ * a key is the n-th projected message with that key: both lists come from the
+ * same projection in the same order. When the counts differ (another
+ * extension added or dropped a copy) and the key is shared by a removed and a
+ * kept entry, the mapping is unknown and every message with that key goes,
+ * so a deleted message is never sent; `ambiguous` reports it. A tool result
+ * whose call went with a removed message goes too, so no result is unpaired.
+ */
+export function withoutRemoved(
+  messages: readonly any[],
+  projected: ProjectedMessages,
+  removed: ReadonlySet<string>,
+): { messages: any[]; changed: boolean; ambiguous: boolean } {
+  const owners = new Map<string, string[]>();
+  for (const entry of projected) {
+    for (const message of entry.messages) {
+      const key = messageKey(message);
+      const list = owners.get(key);
+      if (list) list.push(entry.id);
+      else owners.set(key, [entry.id]);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const message of messages) {
+    const key = messageKey(message);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  const droppedCalls = new Set<string>();
+  let ambiguous = false;
+  let kept = messages.filter((message) => {
+    const key = messageKey(message);
+    const rank = seen.get(key) ?? 0;
+    seen.set(key, rank + 1);
+    const list = owners.get(key);
+    if (!list || !list.some((id) => removed.has(id))) return true;
+    let drop: boolean;
+    if (counts.get(key) === list.length) drop = removed.has(list[rank]!);
+    else if (list.every((id) => removed.has(id))) drop = true;
+    else {
+      drop = true;
+      ambiguous = true;
+    }
+    if (drop && message?.role === "assistant" && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block?.type === "toolCall" && typeof block.id === "string") droppedCalls.add(block.id);
+      }
+    }
+    return !drop;
+  });
+  if (droppedCalls.size > 0) {
+    const calls = new Set<string>();
+    for (const message of kept) {
+      if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+      for (const block of message.content) if (block?.type === "toolCall") calls.add(block.id);
+    }
+    kept = kept.filter(
+      (message) =>
+        message?.role !== "toolResult" ||
+        !droppedCalls.has(message.toolCallId) ||
+        calls.has(message.toolCallId),
+    );
+  }
+  return { messages: kept, changed: kept.length !== messages.length, ambiguous };
+}
+
+/** Replaces the contents of `list` in place; pi reads the same array after the handler. */
+function replaceInPlace(list: any[], next: any[]) {
+  list.splice(0, list.length, ...next);
+}
+
 /** Test seams; pi loads the default export, which uses the host values. */
 export type BridgeOptions = {
   path?: PathApi;
@@ -4708,7 +4990,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // there until every handler returns. Failures stay silent and the first
   // message remains the title.
   const startTitle = (ctx: any) => {
-    const input = titleInput(ctx.sessionManager?.getBranch?.() ?? []);
+    const input = titleInput(visibleBranch(ctx.sessionManager?.getBranch?.() ?? []));
     if (!input) return;
     titleState = "done";
     const abort = new AbortController();
@@ -4774,7 +5056,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       risks,
       workspace,
       os: options.platform ?? process.platform,
-      userMessage: lastUserText(ctx.sessionManager?.getBranch?.() ?? []),
+      userMessage: lastUserText(visibleBranch(ctx.sessionManager?.getBranch?.() ?? [])),
     });
     if (user === undefined) return { kind: "ask", note: { status: "too_long" } };
     const shared = judging.get(key);
@@ -4851,7 +5133,7 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   // approve command checks the same function, so the card and the command
   // agree on which reply is the plan.
   const planCandidate = (ctx: any) =>
-    plan ? planReply(ctx.sessionManager?.getBranch?.() ?? []) : undefined;
+    plan ? planReply(visibleBranch(ctx.sessionManager?.getBranch?.() ?? [])) : undefined;
 
   // Recomputed on agent_end, session_start, session_tree, and the plan
   // command, and cleared when a run starts. An entry added without one of
@@ -4962,6 +5244,120 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
         await ctx.modelRegistry.refresh({ allowNetwork: false });
       }
     },
+  });
+
+  // `delete <entryId>` removes the message's span from model context;
+  // `restore <entryId>...` undoes the deletions that hold those entries.
+  // Both refuse while a run is active: the turn's entries are still changing.
+  pi.registerCommand(DELETE_KEY, {
+    description: "Internal: delete messages from the model context, or undo it (used by brandy)",
+    handler: async (args: string, ctx: any) => {
+      const [verb = "", ...ids] = args.trim().split(/\s+/);
+      if ((verb !== "delete" && verb !== "restore") || ids.length === 0) {
+        ctx.ui.notify(DELETE_NOTICES.usage, "error");
+        return;
+      }
+      if (ids.some((id) => !DELETE_ID.test(id)) || (verb === "delete" && ids.length !== 1)) {
+        ctx.ui.notify(DELETE_NOTICES.usage, "error");
+        return;
+      }
+      if (!ctx.isIdle()) {
+        ctx.ui.notify(DELETE_NOTICES.busy, "error");
+        return;
+      }
+      const branch = ctx.sessionManager.getBranch();
+      const inContext = new Set(
+        projectedMessages(ctx)
+          .filter((entry) => entry.messages.length > 0)
+          .map((entry) => entry.id),
+      );
+      const span =
+        verb === "delete"
+          ? deletionSpan(branch, ids[0]!, inContext)
+          : restoreSpan(branch, ids, inContext);
+      if ("error" in span) {
+        ctx.ui.notify(span.error, "error");
+        return;
+      }
+      pi.appendEntry(DELETE_KEY, verb === "delete" ? { ids: span.ids } : { restore: span.ids });
+      // The plan reply the user can approve may have been deleted or restored.
+      publishCandidate(ctx, planCandidate(ctx));
+    },
+  });
+
+  // Deletions pi does not yet apply on its own; see deletionSpan.
+  const pendingOn = (ctx: any) => pendingDeletions(ctx.sessionManager?.getBranch?.() ?? []);
+  let warnedAmbiguous = false;
+  const filterRemoved = (messages: any[], ctx: any, pending: Set<string>) => {
+    const result = withoutRemoved(messages, projectedMessages(ctx), pending);
+    if (result.ambiguous && !warnedAmbiguous) {
+      warnedAmbiguous = true;
+      ctx.ui.notify(DELETE_NOTICES.ambiguous, "warning");
+    }
+    return result;
+  };
+
+  pi.on("context", (event: any, ctx: any) => {
+    counted("context", ctx);
+    const pending = pendingOn(ctx);
+    if (pending.size === 0 || !Array.isArray(event?.messages)) return;
+    const result = filterRemoved(event.messages, ctx, pending);
+    return result.changed ? { messages: result.messages } : undefined;
+  });
+
+  // pi summarizes the arrays of the event's preparation after the handlers
+  // return; a compaction must not carry deleted text into its summary.
+  pi.on("session_before_compact", (event: any, ctx: any) => {
+    counted("session_before_compact", ctx);
+    const pending = pendingOn(ctx);
+    const preparation = event?.preparation;
+    if (pending.size === 0 || !preparation) return;
+    for (const key of ["messagesToSummarize", "turnPrefixMessages"]) {
+      const list = preparation[key];
+      if (Array.isArray(list)) replaceInPlace(list, filterRemoved(list, ctx, pending).messages);
+    }
+  });
+
+  // The same for the summary of the branch a tree navigation leaves; pi
+  // already honors native edits there.
+  pi.on("session_before_tree", (event: any, ctx: any) => {
+    counted("session_before_tree", ctx);
+    const pending = pendingOn(ctx);
+    const list = event?.preparation?.entriesToSummarize;
+    if (pending.size === 0 || !Array.isArray(list)) return;
+    replaceInPlace(
+      list,
+      list.filter((entry: any) => !pending.has(entry?.id)),
+    );
+  });
+
+  // pi accepts context_edit drafts only at these boundaries. After the
+  // commit pi's projection leaves the entries out, and the deletion is
+  // permanent.
+  const commitDeletions = (event: any, ctx: any) => {
+    const branch = ctx.sessionManager?.getBranch?.() ?? [];
+    const pending = pendingDeletions(branch);
+    if (pending.size === 0) return;
+    const drafted = new Set(
+      (Array.isArray(event?.entries) ? event.entries : [])
+        .filter((draft: any) => draft?.type === "context_edit")
+        .map((draft: any) => draft.targetId),
+    );
+    const drafts = branch
+      .filter((entry: any) => pending.has(entry?.id) && !drafted.has(entry.id))
+      .map((entry: any) => ({ type: "context_edit", targetId: entry.id, replacement: null }));
+    if (drafts.length === 0) return;
+    return { entries: [...(Array.isArray(event?.entries) ? event.entries : []), ...drafts] };
+  };
+
+  pi.on("turn_end", (event: any, ctx: any) => {
+    counted("turn_end", ctx);
+    return commitDeletions(event, ctx);
+  });
+
+  pi.on("agent_before_settle", (event: any, ctx: any) => {
+    counted("agent_before_settle", ctx);
+    return commitDeletions(event, ctx);
   });
 
   pi.on("session_start", (event: any, ctx: any) => {

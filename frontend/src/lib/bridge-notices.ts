@@ -1,10 +1,12 @@
 import { t, type MessageKey } from "./i18n";
 
 /**
- * Notices the bundled bridge sends in English (`companionNotice` and the plan
- * command in internal/bridge/bridge.ts), matched exactly and shown in the
- * interface language. Any other notice text is shown as is.
+ * Notices the bundled bridge sends in English (`companionNotice`, the plan
+ * command, and `DELETE_NOTICES` in internal/bridge/bridge.ts), matched exactly
+ * and shown in the interface language. Any other notice text is shown as is.
  */
+const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+
 const NOTICES: [RegExp, MessageKey][] = [
   [/^The plan changed\. Review the latest plan\.$/, "The plan changed. Review the latest plan."],
   [/^Reopen this chat to apply companion (.+)$/s, "Reopen this chat to apply companion {name}"],
@@ -12,6 +14,17 @@ const NOTICES: [RegExp, MessageKey][] = [
     /^Companion (.+) changed; it applies again after the project's trust review$/s,
     "Companion {name} changed; it applies again after the project's trust review",
   ],
+  ...(
+    [
+      "Wait for the current run to finish before deleting messages.",
+      "This message is not on the current branch.",
+      "Only your messages and pi's replies can be deleted.",
+      "This message is part of a compaction summary and can no longer be deleted.",
+      "This message is already removed from the model context.",
+      "This deletion can no longer be undone.",
+      "A deleted message could not be told apart from another message, so both were left out of the request.",
+    ] satisfies MessageKey[]
+  ).map((key): [RegExp, MessageKey] => [exact(key), key]),
 ];
 
 export function localizeNotice(text: string): string {

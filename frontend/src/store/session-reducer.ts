@@ -1,4 +1,5 @@
 import type { ContextBreakdown, Cursor, Entry, Model } from "../mygo";
+import { DELETE_ENTRY } from "../lib/deleted-messages";
 import { APPROVAL_ENTRY } from "../lib/approval";
 import { COMPACTION_ABORTED } from "../lib/compaction-notices";
 import type { PermissionPolicy } from "../lib/types";
@@ -391,7 +392,11 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         };
       }
       // Auto approvals: kept for the tool card badge, never shown as a row.
-      if (entry.type === "custom" && entry.customType === APPROVAL_ENTRY) {
+      // Deletion records fold the rows they name.
+      if (
+        entry.type === "custom" &&
+        (entry.customType === APPROVAL_ENTRY || entry.customType === DELETE_ENTRY)
+      ) {
         if (cur.entries.some((item) => item.id === entry.id)) return cur;
         return { ...cur, entries: [...cur.entries, entry] };
       }

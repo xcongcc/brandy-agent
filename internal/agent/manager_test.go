@@ -478,3 +478,47 @@ func TestRefreshModelsRunsBridgeCommandAndReloads(t *testing.T) {
 		t.Fatalf("RefreshModels without handled disposition = %v; want error", err)
 	}
 }
+
+func TestDeleteMessagesRunsBridgeCommand(t *testing.T) {
+	exe := fakePiProgram(t, pitest.Program{
+		Record: "commands",
+		Rules: []pitest.Rule{
+			pitest.On("prompt", pitest.Reply(`{"disposition":"handled"}`)),
+			pitest.On("get_state", pitest.Reply(`{"sessionId":"d"}`)),
+		},
+	})
+	cwd := t.TempDir()
+	m := newTestManager(t, nil, exe, func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: writeSessionFile(t, cwd), Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := m.DeleteMessages(t.Context(), info.ID, "a1b2c3d4"); err != nil {
+		t.Fatalf("DeleteMessages: %v", err)
+	}
+	if err := m.RestoreMessages(t.Context(), info.ID, []string{"a1b2c3d4", "e5f6"}); err != nil {
+		t.Fatalf("RestoreMessages: %v", err)
+	}
+	// An id the bridge would read as two arguments, or none, never reaches pi.
+	for _, ids := range [][]string{{"a1 b2"}, {""}, {"a/b"}, {}} {
+		if err := m.RestoreMessages(t.Context(), info.ID, ids); err == nil {
+			t.Fatalf("RestoreMessages(%q) = nil; want an error", ids)
+		}
+	}
+	recorded, err := os.ReadFile(filepath.Join(cwd, "commands"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"message":"/brandy-agent-delete delete a1b2c3d4"`,
+		`"message":"/brandy-agent-delete restore a1b2c3d4 e5f6"`,
+	} {
+		if !strings.Contains(string(recorded), want) {
+			t.Fatalf("recorded commands = %q; want %s", recorded, want)
+		}
+	}
+	if strings.Count(string(recorded), "brandy-agent-delete") != 2 {
+		t.Fatalf("recorded commands = %q; want two delete commands", recorded)
+	}
+}

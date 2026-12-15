@@ -64,7 +64,7 @@ bun run test:smoke
 - `components/DialogDockBoundary.test.ts`：无法渲染的审批面板仍可用「取消请求」回复 pi，请求到时仍会超时关闭，回退界面的「取消请求」把焦点还给输入框。
 - `lib/ui-errors.test.ts` 和 `lib/support-report.test.ts`：引号内文本、JSON 片段、路径和 URL 的脱敏（相对路径保留），只保留组件名，重复合并，最多 20 条，以及报告格式。
 - `app/root.test.ts`：根兜底界面显示期间 pi 事件仍进入 store，重试会重新挂载，事件只订阅一次。`app/App.remount.test.ts` 挂载真实的 App：根的重试之后，设置提示不重复，新对话草稿保留。
-- `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。 上下文编辑标记其目标行，最新的编辑生效，追加的编辑与完整折叠结果一致。`lib/compaction-notices.test.ts`：pi 的压缩消息和原因的中英文文案。`components/SessionErrorBanner.test.ts`：其他错误显示「关闭」，回答和压缩错误显示「压缩上下文」和「关闭提示」，没有可压缩内容时不显示「压缩上下文」，以及「关闭提示」和「压缩上下文」后焦点移到输入框。
+- `lib/transcript.test.ts`：工具调用配对、孤立工具结果、实时块、压缩条目、扩展消息，重新读取时把自动授权条目挂到工具卡片上。 上下文编辑标记其目标行，最新的编辑生效，追加的编辑与完整折叠结果一致。`lib/compaction-notices.test.ts`：pi 的压缩消息和原因的中英文文案。`components/SessionErrorBanner.test.ts`：其他错误显示「关闭」，回答和压缩错误显示「压缩上下文」和「关闭提示」，没有可压缩内容时不显示「压缩上下文」，以及「关闭提示」和「压缩上下文」后焦点移到输入框。删除消息：删除记录把一轮的行折叠成一组，在 pi 的编辑或之后的压缩使其不可撤销之前为待生效；恢复记录让行重新出现；被压缩进摘要的行带标记；历史增长时只读取新追加的条目，直到其中出现删除记录、编辑或压缩；行未变化时，组和已压缩的行保持原对象。`components/DeletedMessages.test.ts`：「删除」按消息类型命名，在已压缩的行上为 `aria-disabled` 且不起作用；组展开后显示其中的行；「撤销」只在待生效且允许时显示，并恢复该组的条目；中文标题；确认框对一轮和一条回复的文案，包括不释放磁盘空间。`store/chat.test.ts` 通过 pi 保存的 id（按角色匹配）删除一条 live 回复，并在运行期间拒绝删除和撤销。
 - `lib/transcript-folder.test.ts`：在 2,000 条目的历史上测试增量折叠。对每种事件（文本和思考增量、用户和助手的 `message_end`、`tool_execution_start`/`update`/`end`、toolResult 的 `message_end`、授权、扩展消息、`compaction_end`）统计条目和工具运行的读取次数，检查只有允许的行得到新对象，且结果等于 `foldEntries`。另外：切换到 id 相同的分支时所有行重新折叠，reset，相同输入返回同一结果（StrictMode），以及与完整折叠的带种子比较，覆盖 200 个各 60 个事件的随机序列（重复的调用 id、孤立结果、未知调用的运行、随机重新读取）。`store/session-reducer.test.ts` 检查折叠依赖的约定：追加事件保留之前的条目对象，工具事件保留其他工具运行。
 - `lib/use-transcript-items.test.ts`：在 StrictMode 下，实时行和工具运行不变时 hook 仍显示每个新条目；没有会话后再次传入相同条目时，所有行重新折叠。
 - `lib/plan-approval.test.ts`：只有计划模式开启、已发布计划回复且会话空闲（没有运行、提交、压缩、重试、对话框或排队消息）时才显示计划卡片。`components/PlanApprovalDock.test.ts`：区域名称、按钮顺序、中英文标签、不自动聚焦、只批准一次且等待期间所有按钮禁用、失败时显示错误提示并重新启用按钮、「继续规划」和「退出计划模式」；「批准并开始」或「退出计划模式」后卡片离开时焦点移到输入框，批准失败时焦点留在按钮上，焦点原本在别处时不移动。`components/SessionAnnouncer.test.ts`：打开对话或切换对话时不播报；新请求以标题和问题播报一次，重新渲染时不重复；「计划已就绪」「回复已完成」和「运行失败」只在状态转换时播报，从不按流式增量播报；每次播报先清空同一个区域，所以重复的消息会再次朗读；同一帧内的消息合并；中文文本。`store/chat.test.ts` 检查 `approvePlan` 发送 `/brandy-agent-plan approve <entryId>`；`lib/transcript.test.ts` 和 `lib/transcript-search.test.ts` 检查已加载和实时的「计划已批准」标记，以及在两种语言下都能查找到它。
@@ -213,6 +213,8 @@ BRANDY_AGENT_INTEGRATION=1 go test ./internal/agent -run TestStartAndInspectReal
 
 `TestContextOverflowRealPi` 使用一个假服务：带标记的请求，或标志打开期间的所有对话请求，都返回 pi 能识别的 OpenAI 风格上下文长度错误；摘要请求总是成功，`keepRecentTokens: 1` 让较早的轮次可以压缩。测试检查页面依赖的事件顺序：失败回答的 `message_end`、带 `context_edit`（`replacement: null`）的 `entry_appended`、reason 为 `overflow` 的 `compaction_start`，以及带结果和 `willRetry: true` 的 `compaction_end`；之后要么重试成功，要么再次失败，并以 pi 的 "Context overflow recovery failed after one compact-and-retry attempt." 消息结束。`sessions.Read` 读取文件时必须返回该编辑。
 
+`TestDeleteMessagesRealPi` 使用一个假服务，在提示要求时以 `read` 工具调用作答。删除一个带工具调用的轮次后，下一次请求中不再有该用户消息、调用及其结果，也没有不成对的调用或结果；该轮结束时 pi 为每个条目写入 `context_edit`，撤销被拒绝。删除一条回复并在下一次运行前撤销，它会重新发给模型。待生效的删除不会进入手动压缩和分支摘要的请求；在会话树中导航到删除之前的条目后，该消息会重新发给模型。`sessions.Read` 必须返回删除记录和编辑。
+
 真实会话读取：
 
 ```sh
@@ -330,6 +332,8 @@ MCP 冒烟测试通过 **管理 MCP 服务器** 添加、禁用、重新启用�
 启动失败冒烟测试在新的预览页面上直接从空白输入框发送消息，不点击「新建对话」。测试在转发前拒绝首次 `api.startSession` 调用。界面显示错误并保留草稿，不新增用户消息。没有会话启动成功，也没有发送请求。重试时，测试用页面内的 Promise 暂挂启动调用，确认输入框不可用且没有发送请求。放行后，启动尝试恰有两次，只有一次成功。唯一的发送请求发生在启动成功后，使用启动返回的会话 ID 和原草稿。会话记录中恰有一条用户消息，输入框清空。即使断言失败，测试也会还原两个 API 方法并解除等待。测试不涉及桌面 IPC 或 pi。
 
 上下文超限冒烟测试在对话中运行「Preview context overflow」。模拟数据按 pi 的事件顺序：失败的回答、它的 `context_edit`、超限压缩，以及再次失败的重试。测试检查压缩状态行及其原因、横幅中恢复失败的文案且没有「关闭」、页面重新读取文件后折叠的「失败的回答，已移出上下文」行，以及用键盘在横幅中按下「压缩上下文」后焦点移到输入框、播报压缩开始、横幅消失、上下文用量显示为未知。测试不涉及桌面 IPC 或 pi。
+
+删除消息冒烟测试在预览中从页脚删除一条用户消息，检查确认框文案、折叠后的「5 messages deleted」行、展开的被删行没有「从这里分叉」和「删除」、焦点在输入框，以及「撤销」后消息重新出现。测试不涉及桌面 IPC 或 pi。
 
 ```sh
 bun run test:smoke

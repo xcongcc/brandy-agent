@@ -3,6 +3,12 @@ import { t } from "./i18n";
 import { APPROVAL_ENTRY, approvalBadgeOf, type ApprovalBadge } from "./approval";
 import { PLAN_EXECUTE_ENTRY } from "./plan-approval";
 import {
+  compactedEntries,
+  deletedEntries,
+  isDeleteRecord,
+  type DeletedState,
+} from "./deleted-messages";
+import {
   normalizeUsage,
   type AgentMessage,
   type ContentBlock,
@@ -56,6 +62,10 @@ export type AssistantBlock =
  */
 export type ContextEdit = "removed" | "replaced";
 
+/**
+ * User and assistant rows that a compaction summarized carry `compacted` and
+ * cannot be deleted (ADR-037).
+ */
 export type ChatItem =
   | {
       kind: "user";
@@ -64,6 +74,7 @@ export type ChatItem =
       images: ImageContent[];
       timestamp?: string;
       contextEdit?: ContextEdit;
+      compacted?: boolean;
     }
   | {
       kind: "assistant";
@@ -78,6 +89,7 @@ export type ChatItem =
       timestamp?: string;
       live?: boolean;
       contextEdit?: ContextEdit;
+      compacted?: boolean;
     }
   | {
       kind: "notification";
@@ -115,6 +127,13 @@ export type ChatItem =
       /** The user approved a plan and its run started; the model input is not shown. */
       kind: "plan-approved";
       id: string;
+    }
+  | {
+      /** Consecutive deleted rows, folded; `state` is shared by all of them. */
+      kind: "deleted";
+      id: string;
+      rows: ChatItem[];
+      state: DeletedState;
     };
 
 export type LiveAssistant = {
@@ -577,6 +596,101 @@ export function liveItem(
   return null;
 }
 
+/** What the user deleted and what a compaction summarized, by entry id. */
+export type RowMarks = {
+  deleted: Map<string, DeletedState>;
+  compacted: Set<string>;
+};
+
+export function rowMarks(entries: readonly Entry[]): RowMarks {
+  return { deleted: deletedEntries(entries), compacted: compactedEntries(entries) };
+}
+
+const NO_MARKS: RowMarks = { deleted: new Map(), compacted: new Set() };
+
+/**
+ * Keeps the marks of a growing entry list: appended entries that are not a
+ * deletion record, a context edit, or a compaction leave them as they are,
+ * so a new message or a tool event reads only the new entries.
+ */
+export function createRowMarker(): (entries: Entry[]) => RowMarks {
+  let seen: Entry[] | null = null;
+  let first: Entry | undefined;
+  let length = 0;
+  let marks = NO_MARKS;
+  return (entries) => {
+    if (entries === seen) return marks;
+    let same = seen !== null && entries.length >= length && entries[0] === first;
+    for (let i = length; same && i < entries.length; i++) {
+      const entry = entries[i]!;
+      if (entry.type === "context_edit" || entry.type === "compaction" || isDeleteRecord(entry)) {
+        same = false;
+      }
+    }
+    if (!same) {
+      marks = rowMarks(entries);
+      first = entries[0];
+    }
+    seen = entries;
+    length = entries.length;
+    return marks;
+  };
+}
+
+/**
+ * Applies the marks to settled rows. A run of consecutive deleted rows with
+ * the same state folds into one "deleted" row; a group whose rows are the
+ * same objects as in `previous` keeps its object, so the memoized row does
+ * not render again. A compacted row becomes a marked copy, kept in `copies`
+ * for as long as the folded row is the same object.
+ */
+export function applyMarks(
+  items: ChatItem[],
+  marks: RowMarks,
+  previous: ChatItem[] = [],
+  copies: WeakMap<ChatItem, ChatItem> = new WeakMap(),
+): ChatItem[] {
+  if (marks.deleted.size === 0 && marks.compacted.size === 0) return items;
+  const before = new Map<string, Extract<ChatItem, { kind: "deleted" }>>();
+  for (const item of previous) if (item.kind === "deleted") before.set(item.id, item);
+  const out: ChatItem[] = [];
+  let group: ChatItem[] = [];
+  let state: DeletedState = "pending";
+  const flush = () => {
+    if (group.length === 0) return;
+    const id = `deleted-${group[0]!.id}`;
+    const old = before.get(id);
+    const same =
+      old?.state === state &&
+      old.rows.length === group.length &&
+      old.rows.every((row, i) => row === group[i]);
+    out.push(same ? old : { kind: "deleted", id, rows: group, state });
+    group = [];
+  };
+  for (const item of items) {
+    const deleted = marks.deleted.get(item.id);
+    if (deleted) {
+      if (deleted !== state) flush();
+      state = deleted;
+      group.push(item);
+      continue;
+    }
+    flush();
+    if ((item.kind === "user" || item.kind === "assistant") && marks.compacted.has(item.id)) {
+      let copy = copies.get(item);
+      if (!copy) {
+        copy = { ...item, compacted: true };
+        copies.set(item, copy);
+      }
+      out.push(copy);
+    } else {
+      out.push(item);
+    }
+  }
+  flush();
+  return out;
+}
+
 export function buildTranscript(
   entries: Entry[],
   live: LiveAssistant | null,
@@ -584,7 +698,8 @@ export function buildTranscript(
 ): ChatItem[] {
   const { items, results, approvals } = foldEntries(entries, runs);
   const tail = liveItem(live, results, runs, approvals);
-  return tail ? [...items, tail] : items;
+  const rows = applyMarks(items, rowMarks(entries));
+  return tail ? [...rows, tail] : rows;
 }
 
 /** A short target for a tool row, derived from common argument shapes. */
