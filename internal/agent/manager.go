@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -746,6 +747,43 @@ func (m *Manager) NavigateTree(ctx context.Context, id, entryID string, summariz
 	_ = json.Unmarshal(resp.Data, &data)
 	if data.Disposition != "handled" {
 		return errors.New("pi did not run brandy's tree navigation command")
+	}
+	return nil
+}
+
+// entryIDPattern matches pi entry ids; the bridge checks the same pattern.
+var entryIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// DeleteMessages removes a message from the model context through the bridge
+// (ADR-037): a user message with its whole turn, an assistant message with
+// its tool results. The bridge refuses while a run is active and reports a
+// refusal as a notification; the session file keeps the messages.
+func (m *Manager) DeleteMessages(ctx context.Context, id, entryID string) error {
+	return m.runDelete(ctx, id, "delete", []string{entryID})
+}
+
+// RestoreMessages undoes the deletions that hold entryIDs, which the bridge
+// allows only until pi has applied them.
+func (m *Manager) RestoreMessages(ctx context.Context, id string, entryIDs []string) error {
+	return m.runDelete(ctx, id, "restore", entryIDs)
+}
+
+func (m *Manager) runDelete(ctx context.Context, id, verb string, entryIDs []string) error {
+	if len(entryIDs) == 0 || len(entryIDs) > 512 {
+		return errors.New("invalid entry ids")
+	}
+	for _, entryID := range entryIDs {
+		if !entryIDPattern.MatchString(entryID) {
+			return fmt.Errorf("invalid entry id %q", entryID)
+		}
+	}
+	message := "/brandy-agent-delete " + verb + " " + strings.Join(entryIDs, " ")
+	resp, err := m.call(ctx, id, map[string]any{"type": "prompt", "message": message}, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if promptDisposition(resp) != "handled" {
+		return errors.New("pi did not run brandy's delete command")
 	}
 	return nil
 }

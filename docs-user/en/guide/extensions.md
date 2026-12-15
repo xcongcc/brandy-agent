@@ -122,6 +122,7 @@ It registers only `brandy-agent-*` names:
 
 - `/brandy-agent-navigate`: session tree navigation.
 - `/brandy-agent-plan`: plan mode.
+- `/brandy-agent-delete`: deleting messages from the model context.
 - `/brandy-agent-refresh-models`: live model registry reload.
 - `brandy-agent:plan` and `brandy-agent:guard`: status keys.
 

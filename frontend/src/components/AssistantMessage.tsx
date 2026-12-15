@@ -34,6 +34,7 @@ import type { ChatItem, ToolBlock } from "../lib/transcript";
 import { answerMarkdown, foldsSteps as foldsToolSteps } from "../lib/transcript-search";
 import { getLocale, t } from "../lib/i18n";
 import { ContextEditMark } from "./ContextEditMark";
+import { DeleteMessageButton, type DeleteRequest } from "./DeletedMessages";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { ToolCard } from "./ToolCard";
 
@@ -64,7 +65,14 @@ function PlainText({ text }: { text: string }) {
   return <div className="whitespace-pre-wrap text-body leading-7 text-fg">{text}</div>;
 }
 
-export function AssistantMessage({ item }: { item: AssistantItem }) {
+export function AssistantMessage({
+  item,
+  onDelete,
+}: {
+  item: AssistantItem;
+  /** Asks to delete this reply; absent for a live reply or while a run is active. */
+  onDelete?: (request: DeleteRequest) => void;
+}) {
   crashCheck("message", item.id);
   // Text in a message that also calls tools is a preamble, not the answer.
   // Fold it into that segment's thinking row so the final output stands alone.
@@ -167,7 +175,7 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
             <span>{stopLabel}</span>
           </div>
         ) : null}
-        {canCopy || time || item.usage ? (
+        {canCopy || time || item.usage || onDelete ? (
           <MessageFooter className="mt-1 gap-2 px-0 text-micro tabular-nums text-faint">
             {/* The time stays visible, so it comes first: Copy and the usage details
                 are hidden until hover or focus but keep their width. The footer has no
@@ -210,6 +218,11 @@ export function AssistantMessage({ item }: { item: AssistantItem }) {
                   )}
                   {readPhase === "idle" ? t("Read aloud") : t("Stop reading")}
                 </Button>
+              </span>
+            ) : null}
+            {onDelete ? (
+              <span className="flex items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
+                <DeleteMessageButton item={item} onDelete={onDelete} />
               </span>
             ) : null}
             {item.usage ? (

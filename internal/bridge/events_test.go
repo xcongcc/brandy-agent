@@ -21,15 +21,20 @@ import (
 // scripts/test-real-pi.sh runs those tests against the pinned floor and
 // latest pi.
 var bridgeEvents = map[string]string{
-	"session_start":        "TestAutoTitleRealPi",
-	"session_tree":         "TestPermissionModeSurvivesRestartWithRealPi",
-	"session_info_changed": "TestPermissionModeSurvivesRestartWithRealPi",
-	"session_shutdown":     "TestPermissionModeSurvivesRestartWithRealPi",
-	"before_agent_start":   "TestAutoTitleRealPi",
-	"context_with_system":  "TestAutoTitleRealPi",
-	"tool_call":            "TestAutoApprovalRealPi",
-	"agent_end":            "TestAutoTitleRealPi",
-	"agent_settled":        "TestAutoTitleRealPi",
+	"session_start":          "TestAutoTitleRealPi",
+	"session_tree":           "TestPermissionModeSurvivesRestartWithRealPi",
+	"session_info_changed":   "TestPermissionModeSurvivesRestartWithRealPi",
+	"session_shutdown":       "TestPermissionModeSurvivesRestartWithRealPi",
+	"before_agent_start":     "TestAutoTitleRealPi",
+	"context_with_system":    "TestAutoTitleRealPi",
+	"tool_call":              "TestAutoApprovalRealPi",
+	"agent_end":              "TestAutoTitleRealPi",
+	"agent_settled":          "TestAutoTitleRealPi",
+	"context":                "TestDeleteMessagesRealPi",
+	"session_before_compact": "TestDeleteMessagesRealPi",
+	"session_before_tree":    "TestDeleteMessagesRealPi",
+	"turn_end":               "TestDeleteMessagesRealPi",
+	"agent_before_settle":    "TestDeleteMessagesRealPi",
 }
 
 var piOn = regexp.MustCompile(`\bpi\s*\.\s*on\s*\(\s*`)

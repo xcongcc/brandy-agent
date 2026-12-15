@@ -40,6 +40,8 @@ import { Composer } from "../components/Composer";
 import { CompanionDialog, type CompanionForm } from "../components/CompanionDialog";
 import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { DeleteMessageDialog } from "../components/DeleteMessageDialog";
+import type { DeleteRequest } from "../components/DeletedMessages";
 import { DialogDockBoundary } from "../components/DialogDock";
 import { EmptyState } from "../components/EmptyState";
 import {
@@ -90,7 +92,7 @@ import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
 import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
 import { localizeExportError } from "../lib/export-errors";
-import { discardDraft, useChat } from "../store/chat";
+import { canEditMessages, discardDraft, useChat } from "../store/chat";
 import { useSessionShells } from "../store/session-shell";
 import {
   paletteOf,
@@ -205,6 +207,8 @@ export function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [messageDelete, setMessageDelete] = useState<DeleteRequest | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState(false);
   const [trustInfo, setTrustInfo] = useState<TrustInfo | null>(null);
   const trustResolver = useRef<((decided: boolean) => void) | null>(null);
   // "git" when Review trust opened the dialog, which changes the saved-toast.
@@ -843,6 +847,28 @@ export function App() {
   );
   // Stable, so memoized transcript rows do not re-render on every App render.
   const forkEntry = useCallback((entryId: string) => void handleFork(entryId), [handleFork]);
+  const requestDelete = useCallback((request: DeleteRequest) => setMessageDelete(request), []);
+  const confirmDelete = useCallback(async (request: DeleteRequest) => {
+    const key = useChat.getState().activeKey;
+    if (!key) return;
+    setDeletingMessage(true);
+    try {
+      await useChat.getState().deleteMessages(key, request.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingMessage(false);
+      setMessageDelete(null);
+    }
+  }, []);
+  const restoreDeleted = useCallback((entryIds: string[]) => {
+    const key = useChat.getState().activeKey;
+    if (!key) return;
+    useChat
+      .getState()
+      .restoreMessages(key, entryIds)
+      .catch((err: unknown) => toast.error(err instanceof Error ? err.message : String(err)));
+  }, []);
   const loadEarlier = useCallback(() => {
     const key = useChat.getState().activeKey;
     if (key) void useChat.getState().loadEarlier(key);
@@ -1594,6 +1620,8 @@ export function App() {
                         uiFontSize={boot.settings.uiFontSize}
                         findSignal={findSignal}
                         onFork={forkEntry}
+                        onDelete={canEditMessages(active) ? requestDelete : undefined}
+                        onRestore={canEditMessages(active) ? restoreDeleted : undefined}
                         onLoadEarlier={loadEarlier}
                       />
                     </ErrorBoundary>
@@ -1959,6 +1987,20 @@ export function App() {
             }}
           />
         </Suspense>
+      </DialogBoundary>
+      <DialogBoundary
+        region="confirm-delete-message"
+        open={messageDelete !== null}
+        onOpenChange={(next) => {
+          if (!next && !deletingMessage) setMessageDelete(null);
+        }}
+      >
+        <DeleteMessageDialog
+          request={messageDelete}
+          busy={deletingMessage}
+          onCancel={() => setMessageDelete(null)}
+          onConfirm={confirmDelete}
+        />
       </DialogBoundary>
       <DialogBoundary
         region="confirm-delete"

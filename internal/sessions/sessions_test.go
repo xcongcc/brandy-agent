@@ -169,6 +169,43 @@ func TestReadContextEdits(t *testing.T) {
 	}
 }
 
+// The bridge's deletion records (ADR-037) reach the page with their data on
+// the branch they were made on; a record on another branch does not.
+func TestReadDeletionRecords(t *testing.T) {
+	cwd := t.TempDir()
+	path := writeSession(t, t.TempDir(), "s.jsonl", []map[string]any{
+		{"type": "session", "version": 3, "id": "sess-1", "timestamp": "2026-01-01T00:00:00Z", "cwd": cwd},
+		msg("a", "", "user", "first"),
+		msg("b", "a", "assistant", "reply"),
+		{
+			"type": "custom", "id": "x", "parentId": "b", "timestamp": "2026-01-01T00:00:02Z",
+			"customType": "brandy-agent-delete", "data": map[string]any{"ids": []string{"a"}},
+		},
+		{
+			"type": "custom", "id": "c", "parentId": "b", "timestamp": "2026-01-01T00:00:03Z",
+			"customType": "brandy-agent-delete", "data": map[string]any{"ids": []string{"a", "b"}},
+		},
+		{"type": "context_edit", "id": "d", "parentId": "c", "timestamp": "2026-01-01T00:00:04Z", "targetId": "a", "replacement": nil},
+	}, cwd)
+	tr, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range tr.Entries {
+		switch e.Type {
+		case "custom":
+			got = append(got, e.ID+":"+e.CustomType+"="+string(e.Data))
+		case "context_edit":
+			got = append(got, e.ID+">"+e.TargetID)
+		}
+	}
+	want := []string{`c:brandy-agent-delete={"ids":["a","b"]}`, `d>a`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("deletion entries = %q, want %q", got, want)
+	}
+}
+
 // System messages patch the prompt; a compaction's snapshot replaces what
 // came before it, as in pi's context.
 func TestContextBreakdownMergesSystemPrompt(t *testing.T) {
