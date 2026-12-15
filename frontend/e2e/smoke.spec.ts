@@ -185,11 +185,19 @@ test("shows an overflow recovery, its failure, and compacting from the banner", 
   await expect(main.locator("[data-removed-failure]")).toHaveCount(1);
   await expect(main.getByText("Failed reply, removed from context")).toBeVisible();
 
-  await banner.getByRole("button", { name: "Compact context" }).click();
+  // By keyboard: focus moves to the composer before the button is disabled,
+  // and stays there when the banner leaves.
+  await banner.getByRole("button", { name: "Compact context" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(composer(page)).toBeFocused();
   await expect(main.locator("[data-compaction-reason]")).toHaveText(
     "Compacting the context as requested",
   );
+  await expect(page.locator("[data-session-announcer]")).toContainText(
+    "Compacting the context as requested",
+  );
   await expect(banner).toBeHidden();
+  await expect(composer(page)).toBeFocused();
   await expect(page.getByText("Context compacted", { exact: true }).last()).toBeVisible();
   // pi reports no size until the next reply.
   await expect(

@@ -800,7 +800,7 @@ export function App() {
       else if (outcome === "timeout") {
         toast.warning(
           t(
-            "Compaction is taking longer than 3 minutes. pi may still finish it; the chat updates when it does.",
+            "Compaction is taking longer than brandy waits for it. pi may still finish it; the chat updates when it does.",
           ),
         );
       }
@@ -1270,7 +1270,7 @@ export function App() {
                 const state = useChat.getState();
                 const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
                 if (!active?.appId) {
-                  toast(t("Open a chat before previewing a retry."));
+                  toast(t("Open a chat before previewing a context overflow."));
                   return;
                 }
                 void api.previewOverflow(active.appId);
@@ -1548,7 +1548,8 @@ export function App() {
             {active?.error ? (
               <SessionErrorBanner
                 error={active.error}
-                source={active.errorSource}
+                // Compact context needs a running pi.
+                source={active.status === "ready" ? active.errorSource : undefined}
                 busy={active.compacting || active.streaming}
                 onCompact={() => void handleCompact()}
                 onDismiss={() => useChat.getState().dismissError(active.key)}
@@ -1666,6 +1667,8 @@ export function App() {
                 failed={Boolean(
                   active?.error || active?.status === "error" || active?.status === "exited",
                 )}
+                compacting={active?.compacting ?? false}
+                compactionReason={active?.compactionReason}
               />
               {active && active.dialogs[0] ? (
                 <DialogDockBoundary

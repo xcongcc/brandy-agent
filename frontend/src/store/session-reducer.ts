@@ -158,7 +158,9 @@ export function reduceExit(cur: ChatSession, error?: string): ChatSession {
     retryCancelling: undefined,
     compacting: false,
     compactionReason: undefined,
-    ...(error ? { error, errorSource: undefined } : {}),
+    error: error || cur.error,
+    // An exited pi cannot compact, so the banner offers Close instead.
+    errorSource: undefined,
   };
 }
 

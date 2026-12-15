@@ -46,14 +46,13 @@ export function QueuedMessages({
     <div className="mx-auto w-full max-w-chat px-5 pb-1">
       <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface/70 px-2.5 py-1.5">
         {compacting ? (
+          // SessionAnnouncer reads the start of a compaction; this row is not live.
           <div className="flex min-w-0 items-center gap-2">
-            <span role="status" className="flex min-w-0 items-center gap-2">
-              <StatusPill tone="brand" className="h-5">
-                {t("Compacting context")}
-              </StatusPill>
-              <span data-compaction-reason className="min-w-0 truncate text-micro text-subtle">
-                {compactionReasonText(compactionReason)}
-              </span>
+            <StatusPill tone="brand" className="h-5">
+              {t("Compacting context")}
+            </StatusPill>
+            <span data-compaction-reason className="min-w-0 truncate text-micro text-subtle">
+              {compactionReasonText(compactionReason)}
             </span>
           </div>
         ) : null}

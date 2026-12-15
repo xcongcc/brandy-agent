@@ -694,8 +694,8 @@ export const zh = {
   "The context is nearly full; pi is compacting it": "上下文快满了，pi 正在压缩",
   "The last request did not fit in the context window; pi is compacting and will try again":
     "上一次请求超出了上下文窗口，pi 正在压缩，完成后会重试",
-  "Compaction is taking longer than 3 minutes. pi may still finish it; the chat updates when it does.":
-    "压缩已超过 3 分钟。pi 可能仍会完成，完成后对话会更新。",
+  "Compaction is taking longer than brandy waits for it. pi may still finish it; the chat updates when it does.":
+    "压缩用时超过了 brandy 的等待时间。pi 可能仍会完成，完成后对话会更新。",
   "Context compacted; the size is known after the next reply":
     "上下文已压缩，下一次回答后才能得知用量",
   "Context used: unknown until the next reply": "已用上下文：下一次回答前未知",
@@ -1025,6 +1025,7 @@ export const zh = {
   "{count} questions": "{count} 个问题",
   "Open a chat before previewing an approval.": "请先打开一个对话，再预览审批。",
   "Open a chat before previewing a retry.": "请先打开一个对话，再预览重试。",
+  "Open a chat before previewing a context overflow.": "请先打开一个对话，再预览上下文超限。",
   "{name} is larger than 10 MB": "{name} 超过 10 MB",
   "{name} is larger than 512 KB": "{name} 超过 512 KB",
   "{name} looks binary": "{name} 看起来是二进制文件",

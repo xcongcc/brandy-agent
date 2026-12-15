@@ -1595,7 +1595,7 @@ holds under a live id, so the page reads the newest page again once pi
 settles; it drops that read if the history changed meanwhile and tries
 after the next run. A manual compaction that pi refuses (`pi compact: …`)
 is reported by pi's `compaction_end`, so it shows no toast; a compaction
-that passes Go's three-minute deadline shows a toast that pi may still
+that passes the deadline of Go's `Manager.Compact` shows a toast that pi may still
 finish.
 
 **Consequences.** An overflow pi recognises reads as a short compaction row

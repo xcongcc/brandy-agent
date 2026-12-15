@@ -309,14 +309,17 @@ describe("compaction and context overflow", () => {
     expect(s.errorSource).toBeUndefined();
   });
 
-  it("stops compacting when pi exits and keeps the source of an earlier error", () => {
+  it("stops compacting when pi exits and drops the source of an earlier error", () => {
     const cur = session({
       compacting: true,
       compactionReason: "manual",
       error: "e",
       errorSource: "reply",
     });
-    expect(reduceExit(cur)).toMatchObject({ compacting: false, error: "e", errorSource: "reply" });
+    const exited = reduceExit(cur);
+    expect(exited).toMatchObject({ compacting: false, compactionReason: undefined, error: "e" });
+    expect(exited.errorSource).toBeUndefined();
+    expect(reduceExit(cur, "pi crashed")).toMatchObject({ error: "pi crashed" });
     expect(reduceExit(cur, "pi crashed").errorSource).toBeUndefined();
   });
 });

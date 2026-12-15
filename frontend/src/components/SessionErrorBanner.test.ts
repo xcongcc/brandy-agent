@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../lib/i18n";
 import { SessionErrorBanner } from "./SessionErrorBanner";
@@ -85,4 +85,83 @@ it("offers no compaction when there is nothing to compact", () => {
 it("waits with Compact context while pi is busy", () => {
   render({ error: "e", source: "reply", busy: true });
   expect(button("Compact context").disabled).toBe(true);
+});
+
+describe("focus", () => {
+  let composer: HTMLTextAreaElement;
+  let props: Props;
+
+  // Renders the banner, or nothing once its error is cleared, like App does.
+  function show(next: Partial<Props> | null) {
+    if (next === null) {
+      act(() => root.render(null));
+      return;
+    }
+    props = { ...props, ...next };
+    act(() => root.render(createElement(SessionErrorBanner, props)));
+  }
+
+  const nextFrame = () =>
+    act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+  beforeEach(() => {
+    const stage = document.createElement("div");
+    stage.dataset.composerStage = "";
+    composer = document.createElement("textarea");
+    stage.append(composer);
+    document.body.append(stage);
+    props = {
+      error: "prompt is too long",
+      source: "reply",
+      busy: false,
+      onCompact: () => show({ busy: true }),
+      onDismiss: () => show(null),
+      onClose: vi.fn(),
+    };
+  });
+
+  afterEach(() => {
+    composer.parentElement?.remove();
+  });
+
+  it("moves to the composer when Dismiss hides the banner", async () => {
+    show({});
+    button("Dismiss").focus();
+    act(() => button("Dismiss").click());
+    await nextFrame();
+    expect(host.querySelector("[data-session-error]")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("moves to the composer before Compact context is disabled, and stays after success", async () => {
+    show({});
+    const compact = button("Compact context");
+    compact.focus();
+    act(() => compact.click());
+    expect(compact.disabled).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    // The compaction succeeded and cleared the error.
+    show(null);
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("moves to the composer when the error is cleared while the banner holds focus", async () => {
+    show({});
+    button("Dismiss").focus();
+    show(null);
+    await nextFrame();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("leaves focus that is elsewhere alone", async () => {
+    const other = document.createElement("button");
+    document.body.append(other);
+    show({});
+    other.focus();
+    show(null);
+    await nextFrame();
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
 });

@@ -123,6 +123,8 @@ it("shows a compaction in progress with pi's reason", () => {
   );
   render({ compacting: true, compactionReason: undefined });
   expect(host.querySelector("[data-compaction-reason]")?.textContent).toBe("");
+  // SessionAnnouncer reads it; the row adds no live region.
+  expect(host.querySelector('[role="status"]')).toBeNull();
   render({ compacting: false });
   expect(host.textContent).toBe("");
 });
