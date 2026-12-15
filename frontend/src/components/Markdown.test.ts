@@ -23,8 +23,27 @@ let root: Root | null = null;
 // jsdom has no Element.scrollTo; streamdown's code block calls it from a frame.
 const scrollTo = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTo");
 
+// Animation frames run only when `render` steps them, so a streamed update
+// is revealed (lib/stream-reveal) before the test reads it.
+const frames = new Map<number, FrameRequestCallback>();
+let nextFrame = 0;
+let now = 0;
+function runFrames(count: number) {
+  for (let i = 0; i < count; i++) {
+    const due = [...frames.values()];
+    frames.clear();
+    now += 16;
+    for (const callback of due) callback(now);
+  }
+}
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
   Element.prototype.scrollTo = () => {};
   streamdownProps.length = 0;
 });
@@ -35,6 +54,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  frames.clear();
   if (scrollTo) Object.defineProperty(Element.prototype, "scrollTo", scrollTo);
   else delete (Element.prototype as Partial<Element>).scrollTo;
   setLocale("en");
@@ -51,6 +71,8 @@ async function render(value = text, streaming = false) {
   await act(async () =>
     root!.render(createElement(Markdown, { text: value, streaming, locale: getLocale() })),
   );
+  // Enough frames to reveal any text these tests stream.
+  if (streaming) await act(async () => runFrames(30));
   return document.body;
 }
 

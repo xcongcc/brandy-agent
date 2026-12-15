@@ -1,8 +1,23 @@
 const BOTTOM_THRESHOLD = 100;
+/** Time constant of the follow glide: about 63% of the gap closes per this many ms. */
+const FOLLOW_MS = 60;
+/** A frame gap longer than this (a hidden window, a stall) is not eased over. */
+const MAX_FRAME_MS = 100;
+
+function reducedMotion(): boolean {
+  return typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
+}
 
 /**
  * Keeps the transcript at the latest output while the reader follows it, and
  * publishes the viewport's visible height as `--transcript-height`.
+ *
+ * Output that grows while the reader follows is followed with a glide, at
+ * most one scroll write per animation frame, instead of a jump per line
+ * (#301). A gap taller than the viewport, and every gap with reduced motion,
+ * is closed at once. A reader who scrolls away during the glide stops it.
  *
  * The height is `clientHeight`, which is zoomed CSS px in Chrome and WebKit
  * (P-076), so descendants can size against the visible transcript instead of
@@ -46,6 +61,39 @@ export function bindTranscriptViewport(
     lastTop = viewport.scrollTop;
   };
 
+  let frame: number | null = null;
+  let lastFrame = 0;
+  const stopGlide = () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    lastFrame = 0;
+  };
+  const glide = (now: number) => {
+    frame = null;
+    // The reader may have scrolled since the previous write.
+    sampleScroll();
+    const top = viewport.scrollTop;
+    const bottom = bottomOffset();
+    const gap = bottom - top;
+    if (!following || selecting || gap <= 1) {
+      lastFrame = 0;
+      return;
+    }
+    const dt = lastFrame ? Math.min(now - lastFrame, MAX_FRAME_MS) : 16;
+    lastFrame = now;
+    const step = Math.ceil(gap * (1 - Math.exp(-dt / FOLLOW_MS)));
+    const snap = reducedMotion() || gap > viewport.clientHeight || gap - step <= 1;
+    viewport.scrollTop = snap ? bottom : top + step;
+    lastTop = viewport.scrollTop;
+    if (bottomOffset() - viewport.scrollTop > 1) frame = requestAnimationFrame(glide);
+    else lastFrame = 0;
+  };
+  const followLatest = () => {
+    if (frame === null && bottomOffset() - viewport.scrollTop > 1) {
+      frame = requestAnimationFrame(glide);
+    }
+  };
+
   const isSelecting = () => {
     if (pressedPointer !== null) return true;
     const selection = document.getSelection();
@@ -64,18 +112,25 @@ export function bindTranscriptViewport(
     viewport.style.setProperty("--transcript-height", `${height}px`);
   };
 
-  const reconcile = () => {
+  const reconcile = (smooth: boolean) => {
     publishHeight();
     // A manual scroll may already have moved the viewport before its event arrives.
     sampleScroll();
     selecting = isSelecting();
-    if (following && !selecting) scrollToBottom();
+    if (!following || selecting) return;
+    if (smooth) {
+      followLatest();
+    } else {
+      stopGlide();
+      scrollToBottom();
+    }
   };
+  const onResize = () => reconcile(true);
 
   const onSelectionChange = () => {
     const wasSelecting = selecting;
     selecting = isSelecting();
-    if (wasSelecting && !selecting) reconcile();
+    if (wasSelecting && !selecting) reconcile(true);
   };
 
   const onPointerDown = (event: PointerEvent) => {
@@ -102,10 +157,10 @@ export function bindTranscriptViewport(
   window.addEventListener("blur", onBlur);
   viewport.addEventListener("scroll", sampleScroll, { passive: true });
 
-  const observer = new ResizeObserver(reconcile);
+  const observer = new ResizeObserver(onResize);
   observer.observe(viewport);
   observer.observe(content);
-  reconcile();
+  reconcile(false);
 
   return {
     adjustScroll(write: () => void) {
@@ -121,17 +176,20 @@ export function bindTranscriptViewport(
     reveal(write: () => void) {
       sampleScroll();
       setFollowing(false);
+      stopGlide();
       write();
       lastTop = viewport.scrollTop;
     },
     remeasure() {
-      reconcile();
+      reconcile(false);
     },
     scrollToLatest() {
       setFollowing(true);
+      stopGlide();
       scrollToBottom();
     },
     disconnect() {
+      stopGlide();
       observer.disconnect();
       viewport.removeEventListener("scroll", sampleScroll);
       content.removeEventListener("pointerdown", onPointerDown, true);

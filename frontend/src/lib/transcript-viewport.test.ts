@@ -45,6 +45,29 @@ function mountViewport() {
       }
     },
   );
+  // Animation frames run only when a test steps them.
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 0;
+  let now = 0;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+  /** Runs one animation frame; returns whether a callback ran. */
+  const frame = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    now += 16;
+    for (const callback of due) callback(now);
+    return due.length > 0;
+  };
+  /** Runs frames until none is requested; returns how many ran. */
+  const settle = () => {
+    let count = 0;
+    while (frame()) count++;
+    return count;
+  };
   const followingChanged = vi.fn();
   const binding = bindTranscriptViewport(viewport, content, followingChanged);
   const selection = document.getSelection()!;
@@ -61,6 +84,8 @@ function mountViewport() {
     followingChanged,
     binding,
     setProperty,
+    frame,
+    settle,
     setVisible: (next: number) => {
       visible = next;
     },
@@ -82,7 +107,7 @@ function pointer(target: EventTarget, type: string) {
 
 describe("transcript viewport", () => {
   it("holds its position before selection and after release until the range clears", () => {
-    const { viewport, content, outside, grow, select } = mountViewport();
+    const { viewport, content, outside, grow, select, settle } = mountViewport();
     expect(viewport.scrollTop).toBe(700);
     pointer(content, "pointerdown");
     grow();
@@ -93,11 +118,12 @@ describe("transcript viewport", () => {
     expect(viewport.scrollTop).toBe(700);
     expect(document.getSelection()?.toString()).toBe("Transcript text");
     select(null);
+    settle();
     expect(viewport.scrollTop).toBe(1000);
   });
 
   it("does not pull an off-tail reader back when content grows before scroll delivery", () => {
-    const { viewport, content, grow, select, binding, followingChanged } = mountViewport();
+    const { viewport, content, grow, select, binding, followingChanged, settle } = mountViewport();
     select(content);
     viewport.scrollTop = 400;
     grow();
@@ -108,6 +134,7 @@ describe("transcript viewport", () => {
     expect(followingChanged).toHaveBeenLastCalledWith(true);
     expect(viewport.scrollTop).toBe(850);
     grow();
+    settle();
     expect(viewport.scrollTop).toBe(1000);
   });
 
@@ -123,7 +150,7 @@ describe("transcript viewport", () => {
   });
 
   it("preserves follow intent across virtualizer adjustments during selection", () => {
-    const { viewport, content, grow, select, binding, followingChanged } = mountViewport();
+    const { viewport, content, grow, select, binding, followingChanged, settle } = mountViewport();
     select(content);
     grow(250);
     binding.adjustScroll(() => {
@@ -133,11 +160,12 @@ describe("transcript viewport", () => {
     expect(viewport.scrollTop).toBe(850);
     expect(followingChanged).not.toHaveBeenCalled();
     select(null);
+    settle();
     expect(viewport.scrollTop).toBe(1100);
   });
 
   it("does not resume from a layout clamp, but follows after the reader returns", () => {
-    const { viewport, grow, followingChanged } = mountViewport();
+    const { viewport, grow, followingChanged, settle } = mountViewport();
     const scroll = () => viewport.dispatchEvent(new Event("scroll"));
     viewport.scrollTop = 400;
     scroll();
@@ -152,29 +180,33 @@ describe("transcript viewport", () => {
     scroll();
     expect(followingChanged).toHaveBeenLastCalledWith(true);
     grow();
+    settle();
     expect(viewport.scrollTop).toBe(800);
   });
 
   it("resumes after pointer cancellation and ignores a range outside the transcript", () => {
-    const { viewport, content, outside, grow, select } = mountViewport();
+    const { viewport, content, outside, grow, select, settle } = mountViewport();
     pointer(content, "pointerdown");
     grow();
     expect(viewport.scrollTop).toBe(700);
     select(outside);
     pointer(outside, "pointercancel");
+    settle();
     expect(viewport.scrollTop).toBe(850);
     grow();
+    settle();
     expect(viewport.scrollTop).toBe(1000);
   });
 
   it("stops following after a reveal, so later output does not pull the view back", () => {
-    const { viewport, grow, binding, followingChanged } = mountViewport();
+    const { viewport, grow, binding, followingChanged, settle } = mountViewport();
     expect(viewport.scrollTop).toBe(700);
     binding.reveal(() => {
       viewport.scrollTop = 120;
     });
     expect(followingChanged).toHaveBeenLastCalledWith(false);
     grow();
+    settle();
     expect(viewport.scrollTop).toBe(120);
     binding.scrollToLatest();
     expect(viewport.scrollTop).toBe(850);
@@ -197,5 +229,71 @@ describe("transcript viewport", () => {
     expect(published()).toBe("500px");
     binding.remeasure();
     expect(setProperty).toHaveBeenCalledTimes(3);
+  });
+  it("glides to new output over several frames, one write per frame", () => {
+    const { viewport, grow, frame, settle } = mountViewport();
+    const writes: number[] = [];
+    let top = viewport.scrollTop;
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = value;
+        writes.push(value);
+      },
+    });
+    // Three lines arrive before the next frame: one write follows them.
+    grow(28);
+    grow(28);
+    grow(28);
+    expect(writes).toEqual([]);
+    frame();
+    expect(writes).toHaveLength(1);
+    expect(top).toBeGreaterThan(700);
+    expect(top).toBeLessThan(784);
+    expect(settle()).toBeGreaterThan(1);
+    expect(top).toBe(784);
+    // Each step moves forward and none overshoots.
+    expect(writes).toEqual([...writes].sort((a, b) => a - b));
+    expect(Math.max(...writes)).toBe(784);
+  });
+
+  it("closes a gap taller than the viewport, or any gap with reduced motion, at once", () => {
+    const { viewport, grow, frame, settle } = mountViewport();
+    grow(400);
+    frame();
+    expect(viewport.scrollTop).toBe(1100);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+    }));
+    grow(28);
+    expect(settle()).toBe(1);
+    expect(viewport.scrollTop).toBe(1128);
+  });
+
+  it("stops the glide when the reader scrolls up during it", () => {
+    const { viewport, grow, frame, settle, followingChanged } = mountViewport();
+    grow(200);
+    frame();
+    const during = viewport.scrollTop;
+    expect(during).toBeLessThan(900);
+    viewport.scrollTop = 300;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(followingChanged).toHaveBeenLastCalledWith(false);
+    settle();
+    grow();
+    settle();
+    expect(viewport.scrollTop).toBe(300);
+  });
+
+  it("stops the glide when the reader scrolls up before its next frame", () => {
+    const { viewport, grow, frame, settle, followingChanged } = mountViewport();
+    grow(200);
+    frame();
+    // The scroll event has not been delivered when the frame runs.
+    viewport.scrollTop = 300;
+    settle();
+    expect(followingChanged).toHaveBeenLastCalledWith(false);
+    expect(viewport.scrollTop).toBe(300);
   });
 });
