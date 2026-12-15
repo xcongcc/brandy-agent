@@ -980,7 +980,7 @@ test("shows the full title-only search notice in a narrow preview", async ({ pag
   }
 });
 
-test("scales both font setting label gaps with the interface size", async ({ page }) => {
+test("scales the settings label and top bar gaps with the interface size", async ({ page }) => {
   await page.setViewportSize({ width: 1320, height: 860 });
   await page.goto(start);
   await expect(composer(page)).toBeVisible();
@@ -1006,6 +1006,21 @@ test("scales both font setting label gaps with the interface size", async ({ pag
         .toBeLessThan(0.75);
       await control.click({ trial: true });
     }
+    // The top bar stays at stage 0 (gap-1.5) at this window width for every size. The open
+    // dialog hides it from the accessibility tree, so the buttons are found by their markup.
+    // Chrome zooms rem gaps too, so this documents the expected gap but cannot catch #41; the
+    // gap guard in use-width-stage.test.ts enforces the px gap steps.
+    const commands = page.locator("[data-slot=topbar-actions] button", { hasText: "Commands" });
+    const changes = page.locator("[data-panel-toggle=changes]");
+    await expect(page.locator("header")).toHaveAttribute("data-topbar-stage", "0");
+    await expect
+      .poll(async () => {
+        const left = await commands.boundingBox();
+        const right = await changes.boundingBox();
+        if (!left || !right) return Infinity;
+        return Math.abs(right.x - (left.x + left.width) - (6 * fontSize) / 14);
+      })
+      .toBeLessThan(0.75);
   }
 });
 
