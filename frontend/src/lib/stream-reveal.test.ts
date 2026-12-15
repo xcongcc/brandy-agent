@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  MAX_LAG_MS,
+  LAG_TIME_CONSTANT_MS,
   revealCut,
   stepReveal,
   useStreamReveal,
@@ -25,7 +25,7 @@ describe("stepReveal", () => {
     expect(target - state.shown).toBeLessThan(15 * 4);
   });
 
-  it("spreads a burst over the frames until the next one and never lags more than the cap", () => {
+  it("spreads a burst over the frames until the next one and lags about one burst at most", () => {
     // 1,200 characters every 300 ms.
     let state = start;
     let target = 0;
@@ -45,14 +45,14 @@ describe("stepReveal", () => {
     expect(Math.max(...settled)).toBeLessThan(400);
   });
 
-  it("catches up a backlog within about the lag cap", () => {
+  it("drains a backlog within a few lag time constants", () => {
     let state = stepReveal(start, 5000, 16);
     let elapsed = 16;
     while (state.shown < 5000) {
       state = stepReveal(state, 5000, 16);
       elapsed += 16;
     }
-    expect(elapsed).toBeLessThanOrEqual(MAX_LAG_MS * 5);
+    expect(elapsed).toBeLessThanOrEqual(LAG_TIME_CONSTANT_MS * 5);
     expect(state.shown).toBe(5000);
   });
 
@@ -138,6 +138,25 @@ describe("useStreamReveal", () => {
     expect(shown().length).toBeLessThan(burst.length);
     render(`Hello${burst}`, false);
     expect(shown()).toBe(`Hello${burst}`);
+    expect(frames.size).toBe(0);
+  });
+
+  it("stops the frame loop while nothing arrives and wakes on new text", () => {
+    render("Hello", true);
+    render(`Hello${burst}`, true);
+    for (let i = 0; i < 60; i++) frame();
+    expect(shown()).toBe(`Hello${burst}`);
+    // Everything is shown and nothing arrived for more than 100 ms: the loop
+    // stops, as when pi exits mid-reply and the reply never ends.
+    expect(frames.size).toBe(0);
+    now += 5000;
+    render(`Hello${burst}${burst}`, true);
+    expect(frames.size).toBe(1);
+    frame();
+    expect(shown().length).toBeGreaterThan(`Hello${burst}`.length);
+    expect(shown().length).toBeLessThan(`Hello${burst}${burst}`.length);
+    for (let i = 0; i < 60; i++) frame();
+    expect(shown()).toBe(`Hello${burst}${burst}`);
     expect(frames.size).toBe(0);
   });
 

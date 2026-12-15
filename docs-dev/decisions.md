@@ -1632,16 +1632,19 @@ transcript below it read `live`, and the changes panel reads only its tool
 calls. While a text block is the streaming tail of a reply, `Markdown`
 shows a prefix of it that a frame loop advances (`lib/stream-reveal.ts`):
 the pace is 1.2 times the arrival rate measured over about 400 ms, or the
-backlog spread over 250 ms, whichever is faster. That render is synchronous
+backlog spread over 250 ms, whichever is faster, so a burst drains with a
+250 ms time constant; there is no hard cap on the lag. That render is synchronous
 once per frame, not deferred. The block shows its whole text as soon as it
 is no longer the streaming tail, and at once with `prefers-reduced-motion`.
 The store, find in chat, Copy, and read-aloud use the text that arrived,
 not the shown prefix. Following the latest output glides once per frame
 (`lib/transcript-viewport.ts`).
 
-**Consequences.** The shown text can trail the arrived text by up to about
-a quarter of a second plus one chunk interval for a bursty provider; a
-steady stream trails by a frame or two once the rate is known. A long reply
+**Consequences.** For a bursty provider the shown text trails the arrived
+text by a few hundred milliseconds: in a 60 fps simulation of `stepReveal`,
+the oldest unshown character waited at most 0.33 s with 150 or 1,200
+characters every 300 ms, and 0.53–0.55 s with 2,000–5,000 characters at
+once. A steady stream trails by a frame or two once the rate is known. A long reply
 re-renders Markdown at most once per frame, and the render is not
 interrupted, so a slow render lowers the frame rate instead of stopping the
 text. The App shell no longer renders per delta, so values it computes at

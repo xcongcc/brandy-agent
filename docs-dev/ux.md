@@ -81,7 +81,7 @@ Motion:
 
 - Fast 120 ms, base 160 ms, slow 200 ms, ease-out for panels and popovers.
 - A blinking cursor while text streams. No bouncing.
-- Streamed text is revealed a few characters per frame at about the speed it arrives, so a provider that sends large chunks does not make the reply jump. The shown text stays at most about 250 ms behind what arrived, and the rest appears at once when the text block ends (the reply finishes or a tool call follows). Tool cards, requests, and read-aloud do not wait for it (`lib/stream-reveal.ts`, ADR-036).
+- Streamed text is revealed a few characters per frame at about the speed it arrives, so a provider that sends large chunks does not make the reply jump. A burst is caught up in a few hundred milliseconds (about half a second for thousands of characters at once), and the rest appears at once when the text block ends (the reply finishes or a tool call follows). Tool cards, requests, and read-aloud do not wait for it (`lib/stream-reveal.ts`, ADR-036).
 - While the reader follows the latest output, the transcript glides to new lines, one scroll step per frame, instead of jumping by a line. A gap taller than the transcript is closed at once (`lib/transcript-viewport.ts`).
 - Respect `prefers-reduced-motion`. With it, streamed text shows as it arrives and following the latest output jumps.
 
