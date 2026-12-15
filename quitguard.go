@@ -49,7 +49,8 @@ type quitGuard struct {
 	// windows holds the ids of brandy's own windows. mygo.Windows() also
 	// lists other top-level windows, such as the updater's, which do not
 	// keep the app usable once the last brandy window is gone.
-	windows map[int]struct{}
+	// A window maps to true once it has shown itself (OnReadyToShow).
+	windows map[int]bool
 }
 
 // track records an open brandy window.
@@ -57,9 +58,9 @@ func (g *quitGuard) track(id int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.windows == nil {
-		g.windows = map[int]struct{}{}
+		g.windows = map[int]bool{}
 	}
-	g.windows[id] = struct{}{}
+	g.windows[id] = false
 }
 
 // untrack forgets a closed brandy window.
@@ -67,6 +68,55 @@ func (g *quitGuard) untrack(id int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.windows, id)
+}
+
+// shown records that a tracked window has shown itself.
+func (g *quitGuard) shown(id int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, ok := g.windows[id]; ok {
+		g.windows[id] = true
+	}
+}
+
+// first returns the id of the oldest open brandy window and whether it has
+// shown itself, or 0 when none is open.
+func (g *quitGuard) first() (id int, shown bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for other, s := range g.windows {
+		if id == 0 || other < id {
+			id, shown = other, s
+		}
+	}
+	return id, shown
+}
+
+// revealAction is what bringing brandy's window forward does.
+type revealAction int
+
+const (
+	// revealOpen opens the window: none is open.
+	revealOpen revealAction = iota
+	// revealWait does nothing: the window is loading and shows itself when ready.
+	revealWait
+	// revealShow restores and shows the open window.
+	revealShow
+)
+
+// reveal decides how to bring brandy's window forward. brandy keeps one
+// window, since a reload in any window stops every session (ADR-039): the
+// launch, a second instance, and a Dock click all go through here.
+func (g *quitGuard) reveal() (int, revealAction) {
+	id, shown := g.first()
+	switch {
+	case id == 0:
+		return 0, revealOpen
+	case !shown:
+		return id, revealWait
+	default:
+		return id, revealShow
+	}
 }
 
 // isLast reports whether no other brandy window stays open besides id.
