@@ -1218,7 +1218,9 @@ them. The table rule's `:has(> :first-child + div > table)` did not cost
 measurably.
 **Rule.** Do not put `:has()` (or Tailwind `has-*` and `group-has-*`) on an
 element that repeats inside streamed Markdown, or on an ancestor of it. Use
-Streamdown's element order or a data attribute. When you change Markdown CSS,
+Streamdown's element order or a data attribute; the browser smoke checks
+that every code block and diagram has its header, actions, and body in that
+order (`blockLayouts`), so an upgrade that changes it fails there. When you change Markdown CSS,
 compare CDP `Performance.getMetrics` `RecalcStyleDuration` over a scripted
 stream before and after (`testing.md`, "Recorded measurements").
 

@@ -491,7 +491,7 @@ shell 配置或包装脚本启动的后台辅助进程会继承 stdout；`Wait` 
 
 ### P-109：每个代码块上的 `:has()` 判断让整条流式回复重新计算样式
 **证据。** #301：在 Chrome 的生产构建中，一条每节带一个代码块、长 10k 字符的流式回复，在 17 秒的流式输出里有 7.6–10.8 秒花在样式重算上，显示的文本每变化一次约 9 ms，帧率降到每秒 30 帧。`styles.css` 中代码块和 Mermaid 工具栏的规则（#202）用 `:has(> div > :is(...-actions))` 判断，悬停规则还在同一主体上加了 `:not(:hover, :focus-within)`。去掉这八条规则后，样式重算只需 0.8–1.0 秒，帧率保持每秒 60 帧；改用结构选择器后，每个代码块、图表和表格的计算样式与盒子都与原来相同。表格规则的 `:has(> :first-child + div > table)` 没有可测的开销。
-**规则。** 不要在流式 Markdown 中重复出现的元素或其祖先上使用 `:has()`（以及 Tailwind 的 `has-*`、`group-has-*`）。改用 Streamdown 的元素顺序或 data 属性。修改 Markdown CSS 时，用脚本驱动的流式输出比较改动前后 CDP `Performance.getMetrics` 的 `RecalcStyleDuration`（`testing.md`「已记录的测量」）。
+**规则。** 不要在流式 Markdown 中重复出现的元素或其祖先上使用 `:has()`（以及 Tailwind 的 `has-*`、`group-has-*`）。改用 Streamdown 的元素顺序或 data 属性；浏览器冒烟检查每个代码块和图表的子元素依次为标题、操作栏和正文（`blockLayouts`），升级改变这个顺序时会在那里失败。修改 Markdown CSS 时，用脚本驱动的流式输出比较改动前后 CDP `Performance.getMetrics` 的 `RecalcStyleDuration`（`testing.md`「已记录的测量」）。
 
 ### P-110：流式输出期间，延后的 Markdown 渲染被饿死
 **证据。** #301：`Markdown` 渲染 `useDeferredValue(text)`。每批增量（Go 合并器最多每 16 ms 一批）都是该行的紧急更新，而 React 会从头重新开始被打断的延后渲染。一次延后渲染接近一帧后，就很少能完成：在流式输出 4 万字符回复的生产构建中，显示的文字在一次运行中停住 4.4 秒，另一次停住 44 秒，然后跳出一大段；在统计 React 提交的开发构建中，216 批增量只让文字变化了 7 次。
