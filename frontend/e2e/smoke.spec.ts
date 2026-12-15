@@ -275,6 +275,67 @@ test("compacts with a focus from the context panel", async ({ page }) => {
   await expect(page.getByText("Context compacted", { exact: true }).last()).toBeVisible();
 });
 
+test("holds a message sent during a compaction and refuses files meanwhile", async ({ page }) => {
+  const draft = "Send this after the compaction";
+  await page.goto(start);
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+  const input = composer(page);
+
+  // The page's own store receives pi's events, so the compaction lasts until
+  // the test ends it.
+  const compaction = (type: "compaction_start" | "compaction_end") =>
+    page.evaluate(
+      async ({ moduleUrl, type }) => {
+        const { useChat } = (await import(moduleUrl)) as typeof import("../src/store/chat");
+        const appId = useChat.getState().activeSession()!.appId!;
+        useChat.getState().applyEvent({
+          sessionId: appId,
+          kind: "event",
+          raw: { type, reason: "manual", ...(type === "compaction_end" ? { aborted: true } : {}) },
+        });
+      },
+      { moduleUrl: "/src/store/chat.ts", type },
+    );
+  await compaction("compaction_start");
+  await expect(main.locator("[data-compaction-reason]")).toHaveText(
+    "Compacting the context as requested",
+  );
+  await input.fill(draft);
+  await input.press("Enter");
+  const hint = main.getByRole("status").filter({ hasText: "Sends after the compaction" });
+  await expect(hint).toHaveText("Sends after the compaction · Esc cancels");
+  await expect(input).toHaveAttribute("readonly", "");
+  await expect(main.getByRole("button", { name: "Attach a file" })).toBeDisabled();
+
+  // A pasted image is refused with a notice instead of staying behind unsent.
+  const pasted = await input.evaluate((el) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+    const event = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(pasted).toBe(true);
+  await expect(
+    page.getByText("The message is waiting to send. Press Esc to change it, then attach."),
+  ).toBeVisible();
+  await expect(main.getByRole("button", { name: "Remove shot.png" })).toHaveCount(0);
+
+  // The compaction ends and the message goes.
+  await compaction("compaction_end");
+  await expect(hint).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  await expect(
+    main.getByRole("article", { name: /^You(?:,|$)/ }).filter({ hasText: draft }),
+  ).toHaveCount(1);
+});
+
 test("keeps a failed send as a draft and sends it once on retry", async ({ page }) => {
   const draft = "Check the preview send failure path";
   const failure = "Injected preview prompt rejection";

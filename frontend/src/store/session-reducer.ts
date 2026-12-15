@@ -98,8 +98,20 @@ export type ChatSession = {
    */
   compactionBlocksPrompt?: boolean;
   /**
-   * A sent message waits for such a compaction to end. The composer is read
-   * only meanwhile; cancelHeld keeps the message in the composer instead.
+   * The page's tree navigation is running. pi refuses a prompt until it ends,
+   * as it may summarize the branch it leaves, and sends no event meanwhile.
+   */
+  navigating?: boolean;
+  /**
+   * How many operations that make pi refuse prompts the page has seen end:
+   * compactions (compaction_end) and the page's tree navigations. A prompt pi
+   * refused is sent again once one of them ended after it was sent.
+   */
+  blocksEnded?: number;
+  /**
+   * A sent message waits for such a compaction or navigation to end. The
+   * composer is read only meanwhile; cancelHeld keeps the message in the
+   * composer instead.
    */
   held?: boolean;
   status: SessionStatus;
@@ -461,6 +473,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
           compacting: false,
           compactionReason: undefined,
           compactionBlocksPrompt: undefined,
+          blocksEnded: (cur.blocksEnded ?? 0) + 1,
           entries: [...cur.entries, entry],
           stats: withUnknownContextUsage(cur.stats),
           ...clearedByCompaction(cur),
@@ -472,6 +485,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
         compacting: false,
         compactionReason: undefined,
         compactionBlocksPrompt: undefined,
+        blocksEnded: (cur.blocksEnded ?? 0) + 1,
         ...(error
           ? {
               error,
