@@ -5040,32 +5040,54 @@ const tokensOf = (chars: number) => Math.max(0, Math.ceil(chars / 4));
  * thought signatures sit on the text and call parts, which stay).
  */
 const SLIM_THINKING_APIS = new Set([
-  "anthropic-messages",
-  "bedrock-converse-stream",
   "google-generative-ai",
   "google-vertex",
   "mistral-conversations",
 ]);
 
 /**
+ * The pi APIs that accept an earlier assistant message without its thinking
+ * from Claude only. They also carry other models (DeepSeek, MiniMax, and
+ * Qwen through Fireworks, Vercel's gateway, or Bedrock), which pi-ai treats
+ * as needing their reasoning on a message with tool calls when they go
+ * through chat completions.
+ */
+const SLIM_CLAUDE_APIS = new Set(["anthropic-messages", "bedrock-converse-stream"]);
+
+/**
+ * Whether `model`, the id stored on an assistant message, names a Claude
+ * model: a `claude-` segment at the start or after a provider prefix
+ * (`anthropic.claude-…` and `us.anthropic.claude-…` on Bedrock,
+ * `anthropic/claude-…` on gateways). Anything else, an inference profile ARN
+ * or a missing id included, counts as another model.
+ */
+export function isClaudeModel(model: unknown): boolean {
+  return typeof model === "string" && /(?:^|[/.~:])claude-/i.test(model);
+}
+
+/**
  * Whether slimming may drop the thinking of an earlier assistant message.
  * Chat completions (openai-completions) replay thinking as reasoning_content
  * or reasoning_details, and hosts such as DeepSeek, Moonshot, and Xiaomi
  * reject an assistant message with tool calls that lacks it, so only a
- * message without tool calls loses it there. Every other API keeps it: an
- * OpenAI Responses API (openai-responses, azure-openai-responses,
+ * message without tool calls loses it there; the Anthropic and Bedrock APIs
+ * apply the same rule to every model but Claude. Every other API keeps it:
+ * an OpenAI Responses API (openai-responses, azure-openai-responses,
  * openai-codex-responses) and pi-messages replay it as a reasoning item that
  * OpenAI requires next to the message or call it belongs to, and an unknown
  * API may do the same.
  */
 function thinkingDroppable(message: any, blocks: readonly any[]): boolean {
   if (SLIM_THINKING_APIS.has(message.api)) return true;
-  return (
-    message.api === "openai-completions" && !blocks.some((block) => block?.type === "toolCall")
-  );
+  if (SLIM_CLAUDE_APIS.has(message.api) && isClaudeModel(message.model)) return true;
+  const known = message.api === "openai-completions" || SLIM_CLAUDE_APIS.has(message.api);
+  return known && !blocks.some((block) => block?.type === "toolCall");
 }
 
-/** Whether pi-ai sends `block` of an assistant message: non-blank text, a tool call, or thinking. */
+/**
+ * Whether pi-ai sends `block` of an assistant message: non-blank text, a
+ * tool call, or thinking (only redacted thinking remains after slimming).
+ */
 function sent(block: any): boolean {
   if (block?.type === "text") return typeof block.text === "string" && block.text.trim() !== "";
   return block?.type === "toolCall" || block?.type === "thinking";

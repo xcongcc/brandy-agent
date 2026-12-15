@@ -26,6 +26,7 @@ import loadExtension, {
   SLIM_NOTICES,
   SLIM_STATUS,
   slimCandidates,
+  isClaudeModel,
   slimContent,
   withSlimmed,
   deletedIds,
@@ -4134,6 +4135,7 @@ describe("bridge context slimming", () => {
         ...calls.map((call) => ({ type: "toolCall", id: call, name: "read", arguments: {} })),
       ],
       api: "anthropic-messages",
+      model: "claude-sonnet-4-5",
       stopReason: calls.length ? "toolUse" : "stop",
       timestamp,
     },
@@ -4235,6 +4237,39 @@ describe("bridge context slimming", () => {
       "mistral-conversations",
     ]) {
       expect(slimContent(withApi(api, ["c"]))?.count.thinking, api).toBe(1);
+    }
+    // On the Anthropic and Bedrock APIs only Claude loses the thinking of a
+    // reply with tool calls; other models there may need it, as through chat
+    // completions, and a missing or unrecognized model id counts as another.
+    for (const api of ["anthropic-messages", "bedrock-converse-stream"]) {
+      for (const model of [
+        "MiniMax-M2.7",
+        "accounts/fireworks/models/deepseek-v4p1-flash",
+        undefined,
+      ]) {
+        const other = { ...withApi(api, ["c"]), model };
+        expect(slimContent(other), `${api} ${model}`).toBeUndefined();
+        expect(slimContent({ ...withApi(api, []), model })?.count.thinking).toBe(1);
+      }
+    }
+    for (const model of [
+      "claude-haiku-4-5",
+      "anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "us.anthropic.claude-opus-4-5-v1:0",
+      "anthropic/claude-sonnet-4.5",
+      "~anthropic/claude-opus-latest",
+    ]) {
+      expect(isClaudeModel(model), model).toBe(true);
+    }
+    for (const model of [
+      "alibaba/qwen3-coder-next",
+      "MiniMax-M2.7",
+      "arn:aws:bedrock:us-east-1:1:application-inference-profile/abc",
+      "notclaude-1",
+      "",
+      undefined,
+    ]) {
+      expect(isClaudeModel(model), String(model)).toBe(false);
     }
     // Responses APIs and pi-messages pair a message or call with its reasoning
     // item: a slimmed GPT reply would keep its msg_ id without the reasoning.

@@ -1959,23 +1959,29 @@ text placeholder that names its size and says the tool can be run again,
 replaces any other image by a text placeholder, and removes the thinking
 blocks of an assistant message only where the provider accepts an earlier
 turn without them. That is an allowlist of pi APIs, checked against pi-ai
-1.6 and 1.8: `anthropic-messages`, `bedrock-converse-stream`,
-`google-generative-ai`, `google-vertex`, and `mistral-conversations` send
-the text and tool calls on their own (Gemini's thought signatures sit on
-those parts, which stay). On `openai-completions` only a message without
-tool calls loses its thinking: pi replays it as `reasoning_content` or
-`reasoning_details`, and hosts such as DeepSeek, Moonshot, and Xiaomi MiMo
-reject an assistant message with tool calls that lacks it, while pi detects
-only DeepSeek. Every other API keeps its thinking: the OpenAI Responses
-APIs (`openai-responses`, `azure-openai-responses`,
-`openai-codex-responses`) and `pi-messages` (the Radius gateway, which
-serves GPT models) replay it as a reasoning item, and OpenAI rejects a
-message or function call whose paired reasoning item is missing; an
-unknown API may do the same. Redacted thinking (an opaque payload, for
-example from OpenAI models on Bedrock) stays, and so does thinking whose
-message would keep no block pi-ai sends (non-blank text or a tool call),
-since pi-ai would drop the empty message and two user turns would meet.
-The counts, and so the preview, include only the thinking that goes. It
+1.6 and 1.8, and conservative because a slim cannot be undone once pi
+holds it. `google-generative-ai`, `google-vertex`, and
+`mistral-conversations` send the text and tool calls on their own
+(Gemini's thought signatures sit on those parts, which stay).
+`anthropic-messages` and `bedrock-converse-stream` do the same for Claude,
+recognized by a `claude-` segment at the start of the stored model id or
+after a provider prefix (`anthropic.claude-…`, `us.anthropic.claude-…`,
+`anthropic/claude-…`); these APIs also carry DeepSeek, MiniMax, and Qwen
+(Fireworks, Vercel's gateway, Bedrock), so any other model, a missing id or
+an inference profile ARN included, follows the chat completions rule. On
+`openai-completions` only a message without tool calls loses its thinking:
+pi replays it as `reasoning_content` or `reasoning_details`, and hosts such
+as DeepSeek, Moonshot, and Xiaomi MiMo reject an assistant message with
+tool calls that lacks it, while pi detects only DeepSeek. Every other API
+keeps its thinking: the OpenAI Responses APIs (`openai-responses`,
+`azure-openai-responses`, `openai-codex-responses`) and `pi-messages` (the
+Radius gateway, which serves GPT models) replay it as a reasoning item, and
+OpenAI rejects a message or function call whose paired reasoning item is
+missing; an unknown API may do the same. Redacted thinking (an opaque
+payload, for example from OpenAI models on Bedrock) stays, and so does
+thinking whose message would keep no block pi-ai sends (non-blank text, a
+tool call, or that redacted thinking), since pi-ai would drop the empty
+message and two user turns would meet. The counts, and so the preview, include only the thinking that goes. It
 never removes a message or a tool call, so pairing holds, and it never
 changes user text, assistant text, or tool call ids, arguments, and
 signatures.
@@ -2022,7 +2028,9 @@ withholds the replayed reasoning that follows the edited input
 (`prefix_mismatch`), so the model loses that reasoning as well as the
 cache. The context percentage changes only after the next reply,
 because pi reports usage from the provider. A run that an extension started
-without a user message counts with the turn before it, which keeps more. A
+without a user message counts with the turn before it, which keeps more;
+a steering message sent during a run starts a new turn, which keeps less
+of that run (pairing still holds, since no message or call is removed). A
 `!` command's output is not slimmed: `context_edit` does not accept a
 `bashExecution` entry. Token counts use pi's estimate (four characters per
 token, an image as 1,200). The bridge uses no pi API it did not already
