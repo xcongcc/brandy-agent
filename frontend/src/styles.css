@@ -467,11 +467,14 @@
   padding: 0;
 }
 
-/* Overlay the Streamdown header and actions on the body without reserving a row. */
-.streamdown-scope
-  :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]):has(
-    > div > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])
-  ) {
+/*
+ * Overlay the Streamdown header and actions on the body without reserving a row.
+ * Streamdown renders the header, then the actions when there are any, then the
+ * body. The selectors follow that order instead of testing for the actions with
+ * `:has()`: in Chrome, such a test on every code block and diagram restyled the
+ * whole reply on each streamed update (P-109).
+ */
+.streamdown-scope :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(8rem) auto;
   gap: 0;
@@ -496,9 +499,7 @@
     }
   }
 
-  > div:has(
-      > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])
-    ) {
+  > :nth-child(2):not(:last-child) {
     position: static;
     grid-area: 1 / 3;
     align-self: start;
@@ -550,9 +551,10 @@
 
 @media (hover: hover) and (pointer: fine) {
   .streamdown-scope
-    :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]):has(
-      > div > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])
-    ):not(:hover, :focus-within) {
+    :is([data-streamdown="code-block"], [data-streamdown="mermaid-block"]):not(
+      :hover,
+      :focus-within
+    ) {
     > :not(:last-child),
     > :not(:last-child) > * {
       opacity: 0;

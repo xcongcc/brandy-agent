@@ -33,6 +33,7 @@ import {
 } from "react";
 import { Toaster, toast } from "../lib/toast";
 
+import { ActiveTranscript } from "../components/ActiveTranscript";
 import { BrandMark } from "../components/BrandMark";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
 import { Composer } from "../components/Composer";
@@ -73,7 +74,6 @@ import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
 import { readAloud } from "../lib/read-aloud";
-import { runMessages } from "../lib/transcript-search";
 import { crashCheck } from "../lib/crash-switch";
 import { composerField, focusComposer, returnFocusTo } from "../lib/focus-return";
 import { setLocale, t } from "../lib/i18n";
@@ -86,7 +86,6 @@ import { formatShortcut, setPlatform } from "../lib/platform";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
-import { useTranscriptItems } from "../lib/use-transcript-items";
 import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { shownBreakdown } from "../lib/companion-hide";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
@@ -94,6 +93,7 @@ import { composerPermission } from "../lib/permission-mode";
 import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
 import { localizeExportError } from "../lib/export-errors";
 import { canEditMessages, discardDraft, useChat } from "../store/chat";
+import { useSessionShells } from "../store/session-shell";
 import {
   paletteOf,
   type Bootstrap,
@@ -222,7 +222,8 @@ export function App() {
     replace: replaceCompanions,
   } = useCompanionList(selected?.path ?? "", trustRevision, Boolean(boot));
 
-  const sessions = useChat((s) => s.sessions);
+  // Shells: a streaming delta does not render the App again (#25, #301).
+  const sessions = useSessionShells();
   const activeKey = useChat((s) => s.activeKey);
   const active = activeKey ? (sessions[activeKey] ?? null) : null;
   const activeCompanion = active?.replacement
@@ -245,9 +246,6 @@ export function App() {
     });
   }, [active?.cwd, boot?.recents]);
   const openSessions = useMemo(() => Object.values(sessions), [sessions]);
-  // Settled history folds only the rows an entry or tool run changes; a
-  // streaming delta replaces only the live tail.
-  const items = useTranscriptItems(active?.entries, active?.runs, active?.live ?? null);
 
   const loadRevision = useRef(0);
   const load = useCallback(async () => {
@@ -311,13 +309,6 @@ export function App() {
   // before, or that arrive in a chat not shown, are not.
   useEffect(() => readAloud.show(activeKey ?? null), [activeKey]);
   const reading = useSyncExternalStore(readAloud.subscribe, readAloud.snapshot);
-  const runningNow = Boolean(active?.streaming);
-  const liveStarted = active?.live?.startedAt;
-  useEffect(() => {
-    if (!activeKey || !reading.auto) return;
-    const run = runMessages(items, liveStarted);
-    readAloud.follow(activeKey, run.messages, runningNow, run.stopped);
-  }, [activeKey, reading.auto, items, liveStarted, runningNow]);
 
   // The preview's crash probe. load() applies the language before setBoot, so
   // the fallback is in the language the app shows.
@@ -1379,6 +1370,15 @@ export function App() {
     if (activeKey) useChat.getState().setDraft(activeKey, text);
     else setBlankDraft((current) => ({ ...current, text }));
   };
+  const emptyState = (
+    <div className="h-full overflow-y-auto scroll-thin">
+      <EmptyState
+        workspace={selected}
+        uiFontSize={boot.settings.uiFontSize}
+        onStarter={(prompt) => setComposerDraft(prompt)}
+      />
+    </div>
+  );
 
   return (
     <div
@@ -1603,39 +1603,32 @@ export function App() {
                   )}
                 </div>
               ) : null}
-              {active &&
-              (items.length > 0 ||
-                active.streaming ||
-                active.status === "loading" ||
-                active.earlier ||
-                active.error) ? (
-                <ErrorBoundary
-                  region="transcript"
-                  resetKeys={[active.key]}
-                  fallback={({ reset, repeated }) => (
-                    <PanelErrorFallback reset={reset} repeated={repeated} />
+              {active ? (
+                <ActiveTranscript session={active} empty={emptyState}>
+                  {(items) => (
+                    <ErrorBoundary
+                      region="transcript"
+                      resetKeys={[active.key]}
+                      fallback={({ reset, repeated }) => (
+                        <PanelErrorFallback reset={reset} repeated={repeated} />
+                      )}
+                    >
+                      <SessionTranscript
+                        key={active.path || active.key}
+                        session={active}
+                        items={items}
+                        uiFontSize={boot.settings.uiFontSize}
+                        findSignal={findSignal}
+                        onFork={forkEntry}
+                        onDelete={canEditMessages(active) ? requestDelete : undefined}
+                        onRestore={canEditMessages(active) ? restoreDeleted : undefined}
+                        onLoadEarlier={loadEarlier}
+                      />
+                    </ErrorBoundary>
                   )}
-                >
-                  <SessionTranscript
-                    key={active.path || active.key}
-                    session={active}
-                    items={items}
-                    uiFontSize={boot.settings.uiFontSize}
-                    findSignal={findSignal}
-                    onFork={forkEntry}
-                    onDelete={canEditMessages(active) ? requestDelete : undefined}
-                    onRestore={canEditMessages(active) ? restoreDeleted : undefined}
-                    onLoadEarlier={loadEarlier}
-                  />
-                </ErrorBoundary>
+                </ActiveTranscript>
               ) : (
-                <div className="h-full overflow-y-auto scroll-thin">
-                  <EmptyState
-                    workspace={selected}
-                    uiFontSize={boot.settings.uiFontSize}
-                    onStarter={(prompt) => setComposerDraft(prompt)}
-                  />
-                </div>
+                emptyState
               )}
             </div>
             {active ? (

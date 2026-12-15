@@ -12,7 +12,7 @@ import { t } from "../lib/i18n";
 import { thinkingLevelLabel } from "../lib/thinking-levels";
 import { toast } from "../lib/toast";
 import type { Model } from "../mygo";
-import type { ChatSession } from "../store/chat";
+import type { SessionShell } from "../store/session-shell";
 import { LoginUnsupportedNote } from "./LoginUnsupported";
 
 export function ModelPickerDialog({
@@ -28,7 +28,7 @@ export function ModelPickerDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  session: ChatSession | null;
+  session: SessionShell | null;
   onChooseModel: (model: Model) => Promise<void>;
   onChooseThinking: (level: string) => Promise<void>;
   onToggleAutoCompaction: (enabled: boolean) => Promise<void>;

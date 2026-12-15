@@ -391,6 +391,32 @@ test("retries the first send after a rejected preview session start", async ({ p
   }
 });
 
+/**
+ * The children of every code block and diagram in `root`. The toolbar CSS in
+ * `styles.css` selects them by order instead of `:has()` (P-109), so a
+ * Streamdown upgrade that changes the order must fail here.
+ */
+function blockLayouts(root: Element) {
+  const actions =
+    ':scope > :is([data-streamdown="code-block-actions"], [data-streamdown="mermaid-block-actions"])';
+  return [
+    ...root.querySelectorAll('[data-streamdown="code-block"], [data-streamdown="mermaid-block"]'),
+  ].map((block) =>
+    [...block.children].map((child, index) =>
+      child.querySelector(actions)
+        ? "actions"
+        : index === 0 && child.querySelector(":scope > span")
+          ? "header"
+          : child.matches('[data-streamdown="code-block-body"]') ||
+              (block.matches('[data-streamdown="mermaid-block"]') &&
+                child.querySelector('[role="img"]'))
+            ? "body"
+            : child.outerHTML.slice(0, 80),
+    ),
+  );
+}
+const LAYOUT = ["header", "actions", "body"];
+
 test("shows compact Markdown actions on hover and keyboard focus", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1101, height: 850 });
@@ -461,18 +487,43 @@ test("shows compact Markdown actions on hover and keyboard focus", async ({ page
   await expect(shortActions).toHaveCSS("opacity", "0");
 
   const main = page.getByRole("main");
+  // The open code block shows only while its fence streams, about 0.4 s of
+  // the mock reply, so check it on every frame: the retries of `toHaveCSS`
+  // back off to 1 s and can miss it.
+  const streamingBlock = page.evaluate(
+    () =>
+      new Promise<{ display: string; actionsAt: number; children: number }>((resolve) => {
+        const check = () => {
+          const block = document.querySelector(
+            'main [data-streamdown="code-block"][data-language="go"][data-incomplete]',
+          );
+          if (!block) return void requestAnimationFrame(check);
+          const children = [...block.children];
+          resolve({
+            display: getComputedStyle(block).display,
+            actionsAt: children.findIndex((child) =>
+              child.querySelector(':scope > [data-streamdown="code-block-actions"]'),
+            ),
+            children: children.length,
+          });
+        };
+        check();
+      }),
+  );
   await composer(page).fill("Check the rename path again");
   await composer(page).press("Enter");
   await expect(main.getByText("Working", { exact: true })).toBeVisible();
-  await expect(
-    main.locator('[data-streamdown="code-block"][data-language="go"][data-incomplete]'),
-  ).toHaveCSS("display", "grid");
+  // The open block already has its toolbar second, as the CSS expects.
+  expect(await streamingBlock).toEqual({ display: "grid", actionsAt: 1, children: 3 });
   await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
   const diagram = main.locator('[data-streamdown="mermaid-block"]');
   const diagramBody = diagram.locator(":scope > :last-child");
   await expect(diagramBody.getByRole("img", { name: "Mermaid chart" }).locator("svg")).toBeVisible({
     timeout: 30_000,
   });
+  const layouts = await main.evaluate(blockLayouts);
+  expect(layouts.length).toBeGreaterThanOrEqual(3);
+  for (const layout of layouts) expect(layout).toEqual(LAYOUT);
   await checkOverlay(
     diagram,
     diagram.locator('[data-streamdown="mermaid-block-actions"]'),

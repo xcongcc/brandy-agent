@@ -66,7 +66,7 @@ Get-FileHash .\brandy-agent-setup-0.1.0-amd64.exe -Algorithm SHA256
 
 ## 从源码运行 {#run-from-source}
 
-要自己构建 brandy，请安装 [Go](https://go.dev/dl/) 1.27.4 或更高版本、[Bun](https://bun.sh/) 1.4.5 和 [pi](https://pi.dev) `>= 1.6 < 2`。WebKitGTK 和 WebView2 的要求同上。
+要自己构建 brandy，请安装 [Go](https://go.dev/dl/) 1.27.5 或更高版本、[Bun](https://bun.sh/) 1.4.5 和 [pi](https://pi.dev) `>= 1.6 < 2`。WebKitGTK 和 WebView2 的要求同上。
 
 在项目目录中运行：
 

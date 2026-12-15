@@ -66,7 +66,7 @@ Get-FileHash .\brandy-agent-setup-0.1.0-amd64.exe -Algorithm SHA256
 
 ## Run from source {#run-from-source}
 
-To build brandy yourself, install [Go](https://go.dev/dl/) 1.27.4 or later, [Bun](https://bun.sh/) 1.4.5, and [pi](https://pi.dev) `>= 1.6 < 2`. The same WebKitGTK and WebView2 requirements apply.
+To build brandy yourself, install [Go](https://go.dev/dl/) 1.27.5 or later, [Bun](https://bun.sh/) 1.4.5, and [pi](https://pi.dev) `>= 1.6 < 2`. The same WebKitGTK and WebView2 requirements apply.
 
 From the project directory:
 

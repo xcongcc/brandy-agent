@@ -1391,7 +1391,9 @@ async function persistedEntryId(key: string, liveId: string): Promise<string | u
  * Messages can be deleted or restored only while pi is idle: the bridge
  * refuses during a run, and the entries of a run are still changing.
  */
-export function canEditMessages(s: ChatSession): boolean {
+export function canEditMessages(
+  s: Pick<ChatSession, "appId" | "status" | "streaming" | "submitting" | "compacting" | "retry">,
+): boolean {
   return (
     Boolean(s.appId) &&
     s.status === "ready" &&

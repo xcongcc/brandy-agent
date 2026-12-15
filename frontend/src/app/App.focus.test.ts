@@ -464,8 +464,9 @@ describe("the docked sidebar", () => {
     }
     expect(betaRowBuilds).toEqual([0, 0, 0]);
     expect(row(saved.path)).toBe(savedRow);
-    expect(savedAge()).toBe("1 minute ago");
-    expect(savedName()).toBe("Saved chat 1 minute ago");
+    // Text deltas do not render the sidebar at all (#301). Ages are computed
+    // when a row renders, so the next render shows the clock's age.
+    expect(savedAge()).toBe("just now");
 
     await act(async () =>
       apply({
@@ -474,6 +475,9 @@ describe("the docked sidebar", () => {
         raw: { type: "session_info_changed", name: "Renamed Beta" },
       }),
     );
+    expect(row(saved.path)).toBe(savedRow);
+    expect(savedAge()).toBe("1 minute ago");
+    expect(savedName()).toBe("Saved chat 1 minute ago");
     expect(row(beta.path!)).toBe(betaRow);
     expect(betaRow.textContent).toContain("Renamed Beta");
     expect(betaMeta()).toBe("Working");

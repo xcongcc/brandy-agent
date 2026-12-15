@@ -296,8 +296,8 @@ Markdown with its official code (Shiki), KaTeX math, CJK, and Mermaid plugins.
 **Consequences.** Fast iteration, accessible primitives, good ecosystem. The
 Markdown renderer is a lazy chunk (1.75 MB, 580 KB gzip) with a 634 KB main
 chunk (198 KB gzip). Production builds omit source maps. The transcript is
-memoized per row and virtualized; streaming Markdown is deferred so token
-updates do not force a full re-render.
+memoized per row and virtualized; streaming Markdown renders at most once
+per frame, and a delta renders only the transcript (ADR-036).
 
 **Alternatives.** Radix plus a second primitive layer (rejected: two design
 systems); hand-rolled Markdown (rejected: table/math/diagram/code maintenance);
@@ -1616,6 +1616,52 @@ drift, and the page would still miss what pi misses); resend the last
 prompt after a compaction (duplicates the user message); keep the error
 until the next run (the bug); keep live ids and resolve the edit's target
 through `get_entries` (reads every entry of the session for each edit).
+
+## ADR-036 — Pace streamed text on the display side
+
+**Context.** Some providers send a reply in chunks every few hundred
+milliseconds, and a chunk appeared all at once (#301). Before #301 every
+delta batch from the Go coalescer (one per 16 ms at most) also rendered the
+whole App, and the Markdown block took its text through `useDeferredValue`:
+once a render neared a frame, each new delta restarted the deferred render,
+and the text stood still and then jumped.
+
+**Decision.** The App reads sessions as shells without the streaming
+message (`store/session-shell.ts`); only `ActiveTranscript` and the
+transcript below it read `live`, and the changes panel reads only its tool
+calls. While a text block is the streaming tail of a reply, `Markdown`
+shows a prefix of it that a frame loop advances (`lib/stream-reveal.ts`):
+the pace is 1.2 times the arrival rate measured over about 400 ms, or the
+backlog spread over 250 ms, whichever is faster, so a burst drains with a
+250 ms time constant; there is no hard cap on the lag. That render is synchronous
+once per frame, not deferred. The block shows its whole text as soon as it
+is no longer the streaming tail, and at once with `prefers-reduced-motion`.
+The store, find in chat, Copy, and read-aloud use the text that arrived,
+not the shown prefix. Following the latest output glides once per frame
+(`lib/transcript-viewport.ts`).
+
+**Consequences.** For a bursty provider the shown text trails the arrived
+text by a few hundred milliseconds: in a 60 fps simulation of `stepReveal`,
+the oldest unshown character waited at most 0.33 s with 150 or 1,200
+characters every 300 ms, and 0.53–0.55 s with 2,000–5,000 characters at
+once. A steady stream trails by a frame or two once the rate is known. A long reply
+re-renders Markdown at most once per frame, and the render is not
+interrupted, so a slow render lowers the frame rate instead of stopping the
+text. The App shell no longer renders per delta, so values it computes at
+render time, such as the sidebar's relative ages, refresh on the next other
+change rather than during a stream. Streamdown 2.8 already parses settled
+blocks incrementally (0.6 ms per append at 40k characters against 10 ms
+for a fresh parse, `testing.md`), so the app adds no block cache. Rendering
+every frame made the cost of each DOM update visible: the code block toolbar
+CSS now follows Streamdown's element order instead of `:has()` (P-109).
+
+**Alternatives.** Streamdown's `animated` option (fades in each word with a
+staggered delay capped by `maxBacklogMs`; it wraps every word in a span,
+still renders once per delta, and adds a fade the design system reserves
+for the cursor); coalescing deltas into the store per animation frame
+(keeps chunk boundaries, so a bursty provider still jumps); keeping
+`useDeferredValue` with the reveal (the reveal's own update would restart
+it every frame).
 
 ## ADR-037 — Delete messages through the bridge, then through pi's context_edit
 

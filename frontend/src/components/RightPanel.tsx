@@ -23,7 +23,7 @@ import { extractSubagents, type SubagentRun } from "../lib/subagents";
 import { extractTodos, type TodoItem } from "../lib/todos";
 import { toast } from "../lib/toast";
 import type { Hit, Info as TrustInfo, Status } from "../mygo";
-import type { ChatSession } from "../store/chat";
+import { useLiveTools, type SessionShell } from "../store/session-shell";
 import type { Workspace } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffDialog } from "./DiffDialog";
@@ -62,7 +62,7 @@ export function RightPanel({
   onLoadEarlier,
 }: {
   workspace: Workspace | null;
-  session?: ChatSession | null;
+  session?: SessionShell | null;
   onClose: () => void;
   /** Changes whenever a trust decision is saved, so the panel reads it again. */
   trustRevision?: number;
@@ -99,7 +99,7 @@ function ProjectPanel({
   onLoadEarlier,
 }: {
   workspace: Workspace | null;
-  session?: ChatSession | null;
+  session?: SessionShell | null;
   onClose: () => void;
   tab: Tab;
   onTab: (tab: Tab) => void;
@@ -212,9 +212,11 @@ function ProjectPanel({
     const snapshot = session?.todoSnapshot;
     return extractTodos(snapshot ? [snapshot, ...entries] : entries);
   }, [session?.entries, session?.todoSnapshot]);
+  // Only the streaming message's tool calls: a text delta renders nothing here.
+  const liveTools = useLiveTools(session?.key);
   const subagents = useMemo(
-    () => extractSubagents(session?.entries ?? [], session?.live?.blocks ?? []),
-    [session?.entries, session?.live?.blocks],
+    () => extractSubagents(session?.entries ?? [], liveTools),
+    [session?.entries, liveTools],
   );
 
   const changed = status?.files.length ?? 0;
