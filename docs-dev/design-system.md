@@ -38,7 +38,7 @@ Rules:
 2. Check contrast: body and 11–12 px labels at 4.5:1; icons and control boundaries at 3:1. Check both modes.
 3. Add the id to `settings.Palette` and `Valid()` in `internal/settings/settings.go`, and to `PALETTES`/`Palette` in `frontend/src/lib/types.ts`. Do not edit `frontend/src/mygo.ts`; it is generated and keeps palette ids as `string`.
 4. Add it to the palette list and Chinese names in `frontend/src/lib/i18n.ts`, and to the mock settings.
-5. Add a preview entry to `PALETTES` in `SettingsDialog.tsx`; the card renders the palette's own tokens through `data-palette`.
+5. Add a preview entry to `PALETTES` in `components/settings/AppearanceSection.tsx`; the card renders the palette's own tokens through `data-palette`.
 6. Run `bun run check:web`, `go test ./internal/settings/`, and add a migration test when the schema changes.
 
 ## Type
@@ -73,7 +73,7 @@ The desktop body size is intentionally below the 16 px web baseline. Do not intr
 | `Button` | `components/ui/button.tsx` | Variants: primary, secondary, outline, ghost, brand, destructive, quiet. Sizes: xs, sm, md, lg, icon, icon-xs, icon-sm, icon-lg. |
 | `DialogSurface` / `DialogHeader` | `components/ui/dialog-shell.tsx` | Widths 440, 600, 720, 900. Shared border, header, close button, body and footer rhythm. |
 | `DialogOverlay` | `components/ui/dialog-shell.tsx` | The only scrim implementation. |
-| `Field`, `TextInput`, `Textarea` | `components/ui/field.tsx` | Linked label via `htmlFor`, 3:1 control border, brand focus. Every text field in a dialog uses them; dense dialogs pass `text-label`. Search rows in a dialog or panel header pass `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`: the global focus ring stays and is drawn inside the row, so the dialog edge does not clip it. `dialog-inputs.test.ts` parses every component and rejects a native text-like `<input>` or `<textarea>` outside `field.tsx` and the composer; file, hidden, checkbox, radio, and range inputs are allowed. |
+| `Field`, `TextInput`, `Textarea` | `components/ui/field.tsx` | Linked label via `htmlFor`, 3:1 control border, brand focus. `StackedField` (label text above the control) and `InlineField` (label text before it) wrap a control in one `<label>` for the compact settings forms; every control in `components/settings/` and `components/pi-config/` is labelled by one of these or `CheckboxField`, never a native `<label>`. Every text field in a dialog uses them; dense dialogs pass `text-label`. Search rows in a dialog or panel header pass `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`: the global focus ring stays and is drawn inside the row, so the dialog edge does not clip it. `dialog-inputs.test.ts` parses every component and rejects a native text-like `<input>` or `<textarea>` outside `field.tsx` and the composer; file, hidden, and range inputs are allowed. |
 | `Select` | `components/ui/select.tsx` | Base UI single select. Do not use native `<select>`. |
 | `Combobox` | `components/ui/combobox.tsx` | Base UI searchable single select. Supports a side rail in the popup. |
 | `Autocomplete` | `components/ui/autocomplete.tsx` | Base UI free-text field with a suggestion list (a free-text combobox); the value is any string. Shares the `Combobox` input and popup styles. |
@@ -86,7 +86,7 @@ The desktop body size is intentionally below the 16 px web baseline. Do not intr
 | `Message`, `Bubble`, `Marker`, `Trace` | `components/ui/` | Transcript primitives. |
 | `Toast` | `components/ui/toast.tsx` | Uses popover surface and the popover shadow. |
 
-Do not use native browser UI: `title=` tooltips, native `<select>`, checkboxes, and `<datalist>` suggestion lists, or `window.confirm`/`alert`/`prompt`. Use the Base UI wrapper in `components/ui/` instead.
+Do not use native browser UI: `title=` tooltips, native `<select>`, checkboxes, and `<datalist>` suggestion lists, or `window.confirm`/`alert`/`prompt`. Use the Base UI wrapper in `components/ui/` instead. `dialog-inputs.test.ts` enforces these. Native `<select>`, `<option>`, checkboxes, radios, and `<datalist>` are matched by tag. `title` and the dialog calls use the TypeScript checker: a `title` that React passes to an HTML element (directly or through a primitive such as Button or TooltipTrigger) fails, while a component's own `title` prop, such as FormSection's heading, passes; a call fails when it resolves to the engine's `alert`, `confirm`, or `prompt`.
 
 Product-specific surfaces (tool cards, diff, approval dock, extension rail, changes panel, composer) use the same tokens but keep their own layout.
 

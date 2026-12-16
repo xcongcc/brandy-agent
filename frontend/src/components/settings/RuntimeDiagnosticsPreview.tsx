@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { api } from "../lib/api";
-import { t } from "../lib/i18n";
-import { toast } from "../lib/toast";
-import { Button } from "./ui/button";
-import { FormSection } from "./ui/form-section";
+import { api } from "../../lib/api";
+import { t } from "../../lib/i18n";
+import { toast } from "../../lib/toast";
+import { Button } from "../ui/button";
+import { FormSection } from "../ui/form-section";
 
 const codes = new Set([
   "oversized_record",
