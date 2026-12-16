@@ -174,3 +174,22 @@ it("announces in Chinese", async () => {
   await nextFrame();
   expect(region().textContent).toBe("回复已完成 计划已就绪 需要审批：允许 bash？");
 });
+
+it("reads each notice, the same text again too, but not one from before a chat switch", async () => {
+  current = idle;
+  render({});
+  render({ notice: { text: "Reply 3 of 7" } });
+  await nextFrame();
+  expect(region().textContent).toBe("Reply 3 of 7");
+
+  const log = record();
+  render({ notice: { text: "Reply 3 of 7" } });
+  await nextFrame();
+  expect(log.texts).toEqual(["", "Reply 3 of 7"]);
+
+  render({ sessionKey: "s2" });
+  render({ streaming: true });
+  await nextFrame();
+  expect(log.texts).toEqual(["", "Reply 3 of 7"]);
+  log.stop();
+});

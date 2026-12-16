@@ -73,7 +73,8 @@ export function searchableText(item: ChatItem): string {
     case "note":
       return item.text;
     case "plan-approved":
-      return t("Plan approved. Starting.");
+      // The edited plan starts folded, so only the label and the notes are found.
+      return [t("Plan approved. Starting."), item.notes].filter(Boolean).join("\n\n");
     default:
       return "";
   }

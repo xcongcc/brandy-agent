@@ -983,9 +983,9 @@ function mockStatus(sessionId: string, statusKey: string, statusText: string | u
   });
 }
 
-// Like the bridge's plan command: on, off, and approve <entryId>.
-function mockPlan(req: PromptRequest, emit: (ev: Event) => void, args: string[]) {
-  const [verb, id] = args;
+// Like the bridge's plan command: on, off, and approve <entryId> [review JSON].
+function mockPlan(req: PromptRequest, emit: (ev: Event) => void, args: string) {
+  const [, verb = "", id = "", rest = ""] = /^\s*(\S*)\s*(\S*)\s*([\s\S]*)$/.exec(args) ?? [];
   const sessionId = req.sessionId;
   const offered = mockPlanReply.get(sessionId);
   mockPlanReply.delete(sessionId);
@@ -1020,7 +1020,7 @@ function mockPlan(req: PromptRequest, emit: (ev: Event) => void, args: string[])
     customType: PLAN_EXECUTE_ENTRY,
     content: "The user approved the plan above. Plan mode is off. Carry out the plan now.",
     display: true,
-    details: { planEntryId: id },
+    details: { planEntryId: id, ...(rest.trim() ? (JSON.parse(rest) as object) : {}) },
     timestamp: Date.now(),
   };
   emit({ sessionId, kind: "event", raw: { type: "agent_start" } });
@@ -1029,9 +1029,9 @@ function mockPlan(req: PromptRequest, emit: (ev: Event) => void, args: string[])
 }
 
 function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {
-  const plan = /^\/brandy-agent-plan(?:\s+(.*))?$/.exec(req.message);
+  const plan = /^\/brandy-agent-plan(?:\s+([\s\S]*))?$/.exec(req.message);
   if (plan) {
-    mockPlan(req, emit, (plan[1] ?? "").trim().split(/\s+/));
+    mockPlan(req, emit, plan[1] ?? "");
     return { disposition: "handled" };
   }
   const busy =

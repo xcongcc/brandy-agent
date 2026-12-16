@@ -1,5 +1,7 @@
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FolderOpen,
   FolderGit2,
@@ -56,6 +58,13 @@ import {
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
 import { PlanApprovalDock } from "../components/PlanApprovalDock";
+import {
+  dropPlanReview,
+  openPlanReview,
+  PlanReviewDialogs,
+  type PlanReviewTarget,
+  setPlanReviewOpen,
+} from "../components/PlanReviewDialog";
 import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
@@ -66,7 +75,7 @@ import { SessionAnnouncer } from "../components/SessionAnnouncer";
 import { SessionErrorBanner } from "../components/SessionErrorBanner";
 import { FocusReturn } from "../components/FocusReturn";
 import { SessionActions } from "../components/SessionActions";
-import { SessionTranscript } from "../components/SessionTranscript";
+import { SessionTranscript, type ReplyJumpRequest } from "../components/SessionTranscript";
 import { SessionTreeDialog } from "../components/SessionTreeDialog";
 import { SettingsDialog } from "../components/SettingsDialog";
 import { TrustDialog } from "../components/TrustDialog";
@@ -93,7 +102,7 @@ import type { Companion, Info as TrustInfo, Summary } from "../mygo";
 import { shownBreakdown } from "../lib/companion-hide";
 import { companionIdFor, useCompanionList } from "../lib/companion-list";
 import { composerPermission } from "../lib/permission-mode";
-import { planCandidate, PLAN_STATUS } from "../lib/plan-approval";
+import { planCandidate, PLAN_STATUS, planText } from "../lib/plan-approval";
 import { localizeExportError } from "../lib/export-errors";
 import { canEditMessages, discardDraft, useChat } from "../store/chat";
 import { useSessionShells } from "../store/session-shell";
@@ -204,6 +213,20 @@ export function App() {
   const [slimKey, setSlimKey] = useState<string | null>(null);
   const closeSlim = useCallback(() => setSlimKey(null), []);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  // Plan review drafts, one per chat and offered plan; at most one is open.
+  const [planReviews, setPlanReviews] = useState<PlanReviewTarget[]>([]);
+  const planReviewOpenChange = useCallback(
+    (target: PlanReviewTarget, open: boolean) =>
+      setPlanReviews((drafts) => setPlanReviewOpen(drafts, target, open)),
+    [],
+  );
+  // The plan is no longer offered (approved, a run started, the chat closed).
+  // An open dialog unmounts without its close, so focus that fell to the page
+  // goes to the composer.
+  const planReviewGone = useCallback((target: PlanReviewTarget) => {
+    setPlanReviews((drafts) => dropPlanReview(drafts, target));
+    requestAnimationFrame(() => returnFocusTo(composerField));
+  }, []);
   // Bumped to open find in chat or move focus back to it.
   const [findSignal, setFindSignal] = useState(0);
   /** Opens find in chat (Mod+F, the menu, the palette) unless a modal dialog holds focus. */
@@ -212,6 +235,20 @@ export function App() {
       return;
     setFindSignal((n) => n + 1);
   }, []);
+  // A new object for each press of Previous reply or Next reply.
+  const [replyJump, setReplyJump] = useState<ReplyJumpRequest | null>(null);
+  /**
+   * Moves the transcript to the previous or next reply unless a modal dialog
+   * holds focus. The palette runs it after it has closed (`afterClose`).
+   */
+  const requestReplyJump = useCallback((direction: 1 | -1) => {
+    if (document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]'))
+      return;
+    setReplyJump({ direction });
+  }, []);
+  // What a reply jump reports to the session announcer; a new object each time.
+  const [jumpNotice, setJumpNotice] = useState<{ text: string } | null>(null);
+  const announceJump = useCallback((text: string) => setJumpNotice({ text }), []);
   const [trustOpen, setTrustOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
@@ -1007,6 +1044,12 @@ export function App() {
         case "find":
           requestFind();
           break;
+        case "previousReply":
+          requestReplyJump(-1);
+          break;
+        case "nextReply":
+          requestReplyJump(1);
+          break;
         default:
           toast(t("Unhandled menu command: {command}", { command }));
       }
@@ -1021,6 +1064,7 @@ export function App() {
       openCompactFocus,
       openSlim,
       requestFind,
+      requestReplyJump,
       stop,
     ],
   );
@@ -1127,7 +1171,26 @@ export function App() {
         group: "Session",
         icon: Search,
         shortcut: formatShortcut(shortcuts.find),
+        afterClose: true,
         run: requestFind,
+      },
+      {
+        id: "previous-reply",
+        label: "Previous reply",
+        group: "Session",
+        icon: ChevronUp,
+        shortcut: formatShortcut(shortcuts.previousReply),
+        afterClose: true,
+        run: () => requestReplyJump(-1),
+      },
+      {
+        id: "next-reply",
+        label: "Next reply",
+        group: "Session",
+        icon: ChevronDown,
+        shortcut: formatShortcut(shortcuts.nextReply),
+        afterClose: true,
+        run: () => requestReplyJump(1),
       },
       {
         id: "clone",
@@ -1371,6 +1434,7 @@ export function App() {
     openSlim,
     choosePalette,
     requestFind,
+    requestReplyJump,
   ]);
 
   if (fatal) {
@@ -1416,6 +1480,7 @@ export function App() {
             : "idle";
   const running = Boolean(active?.streaming);
   const planReply = planCandidate(active);
+  const planReplyText = active && planReply ? planText(active.entries, planReply) : null;
   const permission = composerPermission({
     session: active ?? undefined,
     guard: boot.guard,
@@ -1687,6 +1752,8 @@ export function App() {
                         items={items}
                         uiFontSize={boot.settings.uiFontSize}
                         findSignal={findSignal}
+                        replyJump={replyJump}
+                        onAnnounce={announceJump}
                         onFork={forkEntry}
                         onDelete={canEditMessages(active) ? requestDelete : undefined}
                         onRestore={canEditMessages(active) ? restoreDeleted : undefined}
@@ -1758,6 +1825,7 @@ export function App() {
                 )}
                 compacting={active?.compacting ?? false}
                 compactionReason={active?.compactionReason}
+                notice={jumpNotice}
               />
               {active && active.dialogs[0] ? (
                 <DialogDockBoundary
@@ -1791,6 +1859,18 @@ export function App() {
                   <PlanApprovalDock
                     key={planReply}
                     onApprove={() => useChat.getState().approvePlan(active.key, planReply)}
+                    onReview={
+                      planReplyText === null
+                        ? undefined
+                        : () =>
+                            setPlanReviews((drafts) =>
+                              openPlanReview(drafts, {
+                                key: active.key,
+                                entryId: planReply,
+                                plan: planReplyText,
+                              }),
+                            )
+                    }
                     onKeepPlanning={focusComposer}
                     onExit={() =>
                       void useChat
@@ -2214,6 +2294,11 @@ export function App() {
           }}
         />
       </DialogBoundary>
+      <PlanReviewDialogs
+        drafts={planReviews}
+        onOpenChange={planReviewOpenChange}
+        onGone={planReviewGone}
+      />
       <DialogBoundary
         region="compact-focus"
         open={compactFocusKey !== null}

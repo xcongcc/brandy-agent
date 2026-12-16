@@ -401,7 +401,7 @@ Plan mode:
 - Injects plan instructions through `before_agent_start`.
 - Stores state in a `brandy-agent-plan` custom entry. Restoring it on `session_start` sets the tools and status without appending an entry.
 - Publishes the plan reply the user can approve as `brandy-agent:plan-candidate` (an entry id), recomputed on `agent_end`, `session_start`, `session_tree`, and the plan command and cleared when a run starts. Only a plan entry or an approval record after the reply disqualifies it; another extension's custom message does not. An entry added without a recompute (a `!bash` message) can leave a stale id; approving it only warns.
-- `/brandy-agent-plan approve <entryId>` turns plan mode off and sends a `brandy-agent-plan-execute` custom message with `triggerTurn`, which records the approval and starts the run in the same session (ADR-009).
+- `/brandy-agent-plan approve <entryId> [review JSON]` turns plan mode off and sends a `brandy-agent-plan-execute` custom message with `triggerTurn`, which records the approval and starts the run in the same session (ADR-009). A review from plan review (`{plan?, notes?}`) is added to that message's model input and `details`; the plan reply is not changed. A review it cannot read approves nothing.
 
 Plan mode is a rule guard. Interpreter commands and unknown extension tools can bypass the checks. ADR-009 and ADR-010 record this boundary.
 

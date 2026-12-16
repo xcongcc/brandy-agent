@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import type { PermissionPolicy } from "../lib/types";
 import { t } from "../lib/i18n";
 import { localizeNotice } from "../lib/bridge-notices";
-import { PLAN_STATUS } from "../lib/plan-approval";
+import { approveCommand, PLAN_STATUS, type PlanReview } from "../lib/plan-approval";
 import { THINKING_OFF, thinkingOffProblemText } from "../lib/thinking-off";
 import type {
   Attachment,
@@ -139,15 +139,28 @@ type Store = {
   rename: (key: string, name: string) => Promise<boolean>;
   refreshModels: (key: string) => Promise<void>;
   refreshAllModels: () => Promise<void>;
-  chooseModel: (key: string, model: Model) => Promise<void>;
+  /**
+   * Switches the session's model and saves it as the default for new chats.
+   * When pi reports another model, the default is not saved: by default a
+   * toast says so; with `strict` it throws instead, for a caller that must
+   * not go on (plan review).
+   */
+  chooseModel: (key: string, model: Model, strict?: boolean) => Promise<void>;
   chooseThinking: (key: string, level: string) => Promise<void>;
   setAutoCompaction: (key: string, enabled: boolean) => Promise<void>;
   togglePlan: (key: string) => Promise<void>;
   /**
    * Approves the plan reply `entryId`: the bridge turns plan mode off and
    * starts the plan's run, or warns when that reply is no longer the plan.
+   * A review's edited plan and notes go with the approval as a new message.
+   * A review's model is switched first, as in the model picker; when pi does
+   * not confirm it, this throws and nothing is approved.
    */
-  approvePlan: (key: string, entryId: string) => Promise<void>;
+  approvePlan: (
+    key: string,
+    entryId: string,
+    review?: PlanReview & { model?: Pick<Model, "provider" | "id"> },
+  ) => Promise<void>;
   /** Switches a live session's permission mode; the bridge saves it in the session. */
   setPermissionMode: (key: string, mode: PermissionPolicy) => Promise<void>;
   applyEvent: (ev: Event) => void;
@@ -1081,7 +1094,7 @@ export const useChat = create<Store>((set, get) => ({
     await Promise.allSettled(keys.map((key) => get().refreshModels(key)));
   },
 
-  async chooseModel(key, model) {
+  async chooseModel(key, model, strict = false) {
     const s = get().sessions[key];
     if (!s?.appId) return;
     const next = await api.setModel(s.appId, model.provider, model.id);
@@ -1090,13 +1103,14 @@ export const useChat = create<Store>((set, get) => ({
       if (!cur) return state;
       return { sessions: { ...state.sessions, [key]: { ...cur, model: next } } };
     });
-    try {
-      if (next.provider !== model.provider || next.id !== model.id) {
-        throw new Error(t("The selected model was not confirmed"));
+    const confirmed = next.provider === model.provider && next.id === model.id;
+    if (confirmed || !strict) {
+      try {
+        if (!confirmed) throw new Error(t("The selected model was not confirmed"));
+        await api.piConfigSetDefaultModel(next.provider, next.id);
+      } catch (err) {
+        toast.error(t("Could not remember the default model"), { description: errorText(err) });
       }
-      await api.piConfigSetDefaultModel(next.provider, next.id);
-    } catch (err) {
-      toast.error(t("Could not remember the default model"), { description: errorText(err) });
     }
     const levels = await api.getThinkingLevels(s.appId).catch(() => []);
     set((state) => {
@@ -1104,6 +1118,7 @@ export const useChat = create<Store>((set, get) => ({
       if (!cur) return state;
       return { sessions: { ...state.sessions, [key]: { ...cur, thinkingLevels: levels } } };
     });
+    if (!confirmed && strict) throw new Error(t("The selected model was not confirmed"));
   },
 
   async chooseThinking(key, level) {
@@ -1150,10 +1165,16 @@ export const useChat = create<Store>((set, get) => ({
     await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan ${on ? "on" : "off"}` });
   },
 
-  async approvePlan(key, entryId) {
+  async approvePlan(key, entryId, review = {}) {
     const s = get().sessions[key];
     if (!s?.appId) return;
-    await api.prompt({ sessionId: s.appId, message: `/brandy-agent-plan approve ${entryId}` });
+    const { model, ...changes } = review;
+    if (model && (model.provider !== s.model?.provider || model.id !== s.model?.id)) {
+      const choice = s.models.find((m) => m.provider === model.provider && m.id === model.id);
+      if (!choice) throw new Error(t("The selected model is not available"));
+      await get().chooseModel(key, choice, true);
+    }
+    await api.prompt({ sessionId: s.appId, message: approveCommand(entryId, changes) });
   },
 
   async setPermissionMode(key, mode) {

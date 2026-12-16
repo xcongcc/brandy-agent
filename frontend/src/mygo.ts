@@ -1160,7 +1160,7 @@ export const Files = {
   search: bind<[string, string, number], Hit[]>("Files.Search", (workspace: string, query: string, limit: number) => [workspace, query, limit]),
 } as const;
 
-/** Service reads Git state. */
+/** Service reads Git state, stages and commits changes, and manages worktrees. */
 export const Git = {
   /**
    * AddWorktree creates a worktree at path. When createBranch is true, branch is

@@ -318,6 +318,61 @@ test("slims old turns from the context panel", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: "Slim", exact: true })).toBeDisabled();
 });
 
+test("reviews a plan before approving: edits, notes, and the model", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Plan", exact: true }).click();
+  await expect(main.getByRole("button", { name: "Planning", exact: true })).toBeVisible();
+  await composer(page).fill("Plan the rename fix");
+  await composer(page).press("Enter");
+  const card = page.getByRole("region", { name: "Plan ready" });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+
+  // The review starts from the plan reply; Esc closes it without approving.
+  const edit = card.getByRole("button", { name: "Edit plan…" });
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Review the plan" });
+  const plan = dialog.getByRole("textbox", { name: "Plan", exact: true });
+  await expect(plan).toBeFocused();
+  await expect(plan).toHaveValue(/The old path alone was not enough/);
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map((violation) => `${violation.id} (${violation.impact})`);
+  expect(report, report.join("\n")).toEqual([]);
+  await page.keyboard.press("End");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("4. Ship the fix");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(card).toBeVisible();
+
+  // Opened again for the same plan, the draft is still there.
+  await edit.click();
+  await expect(plan).toHaveValue(/4\. Ship the fix$/);
+  await dialog.getByRole("textbox", { name: "Notes for the implementation" }).fill("Keep the API");
+  await dialog.getByRole("combobox", { name: "Model for the implementation" }).first().click();
+  await page.getByRole("option", { name: /GPT-5\.2/ }).click();
+  await dialog.getByRole("button", { name: "Approve and start" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+
+  const approved = main.locator("[data-plan-review]");
+  await expect(approved).toContainText("Plan approved. Starting.");
+  await expect(approved).toContainText("Keep the API");
+  await approved.getByRole("button", { name: "Edited plan" }).click();
+  await expect(approved).toContainText("4. Ship the fix");
+  await expect(main.getByRole("button", { name: /GPT-5\.2/ })).toBeVisible();
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
 test("holds a message sent during a compaction and refuses files meanwhile", async ({ page }) => {
   const draft = "Send this after the compaction";
   await page.goto(start);
@@ -1149,4 +1204,70 @@ test("stages hunks, discards one after confirming, and commits from the Changes 
   await expect(commitField).toBeFocused();
   await expect(fixture).toBeHidden();
   await expect(watch).toBeHidden();
+});
+
+test("moves between replies by keyboard and from the palette", async ({ page }) => {
+  await page.goto(start);
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const messages = page.getByRole("region", { name: "Messages" });
+  const announcer = page.locator("[data-session-announcer]");
+  const latest = page.getByRole("button", { name: "Scroll to latest" });
+  const replyOffset = () =>
+    messages.evaluate((el) => {
+      const row = el.querySelector('[data-index="1"]');
+      return row
+        ? Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top)
+        : null;
+    });
+
+  // From the composer: the view moves, the draft and the caret stay.
+  await composer(page).fill("draft stays");
+  await page.keyboard.press("Control+[");
+  await expect(announcer).toHaveText("Reply 1 of 1");
+  await expect.poll(replyOffset).toBe(0);
+  await expect(latest).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue("draft stays");
+
+  // Past the last reply: back to the latest message, following again.
+  await page.keyboard.press("Control+]");
+  await expect(announcer).toHaveText("Showing the latest messages");
+  await expect(latest).toBeHidden();
+  await page.keyboard.press("Control+]");
+  await expect(announcer).toHaveText("No later replies");
+
+  // From the message list, focus moves to the reply, by key and from the palette.
+  const runRow = async (label: string) => {
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type(label);
+    await page.keyboard.press("Enter");
+  };
+  await messages.focus();
+  await page.keyboard.press("Control+[");
+  await expect(messages.locator('[data-index="1"]')).toBeFocused();
+  await runRow("Next reply");
+  await expect(announcer).toHaveText("Showing the latest messages");
+  await expect(latest).toBeHidden();
+  await messages.focus();
+  await runRow("Previous reply");
+  await expect(messages.locator('[data-index="1"]')).toBeFocused();
+  await expect(announcer).toHaveText("Reply 1 of 1");
+
+  // Over another dialog, the palette row does not move the chat behind it.
+  await composer(page).focus();
+  await page.keyboard.press("Control+]");
+  await expect(announcer).toHaveText("Showing the latest messages");
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await runRow("Previous reply");
+  await expect(page.getByRole("dialog", { name: "Command palette" })).toBeHidden();
+  await expect(latest).toBeHidden();
+  await expect(announcer).toHaveText("Showing the latest messages");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
+
+  // Find from the palette opens the find bar once the palette has closed.
+  await runRow("Find in chat…");
+  await expect(page.getByRole("textbox", { name: "Find in chat" })).toBeFocused();
 });
