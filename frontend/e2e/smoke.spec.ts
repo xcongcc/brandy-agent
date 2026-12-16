@@ -1393,13 +1393,56 @@ test("glides to new lines of a streaming reply while following it", async ({ pag
   await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
   const gaps = await page.evaluate(() => (window as unknown as { gaps: number[] }).gaps);
   const steps = gaps.filter((gap) => gap > 1).length;
-  // About 75 scrolls, nearly all glide steps. With the virtualizer pinning
-  // the bottom on resize (`scrollEndThreshold`), about 25 scrolls, mostly
-  // jumps.
-  expect(steps, gaps.join(" ")).toBeGreaterThanOrEqual(20);
+  // About 75 scrolls, nearly all glide steps (about 30 on a saturated CPU).
+  // With the virtualizer pinning the bottom on resize (`scrollEndThreshold`),
+  // 5 to 11 steps of about 25 scrolls.
+  expect(steps, gaps.join(" ")).toBeGreaterThanOrEqual(10);
   expect(steps / gaps.length, gaps.join(" ")).toBeGreaterThan(0.6);
   await expect(page.getByRole("button", { name: "Scroll to latest" })).toBeHidden();
 });
+
+// A settling reply can shrink the list and grow it again before the scroll
+// event of the clamp arrives; under reduced motion nothing hides it (P-111).
+for (const loadEarlier of [false, true]) {
+  test(`follows a streamed reply to the end with reduced motion${loadEarlier ? " after loading earlier messages" : ""}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(start);
+    await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+    await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+    const messages = page.getByRole("region", { name: "Messages" });
+    // The offset and the bottom at each scroll, for the failure message.
+    await messages.evaluate((el) => {
+      const scrolls: string[] = [];
+      (window as unknown as { scrolls: string[] }).scrolls = scrolls;
+      el.addEventListener("scroll", () =>
+        scrolls.push(`${el.scrollTop}/${el.scrollHeight - el.clientHeight}`),
+      );
+    });
+    await composer(page).fill("Check the rename path again");
+    await composer(page).press("Enter");
+    const main = page.getByRole("main");
+    await expect(main.getByText("Working", { exact: true })).toBeVisible();
+    if (loadEarlier) {
+      const height = await messages.evaluate((el) => el.scrollHeight);
+      await page.keyboard.press("Control+f");
+      await page.getByRole("button", { name: "Load earlier", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect.poll(() => messages.evaluate((el) => el.scrollHeight)).toBeGreaterThan(height);
+    }
+    await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const scrolls = () =>
+      page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls.join(" "));
+    await expect
+      .poll(() => messages.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(1);
+    await expect(
+      page.getByRole("button", { name: "Scroll to latest" }),
+      await scrolls(),
+    ).toBeHidden();
+  });
+}
 
 test("resizes the docked panels by keyboard and pointer within the docking limits", async ({
   page,

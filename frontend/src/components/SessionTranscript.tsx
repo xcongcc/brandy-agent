@@ -270,6 +270,12 @@ export function SessionTranscript({
     viewportBinding.current?.remeasure();
   }, [uiFontSize]);
 
+  // After every commit, so a clamp from rows that got shorter is read before
+  // they can grow again (P-111).
+  useLayoutEffect(() => {
+    viewportBinding.current?.contentChanged();
+  });
+
   // Prepended rows are anchored by the virtualizer (`anchorTo` above). The
   // root page also removes the Load earlier row above the rows; when that
   // moves the first row without adding rows before it, the offset moves with
