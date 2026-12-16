@@ -8,6 +8,7 @@
 [skipped tests]
 brandy-agent/internal/atomicfile  TestWriteFileSetsExactPerm  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
 brandy-agent/internal/atomicfile  TestPermOf  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
+brandy-agent/internal/gitx  TestModeChangeIsLeftOut  POSIX mode bits; Git for Windows does not track the executable bit by default
 brandy-agent/internal/mcp  TestPersonalFileIsPrivate  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
 brandy-agent/internal/piconf  TestSettingsWriteKeepsMode  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
 brandy-agent/internal/piconf  TestLinkedSettingsKeepsModeOfTarget  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit

@@ -38,7 +38,7 @@ If you trusted a project and its resources change later, for example a new exten
 
 An open session keeps the trust state from its start. After you change trust, close the session and open it again.
 
-The same decision lets brandy run Git for Changes, Diff, Revert, and Worktrees. When the project is in a Git repository, the dialog names that repository and, for a linked worktree or submodule, the folder that holds its Git settings. Review trust in Changes or Worktrees opens the dialog even for a folder without pi resources; it then says that trusting only lets brandy run Git there. See [Data, security, and privacy](/reference/data#git-and-untrusted-repositories).
+The same decision lets brandy run Git for Changes, Diff, Revert, staging, commit, and Worktrees. When the project is in a Git repository, the dialog names that repository and, for a linked worktree or submodule, the folder that holds its Git settings. Review trust in Changes or Worktrees opens the dialog even for a folder without pi resources; it then says that trusting only lets brandy run Git there. See [Data, security, and privacy](/reference/data#git-and-untrusted-repositories).
 
 Trust only a project you have checked. Extensions and skills can change model behavior. Extensions can also run code.
 

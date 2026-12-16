@@ -17,20 +17,23 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
+import { canStage, stageState } from "../lib/git-changes";
 import { t } from "../lib/i18n";
 import { pathName } from "../lib/paths";
 import { extractSubagents, type SubagentRun } from "../lib/subagents";
 import { extractTodos, type TodoItem } from "../lib/todos";
 import { toast } from "../lib/toast";
-import type { Hit, Info as TrustInfo, Status } from "../mygo";
+import type { File as GitFile, Hit, Info as TrustInfo, Status } from "../mygo";
 import { useLiveTools, type SessionShell } from "../store/session-shell";
 import type { Workspace } from "../lib/types";
+import { CommitBox } from "./CommitBox";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffDialog } from "./DiffDialog";
 import { EarlierNotice } from "./EarlierNotice";
 import { FilePreviewDialog } from "./FilePreviewDialog";
 import { crashCheck } from "../lib/crash-switch";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import { TextInput } from "./ui/field";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -120,6 +123,24 @@ function ProjectPanel({
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [filePath, setFilePath] = useState<string | null>(null);
   const [revertPath, setRevertPath] = useState<string | null>(null);
+  const staging = useRef(false);
+
+  // The row checkbox stages every change of a file, or unstages a fully
+  // staged one; a partly staged file is staged in full. It stays enabled
+  // while a change runs, so it keeps focus; a click meanwhile is ignored.
+  const toggleStage = async (file: GitFile) => {
+    if (!path || staging.current) return;
+    staging.current = true;
+    try {
+      if (stageState(file) === "staged") await api.gitUnstageFile(path, file.path);
+      else await api.gitStageFile(path, file.path);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      staging.current = false;
+      setRefresh((v) => v + 1);
+    }
+  };
 
   // The project's trust is read again after every saved decision and on
   // Refresh. The effects below wait for it and run again when it changes.
@@ -220,6 +241,10 @@ function ProjectPanel({
   );
 
   const changed = status?.files.length ?? 0;
+  const stagedCount = status?.files.filter((file) => file.staged).length ?? 0;
+  const canCommit = Boolean(
+    workspace && canRunGit && status?.isRepo && !status.needsTrust && !error,
+  );
   const doneTodos = todos.filter((todo) => todo.done).length;
 
   return (
@@ -329,6 +354,7 @@ function ProjectPanel({
               onRequestTrust,
               setDiffPath,
               setRevertPath,
+              toggleStage,
             )
           ) : tab === "files" ? (
             tabFiles(searchQuery, searchResult, files, truncated, loading, setFilePath)
@@ -347,6 +373,13 @@ function ProjectPanel({
             </>
           )}
         </div>
+        {tab === "changes" && canCommit && workspace ? (
+          <CommitBox
+            workspace={workspace.path}
+            stagedCount={stagedCount}
+            onCommitted={() => setRefresh((v) => v + 1)}
+          />
+        ) : null}
       </TabsPanel>
 
       {workspace && diffPath && status?.root ? (
@@ -356,6 +389,7 @@ function ProjectPanel({
           workspace={workspace.path}
           root={status.root}
           path={diffPath}
+          onChanged={() => setRefresh((v) => v + 1)}
         />
       ) : null}
       {workspace && filePath ? (
@@ -406,6 +440,7 @@ function tabChanges(
   onRequestTrust: (() => void) | undefined,
   onOpenDiff: (path: string) => void,
   onRevert: (path: string) => void,
+  onToggleStage: (file: GitFile) => void,
 ) {
   if (trust === null || (canRunGit && loading && !status)) {
     return <Loading label={t("Reading changes…")} />;
@@ -480,10 +515,19 @@ function tabChanges(
           key={file.path}
           className="group flex items-center gap-1 rounded-md pr-1 transition-colors hover:bg-surface-2"
         >
+          <Checkbox
+            target
+            checked={stageState(file) === "staged"}
+            indeterminate={stageState(file) === "partial"}
+            disabled={!canStage(file)}
+            onCheckedChange={() => onToggleStage(file)}
+            ariaLabel={t("Stage {path}", { path: file.path })}
+            className="ml-1"
+          />
           <button
             type="button"
             onClick={() => onOpenDiff(file.path)}
-            className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+            className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-0.5 text-left"
           >
             <span
               className={cn(
@@ -511,18 +555,6 @@ function tabChanges(
               <span className="text-success">+{file.additions}</span>{" "}
               <span className="text-danger">−{file.deletions}</span>
             </span>
-            {file.staged ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={<span />}
-                  type={undefined}
-                  role="img"
-                  aria-label={t("Staged")}
-                  className="size-1 shrink-0 rounded-full bg-brand"
-                />
-                <TooltipContent>{t("Staged")}</TooltipContent>
-              </Tooltip>
-            ) : null}
           </button>
           {canRevert(file.status) ? (
             <Tooltip>

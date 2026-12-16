@@ -1,6 +1,8 @@
-// Package gitx reads the workspace's Git state for the changes panel and
-// manages worktrees. The only working-tree write is Revert, which restores one
-// confirmed file from HEAD; it never runs checkout, reset, or commit.
+// Package gitx reads the workspace's Git state for the changes panel, stages
+// and commits changes (staging.go), and manages worktrees. The working-tree
+// writes are Revert, which restores one confirmed file from HEAD, and
+// DiscardHunks, which reverses confirmed hunks; neither runs checkout or
+// reset. Commit records the index as it stands (ADR-042).
 //
 // Repository configuration can run commands, so git runs only for workspaces
 // the Gate allows, and only through run (run.go), which turns off the
@@ -27,13 +29,16 @@ import (
 
 // File is one changed path.
 type File struct {
-	Path      string `json:"path"`
-	OldPath   string `json:"oldPath,omitempty"`
-	Status    string `json:"status"` // M A D R C ?? U
-	Staged    bool   `json:"staged"`
-	Additions int    `json:"additions"`
-	Deletions int    `json:"deletions"`
-	Binary    bool   `json:"binary"`
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath,omitempty"`
+	Status  string `json:"status"` // M A D R C ?? U
+	// Staged reports changes in the index; Unstaged reports changes in the
+	// working tree that are not staged. A partly staged file has both.
+	Staged    bool `json:"staged"`
+	Unstaged  bool `json:"unstaged"`
+	Additions int  `json:"additions"`
+	Deletions int  `json:"deletions"`
+	Binary    bool `json:"binary"`
 }
 
 // Status is the workspace's Git summary.
@@ -66,7 +71,7 @@ var ErrUntrusted = errors.New("brandy runs Git only in trusted projects")
 
 var errNotRepo = errors.New("not a git repository")
 
-// Service reads Git state.
+// Service reads Git state, stages and commits changes, and manages worktrees.
 type Service struct{ gate Gate }
 
 // New creates a Git service that runs git only where g allows.
@@ -176,7 +181,7 @@ func parseStatus(out string) []File {
 		if x == '!' {
 			continue
 		}
-		file := File{Path: filepath.ToSlash(path), Staged: x != ' ' && x != '?'}
+		file := File{Path: filepath.ToSlash(path), Staged: x != ' ' && x != '?', Unstaged: y != ' '}
 		switch {
 		case x == '?' && y == '?':
 			file.Status = "??"
@@ -351,6 +356,11 @@ func (s *Service) Diff(ctx context.Context, workspace, path string) (string, err
 	if readErr != nil || bytes.IndexByte(data, 0) >= 0 {
 		return out, nil
 	}
+	return addedPatch(data), nil
+}
+
+// addedPatch shows data as one hunk that adds every line.
+func addedPatch(data []byte) string {
 	lines := strings.Split(string(data), "\n")
 	var b strings.Builder
 	fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
@@ -359,7 +369,17 @@ func (s *Service) Diff(ctx context.Context, workspace, path string) (string, err
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	return b.String(), nil
+	return b.String()
+}
+
+// untrackedPatch shows an untracked text file as an addition, or returns ""
+// for a file readSmallRegular refuses or a binary file.
+func untrackedPatch(root, path string) string {
+	data, err := readSmallRegular(root, path, maxReadBytes)
+	if err != nil || bytes.IndexByte(data, 0) >= 0 {
+		return ""
+	}
+	return addedPatch(data)
 }
 
 // Revert restores one tracked file to HEAD in both the index and worktree.

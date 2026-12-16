@@ -25,10 +25,10 @@ The Changes tab lists changes in the working tree.
 
 Each file shows:
 
+- A stage checkbox. It is checked when all of the file's changes are staged, shows a dash when only some are, and is empty when none are. See [Stage changes](#stage-changes).
 - A status letter: `M` modified, `A` added, `D` deleted, `R` renamed, `C` copied, `U` untracked or conflicted. Untracked files show a green `U`; conflicts show a gray `U`.
 - The file path. A renamed file also shows the old path.
 - Added and deleted line counts.
-- A staged marker. A blue dot means the file has staged content.
 
 Without a Git repository, the panel shows "Not a git repository".
 
@@ -40,15 +40,37 @@ Without changes, the panel shows "No changes".
 
 Click a file name to open the diff dialog.
 
-- The diff compares the working tree with `HEAD`.
-- It includes staged and unstaged changes.
+- The dialog shows the file's unstaged changes and its staged changes in two sections, split into hunks. See [Stage changes](#stage-changes).
 - An untracked file appears as a full addition.
 - A binary file has no text diff.
 - An untracked file larger than 2 MB, a file that is not a regular file, or a link that points outside the repository is not read. The dialog shows a message instead of a diff.
 
-The dialog can copy the patch. You can send the patch to other tools or save it.
+The dialog can copy the patch, which compares the working tree with `HEAD` and includes staged and unstaged changes. You can send the patch to other tools or save it.
 
 The Reveal button shows the file in the system file manager. If that fails, brandy shows an error message.
+
+### Stage changes {#stage-changes}
+
+Staging chooses what the next commit records.
+
+- To stage or unstage a whole file, click its checkbox in the Changes list. A file with only some changes staged is staged in full.
+- To stage part of a file, open its diff. Select hunks in the Unstaged section, with the mouse or with Tab and Space, then click Stage selected. In the Staged section, Unstage selected moves hunks back.
+- Discard selected removes the selected unstaged hunks from the file on disk, after a confirmation. Staged changes are kept. brandy has no undo.
+- Some changes can only be staged as a whole file: untracked, new, deleted, and binary files, renames in the index, submodules, symbolic links, and very large diffs. The dialog says why and offers Stage file or Unstage file.
+- A change to the file's mode (such as the executable bit) is left out when you stage hunks; stage the whole file to include it.
+- A file with merge conflicts cannot be staged in brandy. Resolve the conflict in your editor or a terminal first.
+
+If the file changed after the dialog showed it, for example because pi edited it, brandy refuses the action, says so, and shows the current hunks. Nothing is staged or discarded in that case.
+
+### Commit
+
+The commit box is below the Changes list. Write a message and click Commit, or press `⌘Enter` (`Ctrl+Enter` on Windows and Linux) in the message field. Commit is available once a message is written and at least one file is staged.
+
+- The commit records exactly what is staged. Unstaged changes stay in the working tree.
+- The author is your Git identity (`user.name` and `user.email`). brandy adds nothing to the message.
+- Git hooks such as `pre-commit` and `commit-msg` do not run, and the commit is not signed. If your Git configuration signs commits (`commit.gpgSign`), brandy refuses to commit; commit in a terminal instead.
+- brandy refuses to commit while a merge, rebase, cherry-pick, or revert is in progress, or while a file has conflicts.
+- brandy cannot amend a commit, push, or open a pull request.
 
 ### Revert a file
 

@@ -133,6 +133,8 @@ func TestRunArgv(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "a.txt"), "one\n")
 	plainGit(t, gitPath, dir, "add", "a.txt")
 	plainGit(t, gitPath, dir, "commit", "-qm", "init")
+	plainGit(t, gitPath, dir, "config", "user.name", "U")
+	plainGit(t, gitPath, dir, "config", "user.email", "u@example.invalid")
 	writeFile(t, filepath.Join(dir, "a.txt"), "one\ntwo\n")
 	// Discovery variables pointing elsewhere must not reach git.
 	elsewhere := t.TempDir()
@@ -165,6 +167,39 @@ func TestRunArgv(t *testing.T) {
 	if _, err := ListFiles(ctx, dir); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(dir, "a.txt"), "one\ntwo\n")
+	h, err := svc.Hunks(ctx, dir, "a.txt")
+	if err != nil || len(h.Unstaged.Hunks) != 1 {
+		t.Fatalf("hunks = %+v, %v", h, err)
+	}
+	if err := svc.StageHunks(ctx, dir, "a.txt", []string{h.Unstaged.Hunks[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err = svc.Hunks(ctx, dir, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UnstageHunks(ctx, dir, "a.txt", []string{h.Staged.Hunks[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StageFile(ctx, dir, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UnstageFile(ctx, dir, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if h, err = svc.Hunks(ctx, dir, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DiscardHunks(ctx, dir, "a.txt", []string{h.Unstaged.Hunks[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "a.txt"), "one\nthree\n")
+	if err := svc.StageFile(ctx, dir, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Commit(ctx, dir, "argv"); err != nil {
+		t.Fatal(err)
+	}
 
 	seen := map[string]bool{}
 	for _, cmd := range rec.calls() {
@@ -174,9 +209,30 @@ func TestRunArgv(t *testing.T) {
 			t.Fatalf("missing hardening: %v", args)
 		}
 		sub := args[len(prefix)+1:]
+		if sub[0] == "-c" {
+			// Only commit takes extra configuration, and always all of it.
+			if !slices.Equal(sub[:len(commitConfig)], commitConfig) || sub[len(commitConfig)] != "commit" {
+				t.Fatalf("unexpected -c: %v", args)
+			}
+			sub = sub[len(commitConfig):]
+		}
 		name := sub[0]
+		if name == "commit" && !slices.Equal(sub[1:3], commitHardening) {
+			t.Fatalf("commit without --no-verify --no-gpg-sign: %v", args)
+		}
 		if name == "worktree" || name == "rev-parse" {
 			name += " " + sub[1]
+		}
+		if name == "apply" {
+			if !slices.Equal(sub[:len(applyArgs)], applyArgs) {
+				t.Fatalf("apply without fixed whitespace options: %v", args)
+			}
+			if cmd.Stdin == nil {
+				t.Fatalf("apply without a patch on standard input: %v", args)
+			}
+		}
+		if (name == "commit") != slices.Contains(args, "commit.gpgSign=false") {
+			t.Fatalf("commit configuration outside commit: %v", args)
 		}
 		if name == "diff" {
 			if !slices.Equal(sub[1:3], diffHardening) {
@@ -200,7 +256,7 @@ func TestRunArgv(t *testing.T) {
 			t.Fatalf("%s: GIT_NO_LAZY_FETCH=1 set = %v", name, noLazy)
 		}
 	}
-	for _, want := range []string{"rev-parse --show-toplevel", "status", "diff --numstat", "diff", "restore", "worktree list", "worktree add", "worktree remove", "ls-files"} {
+	for _, want := range []string{"rev-parse --show-toplevel", "status", "diff --numstat", "diff", "restore", "worktree list", "worktree add", "worktree remove", "ls-files", "apply", "add", "reset", "config", "commit"} {
 		if !seen[want] {
 			t.Fatalf("no %q command recorded; saw %v", want, seen)
 		}

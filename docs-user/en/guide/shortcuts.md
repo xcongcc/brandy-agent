@@ -82,6 +82,15 @@ An Enter that confirms an input method candidate does not move to a result. See 
 
 Compact with focus has no shortcut of its own; open it from the Session menu or the command palette. See [Compact with focus](./models.md#compact-with-focus).
 
+## Commit message
+
+| Action | Key |
+|---|---|
+| Commit | `⌘Enter` / `Ctrl+Enter` |
+| New line | Enter |
+
+In the diff dialog, Tab moves between hunk checkboxes and Space selects one. See [Stage changes](./changes.md#stage-changes).
+
 ## Sidebar
 
 The projects and chats in the sidebar are one stop for Tab. Tab enters at the item you last used, or at the open chat.
