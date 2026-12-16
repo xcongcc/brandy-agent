@@ -30,7 +30,7 @@ flowchart LR
 | `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批、伙伴提示词、自动生成的会话标题、删除消息、精简上下文和压缩阈值 |
 | `internal/sessions` | 会话 JSONL 读取、摘要、搜索 |
 | `internal/files` | 文件列表、搜索、只读预览；只在受信仓库中使用 git |
-| `internal/gitx` | Git 状态、diff、还原、工作树；唯一启动 git 的位置 |
+| `internal/gitx` | Git 状态、diff、还原、按代码块暂存、提交、工作树；唯一启动 git 的位置 |
 | `internal/atomicfile` | 原子替换文件，以及与 pi 共用的 `<path>.lock` 锁 |
 | `internal/mcp` | `mcp.json` 读取，写入经 `atomicfile` |
 | `internal/profile` | 独立档案路径、旧设置复制和进程环境 |
@@ -53,7 +53,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 | `Agent` | 会话、模型、事件、扩展 UI |
 | `Sessions` | 会话文件列表、读取、删除、导出 |
 | `Files` | 文件搜索和预览 |
-| `Git` | 状态、diff、还原、工作树 |
+| `Git` | 状态、diff、还原、代码块、暂存和取消暂存、提交、工作树 |
 | `MCP` | MCP 配置 |
 | `Auth` | 登录终端（pty / ConPTY） |
 
@@ -354,16 +354,22 @@ brandy 只在用户信任的项目中运行 git（ADR-021），并且只通过 `
 
 `workspace.FindGitRepo` 只读取文件系统。从文件夹开始逐级向上：通过 git 有效性检查的 `.git` 目录就是仓库（HEAD 是指向 `refs/` 的符号链接、`ref: refs/…` 或完整的十六进制对象 ID；共享 Git 目录下的 `objects/` 和 `refs/` 可访问），未通过的会被跳过；`.git` 文件不超过 1 MiB，内容必须是 `gitdir: <路径>`（只去掉末尾的 `\r` 和 `\n`）并指向有效的 Git 目录，否则查找结束且没有仓库；本身就是有效 Git 目录的层级是裸仓库。`commondir` 指出链接工作树的共享 Git 目录，同样只去掉末尾的 `\r` 和 `\n`；HEAD 中 `ref:` 之后只跳过空格、制表符、`\r` 和 `\n`，与 git 一致。`trust.Info` 给出 `gitRoot`；共享目录不在根目录下时还给出 `gitCommonDir`。
 
-`run` 以 `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>` 启动，在开头的 `diff` 之后插入 `--no-textconv --no-ext-diff`，移除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE` 和 `GIT_OBJECT_DIRECTORY`，设置 `GIT_LITERAL_PATHSPECS=1` 和 `GIT_TERMINAL_PROMPT=0`，除 `worktree add` 外的命令都设置 `GIT_NO_LAZY_FETCH=1`，命令超过 8 秒即终止。`-c` 通过 `GIT_CONFIG_PARAMETERS` 传给 git 自己的子进程。各子命令仍可能运行的内容（在 git 2.53 上核对）：
+`run` 以 `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>` 启动，在开头的 `diff` 之后插入 `--no-textconv --no-ext-diff`，移除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE` 和 `GIT_OBJECT_DIRECTORY`，设置 `GIT_LITERAL_PATHSPECS=1` 和 `GIT_TERMINAL_PROMPT=0`，除 `worktree add` 外的命令都设置 `GIT_NO_LAZY_FETCH=1`，命令超过 8 秒即终止。`commit` 之前加 `-c commit.gpgSign=false -c gc.auto=0 -c maintenance.auto=false`，之后加 `--no-verify --no-gpg-sign`（ADR-042）。`runInput` 通过标准输入把补丁交给 `apply`、把提交信息交给 `commit -F -`；其他命令不读取标准输入。`-c` 通过 `GIT_CONFIG_PARAMETERS` 传给 git 自己的子进程。各子命令仍可能运行的内容（在 git 2.53 上核对）：
 
 | 子命令（调用方） | 不加参数时会运行的仓库配置 | 由此阻止 | 信任后仍会运行 |
 | --- | --- | --- | --- |
 | `rev-parse`、`rev-list`（Status） | 实际上没有 | 仍然加参数 | — |
-| `status`（Status、Revert 检查） | `core.fsmonitor`、`post-index-change` 钩子、clean 过滤器、子模块递归 | `core.fsmonitor=false`、`core.hooksPath` | clean 和 process 过滤器 |
+| `status`（Status；Revert、Hunks 和暂存写入的路径检查） | `core.fsmonitor`、`post-index-change` 钩子、clean 过滤器、子模块递归 | `core.fsmonitor=false`、`core.hooksPath` | clean 和 process 过滤器 |
 | `diff HEAD --numstat`（Status） | `core.fsmonitor` | `core.fsmonitor=false`、`--no-textconv`、`--no-ext-diff` | clean 过滤器 |
 | `diff HEAD -- <path>`（Diff） | textconv、`diff.external`、`diff.<driver>.command`、`GIT_EXTERNAL_DIFF`、`core.fsmonitor` | `--no-textconv`、`--no-ext-diff`、`core.fsmonitor=false` | clean 过滤器 |
 | `ls-files --others`（Files） | `core.fsmonitor` | `core.fsmonitor=false` | — |
 | `restore --source=HEAD --staged --worktree`（Revert） | `core.fsmonitor`、`post-checkout`、`post-index-change`、smudge 过滤器 | `core.fsmonitor=false`、`core.hooksPath` | smudge 和 process 过滤器 |
+| `diff [--cached] --full-index --src-prefix=a/ --dst-prefix=b/ … -- <path>`（Hunks 和每次代码块写入） | 同上面的 `diff`；`color.*`、`diff.noprefix`、`diff.mnemonicPrefix`、`diff.context`、`diff.interHunkContext`、`diff.renames` 和 `diff.submodule` 会改变补丁格式 | 同上面的 `diff`，另加固定的格式参数 | clean 过滤器 |
+| `apply [--cached] [--reverse]`（StageHunks、UnstageHunks、DiscardHunks） | `core.fsmonitor`、`post-index-change`；`apply.whitespace` 和 `apply.ignoreWhitespace` 会改动或拒绝行；在工作区中还有 clean 和 smudge 过滤器 | `core.fsmonitor=false`、`core.hooksPath`、`--whitespace=nowarn --no-ignore-whitespace` | clean 和 smudge 过滤器（仅工作区） |
+| `add -- <path>`（StageFile） | `core.fsmonitor`、`post-index-change`、clean 过滤器 | `core.fsmonitor=false`、`core.hooksPath` | clean 和 process 过滤器 |
+| `reset -q -- <path>`（UnstageFile） | `core.fsmonitor`、`post-index-change`；刷新暂存区时对 stat 信息已变的条目运行 clean 过滤器 | `core.fsmonitor=false`、`core.hooksPath` | clean 和 process 过滤器 |
+| `rev-parse --git-path`、`ls-files --unmerged`、`diff --cached --name-only`、`config --get commit.gpgSign`（Commit 检查） | `core.fsmonitor` | 仍然加参数 | — |
+| `commit -F -`（Commit） | `pre-commit`、`prepare-commit-msg`、`commit-msg`、`post-commit`、`reference-transaction` 和 `post-index-change` 钩子；签名程序（`gpg.program`、`gpg.ssh.program`、`gpg.x509.program`）；自动 `gc` 或 `maintenance` | `core.hooksPath`、`--no-verify`、`commit.gpgSign=false`、`--no-gpg-sign`、`gc.auto=0`、`maintenance.auto=false`；`commit.gpgSign` 为 true 时在运行 `commit` 之前拒绝 | clean 和 process 过滤器（刷新暂存区时，针对 stat 信息已变的条目） |
 | `worktree list`（Worktrees） | 没有 | 仍然加参数 | — |
 | `worktree add [-b]`（AddWorktree） | `post-checkout`、`reference-transaction`、`post-index-change`、smudge 过滤器 | `core.hooksPath` | smudge 过滤器 |
 | 部分克隆中按需获取缺失对象（`diff`、`restore`、`status`、`worktree add`） | `core.sshCommand`、`remote.<name>.*`、凭据和远程助手 | `GIT_NO_LAZY_FETCH=1`（git 2.44 及之后），`worktree add` 除外 | 部分克隆中的 `worktree add` |

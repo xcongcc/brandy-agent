@@ -4,6 +4,9 @@ import type { ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
 
+const box =
+  "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-control bg-canvas text-brand-fg transition-colors";
+
 export function Checkbox({
   checked,
   indeterminate,
@@ -12,6 +15,7 @@ export function Checkbox({
   className,
   ariaLabel,
   tabIndex,
+  target,
 }: {
   checked: boolean;
   /** Some, not all, of the choices it stands for are checked. */
@@ -22,7 +26,17 @@ export function Checkbox({
   ariaLabel?: string;
   /** -1 when an enclosing item carries the checked state and the focus. */
   tabIndex?: number;
+  /**
+   * Makes the control a 24 px target around the same box, for a checkbox
+   * that stands on its own next to other controls (WCAG 2.5.8).
+   */
+  target?: boolean;
 }) {
+  const indicator = (
+    <CheckboxPrimitive.Indicator className="data-unchecked:hidden">
+      {indeterminate ? <Minus size={10} strokeWidth={3} /> : <Check size={10} strokeWidth={3} />}
+    </CheckboxPrimitive.Indicator>
+  );
   return (
     <CheckboxPrimitive.Root
       checked={checked}
@@ -32,13 +46,27 @@ export function Checkbox({
       aria-label={ariaLabel}
       {...(tabIndex !== undefined && { tabIndex })}
       className={cn(
-        "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-control bg-canvas text-brand-fg transition-colors data-checked:border-brand data-checked:bg-brand data-indeterminate:border-brand data-indeterminate:bg-brand disabled:opacity-40",
+        target
+          ? "group flex size-6 shrink-0 items-center justify-center rounded-md data-disabled:opacity-40"
+          : cn(
+              box,
+              "data-checked:border-brand data-checked:bg-brand data-indeterminate:border-brand data-indeterminate:bg-brand disabled:opacity-40",
+            ),
         className,
       )}
     >
-      <CheckboxPrimitive.Indicator className="data-unchecked:hidden">
-        {indeterminate ? <Minus size={10} strokeWidth={3} /> : <Check size={10} strokeWidth={3} />}
-      </CheckboxPrimitive.Indicator>
+      {target ? (
+        <span
+          className={cn(
+            box,
+            "group-data-checked:border-brand group-data-checked:bg-brand group-data-indeterminate:border-brand group-data-indeterminate:bg-brand",
+          )}
+        >
+          {indicator}
+        </span>
+      ) : (
+        indicator
+      )}
     </CheckboxPrimitive.Root>
   );
 }

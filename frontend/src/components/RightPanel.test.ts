@@ -18,6 +18,13 @@ const api = vi.hoisted(() => ({
   reveal: vi.fn(),
   readFile: vi.fn(),
   gitDiff: vi.fn(),
+  gitHunks: vi.fn(),
+  gitStageHunks: vi.fn(),
+  gitUnstageHunks: vi.fn(),
+  gitDiscardHunks: vi.fn(),
+  gitStageFile: vi.fn(),
+  gitUnstageFile: vi.fn(),
+  gitCommit: vi.fn(),
 }));
 vi.mock("../lib/api", () => ({ api }));
 
@@ -56,6 +63,7 @@ function status(...paths: string[]): Status {
       path,
       status: "M",
       staged: false,
+      unstaged: true,
       additions: 1,
       deletions: 0,
       binary: false,
@@ -152,6 +160,11 @@ beforeEach(() => {
   api.listFiles.mockResolvedValue([] as Hit[]);
   api.searchFiles.mockResolvedValue([] as Hit[]);
   api.reveal.mockResolvedValue(undefined);
+  api.gitHunks.mockImplementation(async (_ws: string, path: string) => ({
+    path,
+    unstaged: { hunks: [] },
+    staged: { hunks: [] },
+  }));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -841,5 +854,258 @@ describe("paged history", () => {
     renderSession({ earlier: undefined });
     await flush();
     expect(container.textContent).not.toContain("Earlier messages are not loaded.");
+  });
+});
+
+describe("staging and commit", () => {
+  const ID = (n: number) => String(n).repeat(64);
+
+  function file(path: string, over: Partial<Status["files"][number]> = {}) {
+    return {
+      path,
+      status: "M",
+      staged: false,
+      unstaged: true,
+      additions: 1,
+      deletions: 0,
+      binary: false,
+      ...over,
+    };
+  }
+
+  function withFiles(...files: Status["files"]): Status {
+    return { ...status(), files };
+  }
+
+  function checkbox(label: string) {
+    const el = byLabel(label);
+    if (!el || el.getAttribute("role") !== "checkbox") throw new Error(`no checkbox ${label}`);
+    return el;
+  }
+
+  async function openDiff(path: string) {
+    click(
+      [...container.querySelectorAll("button")].find(
+        (button) => !button.hasAttribute("aria-label") && button.textContent?.includes(path),
+      ),
+    );
+    await flush();
+  }
+
+  const twoHunks = (path: string) => ({
+    path,
+    unstaged: {
+      hunks: [
+        {
+          id: ID(1),
+          header: "@@ -1,3 +1,4 @@ top",
+          lines: [" a", "+b"],
+          additions: 1,
+          deletions: 0,
+        },
+        { id: ID(2), header: "@@ -20 +21 @@", lines: ["-y", "+z"], additions: 1, deletions: 1 },
+      ],
+    },
+    staged: {
+      hunks: [
+        { id: ID(3), header: "@@ -8,2 +8,2 @@", lines: ["-c", "+d"], additions: 1, deletions: 1 },
+      ],
+    },
+  });
+
+  it("stages, unstages, and marks a partly staged file", async () => {
+    api.gitStatus.mockResolvedValue(
+      withFiles(
+        file("new.ts"),
+        file("done.ts", { staged: true, unstaged: false }),
+        file("part.ts", { staged: true, unstaged: true }),
+        file("conflict.ts", { status: "U", staged: true, unstaged: true }),
+      ),
+    );
+    api.gitStageFile.mockResolvedValue(undefined);
+    api.gitUnstageFile.mockResolvedValue(undefined);
+    render("/repo");
+    await flush();
+
+    expect(checkbox("Stage new.ts").getAttribute("aria-checked")).toBe("false");
+    expect(checkbox("Stage done.ts").getAttribute("aria-checked")).toBe("true");
+    expect(checkbox("Stage part.ts").getAttribute("aria-checked")).toBe("mixed");
+    expect(checkbox("Stage conflict.ts").hasAttribute("data-disabled")).toBe(true);
+
+    const reads = api.gitStatus.mock.calls.length;
+    click(checkbox("Stage new.ts"));
+    await flush();
+    expect(api.gitStageFile).toHaveBeenCalledWith("/repo", "new.ts");
+    expect(api.gitStatus.mock.calls.length).toBeGreaterThan(reads);
+
+    click(checkbox("Stage done.ts"));
+    await flush();
+    expect(api.gitUnstageFile).toHaveBeenCalledWith("/repo", "done.ts");
+
+    click(checkbox("Stage part.ts"));
+    await flush();
+    expect(api.gitStageFile).toHaveBeenLastCalledWith("/repo", "part.ts");
+    expect(api.gitUnstageFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("stages only the chosen hunks by their ids and reads them again", async () => {
+    api.gitStatus.mockResolvedValue(withFiles(file("a.ts", { staged: true })));
+    api.gitDiff.mockResolvedValue("diff");
+    api.gitHunks.mockResolvedValue(twoHunks("a.ts"));
+    api.gitStageHunks.mockResolvedValue(undefined);
+    render("/repo");
+    await flush();
+    await openDiff("a.ts");
+
+    expect(byLabel("Unstaged hunk, Lines 1–4")).not.toBeNull();
+    expect(byLabel("Unstaged hunk, Line 21")).not.toBeNull();
+    expect(byLabel("Staged hunk, Lines 8–9")).not.toBeNull();
+    expect(buttonByText("Stage selected")?.disabled).toBe(true);
+
+    click(checkbox("Unstaged hunk, Line 21"));
+    expect(checkbox("Select all unstaged hunks").getAttribute("aria-checked")).toBe("mixed");
+    const reads = api.gitHunks.mock.calls.length;
+    click(buttonByText("Stage selected"));
+    await flush();
+    await flush();
+    expect(api.gitStageHunks).toHaveBeenCalledWith("/repo", "a.ts", [ID(2)]);
+    expect(api.gitHunks.mock.calls.length).toBe(reads + 1);
+    expect(toast.success).toHaveBeenCalledWith("Hunks staged");
+    expect(checkbox("Unstaged hunk, Line 21").getAttribute("aria-checked")).toBe("false");
+
+    click(checkbox("Select all staged hunks"));
+    api.gitUnstageHunks.mockResolvedValue(undefined);
+    click(buttonByText("Unstage selected"));
+    await flush();
+    expect(api.gitUnstageHunks).toHaveBeenCalledWith("/repo", "a.ts", [ID(3)]);
+  });
+
+  it("discards hunks only after confirmation", async () => {
+    api.gitStatus.mockResolvedValue(withFiles(file("a.ts")));
+    api.gitDiff.mockResolvedValue("diff");
+    api.gitHunks.mockResolvedValue(twoHunks("a.ts"));
+    api.gitDiscardHunks.mockResolvedValue(undefined);
+    render("/repo");
+    await flush();
+    await openDiff("a.ts");
+
+    click(checkbox("Select all unstaged hunks"));
+    click(buttonByText("Discard selected"));
+    await flush();
+    expect(document.body.textContent).toContain("Discard 2 hunks?");
+    expect(api.gitDiscardHunks).not.toHaveBeenCalled();
+    click(buttonByText("Cancel"));
+    await flush();
+    expect(api.gitDiscardHunks).not.toHaveBeenCalled();
+
+    click(buttonByText("Discard selected"));
+    await flush();
+    click(buttonByText("Discard hunks"));
+    await flush();
+    await flush();
+    expect(api.gitDiscardHunks).toHaveBeenCalledWith("/repo", "a.ts", [ID(1), ID(2)]);
+  });
+
+  it("reports a stale choice and reads the hunks again", async () => {
+    api.gitStatus.mockResolvedValue(withFiles(file("a.ts")));
+    api.gitDiff.mockResolvedValue("diff");
+    api.gitHunks.mockResolvedValue(twoHunks("a.ts"));
+    api.gitStageHunks.mockRejectedValue(
+      new Error("the file changed since its changes were shown; review them again"),
+    );
+    render("/repo");
+    await flush();
+    await openDiff("a.ts");
+    click(checkbox("Unstaged hunk, Lines 1–4"));
+    const reads = api.gitHunks.mock.calls.length;
+    click(buttonByText("Stage selected"));
+    await flush();
+    await flush();
+    expect(toast.error).toHaveBeenCalledWith(
+      "the file changed since its changes were shown; review them again",
+    );
+    expect(api.gitHunks.mock.calls.length).toBe(reads + 1);
+    expect(checkbox("Unstaged hunk, Lines 1–4").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("offers the whole file where hunks cannot be chosen", async () => {
+    api.gitStatus.mockResolvedValue(withFiles(file("n.ts", { status: "??" })));
+    api.gitDiff.mockResolvedValue("@@ -0,0 +1 @@\n+x\n");
+    api.gitHunks.mockResolvedValue({
+      path: "n.ts",
+      unstaged: { hunks: [], whole: "untracked", patch: "@@ -0,0 +1 @@\n+x\n" },
+      staged: { hunks: [] },
+    });
+    api.gitStageFile.mockResolvedValue(undefined);
+    render("/repo");
+    await flush();
+    await openDiff("n.ts");
+    expect(document.body.textContent).toContain(
+      "This file is untracked. Stage the whole file to add it.",
+    );
+    expect(buttonByText("Stage selected")).toBeUndefined();
+    click(buttonByText("Stage file"));
+    await flush();
+    expect(api.gitStageFile).toHaveBeenCalledWith("/repo", "n.ts");
+  });
+
+  it("commits the staged changes with the message", async () => {
+    setPlatform("linux");
+    api.gitStatus.mockResolvedValue(withFiles(file("a.ts")));
+    render("/repo");
+    await flush();
+    const field = byLabel("Commit message") as HTMLTextAreaElement;
+    const commit = () => buttonByText("Commit");
+    expect(commit()?.disabled).toBe(true);
+    expect(container.textContent).toContain("Stage changes to commit them.");
+
+    api.gitStatus.mockResolvedValue(withFiles(file("a.ts", { staged: true })));
+    click(buttonByText(t("Refresh panel")) ?? byLabel("Refresh panel"));
+    await flush();
+    expect(container.textContent).toContain("1 file staged. Ctrl+Enter commits.");
+    expect(container.textContent).toContain("Hooks and commit signing do not run.");
+
+    const user = userEvent.setup();
+    await user.type(field, "fix: thing");
+    expect(commit()?.disabled).toBe(false);
+
+    api.gitCommit.mockRejectedValueOnce(new Error("nothing is staged"));
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await flush();
+    expect(api.gitCommit).toHaveBeenCalledWith("/repo", "fix: thing");
+    expect(toast.error).toHaveBeenCalledWith("nothing is staged");
+    expect(field.value).toBe("fix: thing");
+
+    api.gitCommit.mockResolvedValueOnce({ hash: "abc1234", subject: "fix: thing" });
+    const reads = api.gitStatus.mock.calls.length;
+    click(commit());
+    await flush();
+    expect(toast.success).toHaveBeenCalledWith("Committed abc1234", {
+      description: "fix: thing",
+    });
+    expect(field.value).toBe("");
+    expect(api.gitStatus.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it("shows no commit box before trust", async () => {
+    api.workspaceTrust.mockResolvedValue(trust({ gitAllowed: false }));
+    render("/repo");
+    await flush();
+    expect(byLabel("Commit message")).toBeNull();
+    expect(api.gitStatus).not.toHaveBeenCalled();
+  });
+
+  it("labels staging in Chinese", async () => {
+    setLocale("zh");
+    try {
+      api.gitStatus.mockResolvedValue(withFiles(file("a.ts", { staged: true })));
+      render("/repo");
+      await flush();
+      expect(byLabel("暂存 a.ts")).not.toBeNull();
+      expect(byLabel("提交信息")).not.toBeNull();
+      expect(buttonByText("提交")).toBeDefined();
+    } finally {
+      setLocale("en");
+    }
   });
 });

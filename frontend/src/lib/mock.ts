@@ -737,9 +737,7 @@ export {
   mockAppendEntries,
   mockCloseSession,
   mockDeleteSession,
-  mockDiff,
   mockEntries,
-  mockGitStatus,
   mockListSessions,
   mockModels,
   mockDeleteMessages,
@@ -755,3 +753,14 @@ export {
   mockSummary,
   mockTree,
 } from "./mock-chat";
+export {
+  mockCommit,
+  mockDiff,
+  mockDiscardHunks,
+  mockGitStatus,
+  mockHunks,
+  mockStageFile,
+  mockStageHunks,
+  mockUnstageFile,
+  mockUnstageHunks,
+} from "./mock-git";

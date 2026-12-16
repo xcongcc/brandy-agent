@@ -123,7 +123,7 @@ The right panel has four tabs:
 
 | Tab | Content |
 |---|---|
-| Changes | Git branch, file status, diff, and revert |
+| Changes | Git branch, file status, diff, revert, staging, and commit |
 | Files | Project files and read-only preview |
 | Plan | pi todos and progress |
 | Agents | Subagent activity |
