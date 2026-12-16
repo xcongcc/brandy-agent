@@ -220,12 +220,25 @@ brandy stores plan mode in the session. It restores plan mode when you open the 
 When the model has finished a plan, a Plan ready card appears above the composer:
 
 - **Approve and start** turns plan mode off and asks the model to carry out the plan in the same chat. The chat shows "Plan approved. Starting." where the run begins. From then on the session's permission mode (Default, Auto, or Full access) applies as usual.
+- **Edit plan…** opens the plan for review before you approve it. See [Review a plan before approving](#review-a-plan-before-approving).
 - **Keep planning** moves the cursor to the composer. Type what to change; the model's next reply is the new plan, and the card offers that one.
 - **Exit plan mode** turns plan mode off without starting anything. The card does not come back for that plan.
 
 Screen readers announce "Plan ready" when the card appears; the card does not take focus. After Approve and start or Exit plan mode, focus moves to the composer.
 
 The card waits while the model is still working, a request is open, or messages are queued. If the plan changed after the card appeared, brandy says so and keeps plan mode on; look at the latest plan and approve again.
+
+#### Review a plan before approving
+
+**Edit plan…** opens a dialog with the plan's text. Before pi starts you can:
+
+- **Edit the plan.** Change, add, or remove steps. pi's plan reply in the chat stays as pi wrote it; the edited plan goes with your approval as a new message, and pi is told to follow it instead.
+- **Add notes for the implementation**, such as "keep the public API" or "add tests first".
+- **Choose the model for the implementation.** The list is the one in the model picker. A different model is switched for this chat before the approval, just as choosing it in the model picker does, so it also becomes the default model for new chats. If pi cannot switch to it, brandy shows the error and nothing is approved: plan mode stays on and the card stays.
+
+**Approve and start** in the dialog approves with your changes. If you change nothing, it approves exactly like the card's button. Enter adds a new line; there is no shortcut that approves. Esc or Cancel closes the dialog without approving; your edits are kept while the same plan is offered, so **Edit plan…** opens them again. Each chat keeps its own edits. A new plan starts from its own text.
+
+After a reviewed approval, the chat shows your notes under "Plan approved. Starting.", and an **Edited plan** line that opens to the plan you approved. If the plan stops waiting for approval while the dialog is open (for example, a request comes in), Approve and start is unavailable and says why; your edits are kept.
 
 If the run does not start after you approve (for example, the model cannot be reached), plan mode is already off. Turn plan mode on again, or ask the model to go ahead with the plan.
 

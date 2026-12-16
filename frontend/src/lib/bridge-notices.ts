@@ -21,6 +21,7 @@ const NOTICES: [RegExp, MessageKey][] = [
   ],
   ...(
     [
+      "The plan review could not be read. Nothing was approved.",
       "Wait for the current run to finish before deleting messages.",
       "This message is not on the current branch.",
       "Only your messages and pi's replies can be deleted.",

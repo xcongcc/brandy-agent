@@ -318,6 +318,61 @@ test("slims old turns from the context panel", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: "Slim", exact: true })).toBeDisabled();
 });
 
+test("reviews a plan before approving: edits, notes, and the model", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Plan", exact: true }).click();
+  await expect(main.getByRole("button", { name: "Planning", exact: true })).toBeVisible();
+  await composer(page).fill("Plan the rename fix");
+  await composer(page).press("Enter");
+  const card = page.getByRole("region", { name: "Plan ready" });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+
+  // The review starts from the plan reply; Esc closes it without approving.
+  const edit = card.getByRole("button", { name: "Edit plan…" });
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Review the plan" });
+  const plan = dialog.getByRole("textbox", { name: "Plan", exact: true });
+  await expect(plan).toBeFocused();
+  await expect(plan).toHaveValue(/The old path alone was not enough/);
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map((violation) => `${violation.id} (${violation.impact})`);
+  expect(report, report.join("\n")).toEqual([]);
+  await page.keyboard.press("End");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("4. Ship the fix");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(card).toBeVisible();
+
+  // Opened again for the same plan, the draft is still there.
+  await edit.click();
+  await expect(plan).toHaveValue(/4\. Ship the fix$/);
+  await dialog.getByRole("textbox", { name: "Notes for the implementation" }).fill("Keep the API");
+  await dialog.getByRole("combobox", { name: "Model for the implementation" }).first().click();
+  await page.getByRole("option", { name: /GPT-5\.2/ }).click();
+  await dialog.getByRole("button", { name: "Approve and start" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+
+  const approved = main.locator("[data-plan-review]");
+  await expect(approved).toContainText("Plan approved. Starting.");
+  await expect(approved).toContainText("Keep the API");
+  await approved.getByRole("button", { name: "Edited plan" }).click();
+  await expect(approved).toContainText("4. Ship the fix");
+  await expect(main.getByRole("button", { name: /GPT-5\.2/ })).toBeVisible();
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
 test("holds a message sent during a compaction and refuses files meanwhile", async ({ page }) => {
   const draft = "Send this after the compaction";
   await page.goto(start);

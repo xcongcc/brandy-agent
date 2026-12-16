@@ -85,6 +85,14 @@ describe("findInTranscript for an approved plan", () => {
     expect(findInTranscript(items, "计划已批准")).toEqual([0]);
     expect(findInTranscript(items, "plan approved")).toEqual([]);
   });
+
+  it("matches the notes but not the folded edited plan", () => {
+    const items: ChatItem[] = [
+      { kind: "plan-approved", id: "x1", notes: "Keep the API", plan: "1. Rename the cache" },
+    ];
+    expect(findInTranscript(items, "keep the api")).toEqual([0]);
+    expect(findInTranscript(items, "rename the cache")).toEqual([]);
+  });
 });
 
 describe("foldCase", () => {

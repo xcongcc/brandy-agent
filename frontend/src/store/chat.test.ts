@@ -449,6 +449,95 @@ describe("chat store", () => {
     ]);
   });
 
+  describe("plan review", () => {
+    const current = {
+      provider: "p",
+      id: "plan-model",
+      name: "Plan model",
+      api: "test",
+      contextWindow: 1000,
+      maxTokens: 100,
+      reasoning: false,
+      input: ["text"],
+    };
+    const impl = { ...current, id: "impl-model", name: "Implementation model" };
+
+    const reviewed = async () => {
+      mocks.startSession.mockResolvedValueOnce({ ...info("review-live"), model: current });
+      mocks.getModels.mockResolvedValue([current, impl]);
+      const key = (await useChat.getState().startNew({ cwd: "/work" }))!;
+      await vi.waitFor(() => expect(useChat.getState().sessions[key]?.models).toHaveLength(2));
+      mocks.prompt.mockResolvedValue({ disposition: "handled" });
+      return key;
+    };
+
+    it("sends the edited plan and notes with the approval", async () => {
+      const key = await reviewed();
+      await useChat.getState().approvePlan(key, "a1", { plan: 'Do "x"\nthen y', notes: "n" });
+      expect(mocks.setModel).not.toHaveBeenCalled();
+      expect(mocks.prompt.mock.calls).toEqual([
+        [
+          {
+            sessionId: "review-live",
+            message: `/brandy-agent-plan approve a1 ${JSON.stringify({ plan: 'Do "x"\nthen y', notes: "n" })}`,
+          },
+        ],
+      ]);
+    });
+
+    it("approves as before with an empty review or the current model", async () => {
+      const key = await reviewed();
+      await useChat.getState().approvePlan(key, "a1", {});
+      await useChat.getState().approvePlan(key, "a1", { model: current });
+      expect(mocks.setModel).not.toHaveBeenCalled();
+      expect(mocks.prompt.mock.calls).toEqual([
+        [{ sessionId: "review-live", message: "/brandy-agent-plan approve a1" }],
+        [{ sessionId: "review-live", message: "/brandy-agent-plan approve a1" }],
+      ]);
+    });
+
+    it("switches the model as the picker does before approving", async () => {
+      const key = await reviewed();
+      const order: string[] = [];
+      mocks.setModel.mockImplementation(async () => {
+        order.push("set_model");
+        return impl;
+      });
+      mocks.prompt.mockImplementation(async () => {
+        order.push("prompt");
+        return { disposition: "handled" };
+      });
+      await useChat.getState().approvePlan(key, "a1", { model: impl });
+      expect(order).toEqual(["set_model", "prompt"]);
+      expect(mocks.setModel).toHaveBeenCalledExactlyOnceWith("review-live", "p", "impl-model");
+      expect(mocks.piConfigSetDefaultModel).toHaveBeenCalledExactlyOnceWith("p", "impl-model");
+      expect(useChat.getState().sessions[key]?.model).toEqual(impl);
+    });
+
+    it("approves nothing when the model cannot be switched", async () => {
+      const key = await reviewed();
+      mocks.setModel.mockRejectedValueOnce(new Error("Model not found: p/impl-model"));
+      await expect(useChat.getState().approvePlan(key, "a1", { model: impl })).rejects.toThrow(
+        "Model not found: p/impl-model",
+      );
+      // pi switched to another model than the one chosen.
+      mocks.setModel.mockResolvedValueOnce(current);
+      await expect(useChat.getState().approvePlan(key, "a1", { model: impl })).rejects.toThrow(
+        "The selected model was not confirmed",
+      );
+      // The dialog reports the error; the picker's toast does not repeat it.
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(mocks.piConfigSetDefaultModel).not.toHaveBeenCalled();
+      expect(useChat.getState().sessions[key]?.model).toEqual(current);
+      // A model the session does not list.
+      await expect(
+        useChat.getState().approvePlan(key, "a1", { model: { provider: "p", id: "gone" } }),
+      ).rejects.toThrow("The selected model is not available");
+      expect(mocks.setModel).toHaveBeenCalledTimes(2);
+      expect(mocks.prompt).not.toHaveBeenCalled();
+    });
+  });
+
   it("switches a live session's permission mode through the bridge command", async () => {
     mocks.startSession.mockResolvedValueOnce(info("mode-live"));
     const key = await useChat.getState().startNew({ cwd: "/work" });

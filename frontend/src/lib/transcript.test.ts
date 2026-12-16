@@ -196,6 +196,45 @@ describe("buildTranscript", () => {
     ]);
   });
 
+  it("shows the edited plan and the notes of a reviewed approval", () => {
+    const details = { planEntryId: "a1", plan: "1. Edited", notes: "Keep the API" };
+    const execute = {
+      role: "custom",
+      customType: "brandy-agent-plan-execute",
+      content: "The user approved the plan above. …",
+      display: true,
+      details,
+      timestamp: 2,
+    } as AgentMessage;
+    const items = buildTranscript(
+      [
+        // Go passes a custom message's details as `data`.
+        {
+          id: "x1",
+          type: "custom_message",
+          customType: "brandy-agent-plan-execute",
+          message: "…",
+          data: details,
+        },
+        entry("x2", execute),
+        // Blank or malformed fields are left out.
+        {
+          id: "x3",
+          type: "custom_message",
+          customType: "brandy-agent-plan-execute",
+          message: "…",
+          data: { planEntryId: "a1", plan: " ", notes: 3 },
+        },
+      ],
+      null,
+    );
+    expect(items).toEqual([
+      { kind: "plan-approved", id: "x1", plan: "1. Edited", notes: "Keep the API" },
+      { kind: "plan-approved", id: "x2", plan: "1. Edited", notes: "Keep the API" },
+      { kind: "plan-approved", id: "x3" },
+    ]);
+  });
+
   it("renders pi's custom_message content as a note", () => {
     const items = buildTranscript(
       [
