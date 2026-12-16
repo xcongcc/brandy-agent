@@ -212,9 +212,8 @@ export function App() {
   // A new object for each press of Previous reply or Next reply.
   const [replyJump, setReplyJump] = useState<ReplyJumpRequest | null>(null);
   /**
-   * Moves the transcript to the previous or next reply (the shortcut or the
-   * menu) unless a modal dialog holds focus. The palette sets `replyJump`
-   * directly: it runs its row while its own dialog is still open.
+   * Moves the transcript to the previous or next reply unless a modal dialog
+   * holds focus. The palette runs it after it has closed (`afterClose`).
    */
   const requestReplyJump = useCallback((direction: 1 | -1) => {
     if (document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]'))
@@ -1124,6 +1123,7 @@ export function App() {
         group: "Session",
         icon: Search,
         shortcut: formatShortcut(shortcuts.find),
+        afterClose: true,
         run: requestFind,
       },
       {
@@ -1132,7 +1132,8 @@ export function App() {
         group: "Session",
         icon: ChevronUp,
         shortcut: formatShortcut(shortcuts.previousReply),
-        run: () => setReplyJump({ direction: -1 }),
+        afterClose: true,
+        run: () => requestReplyJump(-1),
       },
       {
         id: "next-reply",
@@ -1140,7 +1141,8 @@ export function App() {
         group: "Session",
         icon: ChevronDown,
         shortcut: formatShortcut(shortcuts.nextReply),
-        run: () => setReplyJump({ direction: 1 }),
+        afterClose: true,
+        run: () => requestReplyJump(1),
       },
       {
         id: "clone",
@@ -1376,6 +1378,7 @@ export function App() {
     openCompactFocus,
     choosePalette,
     requestFind,
+    requestReplyJump,
   ]);
 
   if (fatal) {

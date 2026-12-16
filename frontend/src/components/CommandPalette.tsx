@@ -20,6 +20,12 @@ export type PaletteAction = {
   shortcut?: string;
   detail?: string;
   notice?: MessageKey;
+  /**
+   * Runs once the palette has closed and returned focus, so the action sees
+   * the window as a shortcut would: the dialog under the palette, if any,
+   * and the focus from before the palette opened.
+   */
+  afterClose?: boolean;
   run: () => void;
 } & (
   | { label: MessageKey; translate?: undefined }
@@ -147,13 +153,25 @@ export function CommandPalette({
     return () => clearTimeout(timer);
   }, [open, query, count]);
 
+  const afterClose = useRef<PaletteAction | null>(null);
   const run = (action: PaletteAction) => {
+    afterClose.current = action.afterClose ? action : null;
     onOpenChange(false);
-    action.run();
+    if (!action.afterClose) action.run();
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(isOpen) => {
+        const action = afterClose.current;
+        afterClose.current = null;
+        // The popup unmounts and Base UI returns focus after this callback,
+        // in the same task; the next task sees both done.
+        if (!isOpen && action) setTimeout(action.run, 0);
+      }}
+    >
       <Dialog.Portal>
         <DialogOverlay />
         <DialogSurface width="md" className="top-[18%] translate-y-0" initialFocus={input}>

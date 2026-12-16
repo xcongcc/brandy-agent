@@ -218,3 +218,93 @@ describe("window shortcuts", () => {
     expect(palette()).not.toBeNull();
   });
 });
+
+describe("palette rows that act behind the palette", () => {
+  async function renderChat() {
+    const container = document.createElement("div");
+    document.body.append(container);
+    await act(async () => {
+      root = renderRoot(container);
+    });
+    await act(async () =>
+      useChat.setState({
+        activeKey: "s1",
+        sessions: {
+          s1: {
+            key: "s1",
+            appId: "app-1",
+            cwd: "/work",
+            name: "Chat",
+            firstMessage: "hello",
+            entries: [
+              {
+                id: "u1",
+                type: "message",
+                role: "user",
+                message: { role: "user", content: "hello" },
+              },
+            ],
+            live: null,
+            runs: {},
+            streaming: false,
+            compacting: false,
+            status: "ready",
+            models: [],
+            thinkingLevels: [],
+            autoCompaction: true,
+            draft: "",
+            commands: [],
+            queues: { steering: [], followUp: [] },
+            attachments: [],
+            dialogs: [],
+            statuses: {},
+            widgets: {},
+            startedAt: 0,
+          },
+        },
+      }),
+    );
+  }
+
+  const press = async (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    await act(async () => (document.activeElement ?? document.body).dispatchEvent(event));
+  };
+  // The palette runs these rows once it has closed: after its close and a task.
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  /** Opens the palette with Command+K (mockBootstrap reports macOS) and runs the row. */
+  async function runRow(label: string) {
+    await press({ key: "k", metaKey: true });
+    const option = [...document.querySelectorAll('[role="option"]')].find((row) =>
+      row.textContent?.includes(label),
+    ) as HTMLElement | undefined;
+    if (!option) throw new Error(`missing palette row ${label}`);
+    await act(async () => option.click());
+    await settle();
+  }
+
+  const findInput = () => document.querySelector('input[aria-label="Find in chat"]');
+  const announced = () => document.querySelector("[data-session-announcer]")?.textContent ?? "";
+
+  it("opens find and jumps to a reply from the palette alone", async () => {
+    await renderChat();
+    await runRow("Find in chat…");
+    expect(findInput()).not.toBeNull();
+    expect(document.activeElement).toBe(findInput());
+
+    await runRow("Previous reply");
+    expect(announced()).toBe("No earlier replies");
+  });
+
+  it("does neither behind another modal dialog", async () => {
+    await renderChat();
+    await press({ key: ",", metaKey: true });
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await runRow("Find in chat…");
+    expect(findInput()).toBeNull();
+    await runRow("Previous reply");
+    expect(announced()).toBe("");
+  });
+});

@@ -1059,14 +1059,37 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await page.keyboard.press("Control+]");
   await expect(announcer).toHaveText("No later replies");
 
-  // From the message list, focus moves to the reply.
+  // From the message list, focus moves to the reply, by key and from the palette.
+  const runRow = async (label: string) => {
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type(label);
+    await page.keyboard.press("Enter");
+  };
   await messages.focus();
   await page.keyboard.press("Control+[");
   await expect(messages.locator('[data-index="1"]')).toBeFocused();
-
-  await page.keyboard.press("Control+K");
-  await page.keyboard.type("Next reply");
-  await page.keyboard.press("Enter");
+  await runRow("Next reply");
   await expect(announcer).toHaveText("Showing the latest messages");
   await expect(latest).toBeHidden();
+  await messages.focus();
+  await runRow("Previous reply");
+  await expect(messages.locator('[data-index="1"]')).toBeFocused();
+  await expect(announcer).toHaveText("Reply 1 of 1");
+
+  // Over another dialog, the palette row does not move the chat behind it.
+  await composer(page).focus();
+  await page.keyboard.press("Control+]");
+  await expect(announcer).toHaveText("Showing the latest messages");
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await runRow("Previous reply");
+  await expect(page.getByRole("dialog", { name: "Command palette" })).toBeHidden();
+  await expect(latest).toBeHidden();
+  await expect(announcer).toHaveText("Showing the latest messages");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
+
+  // Find from the palette opens the find bar once the palette has closed.
+  await runRow("Find in chat…");
+  await expect(page.getByRole("textbox", { name: "Find in chat" })).toBeFocused();
 });
