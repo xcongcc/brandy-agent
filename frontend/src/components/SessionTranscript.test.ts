@@ -8,7 +8,7 @@ import { messageTime } from "../lib/format";
 import { setLocale } from "../lib/i18n";
 import type { ChatItem } from "../lib/transcript";
 import type { ChatSession } from "../store/chat";
-import { SessionTranscript, UserMessage } from "./SessionTranscript";
+import { SessionTranscript, UserMessage, type ReplyJumpRequest } from "./SessionTranscript";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
@@ -770,5 +770,144 @@ describe("earlier pages", () => {
 
     await draw(rows(0, 110), {}, onLoadEarlier, 1);
     expect(document.querySelector('[data-slot="earlier-notice"]')).toBeNull();
+  });
+});
+
+describe("reply jump", () => {
+  beforeEach(stubLayout);
+  afterEach(restoreLayout);
+
+  const session = { status: "ready" } as unknown as ChatSession;
+  // `turns` × (user message, reply): replies at the odd rows, 120 px apart.
+  const turns = (count: number): ChatItem[] =>
+    Array.from({ length: count }, (_, i) => [
+      { kind: "user" as const, id: `u${i}`, text: `question ${i}`, images: [] },
+      { kind: "assistant" as const, id: `a${i}`, blocks: [] },
+    ]).flat();
+
+  async function draw(
+    items: ChatItem[],
+    replyJump: ReplyJumpRequest | null,
+    onAnnounce: (text: string) => void,
+  ) {
+    if (!root) {
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+    }
+    await act(async () =>
+      root!.render(createElement(SessionTranscript, { session, items, replyJump, onAnnounce })),
+    );
+    await act(async () => {});
+    return getByRole(document.body, "region", { name: "Messages" });
+  }
+
+  const latest = () => document.querySelector('[aria-label="Scroll to latest"]');
+  const topRow = (scroller: HTMLElement) =>
+    [...document.querySelectorAll<HTMLElement>("[data-index]")].find(
+      (row) =>
+        Number.parseFloat(row.style.transform.replace("translateY(", "")) === scroller.scrollTop,
+    )?.dataset.index;
+
+  it("moves between replies, leaves follow mode, and follows again past the last reply", async () => {
+    const items = turns(100);
+    const onAnnounce = vi.fn();
+    const scroller = await draw(items, null, onAnnounce);
+    const bottom = scroller.scrollHeight - scroller.clientHeight;
+    expect(scroller.scrollTop).toBe(bottom);
+    expect(latest()).toBeNull();
+
+    // The last two replies are already in view at the bottom.
+    await draw(items, { direction: -1 }, onAnnounce);
+    expect(topRow(scroller)).toBe("195");
+    expect(onAnnounce).toHaveBeenLastCalledWith("Reply 98 of 100");
+    expect(latest()).not.toBeNull();
+
+    await draw(items, { direction: -1 }, onAnnounce);
+    expect(topRow(scroller)).toBe("193");
+    expect(onAnnounce).toHaveBeenLastCalledWith("Reply 97 of 100");
+
+    await draw(items, { direction: 1 }, onAnnounce);
+    expect(topRow(scroller)).toBe("195");
+
+    // Reply 99 cannot reach the top: the jump returns to the latest output.
+    await draw(items, { direction: 1 }, onAnnounce);
+    expect(scroller.scrollTop).toBe(bottom);
+    expect(onAnnounce).toHaveBeenLastCalledWith("Reply 99 of 100");
+    expect(latest()).toBeNull();
+
+    await draw(items, { direction: 1 }, onAnnounce);
+    expect(scroller.scrollTop).toBe(bottom);
+    expect(onAnnounce).toHaveBeenLastCalledWith("No later replies");
+  });
+
+  it("reaches a reply outside the rendered window and stops at the first one", async () => {
+    const items = turns(100);
+    const onAnnounce = vi.fn();
+    const scroller = await draw(items, null, onAnnounce);
+    await act(async () => scroller.scrollTo({ top: 3 * 120 + 24 }));
+    await act(async () => {});
+
+    await draw(items, { direction: -1 }, onAnnounce);
+    expect(topRow(scroller)).toBe("1");
+    await draw(items, { direction: -1 }, onAnnounce);
+    expect(topRow(scroller)).toBe("1");
+    expect(onAnnounce).toHaveBeenLastCalledWith("No earlier replies");
+  });
+
+  it("keeps focus outside the list and moves focus that is in it to the reply", async () => {
+    const items = turns(100);
+    const onAnnounce = vi.fn();
+    const scroller = await draw(items, null, onAnnounce);
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    composer.focus();
+
+    await draw(items, { direction: -1 }, onAnnounce);
+    expect(document.activeElement).toBe(composer);
+
+    await act(async () => scroller.focus());
+    await draw(items, { direction: -1 }, onAnnounce);
+    expect(topRow(scroller)).toBe("193");
+    expect(document.activeElement).toBe(document.querySelector('[data-index="193"]'));
+  });
+
+  it("loads the earlier page before the first loaded reply", async () => {
+    const items = turns(5);
+    const onAnnounce = vi.fn();
+    const onLoadEarlier = vi.fn();
+    const earlier = { before: "u0", offset: 100, header: "h" };
+    const drawPaged = (replyJump: ReplyJumpRequest | null, loadingEarlier = false) =>
+      act(async () =>
+        root!.render(
+          createElement(SessionTranscript, {
+            session: { status: "ready", earlier, loadingEarlier } as unknown as ChatSession,
+            items,
+            replyJump,
+            onAnnounce,
+            onLoadEarlier,
+          }),
+        ),
+      );
+    await draw(items, null, onAnnounce);
+    await drawPaged(null);
+    // Replies 3, 2, and 1; reply 4 and 5 are in view at the bottom.
+    for (let press = 0; press < 3; press++) await drawPaged({ direction: -1 });
+    expect(onAnnounce).toHaveBeenLastCalledWith("Reply 1 of 5");
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    await drawPaged({ direction: -1 });
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+    expect(onAnnounce).toHaveBeenLastCalledWith("Loading earlier messages…");
+    // A press while the page loads does not ask again.
+    await drawPaged({ direction: -1 }, true);
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a jump asked for before the transcript mounted", async () => {
+    const items = turns(100);
+    const onAnnounce = vi.fn();
+    const scroller = await draw(items, { direction: -1 }, onAnnounce);
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+    expect(onAnnounce).not.toHaveBeenCalled();
   });
 });

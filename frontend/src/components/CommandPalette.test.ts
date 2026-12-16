@@ -388,3 +388,45 @@ it.each(["query", "workspace"])(
     }
   },
 );
+
+it("runs an afterClose row only once the palette has closed", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const order: string[] = [];
+  const actions: PaletteAction[] = [
+    {
+      id: "later",
+      label: "later",
+      translate: false,
+      group: "Session",
+      afterClose: true,
+      run: () =>
+        order.push(`later, open: ${Boolean(document.querySelector("[data-slot=dialog-popup]"))}`),
+    },
+  ];
+  const render = (open: boolean) =>
+    act(() =>
+      root.render(
+        createElement(CommandPalette, {
+          open,
+          onOpenChange: (next) => {
+            order.push("close");
+            render(next);
+          },
+          actions,
+        }),
+      ),
+    );
+  try {
+    render(true);
+    const option = document.body.querySelector<HTMLElement>('[role="option"]')!;
+    act(() => option.click());
+    // Not inside the click: the row would still see the palette.
+    expect(order).toEqual(["close"]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(order).toEqual(["close", "later, open: false"]);
+  } finally {
+    act(() => root.unmount());
+  }
+});

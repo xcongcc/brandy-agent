@@ -1,5 +1,7 @@
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FolderOpen,
   FolderGit2,
@@ -73,7 +75,7 @@ import { SessionAnnouncer } from "../components/SessionAnnouncer";
 import { SessionErrorBanner } from "../components/SessionErrorBanner";
 import { FocusReturn } from "../components/FocusReturn";
 import { SessionActions } from "../components/SessionActions";
-import { SessionTranscript } from "../components/SessionTranscript";
+import { SessionTranscript, type ReplyJumpRequest } from "../components/SessionTranscript";
 import { SessionTreeDialog } from "../components/SessionTreeDialog";
 import { SettingsDialog } from "../components/SettingsDialog";
 import { TrustDialog } from "../components/TrustDialog";
@@ -233,6 +235,20 @@ export function App() {
       return;
     setFindSignal((n) => n + 1);
   }, []);
+  // A new object for each press of Previous reply or Next reply.
+  const [replyJump, setReplyJump] = useState<ReplyJumpRequest | null>(null);
+  /**
+   * Moves the transcript to the previous or next reply unless a modal dialog
+   * holds focus. The palette runs it after it has closed (`afterClose`).
+   */
+  const requestReplyJump = useCallback((direction: 1 | -1) => {
+    if (document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]'))
+      return;
+    setReplyJump({ direction });
+  }, []);
+  // What a reply jump reports to the session announcer; a new object each time.
+  const [jumpNotice, setJumpNotice] = useState<{ text: string } | null>(null);
+  const announceJump = useCallback((text: string) => setJumpNotice({ text }), []);
   const [trustOpen, setTrustOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
@@ -1028,6 +1044,12 @@ export function App() {
         case "find":
           requestFind();
           break;
+        case "previousReply":
+          requestReplyJump(-1);
+          break;
+        case "nextReply":
+          requestReplyJump(1);
+          break;
         default:
           toast(t("Unhandled menu command: {command}", { command }));
       }
@@ -1042,6 +1064,7 @@ export function App() {
       openCompactFocus,
       openSlim,
       requestFind,
+      requestReplyJump,
       stop,
     ],
   );
@@ -1148,7 +1171,26 @@ export function App() {
         group: "Session",
         icon: Search,
         shortcut: formatShortcut(shortcuts.find),
+        afterClose: true,
         run: requestFind,
+      },
+      {
+        id: "previous-reply",
+        label: "Previous reply",
+        group: "Session",
+        icon: ChevronUp,
+        shortcut: formatShortcut(shortcuts.previousReply),
+        afterClose: true,
+        run: () => requestReplyJump(-1),
+      },
+      {
+        id: "next-reply",
+        label: "Next reply",
+        group: "Session",
+        icon: ChevronDown,
+        shortcut: formatShortcut(shortcuts.nextReply),
+        afterClose: true,
+        run: () => requestReplyJump(1),
       },
       {
         id: "clone",
@@ -1392,6 +1434,7 @@ export function App() {
     openSlim,
     choosePalette,
     requestFind,
+    requestReplyJump,
   ]);
 
   if (fatal) {
@@ -1709,6 +1752,8 @@ export function App() {
                         items={items}
                         uiFontSize={boot.settings.uiFontSize}
                         findSignal={findSignal}
+                        replyJump={replyJump}
+                        onAnnounce={announceJump}
                         onFork={forkEntry}
                         onDelete={canEditMessages(active) ? requestDelete : undefined}
                         onRestore={canEditMessages(active) ? restoreDeleted : undefined}
@@ -1780,6 +1825,7 @@ export function App() {
                 )}
                 compacting={active?.compacting ?? false}
                 compactionReason={active?.compactionReason}
+                notice={jumpNotice}
               />
               {active && active.dialogs[0] ? (
                 <DialogDockBoundary

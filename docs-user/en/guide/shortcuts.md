@@ -19,6 +19,8 @@ On macOS the shortcuts use `⌘` only. `Ctrl` shortcuts such as `Ctrl+B`, `Ctrl+
 | Compact context | `⌘⇧C` | `Ctrl+Shift+C` |
 | Model and thinking | `⌘⇧M` | `Ctrl+Shift+M` |
 | Find in chat | `⌘F` | `Ctrl+F` |
+| Previous reply | `⌘[` | `Ctrl+[` |
+| Next reply | `⌘]` | `Ctrl+]` |
 | Stop the current run | `Esc` | `Esc` |
 
 `Esc` stops a run only when:
@@ -55,6 +57,9 @@ Tab reaches the message list before the messages in it.
 | Scroll the messages | `↑` / `↓`, Page Up / Page Down |
 | First or latest messages | Home / End |
 | Show or hide a tool call's output | Enter or Space on its title |
+| Previous or next reply | `⌘[` / `⌘]`, `Ctrl+[` / `Ctrl+]` |
+
+The reply keys work wherever focus is, including the composer, where they leave focus and the text alone. From the message list they move focus to the reply. Next past the last reply returns to the latest message. On keyboards where `[` and `]` are not separate keys, the keys can differ: on a German layout use `Ctrl+Ü` for the previous reply, and on Windows also `Ctrl+ß` and `Ctrl+´`; the Session menu and the command palette always work. See [Move between replies](./interface.md#move-between-replies).
 
 ## Find in chat
 
