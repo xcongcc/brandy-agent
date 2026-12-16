@@ -65,6 +65,29 @@ describe("DialogDock approvals", () => {
     await view.unmount();
   });
 
+  it("labels Always allow as this project only and answers with its protocol value", async () => {
+    setLocale("zh");
+    const view = await render({
+      ...approval({
+        tool: "bash",
+        command: "npm install left-pad",
+        risks: ["destructive:package_change"],
+        floor: [],
+      }),
+      options: ["Allow once", "Allow for this session", "Always allow", "Deny"],
+    } as ExtensionDialog);
+    expect(view.options.map((button) => button.textContent?.replace(/^\d/, ""))).toEqual([
+      "只允许这一次",
+      "本会话内允许",
+      "在此项目中始终允许",
+      "拒绝",
+    ]);
+    await act(async () => view.options[2]!.click());
+    expect(view.onRespond).toHaveBeenCalledWith({ value: "Always allow" });
+    await view.unmount();
+    setLocale("en");
+  });
+
   it("translates the reason for an option that runs a program", async () => {
     const dialog = approval({
       tool: "bash",

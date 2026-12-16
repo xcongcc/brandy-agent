@@ -16,6 +16,7 @@ import (
 
 	"brandy-agent/internal/agent"
 	"brandy-agent/internal/app"
+	"brandy-agent/internal/approvals"
 	"brandy-agent/internal/auth"
 	"brandy-agent/internal/companions"
 	"brandy-agent/internal/files"
@@ -111,8 +112,12 @@ func main() {
 		log.Printf("brandy-agent: %v", err)
 	}
 	agent.SetCompanions(mgr, comps)
+	// Saved "Always allow" grants: Go writes them, the bridge reads them (ADR-043).
+	grants := approvals.New(dataDir)
+	agent.SetApprovalGrants(mgr, grants)
 	svc := app.New(store, dataDir, mgr, pi)
 	app.SetCompanions(svc, comps)
+	app.SetApprovalGrants(svc, grants)
 	if mygo.IsDev() {
 		if open := os.Getenv("BRANDY_AGENT_OPEN"); open != "" {
 			if _, err := svc.OpenProject(open); err != nil {
