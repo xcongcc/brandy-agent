@@ -407,7 +407,10 @@ export function SessionTranscript({
       ) : null}
       {/* Focusable and named, so the keyboard can scroll the history (WebKit
           does not make a scroller focusable on its own). The pane clips its
-          overflow, so the focus ring is drawn inside. */}
+          overflow, so the focus ring is drawn inside. No native scroll
+          anchoring: the virtualizer anchors the rows, and Chrome's own
+          adjustment would move the offset behind both it and the follow
+          binding (P-111). */}
       <div
         ref={scrollRef}
         tabIndex={0}
@@ -416,7 +419,7 @@ export function SessionTranscript({
         onFocus={trackFocus}
         onBlur={clearFocus}
         onScroll={settleOnScroll}
-        className="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2"
+        className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] focus-visible:-outline-offset-2"
       >
         {/* No transitions on the list height and the row positions: the
             reduced-motion rule in styles.css gives every property a 0.01ms

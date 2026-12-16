@@ -1403,6 +1403,8 @@ test("glides to new lines of a streaming reply while following it", async ({ pag
 
 // A settling reply can shrink the list and grow it again before the scroll
 // event of the clamp arrives; under reduced motion nothing hides it (P-111).
+// These check the end state; the race itself rarely happens here, and the
+// unit tests in lib/transcript-viewport.test.ts are its regression guard.
 for (const loadEarlier of [false, true]) {
   test(`follows a streamed reply to the end with reduced motion${loadEarlier ? " after loading earlier messages" : ""}`, async ({
     page,

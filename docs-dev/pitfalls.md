@@ -1293,6 +1293,14 @@ turns the follow glide into jumps; `scrollEndThreshold: -1` turns that off
 it" fails without it). The list and its rows have `transition-none`, so no
 transition delays their height or position. The transcript reads the offset
 after every commit (`contentChanged()`), so a clamp is seen against the bottom
-it was clamped to, before the list can grow again. A test of the anchoring needs
+it was clamped to, before the list can grow again. The scroller has
+`overflow-anchor: none`: Chrome's native scroll anchoring also moved the
+offset when content inside a row changed, outside the binding and the
+virtualizer, and a followed stream with an earlier page loaded lost
+following in 3 of 30 runs (0 of 30 without native anchoring); without the
+earlier page, main lost it in 2 of 40 (0 of 30 now). The cost: content that
+grows above the view inside the row crossing its top edge (a Thinking block
+opened there) now moves the view's content down, since the virtualizer only
+corrects rows wholly above the view. A test of the anchoring needs
 rows whose height differs from `estimateSize`; with equal sizes the estimate
 is the measurement and any correction passes. Run it with reduced motion too.
