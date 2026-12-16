@@ -2248,10 +2248,13 @@ There are no user-written rules.
   `--frozen-lockfile`, …) or a registry package name with an optional
   version (`left-pad`, `@scope/name@^1.2`). There is no `-g`, `--global`,
   `--location`, `--prefix`, `--cwd`, or `-C`, no path, URL, or Git spec, no
-  shell syntax, and no control or format character. Everything else asks
-  every time: the whole floor, any command that reaches outside the project
-  (`outside_command`, reads included: a read can send a credential file
-  elsewhere), machine-wide installs (`pip`, `brew`, `cargo`:
+  name or version ending in `.tgz`, `.tar`, or `.tar.gz` (npm installs it
+  from a file), no version starting with `.` (npm reads `x@..` as a path), no `*` in a version (bash expands it against file names), no
+  alias such as `npm i`, no shell syntax, and no control or format
+  character. Everything else asks every time: the whole floor, any command
+  that reaches outside the project (`outside_command`, reads included: a
+  read can send a credential file elsewhere), machine-wide installs (`pip`,
+  `brew`, `cargo`, and global npm, pnpm, bun, and yarn installs:
   `destructive:package_install`), publishing, recursive deletes, destructive
   Git, recursive permission changes, programs run through options
   (`rg --pre`), and any risk code added later. The check runs again at every

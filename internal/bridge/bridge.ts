@@ -705,6 +705,16 @@ export function validateVerdict(
   };
 }
 
+/** Where a shell word ends. */
+const WORD_END = String.raw`(?=[\s;&|)\x60'"]|$)`;
+
+/**
+ * Short install aliases of npm, pnpm, and bun as whole words: npm's `i`,
+ * `in`, `ins`, `inst`, `insta`, `instal`, `isnt`, `isnta`, `isntal`,
+ * `isntall`, and `it` (install-test), pnpm's `i` and `it`, bun's `i` and `a`.
+ */
+const PACKAGE_INSTALL_ALIASES = "i|in|ins|inst|insta|instal|isnt|isnta|isntal|isntall|it|a";
+
 /** Where a shell word can start: after a separator, a subshell, or a substitution. */
 const WORD_START = String.raw`(?:^|[\s;&|(\x60]|\$\()`;
 
@@ -747,10 +757,30 @@ const DANGEROUS_BASH = [
     re: /\b(npm|pnpm|yarn|bun)\s+(publish|install|add|remove)\b/,
     id: "package_change",
   },
+  // `npm ci` is not here: like `npm run` it runs the project's own scripts,
+  // and it installs what the lockfile lists, with the install scripts of
+  // those dependencies (npm 12 blocks them unless allowed; older npm runs
+  // them).
+  {
+    re: new RegExp(String.raw`\b(npm|pnpm|bun)\s+(${PACKAGE_INSTALL_ALIASES})${WORD_END}`),
+    id: "package_change",
+  },
   {
     re: /\b(pip|pip3)\s+install|\bbrew\s+install|\bcargo\s+install/,
     id: "package_install",
   },
+  // Global installs change the whole machine: `-g` (also in a group such as
+  // `-gD`), `--global`, or `--location global` anywhere in an npm, pnpm, or
+  // bun command that installs, adds, or updates packages; `yarn global add`.
+  {
+    re: new RegExp(
+      String.raw`\b(npm|pnpm|bun)\s` +
+        String.raw`(?=[^;&|\n]*?(?<=\s)(install|add|update|up|upgrade|${PACKAGE_INSTALL_ALIASES})${WORD_END})` +
+        String.raw`[^;&|\n]*?(?<=\s)(-[A-Za-z]*g[A-Za-z]*|--global|--location[=\s]+['"]?global)(?=[\s;&|)\x60'"=]|$)`,
+    ),
+    id: "package_install",
+  },
+  { re: /\byarn\s+global\s+(add|upgrade)\b/, id: "package_install" },
   { re: /:\s*\(\s*\)\s*\{/, id: "fork_bomb" },
 ];
 
@@ -4984,7 +5014,8 @@ const GRANTS_MAX = 200;
  * from `LOCAL_PACKAGE_FLAGS`, and registry package names, separated by
  * single spaces. Anything else asks every time: every floor code, commands
  * that reach outside the project (even to read), global installs, other
- * package managers, paths, URLs, shell syntax, and any code added later.
+ * package managers, aliases such as `npm i`, paths, local tarballs, URLs,
+ * shell syntax, and any code added later.
  */
 const LOCAL_PACKAGE_COMMAND = /^(npm|pnpm|yarn|bun) (install|add|remove)((?: [^ ]+)*)$/;
 /** Flags that keep a package change in the project; others such as -g, --prefix or --cwd do not. */
@@ -5010,8 +5041,14 @@ const LOCAL_PACKAGE_FLAGS = new Set([
   "--no-save",
   "--prefer-offline",
 ]);
-/** A registry package name with an optional version: `left-pad`, `@scope/name@^1.2`. */
-const REGISTRY_PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(?:@[\w.^~*+-]+)?$/i;
+/**
+ * A registry package name with an optional version: `left-pad`,
+ * `@scope/name@^1.2`. No `*`: bash expands it against the project's files.
+ * A version may not start with `.`: npm reads `x@..` as the path `..`.
+ */
+const REGISTRY_PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(?:@(?!\.)[\w.^~+-]+)?$/i;
+/** npm installs a name or version ending like this from a local file (`x.tgz`, `x@1.tar`). */
+const TARBALL = /\.(?:tgz|tar|tar\.gz)$/i;
 /** C0/C1 controls and format characters such as bidi overrides; never in a grant. */
 const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}]/u;
 
@@ -5036,7 +5073,9 @@ export function savable(tool: string, input: Record<string, unknown>, c: Classif
   if (!match) return false;
   const words = match[3].split(" ").slice(1);
   return words.every((word) =>
-    word.startsWith("-") ? LOCAL_PACKAGE_FLAGS.has(word) : REGISTRY_PACKAGE.test(word),
+    word.startsWith("-")
+      ? LOCAL_PACKAGE_FLAGS.has(word)
+      : REGISTRY_PACKAGE.test(word) && !TARBALL.test(word),
   );
 }
 
