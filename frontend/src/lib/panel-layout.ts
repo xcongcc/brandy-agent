@@ -1,19 +1,15 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { panelFit, type PanelFit, type PanelWidths } from "./panel-widths";
 import { useWidthStage } from "./use-width-stage";
-
-/** At or below this App root width, in zoomed CSS px, the sidebar opens over the transcript. */
-export const SIDEBAR_OVERLAY_AT = 900;
-/** At or below this App root width, in zoomed CSS px, the right panel opens as a sheet. */
-export const RIGHT_OVERLAY_AT = 1100;
 
 /** 0: both panels dock. 1: the right panel is a sheet. 2: both panels open over the transcript. */
 export type LayoutStage = 0 | 1 | 2;
 
-export function layoutStage(width: number): LayoutStage {
-  if (width <= SIDEBAR_OVERLAY_AT) return 2;
-  if (width <= RIGHT_OVERLAY_AT) return 1;
-  return 0;
+/** The measured stage of a fit, before the closed-sidebar exception. */
+export function fitStage(fit: PanelFit): LayoutStage {
+  if (fit === "none") return 2;
+  return fit === "both" ? 0 : 1;
 }
 
 /**
@@ -30,9 +26,10 @@ type SidebarState = "open" | "closed" | "auto-hidden";
  * by the interface size, so a large interface size overlays the panels the
  * way a narrow window does (P-076). Attach `rootRef` to the App root and set
  * `data-layout-stage` from `stage`; styles.css keys the overlays on it.
- * When the measured stage is 1 and the user explicitly closes the sidebar,
- * the right panel has room to dock, so the effective stage is 0. Transitions
- * continue to use the measured stage.
+ * Which panels dock depends on their widths as well (`panelFit`): a wider
+ * panel needs a wider root. When the fit is "either" and the user explicitly
+ * closes the sidebar, the right panel has room to dock, so the effective
+ * stage is 0. Transitions continue to use the measured stage.
  *
  * At stage 2 at most one panel is open. Opening or keeping the right panel
  * there, or choosing an item in the sidebar overlay, hides the sidebar
@@ -47,12 +44,15 @@ type SidebarState = "open" | "closed" | "auto-hidden";
  * The returned functions keep their identity, so key handlers and menu
  * callbacks do not resubscribe when the stage changes.
  */
-export function usePanelLayout(uiFontSize: number | undefined) {
-  const [rootRef, measuredStage] = useWidthStage<HTMLDivElement, LayoutStage | null>(
-    layoutStage,
-    null,
-    uiFontSize,
+export function usePanelLayout(uiFontSize: number | undefined, widths: PanelWidths) {
+  const { sidebar: sidebarWidth, right: rightWidth } = widths;
+  // A new function per width pair re-attaches the observer and measures again.
+  const fitOf = useMemo(
+    () => (width: number) => panelFit(width, { sidebar: sidebarWidth, right: rightWidth }),
+    [sidebarWidth, rightWidth],
   );
+  const [rootRef, fit] = useWidthStage<HTMLDivElement, PanelFit | null>(fitOf, null, uiFontSize);
+  const measuredStage = fit === null ? null : fitStage(fit);
   // null until the first stage is known.
   const [sidebar, setSidebar] = useState<SidebarState | null>(null);
   const [rightOpen, setRightOpenState] = useState(false);
@@ -91,7 +91,7 @@ export function usePanelLayout(uiFontSize: number | undefined) {
 
   return {
     rootRef,
-    stage: measuredStage === 1 && sidebar === "closed" ? 0 : measuredStage,
+    stage: fit === "either" && sidebar === "closed" ? 0 : measuredStage,
     // The effect above hides the sidebar after the commit that opens the right
     // panel at stage 2; this keeps that commit to one overlay as well.
     sidebarOpen: sidebar === "open" && !(measuredStage === 2 && rightOpen),

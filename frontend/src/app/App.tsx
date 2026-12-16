@@ -7,9 +7,11 @@ import {
   useRef,
   useSyncExternalStore,
   useState,
+  type CSSProperties,
 } from "react";
 
 import { BrandMark } from "../components/BrandMark";
+import { PanelResizer } from "../components/PanelResizer";
 import { CompanionSection } from "../components/CompanionSection";
 import { ErrorBoundary, PanelErrorFallback } from "../components/ErrorBoundary";
 import { RightPanel } from "../components/RightPanel";
@@ -20,7 +22,9 @@ import { Button } from "../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { api, insideShell } from "../lib/api";
 import { useCompanionList } from "../lib/companion-list";
+import { returnFocusTo } from "../lib/focus-return";
 import { t } from "../lib/i18n";
+import { RIGHT_PANEL_ID, SIDEBAR_ID } from "../lib/panel-widths";
 import { workspaceAt } from "../lib/paths";
 import { useProjectSessions } from "../lib/project-sessions";
 import { readAloud } from "../lib/read-aloud";
@@ -34,7 +38,7 @@ import { ChatArea } from "./ChatArea";
 import { ChangesShell, SidebarShell } from "./PanelShells";
 import { useAppBoot, useExternalLinks, usePiConfigReview } from "./use-app-boot";
 import { useAppDialogs } from "./use-app-dialogs";
-import { useAppPanels } from "./use-app-panels";
+import { panelToggle, useAppPanels } from "./use-app-panels";
 import { useCommandWiring } from "./use-command-wiring";
 import { useProjectTrust } from "./use-project-trust";
 import { useRunNotifications, useSessionActions } from "./use-session-actions";
@@ -62,8 +66,17 @@ export function App() {
   useLayoutEffect(() => {
     selectedPath.current = selected?.path;
   }, [selected?.path]);
-  const { boot, fatal, load, theme, colorPalette, chooseTheme, choosePalette } =
-    useAppBoot(setSelected);
+  const {
+    boot,
+    fatal,
+    load,
+    theme,
+    colorPalette,
+    chooseTheme,
+    choosePalette,
+    panelWidths,
+    choosePanelWidth,
+  } = useAppBoot(setSelected);
   const { begin: beginSessionFocus, restoreOverlay } = useSessionFocus();
   const {
     rootRef,
@@ -76,7 +89,7 @@ export function App() {
     toggleRight,
     closeSidebarIfOverlay,
     leaveSidebar,
-  } = useAppPanels(boot?.settings.uiFontSize, restoreOverlay);
+  } = useAppPanels(boot?.settings.uiFontSize, panelWidths, restoreOverlay);
   const dialogs = useAppDialogs(boot);
   const { setCompanionEditor, setSettingsOpen, setRenameOpen, setTreeOpen, setDeleteTargets } =
     dialogs;
@@ -234,18 +247,39 @@ export function App() {
           : boot.pi.found && !boot.pi.compatible
             ? "error"
             : "idle";
+  const sidebarDocked = sidebarOpen && layoutStage !== null && layoutStage < 2;
+  const rightDocked = rightOpen && layoutStage === 0;
 
   return (
     <div
       ref={rootRef}
       data-layout-stage={layoutStage ?? undefined}
       className="relative flex h-full bg-canvas text-fg"
+      style={
+        {
+          "--sidebar-width": `${panelWidths.sidebar}px`,
+          "--right-width": `${panelWidths.right}px`,
+        } as CSSProperties
+      }
     >
       {sidebarOpen ? (
         <SidebarShell
           layoutStage={layoutStage}
           onLeave={leaveSidebar}
           onClose={() => setSidebarOpen(false)}
+          resizer={
+            sidebarDocked ? (
+              <PanelResizer
+                panel="sidebar"
+                label={t("Resize sidebar")}
+                controls={SIDEBAR_ID}
+                widths={panelWidths}
+                otherDocked={rightDocked}
+                onCommit={(width) => void choosePanelWidth("sidebar", width)}
+                onLeave={() => returnFocusTo(panelToggle("sidebar"))}
+              />
+            ) : null
+          }
         >
           <Sidebar
             boot={boot}
@@ -393,6 +427,19 @@ export function App() {
               layoutStage={layoutStage}
               resetKeys={[displayWorkspace?.path, active?.key]}
               onClose={() => setRightOpen(false)}
+              resizer={
+                rightDocked ? (
+                  <PanelResizer
+                    panel="right"
+                    label={t("Resize right panel")}
+                    controls={RIGHT_PANEL_ID}
+                    widths={panelWidths}
+                    otherDocked={sidebarDocked}
+                    onCommit={(width) => void choosePanelWidth("right", width)}
+                    onLeave={() => returnFocusTo(panelToggle("changes"))}
+                  />
+                ) : null
+              }
             >
               <RightPanel
                 workspace={displayWorkspace}

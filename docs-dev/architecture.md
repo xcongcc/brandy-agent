@@ -213,10 +213,10 @@ The transcript uses TanStack Virtual. It renders only the visible area and overs
 
 | Module | Owns |
 | --- | --- |
-| `use-app-boot.ts` | Startup: `load()` reads the bootstrap and applies the platform, sizes, and language before the first render with it; pi status events; the settings notices; theme and palette with their optimistic saves; the pi configuration review once per app session; link clicks opened outside the page. |
+| `use-app-boot.ts` | Startup: `load()` reads the bootstrap and applies the platform, sizes, and language before the first render with it; pi status events; the settings notices; theme, palette, and panel widths with their optimistic saves; the pi configuration review once per app session; link clicks opened outside the page. |
 | `use-session-restore.ts` | Restoring the open saved chats as dormant and starting the last shown one, and the development deep link (`?session=`, `?prompt=`). |
 | `use-project-trust.ts` | The trust decision and its dialog: `ensureTrust` before a session starts, `requestTrust` from Review trust, and the revision that makes the changes panel and the worktree dialog read trust again. |
-| `use-app-panels.ts`, `PanelShells.tsx` | The sidebar and changes panel layout (`lib/panel-layout.ts`), their scrims, error boundaries, and where focus goes when they close. |
+| `use-app-panels.ts`, `PanelShells.tsx` | The sidebar and changes panel layout (`lib/panel-layout.ts`, at the saved widths from `lib/panel-widths.ts`), their scrims, error boundaries, resize handles (`components/PanelResizer.tsx`), and where focus goes when they close. |
 | `use-session-actions.ts` | Session orchestration: choosing a project, starting, opening, and sending to chats, and the actions on the active chat, each reporting its outcome; run-finished notifications; moving session files to the Trash. |
 | `use-app-dialogs.ts`, `AppDialogs.tsx` | Which dialog is open and what it holds (the chat a compact or slim dialog belongs to, delete targets, plan review drafts), and the dialogs themselves. |
 | `commands.ts`, `use-command-wiring.ts` | The command table (ADR-041) and its wiring to the native menu event, the window keydown (with Esc), and the palette rows; the find and reply jump signals. |

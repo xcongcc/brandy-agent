@@ -45,6 +45,8 @@ function bootWith(pi: Partial<PiStatus>, piPath?: string): Bootstrap {
       codeFontSize: 13,
       uiFontSize: 14,
       sendOnEnter: true,
+      sidebarWidth: 280,
+      rightWidth: 360,
       speech: { enabled: false, speed: 1 },
       language: "en",
     },
