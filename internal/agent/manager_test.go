@@ -557,6 +557,40 @@ func TestDeleteMessagesRunsBridgeCommand(t *testing.T) {
 	}
 }
 
+func TestSlimContextRunsBridgeCommand(t *testing.T) {
+	exe := fakePiProgram(t, pitest.Program{
+		Record: "commands",
+		Rules: []pitest.Rule{
+			pitest.On("prompt", pitest.Reply(`{"disposition":"handled"}`)),
+			pitest.On("get_state", pitest.Reply(`{"sessionId":"d"}`)),
+		},
+	})
+	cwd := t.TempDir()
+	m := newTestManager(t, nil, exe, func(Event) {})
+	t.Cleanup(m.shutdown)
+	info, err := m.Start(t.Context(), StartRequest{Path: writeSessionFile(t, cwd), Cwd: cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := m.SlimContext(t.Context(), info.ID, 2); err != nil {
+		t.Fatalf("SlimContext: %v", err)
+	}
+	// A count outside the bridge's range never reaches pi.
+	for _, keep := range []int{0, -1, 101} {
+		if err := m.SlimContext(t.Context(), info.ID, keep); err == nil {
+			t.Fatalf("SlimContext(%d) = nil; want an error", keep)
+		}
+	}
+	recorded, err := os.ReadFile(filepath.Join(cwd, "commands"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(recorded), `"message":"/brandy-agent-slim 2"`) ||
+		strings.Count(string(recorded), "brandy-agent-slim") != 1 {
+		t.Fatalf("recorded commands = %q; want one slim command keeping 2 turns", recorded)
+	}
+}
+
 func TestCompactFocusTrimsAndCutsByRune(t *testing.T) {
 	han := strings.Repeat("压", MaxCompactFocus)
 	for _, tc := range []struct{ name, in, want string }{
