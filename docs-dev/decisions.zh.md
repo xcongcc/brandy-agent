@@ -527,6 +527,8 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 
 ## ADR-038 — 按上下文窗口比例压缩，在运行结束后进行
 
+**已被 [ADR-046](#adr-046--压缩阈值改为-pi-按模型的-reservetokens) 取代**（#331）。
+
 **背景。** pi 在上下文超过 `contextWindow - reserveTokens`（`compaction.reserveTokens`，默认 16,384）时自行压缩：128k 的模型在 87.5%，1M 的模型在 98.4%。用户希望按模型窗口的比例更早压缩（#303）。pi 的设置只有绝对的保留量，全局一份，或在 `compaction.modelOverrides` 中按 `provider/model` 设置；扩展可以读取设置（`pi.getSettings()` 返回副本），但不能修改，也没有决定 pi 是否压缩的钩子。唯一的手段是 `ctx.compact()`，它走 pi 的手动压缩：先调用 `abort()`，会取消进行中的运行，并以 `compaction_start.reason` "manual" 报告。PiS 在 `turn_end` 和 `tool_execution_end` 中调用它，在 pi 1.6 到 1.8 上这会取消它本想帮助的运行。手动压缩期间 pi 拒绝新的提示（"Cannot submit a prompt while compaction is in progress"）；它自己的阈值压缩在运行内进行，期间收到的提示会排队。
 
 **决定。** 设置 `settings.CompactAt` 是占模型上下文窗口的百分比：0（默认）表示交给 pi 自己的上限；否则为 50 到 95，在「设置 → 会话」中从 50、60、70、80、90 中选择。缺少该键时按 0 读取，所以 schema 版本不变。`Manager.Start` 以 `BRANDY_AGENT_COMPACT_AT` 传入，因此只对之后启动的会话生效。bridge 只在 `aborted: false` 的 `agent_settled` 之后检查，此时 pi 自己的运行后检查已经完成。它在下一个宏任务（`setImmediate`）中决定，这时 pi 已经发完该事件，并启动了事件期间推迟的工作；此时还要求 `ctx.isIdle()` 且没有待发送的消息。当 `ctx.getContextUsage().percent` 达到或超过阈值时调用 `ctx.compact()`，以下情况除外：pi 的 `compaction.enabled` 为 false（「自动压缩」开关同时关闭两个上限）；本次运行中（自其 `before_agent_start` 起，pi 在提示前的检查之后才发出它）已收到 pi 的 `session_before_compact`（pi 已经压缩或尝试过）；最后一条回复失败或被中止；大小未知（`percent` 为 null，例如刚压缩完）；分支以压缩条目结尾（"Already compacted"）；或者 pi 的 `prepareCompaction` 找不到可摘要的内容（"Nothing to compact"）。最后一条由 bridge 重复 pi 的切分点计算（`hasSomethingToCompact`）：从最新消息往前累加 pi 的估算值（每 4 个字符 1 个 token），直到保留的消息达到 `keepRecentTokens`（模型覆盖值、普通值、默认 20,000），再移到下一条用户或助手消息；只有切分点之前有位于最新摘要之后的消息，或切分点拆开了一个轮次时才压缩。因此第一条消息本身大于 `keepRecentTokens` 时，即使上下文超过阈值也不会开始压缩。不进入上下文的命令输出（`!!`）按 pi 1.8 的方式计为 0；pi 1.6 会计入。少计会让往前累加更晚达到 `keepRecentTokens`、切分点更靠前，所以在 pi 1.6 上 bridge 只可能跳过 pi 会执行的压缩，不会开始 pi 拒绝的压缩。检查在 pi 的处理器隔离之外运行，在 RPC 模式下抛出的异常会让 pi 退出，所以检查抛出时 bridge 清除状态并显示错误通知。调用不等待结果。调用前 bridge 把状态 `brandy-agent:compaction` 设为阈值，压缩结束后清除；页面把该状态下 reason 为 "manual" 的 `compaction_start` 标为 "threshold"，并且不在扩展状态栏显示该状态。阈值压缩失败或被停止时，与其他压缩错误一样显示出来，bridge 要等出现更新的压缩条目后才会再次尝试。手动路径的压缩（pi 的 reason 为 "manual"）进行期间，页面的 `send` 等到 `compaction_end` 再发送，与 pi 在自己的压缩期间投递排队消息的方式一致。
@@ -634,3 +636,17 @@ AI 放行按工具和判断看到的那个字段（shell 工具的命令，其�
 **后果。** 面板越宽，在越宽的窗口就会变成浮层：侧边栏 440 px 时在根元素 1060 px 而不是 900 px 处覆盖内容。手柄的 `aria-valuemax` 取决于窗口和另一个面板，分隔条模式允许这样做。指针移动量除以窗口宽度 / 根元素宽度，前提是两种引擎的指针坐标都不经过缩放；这一点只在 Chrome 中验证过。
 
 **备选方案。** 固定切换点，停靠面板按剩余空间收窄（面板不能保持用户选择的宽度，而且每次调整窗口都要重新渲染 App 来计算）；固定切换点，把范围限制到不破坏下限（不存在这样的范围：默认宽度正好处在下限上）；按窗口比例设定宽度（改界面字号会改变面板宽度）。
+
+---
+
+## ADR-046 — 压缩阈值改为 pi 按模型的 reserveTokens
+
+取代 ADR-038（#331）。
+
+**背景。** ADR-038 只在一次运行结束后检查阈值，再调用 pi 的手动压缩 `ctx.compact()`。智能体工作中，一次提问往往就是包含许多工具轮次的长运行，上下文正是在其中增长；运行中只有 pi 自己的上限生效（128k 窗口 87.5%，1M 窗口 98.4%），所以这个设置在最需要的时候不起作用。手动压缩期间 pi 还会拒收提示，bridge 又在 TypeScript 里重复了 pi 的切分点计算（`hasSomethingToCompact`），这是 pi 内部逻辑的副本，会随版本漂移。pi 自己在运行的轮与轮之间、下一次回复之前检查 `contextTokens > contextWindow - reserveTokens`，并在那里压缩，不中止运行；期间发来的提示会排队。`reserveTokens` 按模型解析：先看 `compaction.modelOverrides["provider/model"]`，再看普通值，最后是 16,384。在 pi 1.6 到 1.8 中，`compaction.reserveTokens` 只决定何时开始压缩；摘要请求使用模型的输出上限，分支摘要另有 `branchSummary.reserveTokens`。
+
+**决定。** `PiConfig.SetCompactAt` 保存 `settings.CompactAt`（0，或 50 到 95），并在 pi 的设置锁下，把它写进 pi 的 `settings.json`：对 `pi --list-models` 列出的每个模型写入 `compaction.modelOverrides["provider/model"].reserveTokens`。窗口为 `w` 时，阈值是 `max(w × 百分比 / 100, 2 × keepRecentTokens)`，`keepRecentTokens` 按 pi 的方式解析；这个下限保证压缩后保留的内容不会立刻再次达到阈值。只有当覆盖值让压缩比 pi 自己的上限更早（保留量大于普通的 `reserveTokens` 或 16,384）时才写入；窗口未知的模型不写。窗口取自列表的上下文列，精确到 K 或 M 的十分之一；阈值的偏差最多是窗口的 `(1 − 百分比) × 5%`（1,048,576 窗口、50% 时为 2.3 个百分点）。brandy 把写入的每个值记在 `settings.CompactOverrides` 中，只在覆盖值仍是这个值时才修改或删除它；用户自己写的 `reserveTokens` 会保留，并在结果中列出（`CompactAtResult.Kept`）。关闭设置会删除 brandy 写入的值，以及因此变空的对象。在 brandy 中保存或删除提供商时，会按 pi 当时列出的模型重新写入已保存的阈值。bridge 不再压缩，`BRANDY_AGENT_COMPACT_AT` 和 `brandy-agent:compaction` 状态已删除；页面直接显示 pi 自己的原因 "threshold"。
+
+**后果。** pi 在运行中途也会按所选比例压缩，从不中止运行，期间发来的提示会排队。`TestThresholdCompactionRealPi` 在 pi 1.6.0 和 1.8.0 上验证：工具轮次的回复达到窗口的 60% 后，依次出现 reason 为 "threshold" 的 `compaction_start` 和 `compaction_end`，然后是这次运行的最后回复和 `aborted: false` 的 `agent_settled`。brandy 只在这些用户操作之后写 pi 的 `settings.json`，所以之后才出现的模型（pi 升级、新登录）在修改设置或保存提供商之前使用 pi 自己的上限；设置中有说明。pi 在会话启动时读取设置，所以修改只对之后启动的会话生效。模型选择器中的「自动压缩」开关（`compaction.enabled`）仍会关闭压缩。用户主动发起的压缩仍走手动路径，所以期间发送的消息仍会被暂扣（ADR-038 的暂扣机制，`compactionBlocksPrompt`）。
+
+**备选方案。** 保留 bridge，在 `turn_end` 提交 `compaction` 边界草稿（不会中止运行，但 bridge 仍要自己选切分点并生成摘要；pi 导出了 `findCutPoint` 和 `compact`，没有导出处理投影的 `prepareCompaction`，又要复制 pi 内部逻辑）。从会话的 `get_available_models` 读取精确窗口（需要运行中的会话；列表的舍入误差足够小）。每次启动应用时重写覆盖值（会在没有用户操作时写 pi 的设置）。去掉百分比设置，只依赖 pi 的上限（#303 的需求仍未满足）。

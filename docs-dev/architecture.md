@@ -27,7 +27,7 @@ flowchart LR
 | `internal/agent` | pi processes, RPC commands, events, delta coalescing |
 | `internal/app` | Projects, settings, session service, menu events |
 | `internal/auth` | Terminal for `pi auth login`: a pty on macOS and Linux, ConPTY on Windows; unavailable on Windows before 10 1809 (`auth.Supported`) |
-| `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, companion prompts, generated session titles, message deletion, context slimming, and the compaction threshold |
+| `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, companion prompts, generated session titles, message deletion, and context slimming |
 | `internal/sessions` | Session JSONL reads, summaries, search |
 | `internal/files` | File list, search, read-only preview; git only for trusted repositories |
 | `internal/gitx` | Git status, diff, revert, hunk staging, commit, worktrees; the only place that starts git |
@@ -74,7 +74,7 @@ Start arguments:
 
 - New session: `--session-id <id>`, optional `--name`, `--approve`, `-e <bridge>`.
 - Resume: `--session <path>`.
-- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart`, `auto`, or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, the companion variables (`BRANDY_AGENT_COMPANION_ID`, `BRANDY_AGENT_COMPANION_SESSION_ID`, `BRANDY_AGENT_COMPANIONS_INDEX`, `BRANDY_AGENT_PROJECT_AGENTS`, and `BRANDY_AGENT_PROJECT_AGENT_HASHES`; see [Companions](#companions)), `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), `BRANDY_AGENT_COMPACT_AT` (the Compact the context at setting at spawn, 50 to 95 percent of the context window; `0` or anything else leaves compaction to pi's own limit, see [Compaction threshold](features.md#compaction-threshold)), `BRANDY_AGENT_GRANTS_FILE` and `BRANDY_AGENT_GRANTS_WORKSPACE` (brandy's `approvals.json` and the project's trust key, both empty unless the project is explicitly trusted; see [Approvals and plan mode](#approvals-and-plan-mode)), and the profile paths below.
+- Environment: `BRANDY_AGENT=1`, `BRANDY_AGENT_SESSION_ID`, `BRANDY_AGENT_GUARD` (`on` or `off`: built-in approvals), `BRANDY_AGENT_PERMISSION_MODE` (`smart`, `auto`, or `allow`: the mode a session uses until it has saved one; the settings default at spawn, or `StartRequest.PermissionMode` for a new session), `BRANDY_AGENT_WORKSPACE`, the companion variables (`BRANDY_AGENT_COMPANION_ID`, `BRANDY_AGENT_COMPANION_SESSION_ID`, `BRANDY_AGENT_COMPANIONS_INDEX`, `BRANDY_AGENT_PROJECT_AGENTS`, and `BRANDY_AGENT_PROJECT_AGENT_HASHES`; see [Companions](#companions)), `BRANDY_AGENT_AUTO_TITLE` (`on` or `off`: the Generate session titles setting at spawn; anything else is off), `BRANDY_AGENT_GRANTS_FILE` and `BRANDY_AGENT_GRANTS_WORKSPACE` (brandy's `approvals.json` and the project's trust key, both empty unless the project is explicitly trusted; see [Approvals and plan mode](#approvals-and-plan-mode)), and the profile paths below.
 
 The agent manager maps a session id to its process. When a session closes, Go closes stdin, waits 3 seconds, then kills the process.
 

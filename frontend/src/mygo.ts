@@ -89,6 +89,17 @@ export interface CommitResult {
   subject: string;
 }
 
+/** CompactAtResult says what SetCompactAt left in pi's settings.json. */
+export interface CompactAtResult {
+  /** Applied counts the models that compact at the chosen share. */
+  applied: number;
+  /**
+   * Kept names the models whose reserveTokens override the user wrote;
+   * brandy left them as they are.
+   */
+  kept: string[];
+}
+
 export interface Companion {
   id: string;
   name: string;
@@ -501,7 +512,6 @@ export interface Preferences {
   showWidgets?: boolean;
   notifications?: boolean;
   autoTitle?: boolean;
-  compactAt?: number;
   palette?: string;
   codeFontSize?: number;
   uiFontSize?: number;
@@ -756,6 +766,7 @@ export interface Settings {
   notifications: boolean;
   autoTitle: boolean;
   compactAt: number;
+  compactOverrides?: Record<string, number>;
   codeFontSize: number;
   uiFontSize: number;
   sendOnEnter: boolean;
@@ -1346,6 +1357,14 @@ export const PiConfig = {
   removeProvider: bind<[string], void>("PiConfig.RemoveProvider", (id: string) => [id]),
   /** SaveProvider creates or updates a provider in models.json. */
   saveProvider: bind<[ProviderInput], void>("PiConfig.SaveProvider", (in_: ProviderInput) => [in_]),
+  /**
+   * SetCompactAt stores the compaction threshold, a percent of each model's
+   * context window (0 for pi's own limit), and writes it to pi's settings.json
+   * as compaction.modelOverrides["provider/model"].reserveTokens for every
+   * model pi lists now (ADR-046). pi then compacts at that share itself, also
+   * between the turns of a run.
+   */
+  setCompactAt: bind<[number], CompactAtResult>("PiConfig.SetCompactAt", (percent: number) => [percent]),
   /**
    * SetDefaultModel remembers an explicitly selected model without changing the
    * startup thinking level or other personal settings.

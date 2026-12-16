@@ -184,7 +184,7 @@ Some gateways rewrite the provider's error. pi then does not recognise the overf
 
 To free space without a model call, [slim the context](../guide/models.md#slim-context): old tool outputs and images become short notes, and old thinking is left out where the provider allows it. This often helps in chats that read many files or run commands with long output.
 
-If the context often fills up during a chat, choose a share in Settings → Sessions → Compact the context at, so that pi compacts after a reply before the context is nearly full. See [Compact earlier](/guide/models#compact-earlier).
+If the context often fills up during a chat, choose a share in Settings → Sessions → Compact the context at, so that pi compacts before the context is nearly full, also in the middle of a long task. See [Compact earlier](/guide/models#compact-earlier).
 
 ## Part of the window shows an error
 

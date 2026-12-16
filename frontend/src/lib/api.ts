@@ -14,6 +14,7 @@ import {
   type AddWorktreeResult,
   type AvailableModel,
   type CommitResult,
+  type CompactAtResult,
   type Bootstrap,
   type Companion,
   type Cursor,
@@ -712,6 +713,12 @@ export const api = {
   async piConfigSetDefaults(provider: string, model: string, thinking: string): Promise<void> {
     if (!insideShell) return;
     await PiConfig.setDefaults(provider, model, thinking);
+  },
+  /** Stores the compaction threshold and writes it to pi's settings for each listed model (ADR-046). */
+  async piConfigSetCompactAt(percent: number): Promise<CompactAtResult> {
+    if (!insideShell && MOCK) return (await loadMock()).mockSetCompactAt(percent);
+    if (!insideShell) return { applied: 0, kept: [] };
+    return PiConfig.setCompactAt(percent);
   },
   async piConfigSaveProvider(input: ProviderInput): Promise<void> {
     if (!insideShell) return;

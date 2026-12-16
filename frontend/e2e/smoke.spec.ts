@@ -1462,3 +1462,27 @@ test("lists and removes always allowed commands in Settings → Approvals", asyn
   // The emptied list keeps focus instead of dropping it to body.
   await expect(grants).toBeFocused();
 });
+
+test("writes the compaction threshold to pi and says how many models it applies to", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Sessions", exact: true }).click();
+  const select = dialog.getByRole("combobox", { name: "Compact the context at" });
+  await expect(select).toHaveText("Only when nearly full");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
+  await select.click();
+  await page.getByRole("option", { name: "80%", exact: true }).click();
+  await expect(select).toHaveText("80%");
+  await expect(dialog.getByRole("status")).toHaveText("Applied to 3 models.");
+  if (process.env.BRANDY_AGENT_SMOKE_SHOT) {
+    await dialog.screenshot({ path: process.env.BRANDY_AGENT_SMOKE_SHOT });
+  }
+  await select.click();
+  await page.getByRole("option", { name: "Only when nearly full", exact: true }).click();
+  await expect(select).toHaveText("Only when nearly full");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
+});
