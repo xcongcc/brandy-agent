@@ -94,6 +94,8 @@ export function approvalOptionLabel(option: string): string {
       return t("Allow once");
     case "Allow for this session":
       return t("Allow for this session");
+    case "Always allow":
+      return t("Always allow in this project");
     case "Deny":
       return t("Deny");
     default:

@@ -75,7 +75,13 @@ export const SECTIONS: SettingsSection[] = [
     id: "approvals",
     group: "general",
     label: "Approvals",
-    keywords: ["Default for new sessions", "Default", "Full access", "Use brandy approvals"],
+    keywords: [
+      "Default for new sessions",
+      "Default",
+      "Full access",
+      "Use brandy approvals",
+      "Always allowed commands",
+    ],
     aliases: ["permissions"],
   },
   {

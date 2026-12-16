@@ -282,7 +282,8 @@ directory; asks for destructive/out-of-workspace/privileged bash,
 out-of-workspace edits/writes, sensitive paths, and unknown risky tools. Reads
 outside the workspace do not ask, because pi loads skills and docs from there.
 Requests stay pending until answered (no auto-deny; the Auto check only allows
-or asks). Grants can be once or for the session. Detect known guard extensions
+or asks). Grants can be once or for the session; an exact project-local package
+command can also be always allowed in a trusted project (ADR-043). Detect known guard extensions
 and offer to disable our guard for that setup. The policy is enforced by
 `brandy-agent-bridge` in pi, not by the renderer.
 
@@ -2212,3 +2213,119 @@ the user's configuration (a repository can name the signing program; the
 passphrase prompt may hang); commit unsigned when signing is configured
 (silently breaks the user's policy); line-level staging (more state to keep
 in step with the diff, for a first version).
+
+## ADR-043 — Always allow: exact shell commands saved per trusted project
+
+**Context.** #303 asks for persistent permission rules and "Always allow",
+as PiS has them (`internal/permissions/rules.go` and `grants.go`, passed to
+its bridge as `PIS_RULES` and `PIS_GRANTS_FILE`). brandy's grants lived only
+in the session (ADR-010), so a command the user approves every day asked in
+every new chat. PiS's design does not fit brandy's model as it is: its
+bridge appends grants itself to one global file, keys them on the tool and
+command or path, applies them before its policy, and its rules include
+tool-wide `allow bash` lines. In brandy that would let a saved grant cover a
+floor call (ADR-026), let a grant from one project apply in every other one,
+including folders the user never trusted (ADR-021), and bring back a
+global allow that Ask all's removal (ADR-010) was meant to rule out.
+
+**Decision.** One addition: the approval dialog can offer **Always allow**
+(protocol value `Always allow`, shown as "Always allow in this project"),
+and Settings → Approvals lists the saved commands with Remove and Remove all.
+There are no user-written rules.
+
+- **What a grant is.** One exact shell command (`bash` or `powershell`), byte
+  for byte, in one project (the trust key, `trust.Key`). There is no pattern,
+  prefix, normalization, or wildcard, so a grant covers exactly the text the
+  dialog showed. Edits, reads, and extension tools are never saved: their
+  dialog does not show the whole input, and the floor already covers their
+  risky cases.
+- **What may be saved.** `savable()` in the bridge: a project-local package
+  change and nothing else. The call has no floor code (in any mode, not only
+  Auto), its only risk code is `destructive:package_change`, and the whole
+  command is `npm`, `pnpm`, `yarn`, or `bun`, then `install`, `add`, or
+  `remove`, then words separated by single spaces, each a flag from a short
+  list that keeps the change in the project (`-D`, `--save-dev`,
+  `--frozen-lockfile`, …) or a registry package name with an optional
+  version (`left-pad`, `@scope/name@^1.2`). There is no `-g`, `--global`,
+  `--location`, `--prefix`, `--cwd`, or `-C`, no path, URL, or Git spec, no
+  shell syntax, and no control or format character. Everything else asks
+  every time: the whole floor, any command that reaches outside the project
+  (`outside_command`, reads included: a read can send a credential file
+  elsewhere), machine-wide installs (`pip`, `brew`, `cargo`:
+  `destructive:package_install`), publishing, recursive deletes, destructive
+  Git, recursive permission changes, programs run through options
+  (`rg --pre`), and any risk code added later. The check runs again at every
+  match, so a grant written by hand or saved under an older policy cannot
+  cover a call the current policy does not save.
+- **Where it applies.** Go passes `BRANDY_AGENT_GRANTS_FILE` and
+  `BRANDY_AGENT_GRANTS_WORKSPACE` only when `trust.Info.GitAllowed` holds:
+  the user trusted the folder in brandy (or pi's `trust.json` approves it)
+  and its resources are unchanged. A folder that is effective only because pi
+  loads nothing from it gets no saved grants. Both variables are always set,
+  empty otherwise, so the user's environment cannot supply them. Without both
+  values the bridge neither applies grants nor offers Always allow, and asks
+  as before. A grant matches only its exact workspace key, not a parent or a
+  subfolder.
+- **Order in `tool_call`.** Plan-mode block; gate off or Full access; session
+  grant; `classify` with no risk runs; **a saved grant runs** (only when
+  savable); in Auto the floor and the AI check; the dialog. A saved grant
+  therefore also spares the AI check, like a session grant.
+- **Who writes.** Go only (`internal/approvals`). The bridge only reads. When
+  the bridge offers Always allow, Go remembers that request (id, tool, and
+  command from the title it relayed, with the keys `tool` and `command`
+  matched exactly, as the page reads them; a title that also has `Command`
+  or `Tool` is not remembered; at most 32 per session). `RespondUI` acts
+  only on `Always allow` to a remembered request: Go saves the grant from it,
+  never from the page, after checking again that the session started with
+  grants and the project is still explicitly trusted; only then does pi hear
+  the answer. A failed save returns the error and leaves the request open. If
+  pi then does not get the answer, Go removes the grant again when this answer
+  added it. Every other answer, including the text `Always allow` to another
+  extension's select, goes to pi unchanged. The bridge treats the answer as an
+  allow for this call only, adds no session grant, and denies `Always allow`
+  when it did not offer it.
+- **Storage.** `approvals.json` in brandy's data directory, not in pi's
+  profile, and never in session files: `{"version":1,"grants":[{workspace,
+  tool, command, created}]}`, mode 0600, written through `atomicfile` under
+  its `<path>.lock` with a reload under the lock, at most 200 grants and 1 MiB.
+  Go and the bridge apply the same checks and apply nothing from a file that
+  fails any of them (fail closed): not a regular file (a symlink counts),
+  readable or writable by group or others outside Windows, larger than the
+  limit, not JSON, a key other than exactly those above (Go matches them
+  exactly too, so `Version` is not `version`), another version, or any
+  invalid entry, such as a command with a control or format character. The bridge then notifies once
+  per session (`GRANTS_DAMAGED`); Settings shows the reason and offers Reset,
+  which keeps the file as `approvals.json.corrupt-<time>` and starts an empty
+  list. Go never overwrites a damaged file.
+- **Revocation.** The bridge reads the file at every call that would otherwise
+  ask, so Remove and Remove all apply from the next call in every open
+  session. A trust change applies, like `--approve`, to sessions started
+  afterwards; a running session keeps the grants file it was started with
+  until it is closed.
+
+**Consequences.** The common "allow `npm install` here forever" case stops
+asking, and nothing on the floor or outside the project can be saved. The policy reads the
+command text: a saved `npm install` runs whatever `package.json` scripts do,
+as it did when the user chose Always allow. Saved commands are listed in
+plain text in brandy's data directory. A grant made in a trusted project
+stays in the file after the project is no longer trusted but applies nowhere
+until it is trusted again. Every call that would ask reads one small file.
+Another extension in the same pi could send a select that looks like an
+approval and offers Always allow; the user still has to choose it, and the
+bridge checks `savable()` again before any saved grant applies.
+The bridge adds no pi API; the dialog gets one more option, which
+`TestAlwaysAllowRealPi` checks on pi 1.6.0 and 1.8.0 with the save, the
+match in this and a new session, the revocation in a running session, and
+the untrusted case.
+
+**Alternatives.** User-written rules as in PiS: an `allow` rule is a pattern
+that matches more than the user saw, `allow bash` is a tool-wide allow-all
+(what Ask all's removal excluded), and `deny`/`ask` rules, which would only
+tighten, add a parser and a second policy language for little gain; left
+out until a concrete need. Let the bridge write the file (PiS): another
+writer in pi's process, which any extension there could imitate, and a
+second lock implementation. Let the page send the grant (the page could save
+a command pi never asked about). Save edits and other tools (their dialog
+shows only the path). Normalize whitespace or match prefixes (a prefix of
+`ls` matches `ls; rm -rf ~`). One global list (a grant would follow the user
+into untrusted folders).

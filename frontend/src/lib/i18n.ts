@@ -324,6 +324,24 @@ export const zh = {
   "Allow {tool}?": "允许 {tool}？",
   "Allow once": "只允许这一次",
   "Allow for this session": "本会话内允许",
+  "Always allow in this project": "在此项目中始终允许",
+  "Always allowed commands": "始终允许的命令",
+  "Always allow saves one exact package command for one trusted project: npm, pnpm, yarn, or bun install, add, or remove inside the project. Every other command asks every time, including commands that reach outside the project, global installs, and elevated, destructive, or credential commands. Removing a command applies from the next call, also in open chats.":
+    "「始终允许」只为一个受信任的项目保存一条完全相同的包命令：在项目内执行的 npm、pnpm、yarn 或 bun 的 install、add、remove。其他命令每次都会询问，包括触及项目以外的命令、全局安装，以及提权、破坏性或涉及凭据的命令。移除后从下一次调用起生效，已打开的对话也一样。",
+  "brandy could not read the saved approvals, so none of them apply. Review them in Settings → Approvals.":
+    "brandy 无法读取已保存的授权，因此全部不生效。请在「设置 → 审批」中查看。",
+  "brandy could not read the saved approvals, so none of them apply.":
+    "brandy 无法读取已保存的授权，因此全部不生效。",
+  "No commands are always allowed.": "没有始终允许的命令。",
+  "Remove all": "全部移除",
+  Reset: "重置",
+  "Reset saved approvals": "重置已保存的授权",
+  "Reset saved approvals?": "重置已保存的授权？",
+  "Remove all always allowed commands?": "移除所有始终允许的命令？",
+  "brandy keeps the damaged file as a backup next to it and starts an empty list. Approvals ask again until you choose Always allow.":
+    "brandy 会把损坏的文件作为备份保留在原处旁边，并新建一个空列表。在你再次选择「始终允许」之前，审批都会照常询问。",
+  "Every saved command asks again from its next call, also in open chats. This cannot be undone.":
+    "每条已保存的命令从下一次调用起都会再次询问，已打开的对话也一样。此操作无法撤销。",
   Path: "路径",
   Pattern: "模式",
   "The path is outside the project.": "路径在项目之外。",

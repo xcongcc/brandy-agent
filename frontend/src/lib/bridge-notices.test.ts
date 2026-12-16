@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   companionNotice,
   DELETE_NOTICES,
+  GRANTS_DAMAGED,
   PLAN_CHANGED,
   PLAN_REVIEW_INVALID,
   SLIM_NOTICES,
@@ -37,6 +38,13 @@ describe("localizeNotice", () => {
     expect(localizeNotice(notice)).toBe("无法开始按阈值压缩：boom");
     setLocale("en");
     expect(localizeNotice(notice)).toBe("Compaction at the threshold could not start: boom");
+  });
+
+  it("translates the damaged saved approvals notice", () => {
+    setLocale("zh");
+    expect(localizeNotice(GRANTS_DAMAGED)).toBe(
+      "brandy 无法读取已保存的授权，因此全部不生效。请在「设置 → 审批」中查看。",
+    );
   });
 
   it("translates the plan command's notice", () => {
