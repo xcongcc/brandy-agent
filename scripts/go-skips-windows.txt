@@ -28,6 +28,7 @@ brandy-agent/internal/agent  TestCompanionHiddenSectionsRealPi  needs BRANDY_AGE
 brandy-agent/internal/agent  TestContextOverflowRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/agent  TestDeleteMessagesRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/agent  TestThresholdCompactionRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
+brandy-agent/internal/agent  TestSlimContextRealPi  needs BRANDY_AGENT_INTEGRATION=1 and a pi; CI runs it only in the Linux frontend job (scripts/test-real-pi.sh)
 brandy-agent/internal/sessions  TestReadRealSession  needs a real pi session in BRANDY_AGENT_SESSION_FILE; skipped on every OS in CI
 brandy-agent/internal/sessions  TestListRealWorkspace  needs a real project in BRANDY_AGENT_WORKSPACE; skipped on every OS in CI
 

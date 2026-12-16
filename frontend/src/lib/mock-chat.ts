@@ -677,3 +677,42 @@ export function mockGitStatus() {
 export function mockDiff(_path: string) {
   return `@@ -45,7 +45,9 @@\n   if (event.kind === "rename") {\n     invalidate(event.oldPath)\n+    invalidate(event.newPath)\n+    cache.delete(event.newPath)\n   }\n\n@@ -60,4 +62,5 @@\n   cache.set(event.path, entry)\n+  // tests cover rename + invalidate\n }`;
 }
+
+/**
+ * The slim preview the bridge would publish for a mock session: per turn,
+ * newest first. Layout only; the bridge computes it from pi's projection.
+ */
+const MOCK_SLIM_TURNS = [
+  [0, 1, 0, 1, 1800],
+  [1, 2, 0, 1, 3400],
+  [2, 3, 1, 2, 9600],
+  [4, 4, 0, 3, 14200],
+];
+const mockSlimmed = new Map<string, number>();
+let nextSlim = 0;
+
+export function mockSlimStatus(id: string): string {
+  const keep = mockSlimmed.get(id) ?? Infinity;
+  return JSON.stringify({ turns: MOCK_SLIM_TURNS.filter(([age]) => age! < keep) });
+}
+
+/** Records a slim like the bridge and returns the new preview status. */
+export function mockSlimContext(id: string, keep: number): string {
+  const taken = MOCK_SLIM_TURNS.filter(
+    ([age]) => age! >= keep && age! < (mockSlimmed.get(id) ?? Infinity),
+  );
+  if (taken.length > 0) {
+    const sum = (i: number) => taken.reduce((total, turn) => total + turn[i]!, 0);
+    const entry: Entry = {
+      id: `mock-slim-${++nextSlim}`,
+      type: "custom",
+      customType: "brandy-agent-slim",
+      data: { ids: [], keep, tools: sum(1), images: sum(2), thinking: sum(3), tokens: sum(4) },
+      timestamp: new Date().toISOString(),
+    };
+    mockAppendEntries(id, [entry]);
+    mockLeaves.set(id, entry.id);
+    mockSlimmed.set(id, Math.min(keep, mockSlimmed.get(id) ?? Infinity));
+  }
+  return mockSlimStatus(id);
+}

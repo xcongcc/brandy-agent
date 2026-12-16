@@ -156,7 +156,7 @@ The menu bar provides common actions:
 
 - File: New chat, Open project, Close session, Settings.
 - View: Command palette, sidebar, right panel, reload, developer tools, zoom, full screen.
-- Session: Find in chat, Previous reply, Next reply, Stop run, Compact context, Compact with focus, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
+- Session: Find in chat, Previous reply, Next reply, Stop run, Compact context, Compact with focus, Slim context, Session tree, Model & thinking, Rename, Export as HTML, Reveal session file.
 - Help: Check for updates, pi documentation, mygo documentation.
 
 Windows and Linux use a window menu with the same text. The menu bar follows the interface language. On macOS, menu items macOS adds itself (dictation, emoji, Services) switch the next time brandy starts.

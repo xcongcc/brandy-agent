@@ -33,6 +33,7 @@ import { bindTranscriptViewport } from "../lib/transcript-viewport";
 import { localizeStartError } from "../lib/start-errors";
 import { AssistantMessage, ToolCardBoundary } from "./AssistantMessage";
 import { ContextEditMark } from "./ContextEditMark";
+import { slimParts, slimTokens } from "./SlimContextDialog";
 import { DeleteMessageButton, DeletedMessages, type DeleteRequest } from "./DeletedMessages";
 import { EarlierNotice } from "./EarlierNotice";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
@@ -587,6 +588,25 @@ const TranscriptRow = memo(function TranscriptRow({
               {item.text}
             </span>
             {item.contextEdit ? <ContextEditMark edit={item.contextEdit} /> : null}
+          </MarkerContent>
+        </Marker>
+      );
+    case "slimmed":
+      return (
+        <Marker variant="separator" className="my-5" data-slimmed>
+          <MarkerContent className="flex flex-col items-center gap-0.5">
+            <span className="text-micro font-medium uppercase tracking-label">
+              {t("Context slimmed")}
+            </span>
+            <span className="text-micro">
+              {[
+                ...slimParts(item.slim),
+                slimTokens(item.slim.tokens),
+                item.keep === 1
+                  ? t("last turn kept")
+                  : t("last {count} turns kept", { count: item.keep }),
+              ].join(" · ")}
+            </span>
           </MarkerContent>
         </Marker>
       );

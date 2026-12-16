@@ -20,7 +20,7 @@ import (
 var boundAgentMethods = []string{
 	"Abort", "AbortRetry", "ClearQueue", "Clone", "Close", "Compact", "Fork", "GetCommands", "GetEntries", "GetModels", "GetStats",
 	"DeleteMessages", "GetThinkingLevels", "GetTree", "NavigateTree", "Prompt", "RefreshModels", "RespondUI", "RestoreMessages",
-	"SetAutoCompaction", "SetModel", "SetName", "SetThinking",
+	"SetAutoCompaction", "SetModel", "SetName", "SetThinking", "SlimContext",
 	"Start",
 }
 
