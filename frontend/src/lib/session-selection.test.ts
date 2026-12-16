@@ -39,4 +39,14 @@ describe("workspaceChatKey", () => {
   it("returns null for a workspace without open chats", () => {
     expect(workspaceChatKey(sessions, "s2", "/c")).toBeNull();
   });
+
+  it("skips a dormant chat, which starts only when opened itself", () => {
+    const restored = {
+      d1: { key: "d1", cwd: "/a", status: "dormant" },
+      s4: { key: "s4", cwd: "/a", status: "ready" },
+      d2: { key: "d2", cwd: "/b", status: "dormant" },
+    };
+    expect(workspaceChatKey(restored, null, "/a")).toBe("s4");
+    expect(workspaceChatKey(restored, null, "/b")).toBeNull();
+  });
 });
