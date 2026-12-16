@@ -207,6 +207,23 @@ A session can receive events before its id is ready. The `orphan` queue covers t
 
 The transcript uses TanStack Virtual. It renders only the visible area and overscan.
 
+### App shell
+
+`frontend/src/app/App.tsx` wires the window together and lays out the sidebar, the top bar, the chat area, and the changes panel. Each responsibility is its own module under `frontend/src/app/`, testable without mounting the whole window:
+
+| Module | Owns |
+| --- | --- |
+| `use-app-boot.ts` | Startup: `load()` reads the bootstrap and applies the platform, sizes, and language before the first render with it; pi status events; the settings notices; theme and palette with their optimistic saves; the pi configuration review once per app session; link clicks opened outside the page. |
+| `use-session-restore.ts` | Reopening the last shown session, and the development deep link (`?session=`, `?prompt=`). |
+| `use-project-trust.ts` | The trust decision and its dialog: `ensureTrust` before a session starts, `requestTrust` from Review trust, and the revision that makes the changes panel and the worktree dialog read trust again. |
+| `use-app-panels.ts`, `PanelShells.tsx` | The sidebar and changes panel layout (`lib/panel-layout.ts`), their scrims, error boundaries, and where focus goes when they close. |
+| `use-session-actions.ts` | Session orchestration: choosing a project, starting, opening, and sending to chats, and the actions on the active chat, each reporting its outcome; run-finished notifications; moving session files to the Trash. |
+| `use-app-dialogs.ts`, `AppDialogs.tsx` | Which dialog is open and what it holds (the chat a compact or slim dialog belongs to, delete targets, plan review drafts), and the dialogs themselves. |
+| `commands.ts`, `use-command-wiring.ts` | The command table (ADR-041) and its wiring to the native menu event, the window keydown (with Esc), and the palette rows; the find and reply jump signals. |
+| `ChatArea.tsx` | The column under the top bar: banners, the transcript or start page, extension status, queued messages, the dock slot, and the composer. |
+
+None of these subscribe to the store; App reads the session shells (`store/session-shell.ts`) and passes them down, so a streamed delta renders only the transcript (`App.streaming.test.ts`).
+
 ### Render errors
 
 A render error in one region must not blank the window. `frontend/src/components/ErrorBoundary.tsx` holds the boundary (a React class component), its fallbacks, and `DialogBoundary`. A boundary catches errors thrown while its subtree renders, in effects, and in constructors, including subtrees rendered through portals. It does not catch event handlers or promises; those catch their own errors and show a toast.

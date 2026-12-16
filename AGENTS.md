@@ -9,6 +9,7 @@ This file is the agent entry point. The engineering record is in [`docs-dev/`](d
 | Area                                         | Start with                                      |
 | -------------------------------------------- | ----------------------------------------------- |
 | Session and pi process model                 | `internal/agent`, `docs-dev/architecture.md`    |
+| Window shell, commands, and dialogs          | `frontend/src/app`, `docs-dev/architecture.md`  |
 | Bridge extension and approvals               | `internal/bridge`, `docs-dev/features.md`       |
 | Pi configuration reads and writes            | `internal/piconf`, `docs-dev/features.md`       |
 | UI, tokens, and dialogs                      | `docs-dev/ux.md`, `docs-dev/design-system.md`   |

@@ -205,7 +205,7 @@ To add a user setting:
 4. Add a nullable field to `app.Preferences`.
 5. Apply the field in `SetPreferences`.
 6. Add a control to the section's component in `frontend/src/components/settings/`, and its search keywords to `settings/sections.ts`.
-7. If the setting changes style, apply a CSS variable or attribute in `App.tsx`.
+7. If the setting changes style, apply a CSS variable or attribute in `app/use-app-boot.ts`.
 8. Run `bun run generate`.
 9. Add load and migration tests.
 

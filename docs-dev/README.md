@@ -19,9 +19,9 @@ This directory describes the implementation and maintenance of the brandy deskto
 ## Repository layout
 
 - `main.go`: desktop bootstrap, WebView, and IPC bindings.
-- `menu.go`: native menu bar and its English and Chinese labels.
+- `menu.go`: native menu bar and its English and Chinese labels; its page commands are the table in `frontend/src/app/commands.ts`.
 - `internal/`: Go services. `internal/agent` owns pi subprocesses, `internal/profile` owns private paths, and `internal/bridge` contains the bundled extension and its tests.
-- `frontend/`: React UI, local chat state, typed IPC client, and WebView build.
+- `frontend/`: React UI, local chat state, typed IPC client, and WebView build. `frontend/src/app/` is the window shell, split by responsibility ([App shell](architecture.md#app-shell)).
 - `docs-user/`: English and Simplified Chinese user guide, built by Rspress.
 - `scripts/`: local checks, packaging, update keys, and release verification.
 
