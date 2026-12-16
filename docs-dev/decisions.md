@@ -2074,6 +2074,48 @@ compaction); a fixed number of kept request messages (cuts a turn in half
 and can strip the thinking of the turn in progress); drop small outputs too
 (a placeholder costs about as much as a short output and loses it).
 
+## ADR-041 — One command table for the menu, the shortcuts, and the palette
+
+**Context.** A command lived in four places: a native menu item in `menu.go`,
+a branch of the page's `runMenu` switch, a window shortcut in
+`app/shortcuts.ts`, and a hand-written palette row in `App.tsx` with its own
+id, label, and copy of the shortcut hint. Guards were split too: Find in chat
+and the reply jumps checked for a modal dialog inside their callbacks, so a
+new surface had to know to call those and not the setters (#25).
+
+**Decision.** `frontend/src/app/commands.ts` holds the table `commands`. Each
+entry names the command id (the `emit` name in `menu.go` for a menu item),
+its page label as a `t()` key, its shortcut spec, whether only the native
+menu listens for that key (`windowKey: false`, Close session's `Mod+W`), its
+native menu submenu and English label, its palette row (group, icon, label
+when it differs, detail, `afterClose`, and a `visible` predicate on the login
+support and the preview page), whether a modal dialog blocks it, and `run`,
+written against a `CommandContext` that App provides (open a dialog, start a
+chat, toggle a panel, and so on). The native menu, the window keydown, and
+the palette all go through `runCommand`, which applies the modal guard and
+reports an id the table lacks. The palette rows, the palette hints, the
+window shortcuts, and the top bar's `⌘K` hint are derived from the table.
+`menu.go` stays hand-written: its layout (separators, role items, the Help
+menu) is Go's, and `app/commands.test.ts` reads it and fails when its emit
+items differ from the table in id, submenu, English label, or accelerator, or
+when `menuZh` differs from the page's Chinese for the command's label.
+
+**Consequences.** Adding a command is one table entry, plus a `menu.go` line
+and a `menuZh` entry for a menu item; the tests name what is missing. The
+table test also checks that every command is reachable from at least one
+surface, that no two shortcuts match the same keydown on macOS, Windows, or
+Linux, that every label and group is translated, and the palette's row order
+for each environment. `menu_test.go` still checks the Go menu on its own
+(both languages, roles, golden accelerators), so a Go-only run catches menu
+mistakes but not a drift from the table; the full gate runs both.
+
+**Alternatives.** Generate `menu.go`'s items from the table (a build step and
+a freshness check for one file, and role items and separators would still
+be Go's); a JSON table embedded in Go and imported by the page (palette icons
+and `run` cannot live in JSON, so the page would keep a second table); keep
+the separate lists with more cross-checks (each new command still edits
+four places).
+
 ## ADR-042 — Stage hunks and commit the index from the Changes panel
 
 **Context.** #303 asks for staging, commit, and review in the Changes panel;

@@ -26,7 +26,7 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 侧边栏搜索匹配项目名、项目路径和对话标题。项目名匹配时显示该项目全部对话；只有对话匹配时显示该项目和匹配的对话。`useProjectSessions` 并行读取每个最近项目及所选项目最多 20 个会话。最近项目列表、所选项目或已打开会话的路径变化时触发刷新。刷新回调保持稳定，即使在异步操作结束后调用，也读取最近一次 React 提交的项目参数。只有最新一次刷新可以更新列表，即使此次刷新没有项目。
 
-`App.tsx` 为所有目标路径打开一个确认框。它用 `Agent.Close` 关闭每个活动会话，再调用 `Sessions.Delete` 删除文件。`Sessions.Delete` 把文件移到系统废纸篓；项目文件不受影响。
+`app/AppDialogs.tsx` 为所有目标路径打开一个确认框。`deleteSessionFiles`（`app/use-session-actions.ts`）用 `Agent.Close` 关闭每个活动会话，再调用 `Sessions.Delete` 删除文件。`Sessions.Delete` 把文件移到系统废纸篓；项目文件不受影响。
 
 测试：`frontend/src/store/chat.test.ts` 覆盖启动中关闭；删除复用现有会话服务。
 
@@ -189,7 +189,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 计划模式限制活动工具，注入指令，并阻止修改类工具和常见修改 shell 命令。
 - 计划状态保存在 `brandy-agent-plan` 条目中，并在会话启动时恢复，恢复时不追加条目。
 - 批准计划：bridge 把计划回复的条目 id 发布为 `brandy-agent:plan-candidate`；会话空闲时由 `PlanApprovalDock` 提供批准（`lib/plan-approval.ts`）。「批准并开始」发送 `/brandy-agent-plan approve <entryId>`；bridge 复核 id、关闭计划模式，并发送 `brandy-agent-plan-execute` 自定义消息开始执行。会话记录中这条消息显示为「计划已批准，开始执行。」标记，不显示其模型输入。见 ADR-009。
-- 计划审阅：`PlanReviewDialog.tsx`（`PlanReviewDialogs` 为每份草稿挂载一个 `SessionPlanReviewDialog`，以对话和计划条目为键；`App.tsx` 用 `openPlanReview`、`setPlanReviewOpen` 和 `dropPlanReview` 维护草稿列表，因此每个对话在其计划仍被提供时保留自己的草稿）以 `planText` 为起点（最后一条消息条目是所提供的回复时取它，也包括页面重新读取文件前添加的那条回复）。`planReview` 只保留修改过的计划和非空备注；`approveCommand` 把它们以 JSON 追加到命令后，所以未修改的审阅发送的是普通命令。`approvePlan` 先通过 `chooseModel`（模型选择器的路径）切换到不同的模型，pi 拒绝或报告了另一个模型时抛出错误且不批准（`chooseModel(…, strict)`：不保存默认模型，也不弹模型选择器的提示）。`parsePlanReview` 拒绝 `plan` 和 `notes` 以外的任何键。bridge 的 `parsePlanReview` 读取 JSON，`executePrompt` 把修改后的计划和备注加入模型输入，execute 消息的 `details`（Go 传为 `data`）把它们带到会话记录的 `plan-approved` 行（`PlanApproved.tsx`）。
+- 计划审阅：`PlanReviewDialog.tsx`（`PlanReviewDialogs` 为每份草稿挂载一个 `SessionPlanReviewDialog`，以对话和计划条目为键；`app/use-app-dialogs.ts` 用 `openPlanReview`、`setPlanReviewOpen` 和 `dropPlanReview` 维护草稿列表，因此每个对话在其计划仍被提供时保留自己的草稿）以 `planText` 为起点（最后一条消息条目是所提供的回复时取它，也包括页面重新读取文件前添加的那条回复）。`planReview` 只保留修改过的计划和非空备注；`approveCommand` 把它们以 JSON 追加到命令后，所以未修改的审阅发送的是普通命令。`approvePlan` 先通过 `chooseModel`（模型选择器的路径）切换到不同的模型，pi 拒绝或报告了另一个模型时抛出错误且不批准（`chooseModel(…, strict)`：不保存默认模型，也不弹模型选择器的提示）。`parsePlanReview` 拒绝 `plan` 和 `notes` 以外的任何键。bridge 的 `parsePlanReview` 读取 JSON，`executePrompt` 把修改后的计划和备注加入模型输入，execute 消息的 `details`（Go 传为 `data`）把它们带到会话记录的 `plan-approved` 行（`PlanApproved.tsx`）。
 
 测试：`internal/bridge/bridge.test.ts`。
 
@@ -287,7 +287,7 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 - 摘要读取按路径、cwd、mtime 和 size 缓存。
 - `List` 在 `~/.brandy-agent/sessions/` 中按文件头的 cwd 筛选会话，不扫描终端 pi 的历史。
 
-`CommandPalette` 防抖 180 ms，合并命令动作和会话命中。每次搜索都有一个 `AbortController`（`Sessions.search.with({ signal })`，与 `PiConfig.listModels` 相同）；新的查询、关闭面板或切换工作区都会中止它。调用方丢弃中止后才到达的结果。
+`CommandPalette` 防抖 180 ms，合并命令动作和会话命中。命令行来自 `app/commands.ts` 中的命令表（`paletteActions`，ADR-041）：与原生菜单和窗口快捷键执行的是同一批条目，按表中顺序排列，每行都经 `runCommand` 执行其命令。每次搜索都有一个 `AbortController`（`Sessions.search.with({ signal })`，与 `PiConfig.listModels` 相同）；新的查询、关闭面板或切换工作区都会中止它。调用方丢弃中止后才到达的结果。
 
 测试：`internal/sessions/sessions_test.go`、`internal/sessions/search_test.go`、`frontend/src/components/CommandPalette.test.ts`。
 
@@ -304,9 +304,9 @@ pi 发送 `extension_ui_request` 记录。Go 把它们作为 `extension-ui` 事�
 - 旧版 brandy 把 `system` 视为无效值并显示英文。如果它随后保存任何设置，会以版本 7 写入 `en`，「跟随系统」的选择因此丢失，新版应用把 `en` 当作明确选择保留。
 - `internal/app/language.go` 解析「跟随系统」：依次查看 `mygo.App.PreferredLanguages()`（macOS 系统设置中的顺序、Windows 显示语言、Linux 先 `LANGUAGE` 再 `LC_ALL`/`LC_MESSAGES`/`LANG`），第一个英文或中文标签决定结果。所有中文标签（包括繁体）都显示简体中文；两者都没有时显示英文。不读取地区和时区。
 - `main.go` 在 `Run` 之前先调用 `mygo.App.SetLanguages("en", "zh-Hans")`，再调用 `ApplyLanguage`。`ApplyLanguage` 向 `SetLocale` 传入明确的标签，因此原生外壳、更新器窗口和页面的 `mygo-runtime` `locale()` 显示同一种语言。它在启动时和用户保存语言时运行，保存其他设置时不运行；操作系统语言的变化在下次启动时生效。
-- 原生菜单：`menu.go` 构建菜单栏。brandy 自己的标签来自 `menuZh`，以英文标签为键；语言取 mygo 当前显示的语言（`App.Locale()`，经 `SystemLanguage` 映射），因此始终与角色菜单项一致。`WhenReady` 安装启动时的菜单；`mygo.App.OnLocaleChanged` 只在之后显示的语言变化时触发，用 `SetMenu` 重建菜单，更新菜单项的标签也随之更新。角色菜单项（编辑、窗口、退出、重新载入、缩放、全屏、关于、隐藏、服务）的标签来自 `main.go` 导入的 mygo zh-Hans 目录，它也翻译 mygo 的对话框按钮；语言变化时由 mygo 重新标注。在 macOS 上「帮助」菜单是 `RoleHelp`，AppKit 在两种语言下都保留搜索框；在 Windows 和 Linux 上它是普通标签。快捷键与语言无关。
+- 原生菜单：`menu.go` 构建菜单栏。执行页面命令的菜单项发出 `frontend/src/app/commands.ts` 命令表中的 id（ADR-041），`app/commands.test.ts` 保证这些菜单项的子菜单、英文标签和快捷键与表一致。brandy 自己的标签来自 `menuZh`，以英文标签为键；语言取 mygo 当前显示的语言（`App.Locale()`，经 `SystemLanguage` 映射），因此始终与角色菜单项一致。`WhenReady` 安装启动时的菜单；`mygo.App.OnLocaleChanged` 只在之后显示的语言变化时触发，用 `SetMenu` 重建菜单，更新菜单项的标签也随之更新。角色菜单项（编辑、窗口、退出、重新载入、缩放、全屏、关于、隐藏、服务）的标签来自 `main.go` 导入的 mygo zh-Hans 目录，它也翻译 mygo 的对话框按钮；语言变化时由 mygo 重新标注。在 macOS 上「帮助」菜单是 `RoleHelp`，AppKit 在两种语言下都保留搜索框；在 Windows 和 Linux 上它是普通标签。快捷键与语言无关。
 - `Bootstrap` 发送 `language`（当前显示的语言）和 `systemLanguage`（「跟随系统」当前解析到的语言，用于设置中的标签）；`settings.language` 仍是保存的偏好。`renderRoot` 在首次渲染前应用外壳的 `locale()`，启动画面就已是正确的语言；`load()` 在 `setBoot` 之前应用 `language`。
-- `App.tsx` 在绘制前应用 `--code-font-size` 和 `--ui-scale`。
+- `app/use-app-boot.ts` 中的 `load()` 在绘制前应用 `--code-font-size` 和 `--ui-scale`。
 - 代码区域使用 `--code-font-size`；body 使用 `--ui-scale`。
 - 设置对话框有「通用」和「pi 配置」两个标签。pi 配置标签渲染 `PiConfigPanel`；启动检查用 `PiConfigDialog` 渲染同一个面板。
 

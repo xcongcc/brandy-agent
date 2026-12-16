@@ -54,7 +54,10 @@ func buildMenu(locale string) *mygo.Menu {
 
 // menuItems is the menu bar's item spec in lang ("en" or "zh") for goos.
 // The update item is passed in, so tests need neither the updater plugin
-// nor a native menu.
+// nor a native menu. Each emit item is a page command in the table in
+// frontend/src/app/commands.ts, which owns its id, label, and shortcut;
+// commands.test.ts fails when an item's submenu, English label, or
+// accelerator differs from the table. Keep each emit item on one line.
 func menuItems(lang, goos string, update *mygo.MenuItem) []*mygo.MenuItem {
 	tr := func(en string) string {
 		if lang == "zh" {
