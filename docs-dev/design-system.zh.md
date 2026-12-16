@@ -38,7 +38,7 @@
 2. 校验对比度：正文和 11–12 px 标签 4.5:1；图标和控件边界 3:1。明暗两种模式都要检查。
 3. 把 id 加入 `internal/settings/settings.go` 的 `settings.Palette` 和 `Valid()`，以及 `frontend/src/lib/types.ts` 的 `PALETTES`/`Palette`。不要改 `frontend/src/mygo.ts`，它是生成文件，色板 id 保持 `string`。
 4. 在 `frontend/src/lib/i18n.ts` 增加中文名，并更新 mock 设置。
-5. 在 `SettingsDialog.tsx` 的 `PALETTES` 中增加预览项；卡片通过 `data-palette` 渲染该色板自己的 token。
+5. 在 `components/settings/AppearanceSection.tsx` 的 `PALETTES` 中增加预览项；卡片通过 `data-palette` 渲染该色板自己的 token。
 6. 运行 `bun run check:web`、`go test ./internal/settings/`；schema 变化时补迁移测试。
 
 ## 字体
@@ -73,7 +73,7 @@
 | `Button` | `components/ui/button.tsx` | 变体：primary、secondary、outline、ghost、brand、destructive、quiet。尺寸：xs、sm、md、lg、icon、icon-xs、icon-sm、icon-lg。 |
 | `DialogSurface` / `DialogHeader` | `components/ui/dialog-shell.tsx` | 宽度 440、600、720、900。共用边框、标题栏、关闭按钮、正文和底部节奏。 |
 | `DialogOverlay` | `components/ui/dialog-shell.tsx` | 唯一的遮罩实现。 |
-| `Field`、`TextInput`、`Textarea` | `components/ui/field.tsx` | 通过 `htmlFor` 关联标签，控件边界 3:1，品牌色焦点。对话框里的文本输入一律用它们；密集对话框传 `text-label`。对话框或面板标题栏中的搜索行传 `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`：保留全局焦点框并画在行内，不会被对话框边缘裁掉。`dialog-inputs.test.ts` 解析所有组件，在 `field.tsx` 和聊天输入框之外拒绝原生的文本类 `<input>` 和 `<textarea>`；file、hidden、checkbox、radio、range 类型不受限。 |
+| `Field`、`TextInput`、`Textarea` | `components/ui/field.tsx` | 通过 `htmlFor` 关联标签，控件边界 3:1，品牌色焦点。`StackedField`（标签文字在控件上方）和 `InlineField`（标签文字在控件前）把控件包进一个 `<label>`，用于紧凑的设置表单；`components/settings/` 和 `components/pi-config/` 中的每个控件都由它们或 `CheckboxField` 标注，不用原生 `<label>`。对话框里的文本输入一律用它们；密集对话框传 `text-label`。对话框或面板标题栏中的搜索行传 `border-0 bg-transparent px-1.5 focus-visible:-outline-offset-2`：保留全局焦点框并画在行内，不会被对话框边缘裁掉。`dialog-inputs.test.ts` 解析所有组件，在 `field.tsx` 和聊天输入框之外拒绝原生的文本类 `<input>` 和 `<textarea>`；file、hidden、range 类型不受限。 |
 | `Select` | `components/ui/select.tsx` | Base UI 单选下拉。不要使用原生 `<select>`。 |
 | `Combobox` | `components/ui/combobox.tsx` | Base UI 可搜索单选下拉。弹窗支持侧栏。 |
 | `Autocomplete` | `components/ui/autocomplete.tsx` | Base UI 带建议列表的自由文本输入框（自由文本组合框）；值可以是任意字符串。与 `Combobox` 共用输入框和弹窗样式。 |
@@ -86,7 +86,7 @@
 | `Message`、`Bubble`、`Marker`、`Trace` | `components/ui/` | 会话记录原语。 |
 | `Toast` | `components/ui/toast.tsx` | 使用 popover 表面和 popover 阴影。 |
 
-不要使用原生浏览器 UI：`title=` 工具提示、原生 `<select>`、原生复选框、`<datalist>` 建议列表，或 `window.confirm`/`alert`/`prompt`。改用 `components/ui/` 中的 Base UI 封装。
+不要使用原生浏览器 UI：`title=` 工具提示、原生 `<select>`、原生复选框、`<datalist>` 建议列表，或 `window.confirm`/`alert`/`prompt`。改用 `components/ui/` 中的 Base UI 封装。`dialog-inputs.test.ts` 检查这些规则。原生 `<select>`、`<option>`、复选框、单选框和 `<datalist>` 按标签名匹配。`title` 和对话框调用借助 TypeScript 类型检查器：React 传给 HTML 元素的 `title`（直接写在元素上，或经 Button、TooltipTrigger 等原语传入）会失败，组件自己的 `title` 属性（如 FormSection 的标题）不受影响；解析为浏览器 `alert`、`confirm` 或 `prompt` 的调用会失败。
 
 工具卡、diff、审批坞、扩展状态栏、更改面板和输入框等产品专用表面使用同一套 token，但保留自己的布局。
 

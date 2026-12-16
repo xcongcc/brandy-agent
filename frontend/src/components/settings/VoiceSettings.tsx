@@ -1,8 +1,8 @@
 import { Loader2, Square, Volume2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { api } from "../lib/api";
-import { t } from "../lib/i18n";
+import { api } from "../../lib/api";
+import { t } from "../../lib/i18n";
 import {
   SPEECH_SPEED_DEFAULT,
   SPEECH_SPEED_MAX,
@@ -12,15 +12,15 @@ import {
   speechProblemText,
   speechReady,
   speechRequest,
-} from "../lib/speech";
-import { SpeechPlayer } from "../lib/speech-player";
-import { toast } from "../lib/toast";
-import type { Provider, Speech, SpeechVoice } from "../mygo";
-import { Button } from "./ui/button";
-import { CheckboxField } from "./ui/checkbox";
-import { Field, TextInput } from "./ui/field";
-import { FormSection } from "./ui/form-section";
-import { Select } from "./ui/select";
+} from "../../lib/speech";
+import { SpeechPlayer } from "../../lib/speech-player";
+import { toast } from "../../lib/toast";
+import type { Provider, Speech, SpeechVoice } from "../../mygo";
+import { Button } from "../ui/button";
+import { CheckboxField } from "../ui/checkbox";
+import { Field, TextInput } from "../ui/field";
+import { FormSection } from "../ui/form-section";
+import { Select } from "../ui/select";
 
 /** The select value of a speech service that is not a provider. */
 const OTHER = "__other__";
