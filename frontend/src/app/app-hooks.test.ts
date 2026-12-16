@@ -243,9 +243,22 @@ describe("useCommandWiring", () => {
     expect(wiring.current.findSignal).toBe(1);
     await press({ key: "[", ctrlKey: true });
     expect(wiring.current.replyJump).toEqual({ direction: -1 });
-    // Close session's key belongs to the native menu alone.
+  });
+
+  it("leaves Close session's key to the native menu", async () => {
+    let listener: ((p: { command: string }) => void) | undefined;
+    api.onMenuCommand.mockImplementation((fn: typeof listener) => {
+      listener = fn;
+      return () => {};
+    });
+    setPlatform("linux");
+    const close = vi.fn(async () => {});
+    useChat.setState({ close } as never);
+    await mountHook(() => useCommandWiring(input({ activeKey: "s1" })));
     await press({ key: "w", ctrlKey: true });
-    expect(deps.open).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    listener!({ command: "closeSession" });
+    expect(close).toHaveBeenCalledWith("s1");
   });
 
   it("stops a streaming chat on Esc unless a dialog is open", async () => {

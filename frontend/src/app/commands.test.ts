@@ -112,7 +112,9 @@ function menuGoItems(): MenuItem[] {
 function menuGoZh(): Map<string, string> {
   const source = readFileSync(join(repoRoot, "menu.go"), "utf8");
   const body = /var menuZh = map\[string\]string\{\n([\s\S]*?)\n\}/.exec(source)![1]!;
-  return new Map([...body.matchAll(/^\s*"([^"]+)":\s*"([^"]+)",$/gm)].map((m) => [m[1]!, m[2]!]));
+  return new Map(
+    [...body.matchAll(/^\s*"([^"]+)":\s*"([^"]+)",\s*(?:\/\/.*)?$/gm)].map((m) => [m[1]!, m[2]!]),
+  );
 }
 
 describe("command table", () => {
@@ -197,7 +199,12 @@ describe("native menu", () => {
     // would escape the comparison below.
     const source = readFileSync(join(repoRoot, "menu.go"), "utf8");
     expect(items.length).toBe(source.match(/\bemit\("/g)?.length);
-    expect(items.every((item) => ["File", "View", "Session"].includes(item.section))).toBe(true);
+    for (const item of items) {
+      expect(
+        ["File", "View", "Session"],
+        `menu.go emit("${item.command}") is outside the File, View, and Session submenus (section "${item.section}")`,
+      ).toContain(item.section);
+    }
   });
 
   it("has exactly the table's menu commands", () => {
@@ -260,6 +267,17 @@ describe("runCommand", () => {
   it("reports an id the table does not have", () => {
     runCommand("noSuchCommand", spyContext());
     expect(toast).toHaveBeenCalledWith("Unhandled menu command: noSuchCommand");
+  });
+
+  it("guards exactly find and the reply jumps, and leaves only Close session's key to the menu", () => {
+    expect(commands.filter((c) => c.blockedByModal).map((c) => c.id)).toEqual([
+      "find",
+      "previousReply",
+      "nextReply",
+    ]);
+    expect(commands.filter((c) => c.windowKey === false).map((c) => c.id)).toEqual([
+      "closeSession",
+    ]);
   });
 
   it("does not find or jump while a modal dialog is open", () => {
