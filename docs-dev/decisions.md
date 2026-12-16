@@ -564,6 +564,8 @@ in the app (rejected: validation and scoped writes are harder to get right).
 
 ## ADR-021 — Git runs only in explicitly trusted repositories
 
+**Current scope.** Staging and commit (ADR-042) run through the same gate and `run`; commit adds its own hardening for signing and maintenance.
+
 **Context.** Repository configuration names programs that git runs on its own:
 `core.fsmonitor` on any index refresh, hooks such as `post-index-change` from
 `status` and `post-checkout` from `restore` and `worktree add`, and diff
@@ -2046,3 +2048,96 @@ silent change to what the model sees is harder to explain than a
 compaction); a fixed number of kept request messages (cuts a turn in half
 and can strip the thinking of the turn in progress); drop small outputs too
 (a placeholder costs about as much as a short output and loses it).
+
+## ADR-042 — Stage hunks and commit the index from the Changes panel
+
+**Context.** #303 asks for staging, commit, and review in the Changes panel;
+this decision covers staging and commit. Until now the only Git writes were
+Revert and the worktree commands, and every command ran with hooks and
+`core.fsmonitor` turned off (ADR-021). Hunk staging needs patches applied to
+the index, and a commit can run more programs from repository and user
+configuration than any read: the `pre-commit`, `prepare-commit-msg`,
+`commit-msg`, and `post-commit` hooks, a signing program (`gpg.program`,
+`gpg.ssh.program`, `gpg.x509.program`, which a repository's own configuration
+can name), and automatic `gc` or `maintenance` in the background. PiS stages
+hunks by applying patch text the page sends, which lets the page write any
+patch to the index or working tree, and commits a selection of files through
+a temporary index file.
+
+**Decision.** Staging and commit run through `internal/gitx/run.go` like every
+other Git command, only in a trusted project, with the ADR-021 hardening.
+
+- **Hunks are named, not sent.** `Git.Hunks` returns the unstaged (index to
+  working tree) and staged (`HEAD` to index) hunks of one changed path, read
+  with fixed diff options that override `diff.noprefix`,
+  `diff.mnemonicPrefix`, `color.*`, `diff.context`, `diff.interHunkContext`,
+  `diff.renames`, and `diff.submodule`. Each hunk's id is a SHA-256 of the
+  side, the file's diff header with both full blob ids (`--full-index`), and
+  the hunk text. `StageHunks`, `UnstageHunks`, and `DiscardHunks` take a path
+  and ids, read the same diff again, and refuse the whole call as stale when
+  any id is not in it; so any change to the file since it was shown, by pi or
+  anyone, refuses rather than applies something the user did not see. The
+  patch is rebuilt from git's output (the chosen hunks in file order, the line
+  numbers of the side the patch does not apply to shifted by the hunks left
+  out, file mode lines dropped) and fed to `git apply --whitespace=nowarn
+  --no-ignore-whitespace` on standard input: `--cached` to stage, `--cached
+  --reverse` to unstage, `--reverse` to discard in the working tree. `git
+  apply` is atomic and refuses paths outside the repository or behind a
+  symbolic link. The page never supplies patch text.
+- **What is whole.** A side is offered only as a whole file, with the reason,
+  when it is untracked, conflicted (any unmerged entry), binary, a new or
+  deleted file (including `git add -N`), a staged rename or copy, a submodule,
+  a symbolic link, larger than 2 MiB, or anything else the parser does not
+  recognise. `StageFile` runs `git add -- <path>` for one status entry
+  (an untracked folder entry such as `dir/` included); `UnstageFile` runs
+  `git reset -q -- <path> [<old path>]`, which also works before the first
+  commit and unstages a rename's both paths. A conflicted entry is refused by
+  both: resolve conflicts outside brandy. A mode change is left out of hunk
+  staging and noted; staging the whole file includes it. CRLF content and
+  `\ No newline at end of file` stay as git printed them.
+- **Discard is confirmed and not undoable.** Discarding hunks changes only
+  the working tree, never the index, and the dialog asks first with the same
+  danger confirmation as Revert. brandy keeps no copy.
+- **Commit records the index as it stands.** `Git.Commit(workspace,
+  message)` requires a non-blank message of at most 64 KiB without NUL, and
+  refuses when nothing is staged, an entry is unmerged, or a merge, rebase,
+  cherry-pick, or revert is in progress (concluding one is out of scope). It
+  runs `git -c commit.gpgSign=false -c gc.auto=0 -c maintenance.auto=false
+  commit --no-verify --no-gpg-sign --quiet --cleanup=whitespace -F -` with
+  the message on standard input, so `#` lines stay. The author and committer
+  are the user's Git identity; brandy adds no trailer. A missing identity is
+  reported as such.
+- **No hooks.** `core.hooksPath` stays the null device and `--no-verify` is
+  passed: the commit is what `git commit --no-verify` makes. A hook is a
+  program the repository or a tool such as husky installed; ADR-021 lets only
+  filters run after trust, because turning them off breaks LFS, and a hook
+  would add arbitrary programs with no time bound (brandy's own pre-commit
+  runs the full check for minutes, past the 8-second limit) and output the
+  panel cannot show. The commit box says hooks do not run.
+- **No signing; signing configuration refuses.** Signing would run a program
+  that repository configuration can choose and may wait for a passphrase.
+  When `commit.gpgSign` is true, Commit refuses and says to commit in a
+  terminal, instead of making an unsigned commit the user's configuration
+  forbids.
+- **No temporary index.** "Commit selected hunks" is staging the hunks and
+  committing. A temporary index (PiS) needs `GIT_INDEX_FILE`, which `run`
+  removes on purpose, leaves the real index behind the new `HEAD` unless it is
+  rewritten too, and adds a file to clean up after a failure.
+- **No run check.** Like Revert, staging and commit do not wait for pi to
+  finish a run; the stale check refuses hunks pi changed meanwhile.
+
+**Consequences.** Hooks that enforce a project's rules (formatters, commit
+message linters) do not run for commits made in brandy, and a repository that
+requires signed commits needs a terminal. A refused stale call makes the
+dialog read the hunks again. Amend, commit of chosen files without staging,
+push, and pull requests are not offered. Clean and smudge filters still run
+for `add` and `apply` in the working tree, as for `status` and `restore`.
+
+**Alternatives.** Apply patch text from the page after checking its headers
+(PiS; a page bug or a compromised renderer could write arbitrary content);
+run the user's hooks with a longer time limit (programs from repository
+configuration after trust, with output the panel does not show); sign with
+the user's configuration (a repository can name the signing program; the
+passphrase prompt may hang); commit unsigned when signing is configured
+(silently breaks the user's policy); line-level staging (more state to keep
+in step with the diff, for a first version).

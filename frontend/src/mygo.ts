@@ -74,6 +74,12 @@ export interface Bootstrap {
   settingsLoadError?: string;
 }
 
+/** CommitResult names the commit Commit created. */
+export interface CommitResult {
+  hash: string;
+  subject: string;
+}
+
 export interface Companion {
   id: string;
   name: string;
@@ -202,10 +208,22 @@ export interface File {
   oldPath?: string;
   /** M A D R C ?? U */
   status: string;
+  /**
+   * Staged reports changes in the index; Unstaged reports changes in the
+   * working tree that are not staged. A partly staged file has both.
+   */
   staged: boolean;
+  unstaged: boolean;
   additions: number;
   deletions: number;
   binary: boolean;
+}
+
+/** FileHunks is a file's unstaged and staged hunks. */
+export interface FileHunks {
+  path: string;
+  unstaged: HunkSide;
+  staged: HunkSide;
 }
 
 /** FileView is a read-only text preview. */
@@ -232,6 +250,41 @@ export interface GuardStatus {
 export interface Hit {
   path: string;
   name: string;
+}
+
+/** Hunk is one hunk of a file's diff. */
+export interface Hunk {
+  /** ID names the hunk in StageHunks, UnstageHunks, and DiscardHunks. */
+  id: string;
+  /** Header is the "@@ -a,b +c,d @@ context" line. */
+  header: string;
+  /**
+   * Lines are the hunk's lines after the header, each with its leading
+   * " ", "+", "-", or "\".
+   */
+  lines: string[];
+  additions: number;
+  deletions: number;
+}
+
+/**
+ * HunkSide is one side of a file: the unstaged changes (index to working
+ * tree) or the staged ones (HEAD to index).
+ */
+export interface HunkSide {
+  hunks: Hunk[];
+  /**
+   * Whole names why this side can be changed only as a whole file; empty
+   * when its hunks can be chosen.
+   */
+  whole?: string;
+  /**
+   * Patch is the side's diff for display when Whole is set and the diff is
+   * text that is not too large.
+   */
+  patch?: string;
+  /** ModeChange reports a file mode change, which hunk staging leaves out. */
+  modeChange?: boolean;
 }
 
 /** Image is an image attached to a prompt. */
@@ -1117,10 +1170,28 @@ export const Git = {
    */
   addWorktree: bind<[string, string, string, boolean], AddWorktreeResult>("Git.AddWorktree", (workspace: string, path: string, branch: string, createBranch: boolean) => [workspace, path, branch, createBranch]),
   /**
+   * Commit records the index as it stands with message. Hooks do not run and
+   * the commit is not signed (ADR-042); a configuration that signs commits is
+   * refused rather than committed unsigned. The author is the user's Git
+   * identity.
+   */
+  commit: bind<[string, string], CommitResult>("Git.Commit", (workspace: string, message: string) => [workspace, message]),
+  /**
    * Diff returns a unified diff for one repository-root-relative path, as
    * Status reports it.
    */
   diff: bind<[string, string], string>("Git.Diff", (workspace: string, path: string) => [workspace, path]),
+  /**
+   * DiscardHunks reverses the chosen unstaged hunks of path in the working
+   * tree. The index is not touched, so staged changes stay. The page asks for
+   * confirmation first: brandy keeps no copy of what is discarded.
+   */
+  discardHunks: bind<[string, string, string[]], void>("Git.DiscardHunks", (workspace: string, path: string, ids: string[]) => [workspace, path, ids]),
+  /**
+   * Hunks returns the unstaged and staged hunks of one changed path, as Status
+   * reports it. A path with no changes returns empty sides.
+   */
+  hunks: bind<[string, string], FileHunks>("Git.Hunks", (workspace: string, path: string) => [workspace, path]),
   /**
    * RemoveWorktree removes a linked worktree. The main worktree cannot be
    * removed by git and is reported as an error.
@@ -1134,8 +1205,26 @@ export const Git = {
    * at that path and are rejected too, so their content is never deleted.
    */
   revert: bind<[string, string], void>("Git.Revert", (workspace: string, path: string) => [workspace, path]),
+  /**
+   * StageFile stages every change of one path as Status reports it: an edit,
+   * a deletion, a new file, or an untracked folder ("dir/").
+   */
+  stageFile: bind<[string, string], void>("Git.StageFile", (workspace: string, path: string) => [workspace, path]),
+  /** StageHunks adds the chosen unstaged hunks of path to the index. */
+  stageHunks: bind<[string, string, string[]], void>("Git.StageHunks", (workspace: string, path: string, ids: string[]) => [workspace, path, ids]),
   /** Status returns the working tree summary for workspace. */
   status: bind<[string], Status>("Git.Status", (workspace: string) => [workspace]),
+  /**
+   * UnstageFile resets the index entry of one path to HEAD, or removes it from
+   * the index on a branch with no commit yet. The working tree keeps the
+   * changes. A staged rename is unstaged with its old path.
+   */
+  unstageFile: bind<[string, string], void>("Git.UnstageFile", (workspace: string, path: string) => [workspace, path]),
+  /**
+   * UnstageHunks removes the chosen staged hunks of path from the index. The
+   * working tree keeps them.
+   */
+  unstageHunks: bind<[string, string, string[]], void>("Git.UnstageHunks", (workspace: string, path: string, ids: string[]) => [workspace, path, ids]),
   /** Worktrees lists the repository's worktrees. */
   worktrees: bind<[string], Worktree[]>("Git.Worktrees", (workspace: string) => [workspace]),
 } as const;

@@ -29,6 +29,7 @@ The entries describe release contents, not whether installers have been publishe
 - Starting brandy again while it runs brings the open window to the front instead of starting a second copy, so two copies can no longer write the same session.
 - Reloading the window (View → Reload, or Reload window after an error) stops every session's pi process; before, sessions other than the reopened chat kept running out of sight, using tokens and holding approval requests. Saved chats stay on disk and can be reopened.
 - Slim the context without a model call (#303): Slim context… (Session menu, command palette, session actions, and the context usage panel) shows how many old tool outputs, images, and thinking blocks it would take out and about how many tokens that frees, and keeps the most recent turns intact (2 by default). Long tool outputs and images become short notes for the model and old thinking is left out where the provider allows it; the transcript and the session file keep everything, a "Context slimmed" line records it, and the slim lasts across restarts and is respected by compaction.
+- Stage and commit from the Changes panel (#303): a checkbox on each file stages or unstages it, and the diff dialog stages, unstages, or discards chosen hunks (discarding asks first). The commit box below the list commits what is staged with your Git identity. brandy refuses a hunk action when the file changed after it was shown. Commits made in brandy run no Git hooks and are not signed; with `commit.gpgSign` set, brandy refuses to commit.
 
 ## 0.1.0
 

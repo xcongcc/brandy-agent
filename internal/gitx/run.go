@@ -32,6 +32,16 @@ var hardening = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" +
 // (diff.external, diff.<driver>.command, GIT_EXTERNAL_DIFF) are commands too.
 var diffHardening = []string{"--no-textconv", "--no-ext-diff"}
 
+// commitConfig precedes "commit". Signing runs gpg.program, gpg.ssh.program,
+// or gpg.x509.program, which repository configuration can name, and may wait
+// for a passphrase; automatic maintenance after a commit starts git gc or
+// git maintenance in the background, beyond the command's time limit.
+var commitConfig = []string{"-c", "commit.gpgSign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
+
+// commitHardening follows "commit": no pre-commit, commit-msg, or other hooks
+// (core.hooksPath already points nowhere) and no signature (ADR-042).
+var commitHardening = []string{"--no-verify", "--no-gpg-sign"}
+
 // discoveryEnv redirects which repository git uses. It is removed so git acts
 // on the repository workspace.FindGitRepo found from the folder.
 var discoveryEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
@@ -43,6 +53,12 @@ func gitArgs(dir string, args []string) []string {
 	if len(args) > 0 && args[0] == "diff" {
 		out = append(out, "diff")
 		out = append(out, diffHardening...)
+		return append(out, args[1:]...)
+	}
+	if len(args) > 0 && args[0] == "commit" {
+		out = append(out, commitConfig...)
+		out = append(out, "commit")
+		out = append(out, commitHardening...)
 		return append(out, args[1:]...)
 	}
 	return append(out, args...)
@@ -89,10 +105,20 @@ func gitEnv(base []string, args []string) []string {
 // run starts git in dir with the fixed hardening and returns its standard
 // output. A failure is reported with git's standard error.
 func run(ctx context.Context, dir string, args ...string) (string, error) {
+	return runInput(ctx, dir, nil, args...)
+}
+
+// runInput is run with input as git's standard input: a patch for
+// `apply`, or a message for `commit -F -`. A nil input leaves standard
+// input empty.
+func runInput(ctx context.Context, dir string, input []byte, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := command(cctx, "git", gitArgs(dir, args)...)
 	cmd.Env = gitEnv(os.Environ(), args)
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -101,9 +127,32 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", errors.New(msg)
+		code := -1
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		}
+		return "", &gitError{msg: msg, code: code}
 	}
 	return stdout.String(), nil
+}
+
+// gitError is a failed git command: git's standard error, and its exit code
+// or -1 when git did not exit on its own.
+type gitError struct {
+	msg  string
+	code int
+}
+
+func (e *gitError) Error() string { return e.msg }
+
+// exitCode returns the exit code of a failed git command, or -1.
+func exitCode(err error) int {
+	var g *gitError
+	if errors.As(err, &g) {
+		return g.code
+	}
+	return -1
 }
 
 // ListFiles returns the tracked and untracked, not ignored, files below dir,

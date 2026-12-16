@@ -30,7 +30,7 @@ flowchart LR
 | `internal/bridge` | Bundled pi extension for session tree, plan mode, approvals, companion prompts, generated session titles, message deletion, context slimming, and the compaction threshold |
 | `internal/sessions` | Session JSONL reads, summaries, search |
 | `internal/files` | File list, search, read-only preview; git only for trusted repositories |
-| `internal/gitx` | Git status, diff, revert, worktrees; the only place that starts git |
+| `internal/gitx` | Git status, diff, revert, hunk staging, commit, worktrees; the only place that starts git |
 | `internal/atomicfile` | Atomic file replacement and the `<path>.lock` lock shared with pi |
 | `internal/mcp` | `mcp.json` reads, and writes through `atomicfile` |
 | `internal/profile` | Private profile paths and the environment shared by pi subprocesses |
@@ -53,7 +53,7 @@ mygo provides the system WebView, window, menus, notifications, and IPC. Go serv
 | `Agent` | Sessions, models, events, extension UI |
 | `Sessions` | Session file list, read, delete, export |
 | `Files` | File search and preview |
-| `Git` | Status, diff, revert, worktrees |
+| `Git` | Status, diff, revert, hunks, stage and unstage, commit, worktrees |
 | `MCP` | MCP configuration |
 | `PiConfig` | pi configuration reads, model list, and user-action writes |
 | `Auth` | Sign-in terminal (pty / ConPTY) |
@@ -355,16 +355,22 @@ brandy runs git only for a project the user trusted (ADR-021) and only through `
 
 `workspace.FindGitRepo` reads the filesystem only. At each level up from the folder: a `.git` directory that passes git's validity test (HEAD is a symbolic link into `refs/`, `ref: refs/…`, or a full hexadecimal object id; `objects/` and `refs/` under the shared Git directory are searchable) is the repository, and one that fails is skipped; a `.git` file of at most 1 MiB must read `gitdir: <path>` (only trailing `\r` and `\n` are removed) and name a valid Git directory, or the search ends with no repository; a level that is itself a valid Git directory is a bare repository. `commondir` names the shared Git directory of a linked worktree, again with only trailing `\r` and `\n` removed; after `ref:` in HEAD only space, tab, `\r`, and `\n` are skipped, as in git. `trust.Info` reports `gitRoot`, and `gitCommonDir` when that shared directory is outside the root.
 
-`run` starts `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>`, inserts `--no-textconv --no-ext-diff` after a leading `diff`, removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, and `GIT_OBJECT_DIRECTORY`, sets `GIT_LITERAL_PATHSPECS=1` and `GIT_TERMINAL_PROMPT=0`, sets `GIT_NO_LAZY_FETCH=1` for every command except `worktree add`, and stops a command after 8 seconds. `-c` reaches git's own child processes through `GIT_CONFIG_PARAMETERS`. What each subcommand can still run (checked on git 2.53):
+`run` starts `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>`, inserts `--no-textconv --no-ext-diff` after a leading `diff`, removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, and `GIT_OBJECT_DIRECTORY`, sets `GIT_LITERAL_PATHSPECS=1` and `GIT_TERMINAL_PROMPT=0`, sets `GIT_NO_LAZY_FETCH=1` for every command except `worktree add`, and stops a command after 8 seconds. Before `commit` it adds `-c commit.gpgSign=false -c gc.auto=0 -c maintenance.auto=false`, and after it `--no-verify --no-gpg-sign` (ADR-042). `runInput` passes a patch to `apply` or a message to `commit -F -` on standard input; nothing else reads it. `-c` reaches git's own child processes through `GIT_CONFIG_PARAMETERS`. What each subcommand can still run (checked on git 2.53):
 
 | Subcommand (caller) | Runs from repository configuration without the flags | Blocked by | Still runs after trust |
 | --- | --- | --- | --- |
 | `rev-parse`, `rev-list` (Status) | nothing in practice | flags set anyway | — |
-| `status` (Status, Revert check) | `core.fsmonitor`, `post-index-change` hook, clean filters, submodule recursion | `core.fsmonitor=false`, `core.hooksPath` | clean and process filters |
+| `status` (Status; the path check of Revert, Hunks, and the staging writes) | `core.fsmonitor`, `post-index-change` hook, clean filters, submodule recursion | `core.fsmonitor=false`, `core.hooksPath` | clean and process filters |
 | `diff HEAD --numstat` (Status) | `core.fsmonitor` | `core.fsmonitor=false`, `--no-textconv`, `--no-ext-diff` | clean filters |
 | `diff HEAD -- <path>` (Diff) | textconv, `diff.external`, `diff.<driver>.command`, `GIT_EXTERNAL_DIFF`, `core.fsmonitor` | `--no-textconv`, `--no-ext-diff`, `core.fsmonitor=false` | clean filters |
 | `ls-files --others` (Files) | `core.fsmonitor` | `core.fsmonitor=false` | — |
 | `restore --source=HEAD --staged --worktree` (Revert) | `core.fsmonitor`, `post-checkout`, `post-index-change`, smudge filters | `core.fsmonitor=false`, `core.hooksPath` | smudge and process filters |
+| `diff [--cached] --full-index --src-prefix=a/ --dst-prefix=b/ … -- <path>` (Hunks and each hunk write) | as `diff` above; `color.*`, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.context`, `diff.interHunkContext`, `diff.renames`, and `diff.submodule` change the patch format | as `diff` above, plus fixed format options | clean filters |
+| `apply [--cached] [--reverse]` (StageHunks, UnstageHunks, DiscardHunks) | `core.fsmonitor`, `post-index-change`; `apply.whitespace` and `apply.ignoreWhitespace` change or refuse lines; in the working tree, clean and smudge filters | `core.fsmonitor=false`, `core.hooksPath`, `--whitespace=nowarn --no-ignore-whitespace` | clean and smudge filters (working tree only) |
+| `add -- <path>` (StageFile) | `core.fsmonitor`, `post-index-change`, clean filters | `core.fsmonitor=false`, `core.hooksPath` | clean and process filters |
+| `reset -q -- <path>` (UnstageFile) | `core.fsmonitor`, `post-index-change` | `core.fsmonitor=false`, `core.hooksPath` | — |
+| `rev-parse --git-path`, `ls-files --unmerged`, `diff --cached --name-only`, `config --get commit.gpgSign` (Commit checks) | `core.fsmonitor` | flags set anyway | — |
+| `commit -F -` (Commit) | `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, `reference-transaction`, and `post-index-change` hooks; a signing program (`gpg.program`, `gpg.ssh.program`, `gpg.x509.program`); automatic `gc` or `maintenance` | `core.hooksPath`, `--no-verify`, `commit.gpgSign=false`, `--no-gpg-sign`, `gc.auto=0`, `maintenance.auto=false`; a true `commit.gpgSign` is refused before `commit` runs | — |
 | `worktree list` (Worktrees) | nothing | flags set anyway | — |
 | `worktree add [-b]` (AddWorktree) | `post-checkout`, `reference-transaction`, `post-index-change`, smudge filters | `core.hooksPath` | smudge filters |
 | Lazy fetch of missing objects in a partial clone (`diff`, `restore`, `status`, `worktree add`) | `core.sshCommand`, `remote.<name>.*`, credential and remote helpers | `GIT_NO_LAZY_FETCH=1` (git 2.44 and later), except `worktree add` | `worktree add` in a partial clone |

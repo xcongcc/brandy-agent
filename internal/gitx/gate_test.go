@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"brandy-agent/internal/gittest"
@@ -51,6 +52,26 @@ func TestUntrustedRunsNoGit(t *testing.T) {
 			if err := svc.RemoveWorktree(ctx, ws, filepath.Join(t.TempDir(), "wt"), true); !errors.Is(err, ErrUntrusted) {
 				t.Fatalf("%s: remove worktree err = %v", name, err)
 			}
+			if _, err := svc.Hunks(ctx, ws, "a.txt"); !errors.Is(err, ErrUntrusted) {
+				t.Fatalf("%s: hunks err = %v", name, err)
+			}
+			id := []string{strings.Repeat("0", 64)}
+			for op, f := range map[string]func(context.Context, string, string, []string) error{
+				"stage hunks": svc.StageHunks, "unstage hunks": svc.UnstageHunks, "discard hunks": svc.DiscardHunks,
+			} {
+				if err := f(ctx, ws, "a.txt", id); !errors.Is(err, ErrUntrusted) {
+					t.Fatalf("%s: %s err = %v", name, op, err)
+				}
+			}
+			if err := svc.StageFile(ctx, ws, "a.txt"); !errors.Is(err, ErrUntrusted) {
+				t.Fatalf("%s: stage file err = %v", name, err)
+			}
+			if err := svc.UnstageFile(ctx, ws, "a.txt"); !errors.Is(err, ErrUntrusted) {
+				t.Fatalf("%s: unstage file err = %v", name, err)
+			}
+			if _, err := svc.Commit(ctx, ws, "message"); !errors.Is(err, ErrUntrusted) {
+				t.Fatalf("%s: commit err = %v", name, err)
+			}
 		}
 	}
 	if calls := rec.calls(); len(calls) != 0 {
@@ -81,6 +102,12 @@ func TestNonRepoRunsNoGit(t *testing.T) {
 	}
 	if _, err := svc.AddWorktree(ctx, dir, filepath.Join(t.TempDir(), "wt"), "x", true); err == nil || err.Error() != "not a git repository" {
 		t.Fatalf("add worktree err = %v", err)
+	}
+	if _, err := svc.Hunks(ctx, dir, "a.txt"); err == nil || err.Error() != "not a git repository" {
+		t.Fatalf("hunks err = %v", err)
+	}
+	if _, err := svc.Commit(ctx, dir, "m"); err == nil || err.Error() != "not a git repository" {
+		t.Fatalf("commit err = %v", err)
 	}
 	if calls := rec.calls(); len(calls) != 0 {
 		t.Fatalf("git started outside a repository: %v", calls[0].Args)

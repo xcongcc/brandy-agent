@@ -1070,3 +1070,83 @@ test("previews fixed runtime diagnostics before copying", async ({ page }) => {
   await expect(preview).toHaveCount(0);
   await expect(copy).toHaveCount(0);
 });
+
+test("stages hunks, discards one after confirming, and commits from the Changes panel", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  const panel = page.getByRole("complementary", { name: "Changes panel" });
+  if (!(await panel.isVisible())) await page.keyboard.press("Control+Shift+G");
+  await expect(panel).toBeVisible();
+
+  const watch = panel.getByRole("checkbox", { name: "Stage src/cache/watch.ts" });
+  await expect(watch).toHaveAttribute("aria-checked", "false");
+  await expect(panel.getByRole("checkbox", { name: "Stage tests/cache.test.ts" })).toHaveAttribute(
+    "aria-checked",
+    "mixed",
+  );
+  const commitField = panel.getByRole("textbox", { name: "Commit message" });
+  await expect(commitField).toBeVisible();
+  const axe = async (selector: string) => {
+    const { violations } = await new AxeBuilder({ page })
+      .include(selector)
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+      .analyze();
+    const report = violations.map(
+      (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+    );
+    expect(report, report.join("\n")).toEqual([]);
+  };
+  await axe('aside[aria-label="Changes panel"]');
+
+  // Choose a hunk with the keyboard and stage it.
+  await panel.getByRole("button", { name: /^M src\/cache\/watch\.ts/ }).click();
+  const dialog = page.getByRole("dialog", { name: "src/cache/watch.ts" });
+  const first = dialog.getByRole("checkbox", { name: "Unstaged hunk, Lines 45–51" });
+  await expect(first).toBeVisible();
+  await axe('[role="dialog"]');
+  await tabTo(page, first);
+  await page.keyboard.press("Space");
+  await expect(first).toHaveAttribute("aria-checked", "true");
+  await dialog.getByRole("button", { name: "Stage selected" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Staged hunk, Lines 45–51" })).toBeVisible();
+  await expect(first).toBeHidden();
+  await expect(page.locator("body")).not.toBeFocused();
+
+  // Discard asks first; Cancel keeps the hunk.
+  const second = dialog.getByRole("checkbox", { name: "Unstaged hunk, Lines 62–65" });
+  await second.click();
+  await dialog.getByRole("button", { name: "Discard selected" }).click();
+  const confirm = page.getByRole("dialog", { name: "Discard 1 hunk?" });
+  await expect(confirm).toContainText("Staged changes are kept.");
+  // Only the confirmation: the diff dialog behind its backdrop reads as low contrast.
+  await confirm.evaluate((el) => el.setAttribute("data-axe", "confirm"));
+  await axe('[data-axe="confirm"]');
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(second).toBeVisible();
+  await dialog.getByRole("button", { name: "Discard selected" }).click();
+  await confirm.getByRole("button", { name: "Discard hunks" }).click();
+  await expect(second).toBeHidden();
+  await expect(dialog.getByText("Unstaged", { exact: true })).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(watch).toHaveAttribute("aria-checked", "true");
+
+  // Stage a whole untracked file from its row; focus stays on the checkbox.
+  const fixture = panel.getByRole("checkbox", { name: "Stage src/cache/rename-fixture.ts" });
+  await fixture.focus();
+  await page.keyboard.press("Space");
+  await expect(fixture).toHaveAttribute("aria-checked", "true");
+  await expect(fixture).toBeFocused();
+
+  // Commit with the keyboard; focus stays in the field.
+  await commitField.fill("fix: invalidate the new path on rename");
+  await commitField.press("Control+Enter");
+  await expect(page.getByText("Committed 4f1c2ab")).toBeVisible();
+  await expect(commitField).toHaveValue("");
+  await expect(commitField).toBeFocused();
+  await expect(fixture).toBeHidden();
+  await expect(watch).toBeHidden();
+});

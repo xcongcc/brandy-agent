@@ -13,6 +13,7 @@ import {
   type AddRequest,
   type AddWorktreeResult,
   type AvailableModel,
+  type CommitResult,
   type Bootstrap,
   type Companion,
   type Cursor,
@@ -20,6 +21,7 @@ import {
   type Entry,
   type Event,
   type Exit,
+  type FileHunks,
   type FileView,
   type Hit,
   type Info,
@@ -723,6 +725,41 @@ export const api = {
   async revertFile(workspace: string, path: string): Promise<void> {
     if (!insideShell) return;
     await Git.revert(workspace, path);
+  },
+  async gitHunks(workspace: string, path: string): Promise<FileHunks> {
+    if (!insideShell && MOCK) return (await loadMock()).mockHunks(path);
+    if (!insideShell) return { path, unstaged: { hunks: [] }, staged: { hunks: [] } };
+    return Git.hunks(workspace, path);
+  },
+  async gitStageHunks(workspace: string, path: string, ids: string[]): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockStageHunks(path, ids);
+    if (!insideShell) return;
+    await Git.stageHunks(workspace, path, ids);
+  },
+  async gitUnstageHunks(workspace: string, path: string, ids: string[]): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockUnstageHunks(path, ids);
+    if (!insideShell) return;
+    await Git.unstageHunks(workspace, path, ids);
+  },
+  async gitDiscardHunks(workspace: string, path: string, ids: string[]): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockDiscardHunks(path, ids);
+    if (!insideShell) return;
+    await Git.discardHunks(workspace, path, ids);
+  },
+  async gitStageFile(workspace: string, path: string): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockStageFile(path);
+    if (!insideShell) return;
+    await Git.stageFile(workspace, path);
+  },
+  async gitUnstageFile(workspace: string, path: string): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockUnstageFile(path);
+    if (!insideShell) return;
+    await Git.unstageFile(workspace, path);
+  },
+  async gitCommit(workspace: string, message: string): Promise<CommitResult> {
+    if (!insideShell && MOCK) return (await loadMock()).mockCommit(message);
+    if (!insideShell) return { hash: "", subject: message };
+    return Git.commit(workspace, message);
   },
   async worktrees(workspace: string): Promise<Worktree[]> {
     if (!insideShell) {

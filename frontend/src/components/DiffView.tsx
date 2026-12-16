@@ -1,6 +1,7 @@
 import { cn } from "../lib/cn";
+import { hunkLines, type DiffLine } from "../lib/git-changes";
 
-type Line = { kind: "add" | "del" | "ctx" | "hunk" | "meta"; text: string };
+type Line = { kind: DiffLine["kind"] | "hunk" | "meta"; text: string };
 
 function parse(diff: string): Line[] {
   return diff.split("\n").map((text) => {
@@ -13,8 +14,17 @@ function parse(diff: string): Line[] {
   });
 }
 
-export function DiffView({ diff, className }: { diff: string; className?: string }) {
-  const lines = parse(diff);
+/** A whole diff, or with `lines` the body of one hunk. */
+export function DiffView({
+  diff,
+  lines,
+  className,
+}: {
+  diff?: string;
+  lines?: string[];
+  className?: string;
+}) {
+  const rows: Line[] = lines ? hunkLines(lines) : parse(diff ?? "");
   return (
     <div
       className={cn(
@@ -23,7 +33,7 @@ export function DiffView({ diff, className }: { diff: string; className?: string
       )}
     >
       <div className="min-w-max py-1">
-        {lines.map((line, i) => (
+        {rows.map((line, i) => (
           <div
             key={i}
             className={cn(
@@ -31,7 +41,7 @@ export function DiffView({ diff, className }: { diff: string; className?: string
               line.kind === "add" && "bg-success/10 text-success",
               line.kind === "del" && "bg-danger/10 text-danger",
               line.kind === "hunk" && "mt-1 text-brand-ink",
-              line.kind === "meta" && "text-faint",
+              (line.kind === "meta" || line.kind === "note") && "text-faint",
             )}
           >
             <span className="w-4 shrink-0 select-none text-faint">
