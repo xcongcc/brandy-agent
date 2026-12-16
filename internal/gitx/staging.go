@@ -315,7 +315,11 @@ func buildPatch(fd fileDiff, chosen map[int]bool, reverse bool) []byte {
 // target resolves workspace and returns the repository root and the status
 // record of path, which must name exactly one changed entry.
 func (s *Service) target(ctx context.Context, workspace, path string) (string, File, error) {
-	if !safeRel(path) || strings.ContainsRune(path, 0) {
+	// Status paths are relative with forward slashes on every system; a
+	// leading slash or backslash or a volume name is refused even where
+	// filepath does not call it absolute.
+	if !safeRel(path) || strings.ContainsRune(path, 0) || strings.HasPrefix(path, "/") ||
+		strings.HasPrefix(path, `\`) || filepath.VolumeName(path) != "" {
 		return "", File{}, errors.New("invalid path")
 	}
 	dir, _, err := s.open(workspace)

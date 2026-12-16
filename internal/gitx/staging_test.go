@@ -212,7 +212,11 @@ func TestHunkIDsGoStale(t *testing.T) {
 func TestHunksRejectsBadPaths(t *testing.T) {
 	r := newStagingRepo(t)
 	ctx := context.Background()
-	for _, p := range []string{"", "../x", "/etc/passwd", "a\x00b"} {
+	bad := []string{"", "../x", "/etc/passwd", `\\server\share`, "a\x00b"}
+	if runtime.GOOS == "windows" {
+		bad = append(bad, "C:/x", `C:\x`)
+	}
+	for _, p := range bad {
 		if _, err := r.svc.Hunks(ctx, r.dir, p); err == nil {
 			t.Fatalf("Hunks(%q) accepted", p)
 		}
