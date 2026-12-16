@@ -1324,48 +1324,81 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "Find in chat" })).toBeFocused();
 });
 
-test("keeps the row at the top in place when earlier messages load mid-transcript", async ({
-  page,
-}) => {
+// Under reduced motion styles.css gives every transition 0.01ms; a transition
+// on the list height or a row position would clamp the anchored scroll (P-111).
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`keeps the row at the top in place when earlier messages load mid-transcript (${reducedMotion} motion)`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto(start);
+    await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+    await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+    const messages = page.getByRole("region", { name: "Messages" });
+    // The first row in view, by its text, and its offset from the top of the
+    // view, read after two frames so the rows just rendered have been measured.
+    const viewTop = () =>
+      messages.evaluate(async (el) => {
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        const top = el.getBoundingClientRect().top;
+        const [first] = [...el.querySelectorAll<HTMLElement>("[data-index]")]
+          .map((row) => ({ row, box: row.getBoundingClientRect() }))
+          .filter(({ box }) => box.bottom > top + 1)
+          .sort((a, b) => a.box.top - b.box.top);
+        return first ? `${first.row.innerText.trim()} @ ${Math.round(first.box.top - top)}` : null;
+      });
+    const height = () => messages.evaluate((el) => el.scrollHeight);
+
+    // The Load earlier action of the find bar loads a page wherever the view is.
+    await page.keyboard.press("Control+f");
+    const load = page.getByRole("button", { name: "Load earlier", exact: true });
+    const first = await height();
+    await load.click();
+    await expect.poll(height).toBeGreaterThan(first);
+
+    // Mock rows are shorter than the virtualizer's estimate: the page above is
+    // placed by estimates until its rows render (#322).
+    for (const offset of [366, 1066]) {
+      await messages.evaluate((el, top) => el.scrollTo({ top }), offset);
+      // Rows rendered by the scroll are measured, and the view keeps its row.
+      let before = await viewTop();
+      await expect.poll(async () => before === (before = await viewTop())).toBe(true);
+      expect(before).toContain("Earlier");
+      const was = await height();
+      await load.click();
+      await expect.poll(height).toBeGreaterThan(was);
+      await expect.poll(viewTop).toBe(before);
+      expect(await viewTop()).toBe(before);
+    }
+  });
+}
+
+test("glides to new lines of a streaming reply while following it", async ({ page }) => {
   await page.goto(start);
   await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
   await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
   const messages = page.getByRole("region", { name: "Messages" });
-  // The first row in view, by its text, and its offset from the top of the
-  // view, read after two frames so the rows just rendered have been measured.
-  const viewTop = () =>
-    messages.evaluate(async (el) => {
-      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-      const top = el.getBoundingClientRect().top;
-      const [first] = [...el.querySelectorAll<HTMLElement>("[data-index]")]
-        .map((row) => ({ row, box: row.getBoundingClientRect() }))
-        .filter(({ box }) => box.bottom > top + 1)
-        .sort((a, b) => a.box.top - b.box.top);
-      return first ? `${first.row.innerText.trim()} @ ${Math.round(first.box.top - top)}` : null;
-    });
-  const height = () => messages.evaluate((el) => el.scrollHeight);
-
-  // The Load earlier action of the find bar loads a page wherever the view is.
-  await page.keyboard.press("Control+f");
-  const load = page.getByRole("button", { name: "Load earlier", exact: true });
-  const first = await height();
-  await load.click();
-  await expect.poll(height).toBeGreaterThan(first);
-
-  // Mock rows are shorter than the virtualizer's estimate: the page above is
-  // placed by estimates until its rows render (#322).
-  for (const offset of [366, 1066]) {
-    await messages.evaluate((el, top) => el.scrollTo({ top }), offset);
-    // Rows rendered by the scroll are measured, and the view keeps its row.
-    let before = await viewTop();
-    await expect.poll(async () => before === (before = await viewTop())).toBe(true);
-    expect(before).toContain("Earlier");
-    const was = await height();
-    await load.click();
-    await expect.poll(height).toBeGreaterThan(was);
-    await expect.poll(viewTop).toBe(before);
-    expect(await viewTop()).toBe(before);
-  }
+  // The distance left to the bottom at each scroll: a glide step leaves some,
+  // a jump to the bottom leaves none.
+  await messages.evaluate((el) => {
+    const gaps: number[] = [];
+    (window as unknown as { gaps: number[] }).gaps = gaps;
+    el.addEventListener("scroll", () =>
+      gaps.push(Math.round(el.scrollHeight - el.clientHeight - el.scrollTop)),
+    );
+  });
+  await composer(page).fill("Check the rename path again");
+  await composer(page).press("Enter");
+  const main = page.getByRole("main");
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const gaps = await page.evaluate(() => (window as unknown as { gaps: number[] }).gaps);
+  const steps = gaps.filter((gap) => gap > 1).length;
+  // About 75 scrolls, nearly all glide steps. With the virtualizer pinning
+  // the bottom on resize (`scrollEndThreshold`), about 25 scrolls, mostly
+  // jumps.
+  expect(steps, gaps.join(" ")).toBeGreaterThanOrEqual(20);
+  expect(steps / gaps.length, gaps.join(" ")).toBeGreaterThan(0.6);
+  await expect(page.getByRole("button", { name: "Scroll to latest" })).toBeHidden();
 });
 
 test("resizes the docked panels by keyboard and pointer within the docking limits", async ({

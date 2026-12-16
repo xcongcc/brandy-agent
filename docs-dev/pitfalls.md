@@ -1273,8 +1273,18 @@ estimate, so the new rows above the view shrank from 120 px to their height
 and the content slid up under the view. The stale offset also left the window
 at the first row, which loaded the next page, and the next (all pages from
 one scroll to the top).
+Under reduced motion the view still moved by about a page: the rule in
+`styles.css` gives every element a 0.01ms transition of every property, so
+the list height and the row positions changed a frame late, and the anchored
+scroll write was clamped to the old height (`scrollTop` 1963 written, 1770
+kept, the list growing from 2546 to 4251 px a frame later).
 **Rule.** Keep a row in place across an insert above it with the
 virtualizer's anchoring (`anchorTo: "end"`), which moves its offset before it
-picks the rows, not with a scroll write after the render. A test of it needs
+picks the rows, not with a scroll write after the render. `anchorTo: "end"`
+also pins the bottom on every resize while the view is at the end, which
+turns the follow glide into jumps; `scrollEndThreshold: -1` turns that off
+(the browser smoke "glides to new lines of a streaming reply while following
+it" fails without it). The list and its rows have `transition-none`, so no
+transition delays their height or position. A test of the anchoring needs
 rows whose height differs from `estimateSize`; with equal sizes the estimate
-is the measurement and any correction passes.
+is the measurement and any correction passes. Run it with reduced motion too.

@@ -791,6 +791,12 @@ describe("earlier pages", () => {
 
     // A prepended page that reaches the top does not load the next one by itself.
     expect(onLoadEarlier).not.toHaveBeenCalled();
+    // The list height and the row positions never transition, so the
+    // reduced-motion rule cannot apply them a frame late (P-111).
+    expect(scroller.firstElementChild!.classList).toContain("transition-none");
+    for (const row of document.querySelectorAll("[data-index]")) {
+      expect(row.classList).toContain("transition-none");
+    }
   });
 
   it("keeps the row at the top in place while a reply streams and when the old first row folds", async () => {

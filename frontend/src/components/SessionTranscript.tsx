@@ -412,9 +412,13 @@ export function SessionTranscript({
         onScroll={settleOnScroll}
         className="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2"
       >
+        {/* No transitions on the list height and the row positions: the
+            reduced-motion rule in styles.css gives every property a 0.01ms
+            transition, which applies them a frame late, so an anchored
+            scroll write is clamped to the old height (P-111). */}
         <div
           ref={contentRef}
-          className="relative w-full"
+          className="relative w-full transition-none"
           style={{ height: virtualizer.getTotalSize() }}
         >
           {loadEarlierButton ? (
@@ -437,7 +441,7 @@ export function SessionTranscript({
                 ref={virtualizer.measureElement}
                 // A row takes focus from a reply jump or Load earlier; the
                 // scroller clips its overflow, so the ring is drawn inside.
-                className="absolute left-0 top-0 w-full focus-visible:-outline-offset-2"
+                className="absolute left-0 top-0 w-full transition-none focus-visible:-outline-offset-2"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <div
