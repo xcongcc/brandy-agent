@@ -282,8 +282,8 @@ directory; asks for destructive/out-of-workspace/privileged bash,
 out-of-workspace edits/writes, sensitive paths, and unknown risky tools. Reads
 outside the workspace do not ask, because pi loads skills and docs from there.
 Requests stay pending until answered (no auto-deny; the Auto check only allows
-or asks). Grants can be once or for the session; an exact shell command off
-the floor can also be always allowed in a trusted project (ADR-043). Detect known guard extensions
+or asks). Grants can be once or for the session; an exact project-local package
+command can also be always allowed in a trusted project (ADR-043). Detect known guard extensions
 and offer to disable our guard for that setup. The policy is enforced by
 `brandy-agent-bridge` in pi, not by the renderer.
 
@@ -2239,16 +2239,24 @@ There are no user-written rules.
   dialog showed. Edits, reads, and extension tools are never saved: their
   dialog does not show the whole input, and the floor already covers their
   risky cases.
-- **What may be saved.** `savable()` in the bridge: the call has no floor
-  code (in any mode, not only Auto), its command is at most 4,096 bytes, and
-  every risk code is one of `destructive:package_change`,
-  `destructive:package_install`, or `outside_command`, and the command does
-  not contain `publish`. Everything else asks every time: the whole floor,
-  recursive deletes, destructive Git, recursive permission changes, programs
-  run through options (`rg --pre`), and any risk code added later (the list
-  is an allowlist). The check runs again at every match, so a grant written
-  by hand or saved under an older policy cannot cover a call the current
-  policy puts on the floor.
+- **What may be saved.** `savable()` in the bridge: a project-local package
+  change and nothing else. The call has no floor code (in any mode, not only
+  Auto), its only risk code is `destructive:package_change`, and the whole
+  command is `npm`, `pnpm`, `yarn`, or `bun`, then `install`, `add`, or
+  `remove`, then words separated by single spaces, each a flag from a short
+  list that keeps the change in the project (`-D`, `--save-dev`,
+  `--frozen-lockfile`, …) or a registry package name with an optional
+  version (`left-pad`, `@scope/name@^1.2`). There is no `-g`, `--global`,
+  `--location`, `--prefix`, `--cwd`, or `-C`, no path, URL, or Git spec, no
+  shell syntax, and no control or format character. Everything else asks
+  every time: the whole floor, any command that reaches outside the project
+  (`outside_command`, reads included: a read can send a credential file
+  elsewhere), machine-wide installs (`pip`, `brew`, `cargo`:
+  `destructive:package_install`), publishing, recursive deletes, destructive
+  Git, recursive permission changes, programs run through options
+  (`rg --pre`), and any risk code added later. The check runs again at every
+  match, so a grant written by hand or saved under an older policy cannot
+  cover a call the current policy does not save.
 - **Where it applies.** Go passes `BRANDY_AGENT_GRANTS_FILE` and
   `BRANDY_AGENT_GRANTS_WORKSPACE` only when `trust.Info.GitAllowed` holds:
   the user trusted the folder in brandy (or pi's `trust.json` approves it)
@@ -2264,21 +2272,28 @@ There are no user-written rules.
   therefore also spares the AI check, like a session grant.
 - **Who writes.** Go only (`internal/approvals`). The bridge only reads. When
   the bridge offers Always allow, Go remembers that request (id, tool, and
-  command from the title it relayed; at most 32 per session). On
-  `RespondUI` with `Always allow`, Go saves the grant from that remembered
-  request, never from the page, after checking again that the session started
-  with grants and the project is still explicitly trusted; only then does pi
-  hear the answer. A failed save returns the error and leaves the request
-  open. The bridge treats the answer as an allow for this call only, adds no
-  session grant, and refuses `Always allow` when it did not offer it.
+  command from the title it relayed, with the keys `tool` and `command`
+  matched exactly, as the page reads them; a title that also has `Command`
+  or `Tool` is not remembered; at most 32 per session). `RespondUI` acts
+  only on `Always allow` to a remembered request: Go saves the grant from it,
+  never from the page, after checking again that the session started with
+  grants and the project is still explicitly trusted; only then does pi hear
+  the answer. A failed save returns the error and leaves the request open. If
+  pi then does not get the answer, Go removes the grant again when this answer
+  added it. Every other answer, including the text `Always allow` to another
+  extension's select, goes to pi unchanged. The bridge treats the answer as an
+  allow for this call only, adds no session grant, and denies `Always allow`
+  when it did not offer it.
 - **Storage.** `approvals.json` in brandy's data directory, not in pi's
   profile, and never in session files: `{"version":1,"grants":[{workspace,
   tool, command, created}]}`, mode 0600, written through `atomicfile` under
   its `<path>.lock` with a reload under the lock, at most 200 grants and 1 MiB.
   Go and the bridge apply the same checks and apply nothing from a file that
   fails any of them (fail closed): not a regular file (a symlink counts),
-  writable by group or others outside Windows, larger than the limit, not
-  JSON, another version, or any invalid entry. The bridge then notifies once
+  readable or writable by group or others outside Windows, larger than the
+  limit, not JSON, a key other than exactly those above (Go matches them
+  exactly too, so `Version` is not `version`), another version, or any
+  invalid entry, such as a command with a control or format character. The bridge then notifies once
   per session (`GRANTS_DAMAGED`); Settings shows the reason and offers Reset,
   which keeps the file as `approvals.json.corrupt-<time>` and starts an empty
   list. Go never overwrites a damaged file.
@@ -2289,7 +2304,7 @@ There are no user-written rules.
   until it is closed.
 
 **Consequences.** The common "allow `npm install` here forever" case stops
-asking, and nothing on the floor can be saved. The policy reads the
+asking, and nothing on the floor or outside the project can be saved. The policy reads the
 command text: a saved `npm install` runs whatever `package.json` scripts do,
 as it did when the user chose Always allow. Saved commands are listed in
 plain text in brandy's data directory. A grant made in a trusted project

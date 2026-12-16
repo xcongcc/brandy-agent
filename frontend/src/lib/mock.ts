@@ -683,7 +683,7 @@ let mockGrants: ApprovalGrants["grants"] = [
   {
     workspace: "/Users/you/Projects/atlas",
     tool: "bash",
-    command: "ls /usr/local/share/atlas-fixtures",
+    command: "pnpm add -D vitest",
     created: "2026-12-02T14:05:00Z",
   },
 ];

@@ -408,7 +408,7 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 - AI 放行按 grant key 存在单独的内存表中，每次切换模式和会话启动时清空；相同调用在判断进行中共用一次判断。每次 AI 放行都会追加一条 `brandy-agent-approval` 自定义条目（`toolCallId`、`tool`、`risk`、`reason`、`model`、`cached`）。自定义条目不进入模型上下文；pi 以 `entry_appended` 推送它们，`transcript.ts` 按 `toolCallId` 挂到工具卡片上。
 - 审批对话框是一个 `select`，标题首行为 `brandy-agent:approval`，第二行为一行 JSON（`tool`、`command`、`path`、`glob`、`risks`、`floor`、`judge`）。选项是协议值 `Allow once`、`Allow for this session`、`Always allow`（仅在有已保存授权、且调用可保存时提供）和 `Deny`。`DialogDock` 只渲染和翻译带标记的请求，其他 select 都是普通问题。
 - 选择「本会话内允许」生成一个 grant key。会话内的 grant 存在内存中，切换模式后仍保留。
-- 已保存的授权（ADR-043）：一个被明确信任的项目中的一条完全相同的 `bash` 或 `powershell` 命令，保存在 brandy 数据目录的 `approvals.json` 中（`internal/approvals`，权限 0600，带版本）。由 Go 写入；bridge 在每次需要询问的调用时读取，所以在设置中移除后，已打开的会话从下一次调用起生效。只有 `savable()` 成立时授权才生效、才提供「始终允许」：没有底线代码，且风险代码只有 `destructive:package_change`、`destructive:package_install` 和 `outside_command`。文件损坏或无法读取时一条都不应用，bridge 在每个会话中提示一次。收到值为 `Always allow` 的 `RespondUI` 时，Go 根据它转发过的请求保存授权（从不采用页面提供的内容），然后才把回答交给 pi。
+- 已保存的授权（ADR-043）：一个被明确信任的项目中的一条完全相同的 `bash` 或 `powershell` 命令，保存在 brandy 数据目录的 `approvals.json` 中（`internal/approvals`，权限 0600，带版本）。由 Go 写入；bridge 在每次需要询问的调用时读取，所以在设置中移除后，已打开的会话从下一次调用起生效。只有 `savable()` 成立时授权才生效、才提供「始终允许」：没有底线代码，唯一的风险代码是 `destructive:package_change`，且整条命令是项目内的 `npm`/`pnpm`/`yarn`/`bun` `install`/`add`/`remove`，只带注册表包名和允许清单中的选项（不含全局或其他目录选项、路径、URL 或 shell 语法）。触及项目以外的命令（`outside_command`，包括只读）和整机安装（`destructive:package_install`）从不保存。文件损坏或无法读取时一条都不应用，bridge 在每个会话中提示一次。只有对 bridge 提供了该选项的请求回答 `Always allow` 时，Go 才在 `RespondUI` 中根据它转发过的请求保存授权（键名精确匹配，从不采用页面提供的内容），然后才把回答交给 pi；若 pi 没有收到回答，Go 删除刚新增的授权。其他回答原样交给 pi。
 - 没有 UI 时拒绝调用，无人值守时不会执行。
 
 计划模式：
@@ -473,7 +473,7 @@ Go 从不在会话中调用模型（只为模型列表、关闭思考检测和�
 ## 安全边界
 
 - 项目信任控制项目资源是否加载，以及 brandy 是否在项目中运行 Git。
-- 审批控制单次工具调用。已保存的授权（ADR-043）只覆盖一个受信任项目中的一条完全相同的 shell 命令，从不覆盖底线上的调用。
+- 审批控制单次工具调用。已保存的授权（ADR-043）只覆盖一个受信任项目中的一条完全相同的项目内包命令，从不覆盖底线上或触及项目以外的调用。
 - 计划模式控制当前会话是否允许修改。
 - 系统权限、容器和虚拟机才是隔离边界。
 

@@ -6,7 +6,7 @@
 # Format: package Test[/subtest]  reason (two or more spaces before the reason).
 
 [skipped tests]
-brandy-agent/internal/approvals  TestFileWritableByOthersIsDamaged  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit, so approvals skips the mode check there
+brandy-agent/internal/approvals  TestFileOpenToOthersIsDamaged  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit, so approvals skips the mode check there
 brandy-agent/internal/atomicfile  TestWriteFileSetsExactPerm  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
 brandy-agent/internal/atomicfile  TestPermOf  POSIX mode bits; Windows uses ACLs and Go maps only the read-only bit
 brandy-agent/internal/gitx  TestModeChangeIsLeftOut  POSIX mode bits; Git for Windows does not track the executable bit by default

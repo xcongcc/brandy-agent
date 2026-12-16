@@ -175,7 +175,7 @@ Use brandy approvals controls built-in approvals:
 
 The checkbox applies only to sessions started after the change, including a closed session you reopen. Open sessions keep the setting they started with. A fork or clone of an open session runs in that session's process and keeps its setting. The permission mode applies only in sessions started with approvals on; to turn approvals on for an open session, close and reopen it.
 
-Always allowed commands lists the shell commands you saved with **Always allow in this project** in an approval, by project. Remove one, or Remove all. The change applies from the next call, also in open chats. See [Always allow](/guide/approvals#always-allow).
+Always allowed commands lists the package commands you saved with **Always allow in this project** in an approval, by project. Remove one, or Remove all. The change applies from the next call, also in open chats. See [Always allow](/guide/approvals#always-allow).
 
 See [Trust, approvals, and plan mode](/guide/approvals).
 

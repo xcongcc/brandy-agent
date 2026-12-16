@@ -68,7 +68,12 @@ describe("DialogDock approvals", () => {
   it("labels Always allow as this project only and answers with its protocol value", async () => {
     setLocale("zh");
     const view = await render({
-      ...approval({ tool: "bash", command: "ls /etc", risks: ["outside_command"], floor: [] }),
+      ...approval({
+        tool: "bash",
+        command: "npm install left-pad",
+        risks: ["destructive:package_change"],
+        floor: [],
+      }),
       options: ["Allow once", "Allow for this session", "Always allow", "Deny"],
     } as ExtensionDialog);
     expect(view.options.map((button) => button.textContent?.replace(/^\d/, ""))).toEqual([

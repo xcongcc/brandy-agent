@@ -65,7 +65,7 @@ describe("ApprovalGrants", () => {
     mocks.api.approvalGrants.mockResolvedValueOnce({
       grants: [
         grant("/Users/you/atlas", "npm install"),
-        grant("/Users/you/relay", "ls /etc"),
+        grant("/Users/you/relay", "pnpm add -D vitest"),
         grant("/Users/you/atlas", "Get-ChildItem C:\\x", "powershell"),
       ],
     });

@@ -17,8 +17,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"brandy-agent/internal/atomicfile"
@@ -58,6 +61,13 @@ type Grant struct {
 	Created   time.Time `json:"created"`
 }
 
+// fileKeys and grantKeys are the file's keys, matched exactly as the bridge
+// matches them; encoding/json alone would also read "Version" or "Command".
+var (
+	fileKeys  = []string{"grants", "version"}
+	grantKeys = []string{"command", "created", "tool", "workspace"}
+)
+
 type file struct {
 	Version int     `json:"version"`
 	Grants  []Grant `json:"grants"`
@@ -76,8 +86,16 @@ func (g Grant) Validate() error {
 		return fmt.Errorf("the command is longer than %d bytes", MaxCommand)
 	case !utf8.ValidString(g.Command) || !utf8.ValidString(g.Workspace):
 		return errors.New("the grant is not valid UTF-8")
+	case strings.IndexFunc(g.Command, hidden) >= 0:
+		return errors.New("the command has control or invisible characters")
 	}
 	return nil
+}
+
+// hidden reports control and format characters, such as bidi overrides, that
+// the page cannot show as written (HIDDEN_CHARACTERS in the bridge).
+func hidden(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf)
 }
 
 func (g Grant) same(o Grant) bool {
@@ -115,9 +133,10 @@ func load(path string) ([]Grant, error) {
 	if !info.Mode().IsRegular() {
 		return nil, damaged("it is not a regular file")
 	}
-	// Another user who can write the file could allow commands.
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
-		return nil, damaged("other users can write it (mode %04o)", info.Mode().Perm())
+	// Another user who can write the file could allow commands, and one who
+	// can read it learns what runs unasked; brandy writes it 0600.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return nil, damaged("other users can read or write it (mode %04o)", info.Mode().Perm())
 	}
 	if info.Size() > MaxFile {
 		return nil, damaged("it is larger than %d bytes", MaxFile)
@@ -134,8 +153,8 @@ func load(path string) ([]Grant, error) {
 	if len(data) > MaxFile {
 		return nil, damaged("it is larger than %d bytes", MaxFile)
 	}
-	var doc file
-	if err := json.Unmarshal(data, &doc); err != nil {
+	doc, err := decode(data)
+	if err != nil {
 		return nil, damaged("%v", err)
 	}
 	if doc.Version != Version {
@@ -155,6 +174,67 @@ func load(path string) ([]Grant, error) {
 	return doc.Grants, nil
 }
 
+// decode reads the file with exactly the keys write produces.
+func decode(data []byte) (file, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return file{}, err
+	}
+	if !exactKeys(top, fileKeys) {
+		return file{}, errors.New("unexpected keys")
+	}
+	var doc file
+	if err := json.Unmarshal(top["version"], &doc.Version); err != nil {
+		return file{}, err
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(top["grants"], &items); err != nil {
+		return file{}, err
+	}
+	if items == nil {
+		return doc, nil
+	}
+	doc.Grants = make([]Grant, 0, len(items))
+	for i, item := range items {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(item, &fields); err != nil {
+			return file{}, fmt.Errorf("grant %d: %w", i+1, err)
+		}
+		if !exactKeys(fields, grantKeys) {
+			return file{}, fmt.Errorf("grant %d: unexpected keys", i+1)
+		}
+		var g Grant
+		for key, field := range map[string]any{
+			"workspace": &g.Workspace,
+			"tool":      &g.Tool,
+			"command":   &g.Command,
+			"created":   &g.Created,
+		} {
+			// A null would leave the zero value; the bridge wants a string.
+			if raw := fields[key]; len(raw) == 0 || raw[0] != '"' {
+				return file{}, fmt.Errorf("grant %d: %s is not a string", i+1, key)
+			}
+			if err := json.Unmarshal(fields[key], field); err != nil {
+				return file{}, fmt.Errorf("grant %d: %s: %w", i+1, key, err)
+			}
+		}
+		doc.Grants = append(doc.Grants, g)
+	}
+	return doc, nil
+}
+
+func exactKeys(fields map[string]json.RawMessage, keys []string) bool {
+	if len(fields) != len(keys) {
+		return false
+	}
+	for _, key := range keys {
+		if _, ok := fields[key]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func damaged(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrDamaged, fmt.Sprintf(format, args...))
 }
@@ -162,23 +242,30 @@ func damaged(format string, args ...any) error {
 // Add saves g. Saving a grant that exists changes nothing. A damaged file is
 // never overwritten; Clear sets it aside first.
 func (s *Store) Add(g Grant) error {
+	_, err := s.Put(g)
+	return err
+}
+
+// Put is Add that also reports whether g was new, so a caller that cannot
+// finish its own work removes only a grant it added.
+func (s *Store) Put(g Grant) (added bool, err error) {
 	if err := g.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	if g.Created.IsZero() {
 		g.Created = time.Now().UTC()
 	}
-	return s.update(func(grants []Grant) ([]Grant, error) {
-		for _, old := range grants {
-			if old.same(g) {
-				return nil, nil
-			}
+	err = s.update(func(grants []Grant) ([]Grant, error) {
+		if slices.ContainsFunc(grants, g.same) {
+			return nil, nil
 		}
 		if len(grants) >= MaxGrants {
 			return nil, ErrFull
 		}
+		added = true
 		return append(grants, g), nil
 	})
+	return added && err == nil, err
 }
 
 // Revoke removes the grant for the exact workspace, tool, and command. Running

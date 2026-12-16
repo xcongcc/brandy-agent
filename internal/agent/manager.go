@@ -1164,11 +1164,18 @@ func (m *Manager) RespondUI(ctx context.Context, sessionID string, resp UIRespon
 	if s == nil {
 		return ErrNoSession
 	}
-	// The grant is saved before pi hears the answer, so the next identical
-	// call already matches it. A failure leaves the request open.
+	// "Always allow" to a request the bridge offered it for saves the grant
+	// before pi hears the answer, so the next identical call already matches
+	// it; a failure leaves the request open. Any other answer, including the
+	// same text to another select, goes to pi unchanged; the bridge denies
+	// an "Always allow" it did not offer.
+	var undo func() error
 	if resp.Value != nil && *resp.Value == allowAlways {
-		if err := m.saveAlways(s, resp.ID); err != nil {
-			return err
+		if offer, ok := s.always.find(resp.ID); ok {
+			var err error
+			if undo, err = m.saveAlways(s, offer); err != nil {
+				return err
+			}
 		}
 	}
 	command := map[string]any{"type": "extension_ui_response", "id": resp.ID}
@@ -1188,6 +1195,13 @@ func (m *Manager) RespondUI(ctx context.Context, sessionID string, resp UIRespon
 	wctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	if err := s.proc.write(wctx, frame); err != nil {
+		// pi did not get the answer, so the call did not run: take back a
+		// grant this answer added, and leave the request open.
+		if undo != nil {
+			if undoErr := undo(); undoErr != nil {
+				return fmt.Errorf("%w; the command was still saved as always allowed (remove it in Settings → Approvals): %v", err, undoErr)
+			}
+		}
 		return err
 	}
 	s.always.drop(resp.ID)

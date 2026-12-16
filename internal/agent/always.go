@@ -57,11 +57,8 @@ func (a *alwaysOffers) note(raw []byte) {
 	if !strings.HasPrefix(req.Title, approvalMarker) || !slices.Contains(req.Options, allowAlways) {
 		return
 	}
-	var body struct {
-		Tool    string `json:"tool"`
-		Command string `json:"command"`
-	}
-	if json.Unmarshal([]byte(req.Title[len(approvalMarker):]), &body) != nil {
+	tool, command, ok := approvalBody(req.Title[len(approvalMarker):])
+	if !ok {
 		return
 	}
 	a.mu.Lock()
@@ -69,7 +66,29 @@ func (a *alwaysOffers) note(raw []byte) {
 	if len(a.offers) == maxAlwaysOffers {
 		a.offers = a.offers[1:]
 	}
-	a.offers = append(a.offers, alwaysOffer{id: req.ID, tool: body.Tool, command: body.Command})
+	a.offers = append(a.offers, alwaysOffer{id: req.ID, tool: tool, command: command})
+}
+
+// approvalBody reads the tool and command the dialog shows. encoding/json
+// matches struct fields without regard to case, so a body with both
+// "command" and "Command" could save one while the page shows the other;
+// the keys are read exactly, as the page reads them, and a body with a
+// case variant of either key is refused.
+func approvalBody(text string) (tool, command string, ok bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(text), &fields) != nil {
+		return "", "", false
+	}
+	for key := range fields {
+		lower := strings.ToLower(key)
+		if (lower == "tool" || lower == "command") && key != lower {
+			return "", "", false
+		}
+	}
+	if json.Unmarshal(fields["tool"], &tool) != nil || json.Unmarshal(fields["command"], &command) != nil {
+		return "", "", false
+	}
+	return tool, command, tool != "" && command != ""
 }
 
 // find returns the request id if it offered "Always allow".
@@ -114,23 +133,33 @@ func (m *Manager) grantsFor(info trust.Info) (file, workspace string) {
 	return store.Path(), info.Path
 }
 
-// saveAlways saves the grant for an "Always allow" answer. It fails unless
-// the bridge offered the option for this request in a session started with
-// saved grants, and the project is still explicitly trusted. On failure the
-// request stays open, so the user can answer it another way.
-func (m *Manager) saveAlways(s *session, id string) error {
-	offer, ok := s.always.find(id)
-	if !ok || s.grantWorkspace == "" {
-		return ErrNotAlwaysAllowable
+// saveAlways saves the grant for an "Always allow" answer to offer. It fails
+// unless the session started with saved grants and the project is still
+// explicitly trusted; on failure the request stays open, so the user can
+// answer it another way. undo removes the grant again when it was new, for a
+// caller that could not deliver the answer to pi.
+func (m *Manager) saveAlways(s *session, offer alwaysOffer) (undo func() error, err error) {
+	if s.grantWorkspace == "" {
+		return nil, ErrNotAlwaysAllowable
 	}
 	m.mu.Lock()
 	store := m.grants
 	m.mu.Unlock()
 	if store == nil {
-		return ErrNotAlwaysAllowable
+		return nil, ErrNotAlwaysAllowable
 	}
 	if !trust.GitAllowed(s.info.Cwd, sessions.AgentDir(), m.settings) {
-		return errors.New("this project is no longer trusted, so nothing can be always allowed in it")
+		return nil, errors.New("this project is no longer trusted, so nothing can be always allowed in it")
 	}
-	return store.Add(approvals.Grant{Workspace: s.grantWorkspace, Tool: offer.tool, Command: offer.command})
+	g := approvals.Grant{Workspace: s.grantWorkspace, Tool: offer.tool, Command: offer.command}
+	added, err := store.Put(g)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		if !added {
+			return nil
+		}
+		return store.Revoke(g.Workspace, g.Tool, g.Command)
+	}, nil
 }

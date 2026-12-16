@@ -1296,9 +1296,7 @@ test("lists and removes always allowed commands in Settings → Approvals", asyn
   await remove.focus();
   await page.keyboard.press("Enter");
   await expect(project.getByText("npm install", { exact: true })).toHaveCount(0);
-  await expect(
-    grants.getByRole("button", { name: "Remove ls /usr/local/share/atlas-fixtures" }),
-  ).toBeFocused();
+  await expect(grants.getByRole("button", { name: "Remove pnpm add -D vitest" })).toBeFocused();
 
   await grants.getByRole("button", { name: "Remove all", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Remove all always allowed commands?" });

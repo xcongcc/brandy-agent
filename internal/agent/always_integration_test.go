@@ -41,10 +41,20 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 	if !st.Found || !st.Compatible {
 		t.Fatalf("pi is not usable: %+v", st)
 	}
-	// Every prompt makes the model run `ls /etc` (outside the project, read
-	// only: Default asks, and a grant may cover it); a tool result ends the turn.
+	// Every prompt makes the model run `npm install left-pad`, a project-local
+	// package change: Default asks, and a grant may cover it. A tool result
+	// ends the turn. npm is a stand-in on PATH that records each run, so the
+	// test needs no network.
+	bin := t.TempDir()
+	runs := filepath.Join(t.TempDir(), "npm-runs")
+	fakeNpm := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\n", runs)
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(fakeNpm), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	// Tool results the model saw: a run that did not ask must still have run
 	// the command.
+	const command = "npm install left-pad"
 	var results atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
@@ -69,7 +79,7 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 			chunk(map[string]any{"role": "assistant", "content": "Done."}, nil)
 			chunk(map[string]any{}, "stop")
 		} else {
-			args, _ := json.Marshal(map[string]string{"command": "ls /etc"})
+			args, _ := json.Marshal(map[string]string{"command": command})
 			chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
 				"index": 0, "id": "call_1", "type": "function",
 				"function": map[string]any{"name": "bash", "arguments": string(args)},
@@ -149,7 +159,7 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 	}
 	run := func(t *testing.T, id string) (asked *uiRequest) {
 		t.Helper()
-		if _, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: "list /etc"}); err != nil {
+		if _, err := m.Prompt(ctx, PromptRequest{SessionID: id, Message: "add left-pad"}); err != nil {
 			t.Fatalf("prompt: %v", err)
 		}
 		for {
@@ -182,7 +192,7 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 	}
 	waitSettled(t, info.ID)
 	saved, err := grants.Load()
-	if err != nil || len(saved) != 1 || saved[0].Workspace != trust.Key(project) || saved[0].Command != "ls /etc" {
+	if err != nil || len(saved) != 1 || saved[0].Workspace != trust.Key(project) || saved[0].Command != command {
 		t.Fatalf("saved grants = %+v, %v", saved, err)
 	}
 
@@ -201,10 +211,13 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 	if got := results.Load() - before; got != 2 {
 		t.Fatalf("the saved command ran %d times, want 2", got)
 	}
+	if got := npmRuns(t, runs); got != 3 {
+		t.Fatalf("npm ran %d times, want 3 (allowed once, then twice by the grant)", got)
+	}
 	m.Close(other.ID)
 
 	// Removed in Settings: the running session asks at its next call.
-	if err := grants.Revoke(trust.Key(project), "bash", "ls /etc"); err != nil {
+	if err := grants.Revoke(trust.Key(project), "bash", command); err != nil {
 		t.Fatal(err)
 	}
 	req = run(t, info.ID)
@@ -217,7 +230,8 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 	waitSettled(t, info.ID)
 	m.Close(info.ID)
 
-	// An untrusted project: no offer, and Go refuses the answer anyway.
+	// An untrusted project: no offer. The same answer anyway reaches pi,
+	// where the bridge denies an Always allow it did not offer.
 	untrusted, err := m.Start(ctx, StartRequest{Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -226,15 +240,33 @@ func TestAlwaysAllowRealPi(t *testing.T) {
 	if req == nil || slices.Contains(req.Options, "Always allow") {
 		t.Fatalf("untrusted project request: %+v", req)
 	}
-	if err := m.RespondUI(ctx, untrusted.ID, UIResponse{ID: req.ID, Value: new("Always allow")}); !errors.Is(err, ErrNotAlwaysAllowable) {
+	beforeDenied := results.Load()
+	ranBefore := npmRuns(t, runs)
+	if err := answer(t, untrusted.ID, req, "Always allow"); err != nil {
 		t.Fatalf("Always allow in an untrusted project: %v", err)
 	}
-	if err := answer(t, untrusted.ID, req, "Deny"); err != nil {
-		t.Fatal(err)
-	}
 	waitSettled(t, untrusted.ID)
+	if got := npmRuns(t, runs); got != ranBefore {
+		t.Fatalf("npm ran %d times after an Always allow that was not offered, want %d", got, ranBefore)
+	}
+	if results.Load() != beforeDenied+1 {
+		t.Fatalf("tool results = %d, want %d (the denial)", results.Load(), beforeDenied+1)
+	}
 	if saved, _ := grants.Load(); len(saved) != 0 {
 		t.Fatalf("grants after the untrusted project = %+v", saved)
 	}
 	m.Close(untrusted.ID)
+}
+
+// npmRuns counts the runs the stand-in npm recorded.
+func npmRuns(t *testing.T, file string) int {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "\n")
 }

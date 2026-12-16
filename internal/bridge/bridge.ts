@@ -4506,18 +4506,41 @@ export const GRANT_COMMAND_LIMIT = 4096;
 export const GRANTS_FILE_LIMIT = 1 << 20;
 const GRANTS_MAX = 200;
 /**
- * Risk codes a saved grant may cover. Everything else asks every time:
- * every floor code, recursive deletes, destructive Git, recursive
- * permission changes, programs run through options, and any code added
- * later. These three are local and recoverable, or only read.
+ * The one shape a saved grant may cover: a project-local package change.
+ * `npm`, `pnpm`, `yarn` or `bun` with `install`, `add` or `remove`, flags
+ * from `LOCAL_PACKAGE_FLAGS`, and registry package names, separated by
+ * single spaces. Anything else asks every time: every floor code, commands
+ * that reach outside the project (even to read), global installs, other
+ * package managers, paths, URLs, shell syntax, and any code added later.
  */
-const SAVABLE_RISKS = new Set([
-  "destructive:package_change",
-  "destructive:package_install",
-  "outside_command",
+const LOCAL_PACKAGE_COMMAND = /^(npm|pnpm|yarn|bun) (install|add|remove)((?: [^ ]+)*)$/;
+/** Flags that keep a package change in the project; others such as -g, --prefix or --cwd do not. */
+const LOCAL_PACKAGE_FLAGS = new Set([
+  "-D",
+  "-E",
+  "-O",
+  "-P",
+  "-S",
+  "--dev",
+  "--exact",
+  "--optional",
+  "--peer",
+  "--save",
+  "--save-dev",
+  "--save-exact",
+  "--save-optional",
+  "--save-peer",
+  "--save-prod",
+  "--frozen-lockfile",
+  "--ignore-scripts",
+  "--legacy-peer-deps",
+  "--no-save",
+  "--prefer-offline",
 ]);
-/** Publishing is shared with others and cannot be taken back. */
-const PUBLISH = /\bpublish\b/i;
+/** A registry package name with an optional version: `left-pad`, `@scope/name@^1.2`. */
+const REGISTRY_PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(?:@[\w.^~*+-]+)?$/i;
+/** C0/C1 controls and format characters such as bidi overrides; never in a grant. */
+const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}]/u;
 
 /** Notice when approvals.json fails a check; the page translates it. */
 export const GRANTS_DAMAGED =
@@ -4525,17 +4548,35 @@ export const GRANTS_DAMAGED =
 
 /**
  * Whether a call may be saved as, and matched by, a grant: one shell command
- * whose whole text the dialog shows, off the floor, with only savable risks.
- * Checked again on every match, so no saved grant can cover a floor call.
+ * that is exactly a project-local package change, off the floor, whose only
+ * risk is `destructive:package_change`. Checked again on every match, so no
+ * saved grant can cover anything else.
  */
 export function savable(tool: string, input: Record<string, unknown>, c: Classification): boolean {
   if (!SHELL_TOOLS.has(tool)) return false;
   const command = input.command;
-  if (typeof command !== "string" || command === "") return false;
-  if (utf8Length(command) > GRANT_COMMAND_LIMIT) return false;
+  if (typeof command !== "string" || utf8Length(command) > GRANT_COMMAND_LIMIT) return false;
+  if (HIDDEN_CHARACTERS.test(command)) return false;
   if (c.floor.length > 0 || c.risks.length === 0) return false;
-  if (!c.risks.every((code) => SAVABLE_RISKS.has(code))) return false;
-  return !PUBLISH.test(command);
+  if (!c.risks.every((code) => code === "destructive:package_change")) return false;
+  const match = LOCAL_PACKAGE_COMMAND.exec(command);
+  if (!match) return false;
+  const words = match[3].split(" ").slice(1);
+  return words.every((word) =>
+    word.startsWith("-") ? LOCAL_PACKAGE_FLAGS.has(word) : REGISTRY_PACKAGE.test(word),
+  );
+}
+
+/** The keys of approvals.json, spelled exactly as Go writes them. */
+const FILE_KEYS = ["grants", "version"];
+const GRANT_KEYS = ["command", "created", "tool", "workspace"];
+/** RFC 3339 as Go's time.Time writes it. */
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function exactKeys(value: unknown, keys: string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const own = Object.keys(value).sort();
+  return own.length === keys.length && own.every((key, i) => key === keys[i]);
 }
 
 export type SavedGrant = { workspace: string; tool: string; command: string };
@@ -4554,8 +4595,8 @@ export function readSavedGrants(file: string, platform: string = process.platfor
     return { ok: false, reason: "unreadable" };
   }
   if (!stat.isFile()) return { ok: false, reason: "not a regular file" };
-  if (platform !== "win32" && (stat.mode & 0o022) !== 0) {
-    return { ok: false, reason: "writable by other users" };
+  if (platform !== "win32" && (stat.mode & 0o077) !== 0) {
+    return { ok: false, reason: "open to other users" };
   }
   if (stat.size > GRANTS_FILE_LIMIT) return { ok: false, reason: "too large" };
   let doc: any;
@@ -4568,7 +4609,7 @@ export function readSavedGrants(file: string, platform: string = process.platfor
   } catch {
     return { ok: false, reason: "unreadable" };
   }
-  if (!doc || typeof doc !== "object" || doc.version !== GRANTS_VERSION) {
+  if (!exactKeys(doc, FILE_KEYS) || doc.version !== GRANTS_VERSION) {
     return { ok: false, reason: "unknown version" };
   }
   if (!Array.isArray(doc.grants) || doc.grants.length > GRANTS_MAX) {
@@ -4576,14 +4617,18 @@ export function readSavedGrants(file: string, platform: string = process.platfor
   }
   const grants: SavedGrant[] = [];
   for (const item of doc.grants) {
-    const { workspace, tool, command } = item ?? {};
+    if (!exactKeys(item, GRANT_KEYS)) return { ok: false, reason: "invalid grant" };
+    const { workspace, tool, command, created } = item;
     if (
+      typeof created !== "string" ||
+      !TIMESTAMP.test(created) ||
       typeof workspace !== "string" ||
       typeof tool !== "string" ||
       typeof command !== "string" ||
       !SHELL_TOOLS.has(tool) ||
       command === "" ||
       utf8Length(command) > GRANT_COMMAND_LIMIT ||
+      HIDDEN_CHARACTERS.test(command) ||
       !(platform === "win32" ? nodePath.win32 : nodePath.posix).isAbsolute(workspace)
     ) {
       return { ok: false, reason: "invalid grant" };

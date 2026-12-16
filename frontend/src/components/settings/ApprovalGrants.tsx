@@ -108,7 +108,7 @@ export function ApprovalGrants() {
       </div>
       <p className="mt-1 text-micro leading-4 text-faint">
         {t(
-          "Always allow saves one exact shell command for one trusted project. brandy never saves commands it always asks about, such as elevated, destructive, or credential commands. Removing a command applies from the next call, also in open chats.",
+          "Always allow saves one exact package command for one trusted project: npm, pnpm, yarn, or bun install, add, or remove inside the project. Every other command asks every time, including commands that reach outside the project, global installs, and elevated, destructive, or credential commands. Removing a command applies from the next call, also in open chats.",
         )}
       </p>
       {state?.damaged ? (
@@ -137,7 +137,7 @@ export function ApprovalGrants() {
                       key={`${grant.tool}\u0000${grant.command}`}
                       className="flex items-center gap-2 rounded-md border border-border px-2 py-1"
                     >
-                      <code className="min-w-0 flex-1 break-all font-mono text-label text-fg">
+                      <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-label text-fg">
                         {grant.tool === "bash" ? grant.command : `${grant.tool}: ${grant.command}`}
                       </code>
                       <Button

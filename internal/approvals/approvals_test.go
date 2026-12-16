@@ -108,7 +108,7 @@ func TestRevokeRemovesOnlyTheExactGrant(t *testing.T) {
 // Every damaged file applies no grant, is reported, and is never overwritten.
 func TestDamagedFilesFailClosed(t *testing.T) {
 	ws := workspaceDir(t)
-	valid := fmt.Sprintf(`{"version":1,"grants":[{"workspace":%q,"tool":"bash","command":"ls"}]}`, filepath.ToSlash(ws))
+	valid := fmt.Sprintf(`{"version":1,"grants":[{"workspace":%q,"tool":"bash","command":"ls","created":"2026-12-16T00:00:00Z"}]}`, filepath.ToSlash(ws))
 	if runtime.GOOS == "windows" {
 		valid = strings.ReplaceAll(valid, filepath.ToSlash(ws), strings.ReplaceAll(ws, `\`, `\\`))
 	}
@@ -127,6 +127,19 @@ func TestDamagedFilesFailClosed(t *testing.T) {
 		"relative path":   `{"version":1,"grants":[{"workspace":"p","tool":"bash","command":"ls"}]}`,
 		"too large":       `{"version":1,"grants":[],"pad":"` + strings.Repeat("x", MaxFile) + `"}`,
 		"wrong item type": `{"version":1,"grants":["ls"]}`,
+		// Keys are exact, as in the bridge: "Version" and "Command" are other keys.
+		"capital version": strings.Replace(valid, `"version":1`, `"Version":1`, 1),
+		"capital command": strings.Replace(valid, `"command":"ls"`, `"Command":"ls"`, 1),
+		"command twice":   strings.Replace(valid, `"command":"ls"`, `"command":"ls","Command":"chmod 777 ~/.bashrc"`, 1),
+		"extra key":       strings.Replace(valid, `{"version":1,`, `{"version":1,"x":0,`, 1),
+		"extra grant key": strings.Replace(valid, `"tool":"bash"`, `"tool":"bash","x":0`, 1),
+		"no created":      strings.Replace(valid, `,"created":"2026-12-16T00:00:00Z"`, ``, 1),
+		"null created":    strings.Replace(valid, `"2026-12-16T00:00:00Z"`, `null`, 1),
+		"bad created":     strings.Replace(valid, `"2026-12-16T00:00:00Z"`, `"yesterday"`, 1),
+		"null command":    strings.Replace(valid, `"command":"ls"`, `"command":null`, 1),
+		"bidi command":    strings.Replace(valid, `"command":"ls"`, `"command":"ls\u202e"`, 1),
+		"control command": strings.Replace(valid, `"command":"ls"`, `"command":"ls\u0007"`, 1),
+		"newline command": strings.Replace(valid, `"command":"ls"`, `"command":"ls\nrm x"`, 1),
 	}
 	for name, body := range cases {
 		path := writeRaw(t, body, 0o600)
@@ -143,7 +156,8 @@ func TestDamagedFilesFailClosed(t *testing.T) {
 	}
 }
 
-func TestFileWritableByOthersIsDamaged(t *testing.T) {
+// Only the user's account may read or write the file, as the guide says.
+func TestFileOpenToOthersIsDamaged(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mode bits do not describe access on Windows")
 	}
@@ -152,7 +166,7 @@ func TestFileWritableByOthersIsDamaged(t *testing.T) {
 	if err := s.Add(grant(ws, "ls")); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []os.FileMode{0o620, 0o602, 0o666} {
+	for _, mode := range []os.FileMode{0o620, 0o602, 0o666, 0o644, 0o640, 0o604} {
 		if err := os.Chmod(s.Path(), mode); err != nil {
 			t.Fatal(err)
 		}
@@ -160,12 +174,18 @@ func TestFileWritableByOthersIsDamaged(t *testing.T) {
 			t.Errorf("mode %04o: Load error = %v, want ErrDamaged", mode, err)
 		}
 	}
-	// Readable by others is private data in a 0700 directory, not a way in.
+	// Reset sets the open file aside and writes a private empty one.
 	if err := os.Chmod(s.Path(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Load(); err != nil {
-		t.Fatalf("mode 0644: %v", err)
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Load(); err != nil || len(got) != 0 {
+		t.Fatalf("after Clear: Load = %v, %v", got, err)
+	}
+	if info, err := os.Stat(s.Path()); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("after Clear: mode = %v, %v", info, err)
 	}
 }
 
