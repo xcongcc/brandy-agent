@@ -29,6 +29,7 @@ The entries describe release contents, not whether installers have been publishe
 - Starting brandy again while it runs brings the open window to the front instead of starting a second copy, so two copies can no longer write the same session.
 - Review a plan before approving it (#303): Edit plan… on the Plan ready card opens the plan to edit, with notes for the implementation and a choice of the model that carries it out. pi's plan reply stays as written; the edited plan and the notes go with the approval as a new message and show under "Plan approved. Starting.". A model pi cannot switch to approves nothing. Approve and start on the card still approves in one click.
 - Reloading the window (View → Reload, or Reload window after an error) stops every session's pi process; before, sessions other than the reopened chat kept running out of sight, using tokens and holding approval requests. Saved chats stay on disk and can be reopened.
+- Slim the context without a model call (#303): Slim context… (Session menu, command palette, session actions, and the context usage panel) shows how many old tool outputs, images, and thinking blocks it would take out and about how many tokens that frees, and keeps the most recent turns intact (2 by default). Long tool outputs and images become short notes for the model and old thinking is left out where the provider allows it; the transcript and the session file keep everything, a "Context slimmed" line records it, and the slim lasts across restarts and is respected by compaction.
 
 ## 0.1.0
 

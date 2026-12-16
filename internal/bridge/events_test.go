@@ -35,6 +35,7 @@ var bridgeEvents = map[string]string{
 	"session_before_tree":    "TestDeleteMessagesRealPi",
 	"turn_end":               "TestDeleteMessagesRealPi",
 	"agent_before_settle":    "TestDeleteMessagesRealPi",
+	"session_compact":        "TestSlimContextRealPi",
 }
 
 var piOn = regexp.MustCompile(`\bpi\s*\.\s*on\s*\(\s*`)

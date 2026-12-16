@@ -16,6 +16,7 @@ import {
   Server,
   Settings2,
   RotateCw,
+  Scissors,
   Search,
   ShieldAlert,
   Sparkles,
@@ -38,6 +39,7 @@ import { BrandMark } from "../components/BrandMark";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
 import { Composer } from "../components/Composer";
 import { SessionCompactFocusDialog } from "../components/CompactFocusDialog";
+import { SessionSlimContextDialog } from "../components/SlimContextDialog";
 import { CompanionDialog, type CompanionForm } from "../components/CompanionDialog";
 import { CompanionSection } from "../components/CompanionSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -199,6 +201,9 @@ export function App() {
   // The chat the focus dialog compacts; null while it is closed.
   const [compactFocusKey, setCompactFocusKey] = useState<string | null>(null);
   const closeCompactFocus = useCallback(() => setCompactFocusKey(null), []);
+  // The chat the slim dialog slims; null while it is closed.
+  const [slimKey, setSlimKey] = useState<string | null>(null);
+  const closeSlim = useCallback(() => setSlimKey(null), []);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // The plan review and its draft; kept closed until another plan is offered.
   const [planReviewTarget, setPlanReviewTarget] = useState<PlanReviewTarget | null>(null);
@@ -833,6 +838,24 @@ export function App() {
     else toast(t("No live session to compact"));
   }, []);
 
+  // Like the focus dialog, the slim dialog keeps the chat it opened for.
+  const openSlim = useCallback(() => {
+    const { activeKey: key, sessions } = useChat.getState();
+    if (key && sessions[key]?.appId) setSlimKey(key);
+    else toast(t("No live session to slim"));
+  }, []);
+
+  // The chat shows a "Context slimmed" row; a refusal arrives as a notice.
+  const handleSlim = useCallback(async (key: string, keep: number) => {
+    try {
+      if (!(await useChat.getState().slimContext(key, keep))) {
+        toast(t("Wait for the current run to finish before slimming the context."));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const handleClone = useCallback(async () => {
     const key = useChat.getState().activeKey;
     if (!key) return;
@@ -977,6 +1000,9 @@ export function App() {
         case "compactFocus":
           openCompactFocus();
           break;
+        case "slimContext":
+          openSlim();
+          break;
         case "sessionTree":
           setTreeOpen(true);
           break;
@@ -1007,6 +1033,7 @@ export function App() {
       handleOpenProject,
       handleReveal,
       openCompactFocus,
+      openSlim,
       requestFind,
       stop,
     ],
@@ -1137,6 +1164,13 @@ export function App() {
         group: "Session",
         icon: Minimize2,
         run: openCompactFocus,
+      },
+      {
+        id: "slim-context",
+        label: "Slim context…",
+        group: "Session",
+        icon: Scissors,
+        run: openSlim,
       },
       {
         id: "rename",
@@ -1348,6 +1382,7 @@ export function App() {
     handleNewChat,
     handleOpenProject,
     openCompactFocus,
+    openSlim,
     choosePalette,
     requestFind,
   ]);
@@ -1579,6 +1614,7 @@ export function App() {
                     onTree={() => setTreeOpen(true)}
                     onCompact={() => void handleCompact()}
                     onCompactFocus={openCompactFocus}
+                    onSlim={openSlim}
                     onExport={() => void handleExport()}
                     onReveal={() => void handleReveal()}
                     onClose={() => void useChat.getState().close(active.key)}
@@ -1828,6 +1864,7 @@ export function App() {
                 compacting={active?.compacting}
                 onCompact={() => void handleCompact()}
                 onCompactFocus={openCompactFocus}
+                onSlim={openSlim}
                 onContextOpen={() => {
                   const key = useChat.getState().activeKey;
                   if (key) void useChat.getState().refreshContext(key);
@@ -2232,6 +2269,19 @@ export function App() {
           sessionKey={compactFocusKey}
           onClose={closeCompactFocus}
           onCompact={(key, focus) => void handleCompact(focus, key)}
+        />
+      </DialogBoundary>
+      <DialogBoundary
+        region="slim-context"
+        open={slimKey !== null}
+        onOpenChange={(open) => {
+          if (!open) closeSlim();
+        }}
+      >
+        <SessionSlimContextDialog
+          sessionKey={slimKey}
+          onClose={closeSlim}
+          onSlim={(key, keep) => void handleSlim(key, keep)}
         />
       </DialogBoundary>
       <DialogBoundary region="rename" open={renameOpen} onOpenChange={setRenameOpen}>

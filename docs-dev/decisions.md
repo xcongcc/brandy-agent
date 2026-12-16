@@ -1955,3 +1955,118 @@ needs stale-lease handling after a crash). Close on `OnDOMReady` (it also
 fires when Back or Forward shows a cached page, which kept its state). Close
 from the page with an IPC call at boot (exposes a close-everything method to
 the renderer, and the page's own start could already be in flight).
+
+## ADR-040 — Slim old turns through the bridge, then through pi's context_edit
+
+**Context.** Old tool outputs, images, and thinking fill the context of a
+long chat, and compaction is a model call that rewrites everything older
+than `keepRecentTokens` into a summary (#303). PiS's `/pis-shake` replaces
+old tool outputs with placeholders and strips images and thinking in
+`pi.on("context")`, but keeps the choice in memory (a restart sends the full
+messages again), always keeps the last four request messages, and has no
+interface. pi's `context_edit` with a `replacement` replaces only an entry's
+content, and its projection, compaction, branch summaries, and brandy's
+"Edited in context" marks (ADR-035) honor it; as for deletion (ADR-037),
+pi 1.6 to 1.8 accept it only as a draft returned from `turn_end` or
+`agent_before_settle`. Providers need every tool call answered by its
+result, and some (Anthropic, DeepSeek in thinking mode, OpenAI reasoning
+items) need the thinking or its signature of the assistant messages of the
+turn in progress, not of earlier turns.
+
+**Decision.** The user slims on request, only while pi is idle: the bridge
+command `/brandy-agent-slim <keep>` (Go: `Agent.SlimContext`, `keep` 1 to
+100) slims every turn before the most recent `keep` turns, where a turn
+starts at a user message in pi's projection. For each projected entry that
+`context_edit` accepts and that projects to one message, `slimContent`
+replaces a tool output of 1,000 characters or more (with its images) by one
+text placeholder that names its size and says the tool can be run again,
+replaces any other image by a text placeholder, and removes the thinking
+blocks of an assistant message only where the provider accepts an earlier
+turn without them. That is an allowlist of pi APIs, checked against pi-ai
+1.6 and 1.8, and conservative because a slim cannot be undone once pi
+holds it. `google-generative-ai`, `google-vertex`, and
+`mistral-conversations` send the text and tool calls on their own
+(Gemini's thought signatures sit on those parts, which stay).
+`anthropic-messages` and `bedrock-converse-stream` do the same for Claude,
+recognized by a `claude-` segment at the start of the stored model id or
+after a provider prefix (`anthropic.claude-…`, `us.anthropic.claude-…`,
+`anthropic/claude-…`); these APIs also carry DeepSeek, MiniMax, and Qwen
+(Fireworks, Vercel's gateway, Bedrock), so any other model, a missing id or
+an inference profile ARN included, follows the chat completions rule. On
+`openai-completions` only a message without tool calls loses its thinking:
+pi replays it as `reasoning_content` or `reasoning_details`, and hosts such
+as DeepSeek, Moonshot, and Xiaomi MiMo reject an assistant message with
+tool calls that lacks it, while pi detects only DeepSeek. Every other API
+keeps its thinking: the OpenAI Responses APIs (`openai-responses`,
+`azure-openai-responses`, `openai-codex-responses`) and `pi-messages` (the
+Radius gateway, which serves GPT models) replay it as a reasoning item, and
+OpenAI rejects a message or function call whose paired reasoning item is
+missing; an unknown API may do the same. Redacted thinking (an opaque
+payload, for example from OpenAI models on Bedrock) stays, and so does
+thinking whose message would keep no block pi-ai sends (non-blank text, a
+tool call, or that redacted thinking), since pi-ai would drop the empty
+message and two user turns would meet. The counts, and so the preview, include only the thinking that goes. It
+never removes a message or a tool call, so pairing holds, and it never
+changes user text, assistant text, or tool call ids, arguments, and
+signatures.
+The bridge records the slimmed entries and the counts as a custom entry
+`brandy-agent-slim` `{ ids, keep, tools, images, thinking, tokens }` with
+`pi.appendEntry`.
+
+Until pi holds its own edit, the bridge applies the record itself with the
+machinery of ADR-037: `context` slims the matching request messages (after
+pending deletions have been removed, matched against the projection without
+them; a message whose entry is ambiguous stays whole, since slimming only
+saves space), `session_before_compact` slims the messages pi summarizes,
+and `session_before_tree` slims copies of the entries a branch summary
+reads. At the next `turn_end` or `agent_before_settle` it returns one
+`context_edit` draft per slimmed entry whose replacement is the slimmed
+projected content; an entry is pending while no `context_edit` of it
+follows the record. A pending deletion of the same entry wins.
+
+The page learns what slimming would take out from the bridge, which
+publishes `brandy-agent:slim` `{ turns: [[age, tools, images, thinking,
+tokens], ...] }` at session start, after each run, compaction, tree
+navigation, deletion, and slim; age 0 is the newest turn. The Slim context
+dialog sums the turns at or past the chosen `keep` (1, 2, 3, 5, or 10; 2 by
+default, so the follow-up to the latest exchange still finds the output it
+refers to) and disables Slim when nothing would change or pi is busy. The
+record becomes a "Context slimmed" transcript row.
+
+**Consequences.** Slimming survives a restart before the next turn (the
+record is on the branch) and after it (pi's own edits), the slimmed content
+is what compaction and branch summaries read, and the rows pi edited carry
+"Edited in context" once pi holds the edits. `TestSlimContextRealPi` checks
+on pi 1.6.0 and 1.8.0 that the next request carries the placeholders, no
+reasoning of an old final reply, and the reasoning of an old tool call,
+keeps the newest turn and tool pairing, that pi then holds a
+content edit for each slimmed entry, that both restarts keep the slim, and
+that a compaction summary reads the slimmed messages. Like deletion, a slim
+is branch-local and sits at the leaf of the moment it was made; a fork or a
+tree navigation to an older entry sends the full messages. There is no
+undo: a pending slim could be cancelled like a deletion, but after the
+commit undoing needs another content edit, and the original content stays
+on screen and in the file. The next request no longer matches the cached
+prompt prefix; on an OpenAI Responses API, from GPT-6.2 on, OpenAI also
+withholds the replayed reasoning that follows the edited input
+(`prefix_mismatch`), so the model loses that reasoning as well as the
+cache. The context percentage changes only after the next reply,
+because pi reports usage from the provider. A run that an extension started
+without a user message counts with the turn before it, which keeps more;
+a steering message sent during a run starts a new turn, which keeps less
+of that run (pairing still holds, since no message or call is removed). A
+`!` command's output is not slimmed: `context_edit` does not accept a
+`bashExecution` entry. Token counts use pi's estimate (four characters per
+token, an image as 1,200). The bridge uses no pi API it did not already
+require; a `context_edit` draft with replacement content is accepted by pi
+1.6 and 1.8, which the real pi test checks.
+
+**Alternatives.** A request-time filter only, as in PiS (lost on restart
+unless brandy keeps state, and compaction, branch summaries, other
+extensions, and the transcript marks would not see it); keep the state in a
+bridge record forever without native edits (every reader would need the
+bridge's rules); slim automatically at a threshold (out of scope, and a
+silent change to what the model sees is harder to explain than a
+compaction); a fixed number of kept request messages (cuts a turn in half
+and can strip the thinking of the turn in progress); drop small outputs too
+(a placeholder costs about as much as a short output and loses it).

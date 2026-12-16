@@ -1054,6 +1054,14 @@ export const Agent = {
   setName: bind<[string, string], void>("Agent.SetName", (id: string, name: string) => [id, name]),
   /** SetThinking switches the reasoning level. */
   setThinking: bind<[string, string], void>("Agent.SetThinking", (id: string, level: string) => [id, level]),
+  /**
+   * SlimContext replaces old tool outputs and images with placeholders and
+   * drops old thinking in the model context through the bridge (ADR-040),
+   * keeping the most recent keep turns intact. It calls no model. The bridge
+   * refuses while a run is active and reports a refusal, or that nothing was
+   * old enough, as a notification; the session file keeps the messages.
+   */
+  slimContext: bind<[string, number], void>("Agent.SlimContext", (id: string, keep: number) => [id, keep]),
   /** Start opens a pi session and waits until its state is readable. */
   start: bind<[StartRequest], SessionInfo>("Agent.Start", (req: StartRequest) => [req]),
 } as const;

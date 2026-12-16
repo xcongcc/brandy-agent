@@ -44,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   compactSession: vi.fn(),
   deleteMessages: vi.fn(),
   restoreMessages: vi.fn(),
+  slimContext: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({ api: mocks }));
@@ -2256,6 +2257,45 @@ describe("chat store", () => {
     await useChat.getState().restoreMessages("busy-delete", ["a1"]);
     expect(mocks.deleteMessages).not.toHaveBeenCalled();
     expect(mocks.restoreMessages).not.toHaveBeenCalled();
+  });
+
+  it("slims the context while idle and reads the branch again", async () => {
+    mocks.startSession.mockResolvedValue(info("slim"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    mocks.getEntries.mockResolvedValueOnce({ leafId: "s1" });
+    mocks.readSessionAt.mockResolvedValueOnce({
+      path: "/sessions/slim.jsonl",
+      leafId: "s1",
+      entries: [
+        entry("u1"),
+        {
+          id: "s1",
+          type: "custom",
+          customType: "brandy-agent-slim",
+          data: { ids: ["u1"], keep: 2, tools: 3, images: 1, thinking: 2, tokens: 9000 },
+        },
+      ],
+    });
+    await expect(useChat.getState().slimContext("slim", 2)).resolves.toBe(true);
+    expect(mocks.slimContext).toHaveBeenCalledExactlyOnceWith("slim", 2);
+    const rows = useChat.getState().items("slim");
+    expect(rows.at(-1)).toMatchObject({
+      kind: "slimmed",
+      keep: 2,
+      slim: { tools: 3, images: 1, thinking: 2, tokens: 9000 },
+    });
+  });
+
+  it("does not slim the context during a run", async () => {
+    mocks.startSession.mockResolvedValue(info("busy-slim"));
+    await useChat.getState().startNew({ cwd: "/work" });
+    useChat.getState().applyEvent({
+      sessionId: "busy-slim",
+      kind: "event",
+      raw: { type: "agent_start" },
+    });
+    await expect(useChat.getState().slimContext("busy-slim", 2)).resolves.toBe(false);
+    expect(mocks.slimContext).not.toHaveBeenCalled();
   });
 
   it("does not send a live id when pi has no matching entry", async () => {

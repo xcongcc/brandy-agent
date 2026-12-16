@@ -5,6 +5,7 @@ import {
   DELETE_NOTICES,
   PLAN_CHANGED,
   PLAN_REVIEW_INVALID,
+  SLIM_NOTICES,
   thresholdFailedNotice,
 } from "../../../internal/bridge/bridge";
 import { localizeNotice } from "./bridge-notices";
@@ -69,6 +70,16 @@ describe("localizeNotice", () => {
   // its usage line, which only a malformed command from brandy itself shows.
   it.each(Object.entries(DELETE_NOTICES).filter(([key]) => key !== "usage"))(
     "translates the delete command's %s notice",
+    (_key, notice) => {
+      setLocale("zh");
+      expect(localizeNotice(notice)).not.toBe(notice);
+      setLocale("en");
+      expect(localizeNotice(notice)).toBe(notice);
+    },
+  );
+
+  it.each(Object.entries(SLIM_NOTICES).filter(([key]) => key !== "usage"))(
+    "translates the slim command's %s notice",
     (_key, notice) => {
       setLocale("zh");
       expect(localizeNotice(notice)).not.toBe(notice);

@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
 import { COMPACTION_STATUS } from "../lib/compaction-notices";
+import { SLIM_STATUS } from "../lib/context-slim";
 import { PLAN_CANDIDATE_STATUS, PLAN_STATUS } from "../lib/plan-approval";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -15,6 +16,7 @@ const OWN_STATUSES = new Set([
   PLAN_STATUS,
   PLAN_CANDIDATE_STATUS,
   COMPACTION_STATUS,
+  SLIM_STATUS,
 ]);
 
 function clean(text: string): string {

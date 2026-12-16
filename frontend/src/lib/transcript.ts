@@ -1,6 +1,7 @@
 import type { Entry } from "../mygo";
 import { t } from "./i18n";
 import { APPROVAL_ENTRY, approvalBadgeOf, type ApprovalBadge } from "./approval";
+import { slimRecordOf, type SlimCount } from "./context-slim";
 import { PLAN_EXECUTE_ENTRY } from "./plan-approval";
 import {
   compactedEntries,
@@ -133,6 +134,13 @@ export type ChatItem =
       id: string;
       plan?: string;
       notes?: string;
+    }
+  | {
+      /** The user slimmed the context (ADR-040): what was taken out and the turns kept. */
+      kind: "slimmed";
+      id: string;
+      slim: SlimCount;
+      keep: number;
     }
   | {
       /**
@@ -380,6 +388,12 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
         summary: entry.summary ?? "",
         fromId: entry.fromId,
       };
+    case "custom": {
+      const record = slimRecordOf(entry);
+      if (!record) return null;
+      const { keep, ...slim } = record;
+      return { kind: "slimmed", id: entry.id, slim, keep };
+    }
     case "custom_message": {
       // Go passes a custom message's details as `data`.
       if (entry.customType === PLAN_EXECUTE_ENTRY) return planApproved(entry.id, entry.data);

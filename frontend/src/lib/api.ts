@@ -54,6 +54,7 @@ import {
   type Workspace,
   type Worktree,
 } from "../mygo";
+import { SLIM_STATUS } from "./context-slim";
 import { t } from "./i18n";
 import { pathName } from "./paths";
 import { PLAN_CANDIDATE_STATUS, PLAN_EXECUTE_ENTRY, PLAN_STATUS } from "./plan-approval";
@@ -274,6 +275,30 @@ export const api = {
     if (!insideShell) return;
     await Agent.restoreMessages(id, entryIds);
   },
+  /**
+   * Slims the context through the bridge (ADR-040), keeping the most recent
+   * `keep` turns. In the browser preview, the mock records it and sends a new
+   * preview status.
+   */
+  async slimContext(id: string, keep: number): Promise<void> {
+    if (!insideShell && MOCK) {
+      const status = (await loadMock()).mockSlimContext(id, keep);
+      mockEmit({
+        sessionId: id,
+        kind: "extension-ui",
+        raw: {
+          type: "extension_ui_request",
+          id: `mock-slim-${Date.now()}`,
+          method: "setStatus",
+          statusKey: SLIM_STATUS,
+          statusText: status,
+        },
+      });
+      return;
+    }
+    if (!insideShell) return;
+    await Agent.slimContext(id, keep);
+  },
   async setName(id: string, name: string): Promise<void> {
     if (!insideShell) {
       if (MOCK) (await loadMock()).mockNamed(id, name);
@@ -310,6 +335,17 @@ export const api = {
           method: "setStatus",
           statusKey: "brandy-agent:guard",
           statusText: mock.mockPermissionMode(info.id, req.permissionMode),
+        },
+      });
+      mockEmit({
+        sessionId: info.id,
+        kind: "extension-ui",
+        raw: {
+          type: "extension_ui_request",
+          id: "slim-status",
+          method: "setStatus",
+          statusKey: SLIM_STATUS,
+          statusText: mock.mockSlimStatus(info.id),
         },
       });
       if (req.companionId) {

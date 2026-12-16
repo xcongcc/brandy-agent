@@ -8,6 +8,7 @@ import {
   GitBranch,
   ListTree,
   Pencil,
+  Scissors,
   Trash2,
 } from "lucide-react";
 
@@ -19,6 +20,7 @@ export function SessionActions({
   onTree,
   onCompact,
   onCompactFocus,
+  onSlim,
   onExport,
   onReveal,
   onClose,
@@ -29,6 +31,7 @@ export function SessionActions({
   onTree: () => void;
   onCompact: () => void;
   onCompactFocus: () => void;
+  onSlim: () => void;
   onExport: () => void;
   onReveal: () => void;
   onClose: () => void;
@@ -66,6 +69,9 @@ export function SessionActions({
           </Item>
           <Item icon={Minimize2} onSelect={onCompactFocus}>
             {t("Compact with focus…")}
+          </Item>
+          <Item icon={Scissors} onSelect={onSlim}>
+            {t("Slim context…")}
           </Item>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
           <Item icon={Download} onSelect={onExport}>

@@ -128,6 +128,13 @@ type Store = {
   deleteMessages: (key: string, entryId: string) => Promise<boolean>;
   /** Undoes the deletions holding `entryIds`, then reads the branch again. */
   restoreMessages: (key: string, entryIds: string[]) => Promise<void>;
+  /**
+   * Slims the context through the bridge (ADR-040), keeping the most recent
+   * `keep` turns, and reads the branch again. Resolves false when nothing was
+   * sent because the chat is busy; a refusal from the bridge arrives as a
+   * notice.
+   */
+  slimContext: (key: string, keep: number) => Promise<boolean>;
   /** Resolves false without a live pi process; nothing is renamed then. */
   rename: (key: string, name: string) => Promise<boolean>;
   refreshModels: (key: string) => Promise<void>;
@@ -988,6 +995,13 @@ export const useChat = create<Store>((set, get) => ({
     await editMessages(get, set, key, s.appId, () => api.restoreMessages(s.appId!, entryIds));
   },
 
+  async slimContext(key, keep) {
+    const s = get().sessions[key];
+    if (!s?.appId || !canEditMessages(s)) return false;
+    await editMessages(get, set, key, s.appId, () => api.slimContext(s.appId!, keep));
+    return true;
+  },
+
   async rename(key, name) {
     const s = get().sessions[key];
     if (!s?.appId || !name.trim()) return false;
@@ -1521,8 +1535,8 @@ async function persistedEntryId(key: string, liveId: string): Promise<string | u
 }
 
 /**
- * Messages can be deleted or restored only while pi is idle: the bridge
- * refuses during a run, and the entries of a run are still changing.
+ * Messages can be deleted, restored, or slimmed only while pi is idle: the
+ * bridge refuses during a run, and the entries of a run are still changing.
  */
 export function canEditMessages(
   s: Pick<ChatSession, "appId" | "status" | "streaming" | "submitting" | "compacting" | "retry">,
@@ -1537,7 +1551,7 @@ export function canEditMessages(
   );
 }
 
-/** Runs a delete or restore command, then reads the branch and the stats again. */
+/** Runs a delete, restore, or slim command, then reads the branch and the stats again. */
 async function editMessages(
   get: () => Store,
   set: (fn: (state: Store) => Partial<Store>) => void,
