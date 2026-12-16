@@ -1151,12 +1151,22 @@ describe("review", () => {
     );
     expect(dialog()).not.toBeNull();
 
-    api.startReview.mockResolvedValueOnce({ id: "r", files: 1, omittedCount: 3, truncated: true });
+    api.startReview.mockResolvedValueOnce({
+      id: "r",
+      files: 1,
+      omittedCount: 3,
+      skippedCount: 2,
+      truncated: true,
+    });
     click(start());
     await flush();
-    expect(toast.warning).toHaveBeenCalledWith(
-      "The diff was too large and was cut short; pi was told the review covers part of the change.",
-    );
+    // The size cut and the files that cannot be shown are told apart.
+    expect(toast.warning.mock.calls).toEqual([
+      [
+        "The diff was too large and was cut short; pi was told the review covers part of the change.",
+      ],
+      ["2 untracked files are not shown: they are binary, not regular files, or unreadable."],
+    ]);
     await flush();
     expect(dialog()).toBeNull();
   });
@@ -1183,7 +1193,13 @@ describe("review", () => {
     await act(() => user.clear(base!));
     expect(start()?.disabled).toBe(true);
     await act(() => user.type(base!, " origin/main "));
-    api.startReview.mockResolvedValueOnce({ id: "r", files: 2, omittedCount: 0, truncated: false });
+    api.startReview.mockResolvedValueOnce({
+      id: "r",
+      files: 2,
+      omittedCount: 0,
+      skippedCount: 0,
+      truncated: false,
+    });
     click(start());
     await flush();
     expect(api.startReview).toHaveBeenCalledWith({

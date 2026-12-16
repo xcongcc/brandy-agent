@@ -663,6 +663,7 @@ export interface ReviewStarted {
   id: string;
   files: number;
   omittedCount: number;
+  skippedCount: number;
   truncated: boolean;
 }
 

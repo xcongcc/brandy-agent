@@ -151,6 +151,16 @@ function ProjectPanel({
         ),
       );
     }
+    if (started.skippedCount > 0) {
+      toast.warning(
+        started.skippedCount === 1
+          ? t("1 untracked file is not shown: it is binary, not a regular file, or unreadable.")
+          : t(
+              "{count} untracked files are not shown: they are binary, not regular files, or unreadable.",
+              { count: started.skippedCount },
+            ),
+      );
+    }
   };
   const cancelReview = async () => {
     if (!sessionId) return;

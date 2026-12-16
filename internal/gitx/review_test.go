@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -58,9 +59,86 @@ func TestReviewUncommitted(t *testing.T) {
 	if !strings.Contains(got.Diff, "+five") || !strings.Contains(got.Diff, "+twenty") || !strings.Contains(got.Diff, "+gamma\n\\ No newline at end of file\n") {
 		t.Fatalf("diff = %q", got.Diff)
 	}
-	// A binary untracked file is not rendered and is named as omitted.
-	if got.OmittedCount != 1 || !slices.Equal(got.Omitted, []string{"bin.dat"}) || !got.Truncated {
+	// A binary untracked file is not rendered and is named as skipped; the
+	// size limit cut nothing, so the review is not truncated.
+	if got.SkippedCount != 1 || !slices.Equal(got.Skipped, []string{"bin.dat"}) {
+		t.Fatalf("skipped = %v (%d)", got.Skipped, got.SkippedCount)
+	}
+	if got.OmittedCount != 0 || len(got.Omitted) != 0 || got.Truncated {
 		t.Fatalf("omitted = %v (%d), truncated %v", got.Omitted, got.OmittedCount, got.Truncated)
+	}
+}
+
+// An untracked symbolic link is shown as its target text, as git shows a
+// link, and never followed: a link to an ignored secret or to the Git
+// configuration does not put their content in the review.
+func TestReviewUntrackedLinksAreNotFollowed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	r := newStagingRepo(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(r.dir, ".gitignore"), ".env\n")
+	r.git(t, "add", ".gitignore")
+	r.git(t, "commit", "-qm", "ignore")
+	writeFile(t, filepath.Join(r.dir, ".env"), "SECRET=hunter2\n")
+	r.git(t, "config", "remote.origin.url", "https://user:token-in-url@example.com/r.git")
+	for name, target := range map[string]string{"env-link": ".env", "config-link": ".git/config"} {
+		if err := os.Symlink(target, filepath.Join(r.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A file under a linked directory is not read either.
+	if err := os.Symlink(".git", filepath.Join(r.dir, "gitdir")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Review(ctx, allowAll, r.dir, ReviewUncommitted, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"hunter2", "token-in-url", "[core]"} {
+		if strings.Contains(got.Diff, secret) {
+			t.Fatalf("diff holds %q:\n%s", secret, got.Diff)
+		}
+	}
+	want := "diff --git a/env-link b/env-link\nnew file mode 120000 (untracked symbolic link)\n" +
+		"--- /dev/null\n+++ b/env-link\n@@ -0,0 +1,1 @@\n+.env\n\\ No newline at end of file\n"
+	if !strings.Contains(got.Diff, want) {
+		t.Fatalf("diff = %q", got.Diff)
+	}
+	if !slices.Equal(reviewFile(t, got, "env-link").Ranges, []ReviewRange{{1, 1}}) {
+		t.Fatalf("env-link = %+v", reviewFile(t, got, "env-link"))
+	}
+	reviewFile(t, got, "config-link")
+	if got.Truncated || got.OmittedCount != 0 {
+		t.Fatalf("truncated %v, omitted %v", got.Truncated, got.Omitted)
+	}
+}
+
+// Once an untracked file does not fit, later ones are listed as omitted
+// without being read, even ones that would fit or could not be shown.
+func TestReviewUntrackedStopsAtTheLimit(t *testing.T) {
+	r := newStagingRepo(t)
+	ctx := context.Background()
+	line := strings.Repeat("y", 99) + "\n"
+	writeFile(t, filepath.Join(r.dir, "a-big.txt"), strings.Repeat(line, MaxReviewBytes*3/4/100))
+	writeFile(t, filepath.Join(r.dir, "b-big.txt"), strings.Repeat(line, MaxReviewBytes/2/100))
+	writeFile(t, filepath.Join(r.dir, "c-small.txt"), "c\n")
+	writeFile(t, filepath.Join(r.dir, "d-bin.dat"), "a\x00b")
+
+	got, err := Review(ctx, allowAll, r.dir, ReviewUncommitted, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Diff) > MaxReviewBytes || len(got.Files) != 1 || got.Files[0].Path != "a-big.txt" {
+		t.Fatalf("%d bytes, files %+v", len(got.Diff), got.Files)
+	}
+	if !slices.Equal(got.Omitted, []string{"b-big.txt", "c-small.txt", "d-bin.dat"}) || got.OmittedCount != 3 || !got.Truncated {
+		t.Fatalf("omitted = %v (%d), truncated %v", got.Omitted, got.OmittedCount, got.Truncated)
+	}
+	if got.SkippedCount != 0 {
+		t.Fatalf("skipped = %v", got.Skipped)
 	}
 }
 

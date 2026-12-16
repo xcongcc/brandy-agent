@@ -1103,6 +1103,8 @@ async function mockReview(req: ReviewRequest): Promise<ReviewStarted> {
           files,
           omitted: [],
           omittedCount: 0,
+          skipped: [],
+          skippedCount: 0,
           truncated: false,
         },
         timestamp: Date.now(),
@@ -1149,7 +1151,7 @@ async function mockReview(req: ReviewRequest): Promise<ReviewStarted> {
     mockStatus(sessionId, REVIEW_STATUS, undefined);
     mockEmit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
   }, 900);
-  return { id, files: files.length, omittedCount: 0, truncated: false };
+  return { id, files: files.length, omittedCount: 0, skippedCount: 0, truncated: false };
 }
 
 function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {

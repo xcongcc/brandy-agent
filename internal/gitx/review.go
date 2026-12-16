@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -84,8 +86,14 @@ type ReviewDiff struct {
 	// maxReviewOmitted; OmittedCount counts all of them.
 	Omitted      []string `json:"omitted"`
 	OmittedCount int      `json:"omittedCount"`
+	// Skipped names untracked files that are not shown whatever the size
+	// limit: binary, not a regular file or symbolic link, larger than Diff
+	// reads, or unreadable. At most maxReviewOmitted; SkippedCount counts
+	// all of them.
+	Skipped      []string `json:"skipped"`
+	SkippedCount int      `json:"skippedCount"`
 	// Truncated reports that the size limit cut the diff: files were omitted
-	// or cut short.
+	// or cut short. Skipped files do not set it.
 	Truncated bool `json:"truncated"`
 }
 
@@ -130,7 +138,7 @@ func Review(ctx context.Context, g Gate, workspace, target, base string) (Review
 	if err != nil {
 		return ReviewDiff{}, errNotRepo
 	}
-	out := ReviewDiff{Target: target, Files: []ReviewFile{}, Omitted: []string{}}
+	out := ReviewDiff{Target: target, Files: []ReviewFile{}, Omitted: []string{}, Skipped: []string{}}
 	if branch, err := run(ctx, root, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
 		out.Branch = strings.TrimSpace(branch)
 	}
@@ -203,36 +211,48 @@ func Review(ctx context.Context, g Gate, workspace, target, base string) (Review
 	}
 	var b strings.Builder
 	b.WriteString(diff)
-	var omitted []string
+	var omitted, skipped []string
 	for _, p := range changed {
 		if !shown[p] {
 			omitted = append(omitted, p)
 		}
 	}
-	for i, p := range untracked {
-		if i >= maxReviewUntracked {
-			omitted = append(omitted, untracked[i:]...)
-			break
+	if len(untracked) > 0 {
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return ReviewDiff{}, err
 		}
-		section, lines, ok := untrackedSection(root, p)
-		if !ok || b.Len()+len(section) > MaxReviewBytes {
-			omitted = append(omitted, p)
-			continue
+		// Once a file does not fit, the rest are listed without being read.
+		full := cut
+		for i, p := range untracked {
+			if full || i >= maxReviewUntracked {
+				omitted = append(omitted, p)
+				continue
+			}
+			section, lines, status := untrackedSection(realRoot, p, MaxReviewBytes-b.Len())
+			switch status {
+			case untrackedSkipped:
+				skipped = append(skipped, p)
+				continue
+			case untrackedTooLarge:
+				omitted = append(omitted, p)
+				full = true
+				continue
+			}
+			b.WriteString(section)
+			f := ReviewFile{Path: p, Ranges: []ReviewRange{}}
+			if lines > 0 {
+				f.Ranges = append(f.Ranges, ReviewRange{Start: 1, End: lines})
+			}
+			files = append(files, f)
 		}
-		b.WriteString(section)
-		f := ReviewFile{Path: p, Ranges: []ReviewRange{}}
-		if lines > 0 {
-			f.Ranges = append(f.Ranges, ReviewRange{Start: 1, End: lines})
-		}
-		files = append(files, f)
 	}
 	out.Diff = b.String()
 	out.Files = files
 	out.OmittedCount = len(omitted)
-	if len(omitted) > maxReviewOmitted {
-		omitted = omitted[:maxReviewOmitted]
-	}
-	out.Omitted = append(out.Omitted, omitted...)
+	out.Omitted = append(out.Omitted, listedPaths(omitted)...)
+	out.SkippedCount = len(skipped)
+	out.Skipped = append(out.Skipped, listedPaths(skipped)...)
 	out.Truncated = cut || out.OmittedCount > 0
 	if len(out.Files) == 0 {
 		return ReviewDiff{}, errors.New("the changes are too large or unreadable to review")
@@ -472,38 +492,108 @@ func diffGitPath(line string) string {
 	return a
 }
 
-// untrackedSection renders an untracked file as a new-file diff and returns
-// it with its line count. A file readSmallRegular refuses, a binary file,
-// and a path with control characters (which would break the diff text) are
-// not rendered.
-func untrackedSection(root, path string) (string, int, bool) {
-	if strings.HasSuffix(path, "/") || !utf8.ValidString(path) {
-		return "", 0, false
+// untrackedSection results.
+const (
+	untrackedShown = iota
+	untrackedSkipped
+	untrackedTooLarge
+)
+
+// listedPaths returns at most maxReviewOmitted of paths in the form the
+// bridge accepts (no trailing slash, no control characters, valid UTF-8);
+// others are only counted.
+func listedPaths(paths []string) []string {
+	out := []string{}
+	for _, p := range paths {
+		if len(out) == maxReviewOmitted {
+			break
+		}
+		p = strings.TrimSuffix(p, "/")
+		if p == "" || !printablePath(p) {
+			continue
+		}
+		out = append(out, p)
 	}
-	for _, r := range path {
+	return out
+}
+
+// printablePath reports a valid UTF-8 path without control characters.
+func printablePath(p string) bool {
+	if !utf8.ValidString(p) {
+		return false
+	}
+	for _, r := range p {
 		if unicode.IsControl(r) {
-			return "", 0, false
+			return false
 		}
 	}
-	data, err := readSmallRegular(root, path, maxReadBytes)
-	if err != nil || bytes.IndexByte(data, 0) >= 0 {
-		return "", 0, false
+	return true
+}
+
+// untrackedSection renders an untracked file as an addition, as git would
+// show it after `git add`, if it fits in room bytes. A symbolic link is
+// shown as its target text (mode 120000) and never followed, so a link to an
+// ignored or Git-internal file cannot put that file's content in the review.
+// A file under a linked directory, a binary file, anything that is not a
+// regular file or link, and a file over maxReadBytes are skipped. A file
+// that does not fit is reported without being read.
+func untrackedSection(realRoot, path string, room int) (string, int, int) {
+	if strings.HasSuffix(path, "/") || !printablePath(path) {
+		return "", 0, untrackedSkipped
+	}
+	full := filepath.Join(realRoot, filepath.FromSlash(path))
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(full)); err != nil || parent != filepath.Dir(full) {
+		return "", 0, untrackedSkipped
+	}
+	info, err := os.Lstat(full)
+	if err != nil {
+		return "", 0, untrackedSkipped
+	}
+	header := fmt.Sprintf("diff --git a/%s b/%s\n", path, path)
+	var data []byte
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(full)
+		if err != nil || target == "" || !printablePath(target) {
+			return "", 0, untrackedSkipped
+		}
+		header += "new file mode 120000 (untracked symbolic link)\n"
+		data = []byte(target)
+	case info.Mode().IsRegular():
+		if info.Size() > maxReadBytes {
+			return "", 0, untrackedSkipped
+		}
+		if int64(len(header))+info.Size() > int64(room) {
+			return "", 0, untrackedTooLarge
+		}
+		data, err = readSmallRegular(realRoot, path, maxReadBytes)
+		if err != nil || bytes.IndexByte(data, 0) >= 0 {
+			return "", 0, untrackedSkipped
+		}
+		header += "new file (untracked)\n"
+	default:
+		return "", 0, untrackedSkipped
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file (untracked)\n--- /dev/null\n+++ b/%s\n", path, path, path)
-	text := strings.TrimSuffix(string(data), "\n")
-	if len(data) == 0 {
-		return b.String(), 0, true
+	b.WriteString(header)
+	fmt.Fprintf(&b, "--- /dev/null\n+++ b/%s\n", path)
+	lines := 0
+	if len(data) > 0 {
+		text := strings.TrimSuffix(string(data), "\n")
+		split := strings.Split(text, "\n")
+		lines = len(split)
+		fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", lines)
+		for _, line := range split {
+			b.WriteByte('+')
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+		if !strings.HasSuffix(string(data), "\n") {
+			b.WriteString("\\ No newline at end of file\n")
+		}
 	}
-	lines := strings.Split(text, "\n")
-	fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
-	for _, line := range lines {
-		b.WriteByte('+')
-		b.WriteString(line)
-		b.WriteByte('\n')
+	if b.Len() > room {
+		return "", 0, untrackedTooLarge
 	}
-	if !strings.HasSuffix(string(data), "\n") {
-		b.WriteString("\\ No newline at end of file\n")
-	}
-	return b.String(), len(lines), true
+	return b.String(), lines, untrackedShown
 }

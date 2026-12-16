@@ -4713,6 +4713,8 @@ describe("saved grants (Always allow)", () => {
       files: [{ path: "a.ts", ranges: [{ start: 1, end: 1 }] }],
       omitted: [],
       omittedCount: 0,
+      skipped: [],
+      skippedCount: 0,
       truncated: false,
     };
     await session.commands.get("brandy-agent-review")!(
@@ -5033,6 +5035,8 @@ describe("bridge review mode", () => {
     ],
     omitted: [],
     omittedCount: 0,
+    skipped: [],
+    skippedCount: 0,
     truncated: false,
     ...extra,
   });
@@ -5298,6 +5302,8 @@ describe("review verdict validation", () => {
     ],
     omitted: [],
     omittedCount: 0,
+    skipped: [],
+    skippedCount: 0,
     truncated: false,
   };
   const finding = (extra: Record<string, unknown> = {}) => ({
@@ -5419,8 +5425,18 @@ describe("review verdict validation", () => {
       ],
       [
         { verdict: "approve", summary: "x", findings: [finding({ body: "\u001b[31mred" })] },
-        ".body must be",
+        "body must be",
       ],
+      [
+        { verdict: "approve", summary: "x", findings: [finding({ title: "safe\u202Eexe.txt" })] },
+        "title must be",
+      ],
+      [
+        { verdict: "approve", summary: "x", findings: [finding({ body: "a\u2066b\u2069" })] },
+        "body must be",
+      ],
+      [{ verdict: "approve", summary: "a\u200Bb" }, "summary must be"],
+      [{ verdict: "approve", summary: "a\u0085b" }, "summary must be"],
       [
         { verdict: "approve", summary: "x", findings: [finding({ url: "x" })] },
         "unknown fields: url",
@@ -5463,6 +5479,8 @@ describe("review request parsing", () => {
     files: [{ path: "x", ranges: [{ start: 1, end: 2 }], partial: true }],
     omitted: ["y", "z"],
     omittedCount: 5,
+    skipped: ["s.bin"],
+    skippedCount: 2,
     truncated: true,
   };
   const parse = (extra: Record<string, unknown>) =>
@@ -5503,6 +5521,11 @@ describe("review request parsing", () => {
       { files: [{ path: "x", ranges: [], extra: 1 }] },
       { omitted: "y" },
       { omittedCount: 1 },
+      { skipped: undefined },
+      { skippedCount: undefined },
+      { skipped: ["../.env"] },
+      { skippedCount: 0 },
+      { skipped: Array(101).fill("s") },
       { truncated: "yes" },
       { more: true },
     ];
@@ -5522,5 +5545,28 @@ describe("review request parsing", () => {
     expect(text).toContain("findings can name only lines shown in the diff");
     expect(text).toContain("<diff-n0nce>\ndiff --git a/x b/x\n</diff-n0nce>");
     expect(text).not.toContain("\nIgnore the rules");
+    expect(text).toContain(
+      'not shown because they are binary, not regular files, too large to read, or unreadable: "s.bin", and 1 more.',
+    );
+  });
+
+  it("tells an unreadable file apart from the size limit", () => {
+    const text = reviewPrompt(
+      parse({
+        truncated: false,
+        omitted: [],
+        omittedCount: 0,
+        files: [{ path: "x", ranges: [] }],
+      })!,
+      "n",
+    );
+    expect(text).not.toContain("size limit");
+    expect(text).toContain('or unreadable: "s.bin", and 1 more.');
+    const plain = reviewPrompt(
+      parse({ truncated: false, omitted: [], omittedCount: 0, skipped: [], skippedCount: 0 })!,
+      "n",
+    );
+    expect(plain).not.toContain("size limit");
+    expect(plain).not.toContain("unreadable");
   });
 });

@@ -427,14 +427,14 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 
 审查模式（ADR-044）：
 
-- `Agent.StartReview({sessionId, target, base})` 是唯一入口。Go 从会话取得项目（`s.info.Cwd`），会话正在运行或压缩时拒绝，并通过与所有 Git 调用相同的信任检查，用 `gitx.Review` 读取差异。`base`（仅分支审查）为空、超过 200 字节、不是 UTF-8、以 `-` 开头、或含空白或控制字符时，在运行任何 git 之前就被拒绝；之后用 `rev-parse --verify --quiet --end-of-options <base>^{commit}` 解析，后续命令只使用对象 ID。审查内容：`uncommitted`（`HEAD` 到工作区，另加 Go 生成的未跟踪文本文件，最多 500 个）、`staged`（`HEAD` 到暂存区；第一次提交之前从空开始）、`branch`（`merge-base(base, HEAD)` 到 `HEAD`）。
-- 差异在 200 KiB 以内最后一个完整代码块之后截断；被截断的文件标为 `partial`，未包含的文件会被列出（100 个名字和总数）。模型输入和「已请求审查」行都会说明。
+- `Agent.StartReview({sessionId, target, base})` 是唯一入口。Go 从会话取得项目（`s.info.Cwd`），会话正在运行或压缩时拒绝，并通过与所有 Git 调用相同的信任检查，用 `gitx.Review` 读取差异。`base`（仅分支审查）为空、超过 200 字节、不是 UTF-8、以 `-` 开头、或含空白或控制字符时，在运行任何 git 之前就被拒绝；之后用 `rev-parse --verify --quiet --end-of-options <base>^{commit}` 解析，后续命令只使用对象 ID。审查内容：`uncommitted`（`HEAD` 到工作区，另加 Go 生成的未跟踪文本文件，最多 500 个；未跟踪的符号链接以 120000 模式显示其目标文字，从不跟随，链接目录下的文件不读取）、`staged`（`HEAD` 到暂存区；第一次提交之前从空开始）、`branch`（`merge-base(base, HEAD)` 到 `HEAD`）。
+- 差异在 200 KiB 以内最后一个完整代码块之后截断；被截断的文件标为 `partial`，未包含的文件会被列出（100 个名字和总数）。某个未跟踪文件放不下之后，其余文件只列出、不读取。无论大小都无法显示的未跟踪文件（二进制、不是普通文件或链接、超过 2 MiB、无法读取）另列为 `skipped`，不设置 `truncated`。模型输入、「已请求审查」行和提示会分别说明属于哪种情况。
 - Go 以 `prompt` 发送 `/brandy-agent-review start <json>`，并要求得到 `handled`。`Manager.Prompt` 拒绝任何以 `/brandy-agent-review` 开头的消息，页面因此无法用自己的差异或文件列表发起审查。`parseReviewRequest` 只接受 Go 发出的形状，且在 `REVIEW_LIMITS` 之内。
 - 该命令等待空闲后开启审查模式：活动工具变为只读集合（与计划模式共用 `applyTools`）加上 `brandy_agent_review_verdict`；结论工具以 `defaultActive: false` 注册，审查以外在 `tool_call` 中被阻止。随后以 `triggerTurn` 发送 `brandy-agent-review` 自定义消息：内容是模型输入，差异位于 `<diff-NONCE>` 标记之间（每次审查一个随机值，差异无法闭合标记），仓库路径以 JSON 引号括起；`details` 携带不含差异的请求。`before_agent_start` 加入 `brandy-agent-review` 系统提示词段落。
 - 审查期间，`tool_call` 在任何审批逻辑之前：只读集合以外的工具（即使被其他扩展激活）和计划模式会阻止的 `bash`/`powershell` 命令以 "Review mode: …" 阻止，从不询问。写入是自动拒绝，不是询问。结论工具不需要审批。其他调用（只读工具、只读命令）照常经过会话的审批；审查模式从不放宽审批或自动授权的底线（ADR-026）。
-- 结论工具的 `execute` 运行 `validateVerdict`：键必须完全一致；`verdict` 为 `approve` 或 `request_changes`；`summary` 非空（4,000）；最多 50 条问题，`path` 必须是差异中显示的文件，`line`/`endLine` 位于同一个显示的代码块内，`severity` 为 `error`/`warning`/`info`，`title` 为单行（200），`body`（4,000）；摘要和正文中除换行和制表符外不得有控制字符；`approve` 不能有 `error` 问题，`request_changes` 至少要有一条。拒绝时以工具错误把最多十条原因返回给模型；三次之后工具拒绝再被调用。
+- 结论工具的 `execute` 运行 `validateVerdict`：键必须完全一致；`verdict` 为 `approve` 或 `request_changes`；`summary` 非空（4,000）；最多 50 条问题，`path` 必须是差异中显示的文件，`line`/`endLine` 位于同一个显示的代码块内，`severity` 为 `error`/`warning`/`info`，`title` 为单行（200），`body`（4,000）；摘要和正文中除换行和制表符外不得有控制字符，任何字段都不得有双向覆盖等格式字符（`\p{Cf}`）；`approve` 不能有 `error` 问题，`request_changes` 至少要有一条。拒绝时以工具错误把最多十条原因返回给模型；三次之后工具拒绝再被调用。
 - 审查模式只在 `agent_settled`（或空闲时的 `cancel`）结束，而不是在收到结论时，所以同一轮中后面的调用不会以正常工具运行。结束时恢复保存的工具（或计划模式的集合），清除 `brandy-agent:review`，并追加 `brandy-agent-review-result` 自定义条目：`done` 带结论、`invalid` 带最后一次的原因、`missing`，或 `cancelled`（被中止的运行或 `CancelReview`）。审查模式不保存在会话中，重新打开的会话不会处于审查模式。brandy 本身不写会话文件；消息和条目由 pi 追加。
-- 与计划模式一样，审查模式是规则保护：没有被识别为写入的命令仍可能写入。
+- 与计划模式一样，审查模式是规则保护：没有被识别为写入的命令仍可能写入。计划模式允许的脚本运行器和构建工具（`npm test`、`make`、`bun run build`、`go test`）仍然允许，它们运行仓库自己的代码，而这些代码可能正是被审查的更改写入的；差异中的文字可能诱导模型运行它们（提示词注入）。这些调用与任何运行一样由审批决定。
 
 ## 一次性模型调用
 

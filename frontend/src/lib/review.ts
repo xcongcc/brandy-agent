@@ -24,6 +24,8 @@ export type ReviewRequestView = {
   files: number;
   partial: number;
   omittedCount: number;
+  /** Untracked files not shown because they are binary, special, or unreadable. */
+  skippedCount: number;
   truncated: boolean;
 };
 
@@ -72,6 +74,7 @@ export function reviewRequestOf(details: unknown): ReviewRequestView | null {
     files: files.length,
     partial: files.filter((file) => record(file)?.partial === true).length,
     omittedCount: count(d.omittedCount),
+    skippedCount: count(d.skippedCount),
     truncated: d.truncated === true,
   };
 }

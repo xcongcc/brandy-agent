@@ -88,11 +88,12 @@ During the review:
 - pi can read files and run read-only commands. Edits, file writes, and commands that change files or the repository are blocked without asking. Read-only commands still follow your [approval mode](/guide/approvals), so a command that reads outside the project can still ask.
 - The chat shows a "Review requested" row naming what is reviewed, not the diff pi received.
 - A diff larger than 200 KB is cut short. The row says how many files were left out, and pi is told that the review covers part of the change.
+- Untracked files that cannot be shown, such as binary files, are named to pi and counted in the row; they do not mean the diff was cut. An untracked symbolic link is shown as the path it points to; brandy does not read the file behind it.
 - To stop a running review, stop the run as usual. A review that has not started running can be ended with Cancel review below the Changes list.
 
 When pi finishes, brandy checks the verdict before showing it: every finding must name a file and lines shown in the reviewed diff, and Approved cannot carry a finding marked Must fix. pi gets the reasons and up to three attempts. A verdict that still does not match is not shown as a result; the chat says so and lists the reasons.
 
-The review is a guardrail like plan mode, not a sandbox: a command that is not recognised as writing can still change files. The review result is advice; brandy does not apply its findings.
+The review is a guardrail like plan mode, not a sandbox: a command that is not recognised as writing can still change files. Commands that run the project's own code, such as `npm test`, `make`, or `bun run build`, are still allowed. They run whatever the reviewed change put in the project, and text in the changes can try to talk pi into running them, so review changes you do not trust with your approval mode on Default, and read what each command does before you allow it. The review result is advice; brandy does not apply its findings.
 
 ### Revert a file
 

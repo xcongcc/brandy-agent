@@ -61,6 +61,16 @@ export function ReviewRequestRow({
               )}
         </p>
       ) : null}
+      {review.skippedCount > 0 ? (
+        <p className="mt-1 text-center text-micro text-subtle">
+          {review.skippedCount === 1
+            ? t("1 untracked file is not shown: it is binary, not a regular file, or unreadable.")
+            : t(
+                "{count} untracked files are not shown: they are binary, not regular files, or unreadable.",
+                { count: review.skippedCount },
+              )}
+        </p>
+      ) : null}
     </div>
   );
 }

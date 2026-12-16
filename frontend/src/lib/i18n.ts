@@ -262,6 +262,10 @@ export const zh = {
     "差异过大：另有 {count} 个文件未包含，并已告知 pi 本次审查只覆盖部分更改。",
   "The diff was too large and was cut short; pi was told the review covers part of the change.":
     "差异过大，已被截短；并已告知 pi 本次审查只覆盖部分更改。",
+  "1 untracked file is not shown: it is binary, not a regular file, or unreadable.":
+    "有 1 个未跟踪文件未显示：它是二进制文件、不是普通文件，或无法读取。",
+  "{count} untracked files are not shown: they are binary, not regular files, or unreadable.":
+    "有 {count} 个未跟踪文件未显示：它们是二进制文件、不是普通文件，或无法读取。",
   "pi's verdict did not match the reviewed changes, so brandy did not accept it.":
     "pi 给出的结论与所审查的更改不符，brandy 未予采纳。",
   "The review ended without a verdict.": "审查结束，但没有给出结论。",

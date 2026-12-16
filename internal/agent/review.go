@@ -29,6 +29,7 @@ type ReviewStarted struct {
 	ID           string `json:"id"`
 	Files        int    `json:"files"`
 	OmittedCount int    `json:"omittedCount"`
+	SkippedCount int    `json:"skippedCount"`
 	Truncated    bool   `json:"truncated"`
 }
 
@@ -89,6 +90,7 @@ func (m *Manager) StartReview(ctx context.Context, req ReviewRequest) (ReviewSta
 		ID:           payload.ID,
 		Files:        len(diff.Files),
 		OmittedCount: diff.OmittedCount,
+		SkippedCount: diff.SkippedCount,
 		Truncated:    diff.Truncated,
 	}, nil
 }

@@ -20,6 +20,8 @@ describe("review rows", () => {
         ],
         omitted: ["c.ts"],
         omittedCount: 4,
+        skipped: ["logo.bin"],
+        skippedCount: 2,
         truncated: true,
         bytes: 1234,
       }),
@@ -31,6 +33,7 @@ describe("review rows", () => {
       files: 2,
       partial: 1,
       omittedCount: 4,
+      skippedCount: 2,
       truncated: true,
     });
     for (const bad of [
@@ -121,6 +124,7 @@ describe("review rows", () => {
       files: 1,
       partial: 0,
       omittedCount: 0,
+      skippedCount: 0,
       truncated: false,
     };
     expect(items).toEqual([

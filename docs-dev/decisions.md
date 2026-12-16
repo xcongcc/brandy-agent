@@ -2396,6 +2396,15 @@ and a verdict is shown only after the bridge checks it against that diff.
 **Consequences.** A review cannot write through recognised tools and
 commands, but it is a rule guard like plan mode, not a sandbox: an
 interpreter or a command not recognised as writing can still change files.
+Script runners and build tools that plan mode allows (`npm test`, `make`,
+`bun run build`, `go test`) stay allowed, and they run the repository's own
+code, which may be the change under review; text in the diff can try to make
+the model run them (prompt injection), and only the session's approvals stand
+in the way. Untracked symbolic links are shown as their target text and never
+followed, so a link to an ignored or Git-internal file does not put its
+content in the review; untracked files that cannot be shown are listed apart
+from files the size limit left out. Verdict text may not hold control or
+format characters (bidi overrides).
 Findings outside the shown lines (for example in a file the cut left out)
 cannot be reported as findings; the model is told to put them in the
 summary. A review whose run never starts (no model, a provider error before
