@@ -10,13 +10,17 @@ export function pruneSelection(
 
 /**
  * The chat to show for a workspace: the active chat when it already belongs
- * to that workspace, otherwise its first open chat, or null for a blank chat.
+ * to that workspace, otherwise its first open chat whose pi has started, or
+ * null for a blank chat. A dormant chat starts only when it is opened itself.
  */
 export function workspaceChatKey(
-  sessions: Record<string, { key: string; cwd: string }>,
+  sessions: Record<string, { key: string; cwd: string; status?: string }>,
   activeKey: string | null,
   path: string,
 ): string | null {
   if (activeKey && sessions[activeKey]?.cwd === path) return activeKey;
-  return Object.values(sessions).find((session) => session.cwd === path)?.key ?? null;
+  return (
+    Object.values(sessions).find((session) => session.cwd === path && session.status !== "dormant")
+      ?.key ?? null
+  );
 }

@@ -43,7 +43,11 @@ import { useCommandWiring } from "./use-command-wiring";
 import { useProjectTrust } from "./use-project-trust";
 import { useRunNotifications, useSessionActions } from "./use-session-actions";
 import { useSessionFocus } from "./use-session-focus";
-import { useRestoreLastSession, useSessionDeepLink } from "./use-session-restore";
+import {
+  readSessionDeepLink,
+  useRestoreOpenSessions,
+  useSessionDeepLink,
+} from "./use-session-restore";
 
 /**
  * The window: it wires startup (`use-app-boot`), project trust, the panels,
@@ -52,6 +56,7 @@ import { useRestoreLastSession, useSessionDeepLink } from "./use-session-restore
  */
 export function App() {
   const [selected, setSelected] = useState<Workspace | null>(null);
+  const [deepLink] = useState(readSessionDeepLink);
   // The new-chat draft and mode live in the store so a remount keeps them.
   const blankDraft = useChat((s) => s.blankDraft);
   const setBlankDraft = useChat((s) => s.setBlankDraft);
@@ -138,7 +143,7 @@ export function App() {
   const reading = useSyncExternalStore(readAloud.subscribe, readAloud.snapshot);
 
   usePiConfigReview(boot, selected?.path, dialogs.openPiConfig);
-  useSessionDeepLink(boot, setSelected);
+  useSessionDeepLink(boot, setSelected, deepLink);
   useRunNotifications(sessions, Boolean(boot?.settings.notifications));
   useExternalLinks();
 
@@ -173,7 +178,13 @@ export function App() {
     refreshCompanions,
     beginSessionFocus,
   });
-  useRestoreLastSession(boot, setSelected, trust.ensureTrust, refreshProjectSessions);
+  useRestoreOpenSessions(
+    boot,
+    setSelected,
+    trust.ensureTrust,
+    refreshProjectSessions,
+    Boolean(deepLink.session),
+  );
 
   const { actions, findSignal, replyJump } = useCommandWiring({
     boot,
@@ -324,7 +335,7 @@ export function App() {
             onDeleteSessions={(paths) => setDeleteTargets(paths)}
             onSelectOpen={(key) => {
               closeSidebarIfOverlay(true);
-              session.selectOpenSession(key);
+              void session.selectOpenSession(key);
             }}
           />
         </SidebarShell>
