@@ -19,17 +19,20 @@ function panelStart(root: HTMLElement, current: string): HTMLElement | null {
 
 /**
  * The open sidebar: the scrim that hides it at layout stage 2, where it covers
- * the transcript and takes focus, and its error boundary.
+ * the transcript and takes focus, its error boundary, and, while it docks,
+ * its resize handle.
  */
 export function SidebarShell({
   layoutStage,
   onLeave,
   onClose,
+  resizer,
   children,
 }: {
   layoutStage: number | null;
   onLeave: () => void;
   onClose: () => void;
+  resizer?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -63,6 +66,7 @@ export function SidebarShell({
           {children}
         </ErrorBoundary>
       </div>
+      {resizer}
     </FocusReturn>
   );
 }
@@ -70,17 +74,19 @@ export function SidebarShell({
 /**
  * The open changes panel: from layout stage 1 it covers the transcript, takes
  * focus on its selected tab, and has a scrim; leaving it returns focus to its
- * top-bar toggle.
+ * top-bar toggle. While it docks it has a resize handle.
  */
 export function ChangesShell({
   layoutStage,
   resetKeys,
   onClose,
+  resizer,
   children,
 }: {
   layoutStage: number | null;
   resetKeys: unknown[];
   onClose: () => void;
+  resizer?: ReactNode;
   children: ReactNode;
 }) {
   const overlay = layoutStage !== null && layoutStage >= 1;
@@ -102,7 +108,9 @@ export function ChangesShell({
             onClick={onClose}
           />
         </FocusReturn>
-      ) : null}
+      ) : (
+        resizer
+      )}
       <div className="right-shell">
         <ErrorBoundary
           region="right-panel"

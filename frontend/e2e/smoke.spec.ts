@@ -1271,3 +1271,81 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await runRow("Find in chat…");
   await expect(page.getByRole("textbox", { name: "Find in chat" })).toBeFocused();
 });
+
+test("resizes the docked panels by keyboard and pointer within the docking limits", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  const root = page.locator("[data-layout-stage]");
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  const sidebarHandle = page.getByRole("separator", { name: "Resize sidebar" });
+  const width = (panel: Locator) => panel.evaluate((el) => el.getBoundingClientRect().width);
+  await expect(sidebarHandle).toHaveAttribute("aria-valuenow", "280");
+  expect(await width(sidebar)).toBe(280);
+
+  // Keyboard: a step, the widest width, and the default.
+  await sidebarHandle.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(sidebarHandle).toHaveAttribute("aria-valuenow", "296");
+  expect(await width(sidebar)).toBe(296);
+  await page.keyboard.press("End");
+  await expect(sidebarHandle).toHaveAttribute("aria-valuenow", "440");
+  await expect(sidebarHandle).toHaveAttribute("aria-valuemax", "440");
+
+  // With both panels docked, the right panel can grow only while the transcript keeps 460 px.
+  await page.keyboard.press("Control+Shift+G");
+  const right = page.getByRole("complementary", { name: "Changes panel" });
+  const rightHandle = page.getByRole("separator", { name: "Resize right panel" });
+  await expect(rightHandle).toBeVisible();
+  await expect(root).toHaveAttribute("data-layout-stage", "0");
+  await rightHandle.focus();
+  await page.keyboard.press("End");
+  // 1400 - 440 - 460 - 1.
+  await expect(rightHandle).toHaveAttribute("aria-valuenow", "499");
+  await expect(root).toHaveAttribute("data-layout-stage", "0");
+  await page.keyboard.press("Enter");
+  await expect(rightHandle).toHaveAttribute("aria-valuenow", "360");
+
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="separator"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map(
+    (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+  );
+  expect(report, report.join("\n")).toEqual([]);
+
+  // Pointer: dragging the right panel's edge to the left widens it.
+  const box = (await rightHandle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(rightHandle).toHaveAttribute("aria-valuenow", "400");
+  expect(await width(right)).toBe(400);
+
+  // Narrowing the window past the wider sidebar's switch (440 + 620) overlays the panels.
+  await page.setViewportSize({ width: 1060, height: 860 });
+  await expect(root).toHaveAttribute("data-layout-stage", "2");
+  await expect(page.getByRole("separator")).toHaveCount(0);
+});
+
+test("drags a panel edge in CSS px at a large interface size", async ({ page }) => {
+  // UI 21 zooms by 1.5: the 1500 px window is a 1000 CSS px root.
+  await page.setViewportSize({ width: 1500, height: 860 });
+  await page.goto(`${start}&ui=21`);
+  await expect(composer(page)).toBeVisible();
+  const handle = page.getByRole("separator", { name: "Resize sidebar" });
+  await expect(handle).toHaveAttribute("aria-valuenow", "280");
+  // 1000 - 620 - 1 keeps the sidebar docked.
+  await expect(handle).toHaveAttribute("aria-valuemax", "379");
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  // 60 window px are 40 CSS px.
+  await expect(handle).toHaveAttribute("aria-valuenow", "320");
+});

@@ -20,6 +20,7 @@ import { cn } from "../lib/cn";
 import { canStage, stageState } from "../lib/git-changes";
 import { t } from "../lib/i18n";
 import { pathName } from "../lib/paths";
+import { RIGHT_PANEL_ID } from "../lib/panel-widths";
 import { extractSubagents, type SubagentRun } from "../lib/subagents";
 import { extractTodos, type TodoItem } from "../lib/todos";
 import { toast } from "../lib/toast";
@@ -251,7 +252,7 @@ function ProjectPanel({
     <Tabs
       value={tab}
       onValueChange={(next) => setTab(next as Tab)}
-      render={<aside aria-label={t("Changes panel")} />}
+      render={<aside id={RIGHT_PANEL_ID} aria-label={t("Changes panel")} />}
       className="flex w-[var(--right-width)] shrink-0 flex-col border-l border-border bg-surface/50"
     >
       <div className="flex h-[52px] min-w-0 shrink-0 items-center gap-1 border-b border-border/70 px-2">

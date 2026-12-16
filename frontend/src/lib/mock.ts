@@ -59,6 +59,8 @@ let settings: Settings = {
   codeFontSize: 13,
   uiFontSize: 14,
   sendOnEnter: true,
+  sidebarWidth: 280,
+  rightWidth: 360,
   language: "system",
   speech: { enabled: false, speed: 1 },
 };
@@ -88,6 +90,8 @@ export function setMockPreferences(p: Preferences): void {
   if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
   if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;
   if (typeof p.sendOnEnter === "boolean") settings.sendOnEnter = p.sendOnEnter;
+  if (typeof p.sidebarWidth === "number") settings.sidebarWidth = p.sidebarWidth;
+  if (typeof p.rightWidth === "number") settings.rightWidth = p.rightWidth;
   const policy = permissionModeOf(p.policy);
   if (policy) settings.permissions.policy = policy;
   if (typeof p.guardDisabled === "boolean") settings.permissions.disabled = p.guardDisabled;

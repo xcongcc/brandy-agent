@@ -16,6 +16,7 @@ import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode
 import { cn } from "../lib/cn";
 import { relativeTime } from "../lib/format";
 import { pathName, workspaceAt } from "../lib/paths";
+import { SIDEBAR_ID } from "../lib/panel-widths";
 import { pruneSelection } from "../lib/session-selection";
 import { t } from "../lib/i18n";
 import { oneLineTitle, sessionTitle, summaryTitle } from "../lib/session-title";
@@ -348,6 +349,7 @@ export function Sidebar({
 
   return (
     <aside
+      id={SIDEBAR_ID}
       aria-label={t("Sidebar")}
       className="drag flex w-[var(--sidebar-width)] shrink-0 flex-col border-r border-border bg-surface/60"
     >

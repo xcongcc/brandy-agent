@@ -22,6 +22,7 @@
 
 :root {
   color-scheme: light dark;
+  /* Defaults; the App root sets the saved widths (lib/panel-widths.ts). */
   --sidebar-width: 280px;
   --right-width: 360px;
   /* Terminal stays dark in every mode so ANSI colors keep their intended contrast. */
@@ -392,7 +393,8 @@
     inset: 0 0 0 auto;
     z-index: 30;
     display: block;
-    width: min(380px, calc(100% - 64px));
+    /* At least 380 px, wider when the docked width is wider. */
+    width: min(max(380px, var(--right-width)), calc(100% - 64px));
     background: var(--surface);
     box-shadow: var(--shadow-dialog);
   }

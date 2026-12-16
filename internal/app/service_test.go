@@ -267,6 +267,36 @@ func TestSetPreferencesCompactAt(t *testing.T) {
 	}
 }
 
+func TestSetPreferencesPanelWidths(t *testing.T) {
+	s, store, _ := newLanguageTestService(t, nil)
+	px := func(v int) *int { return &v }
+	if got := store.Snapshot(); got.SidebarWidth != 280 || got.RightWidth != 360 {
+		t.Fatalf("widths default to %d, %d, want 280, 360", got.SidebarWidth, got.RightWidth)
+	}
+	if err := s.SetPreferences(Preferences{SidebarWidth: px(320)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPreferences(Preferences{RightWidth: px(480)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Snapshot(); got.SidebarWidth != 320 || got.RightWidth != 480 {
+		t.Fatalf("widths = %d, %d, want 320, 480", got.SidebarWidth, got.RightWidth)
+	}
+	for _, bad := range []int{0, 219, 441} {
+		if err := s.SetPreferences(Preferences{SidebarWidth: px(bad)}); err == nil {
+			t.Fatalf("sidebar width %d was accepted", bad)
+		}
+	}
+	for _, bad := range []int{0, 279, 641} {
+		if err := s.SetPreferences(Preferences{RightWidth: px(bad)}); err == nil {
+			t.Fatalf("right width %d was accepted", bad)
+		}
+	}
+	if got := store.Snapshot(); got.SidebarWidth != 320 || got.RightWidth != 480 {
+		t.Fatalf("a refused width changed the widths to %d, %d", got.SidebarWidth, got.RightWidth)
+	}
+}
+
 func newLanguageTestService(t *testing.T, preferred []string) (*Service, *settings.Store, *[]string) {
 	t.Helper()
 	dir := t.TempDir()

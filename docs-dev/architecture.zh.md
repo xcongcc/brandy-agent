@@ -212,10 +212,10 @@ pi 的文本和工具调用参数按 token 发送。直接转发会造成大量 
 
 | 模块 | 负责 |
 | --- | --- |
-| `use-app-boot.ts` | 启动：`load()` 读取启动数据，并在用它首次渲染之前应用平台、尺寸和语言；pi 状态事件；设置文件提示；主题和配色及其乐观保存；每个应用会话一次的 pi 配置检查；在页面外打开的链接点击。 |
+| `use-app-boot.ts` | 启动：`load()` 读取启动数据，并在用它首次渲染之前应用平台、尺寸和语言；pi 状态事件；设置文件提示；主题、配色和面板宽度及其乐观保存；每个应用会话一次的 pi 配置检查；在页面外打开的链接点击。 |
 | `use-session-restore.ts` | 重新打开上次显示的会话，以及开发用深链接（`?session=`、`?prompt=`）。 |
 | `use-project-trust.ts` | 信任决定及其对话框：会话启动前的 `ensureTrust`、「检查信任」触发的 `requestTrust`，以及让更改面板和工作树对话框重新读取信任的修订号。 |
-| `use-app-panels.ts`、`PanelShells.tsx` | 侧边栏和更改面板的布局（`lib/panel-layout.ts`）、遮罩、错误边界，以及关闭时焦点去向。 |
+| `use-app-panels.ts`、`PanelShells.tsx` | 侧边栏和更改面板的布局（`lib/panel-layout.ts`，按 `lib/panel-widths.ts` 中保存的宽度）、遮罩、错误边界、调整宽度的手柄（`components/PanelResizer.tsx`），以及关闭时焦点去向。 |
 | `use-session-actions.ts` | 会话编排：选择项目，新建、打开对话并发送消息，以及对当前对话的各项操作（每项都报告结果）；运行结束通知；把会话文件移到废纸篓。 |
 | `use-app-dialogs.ts`、`AppDialogs.tsx` | 哪个对话框打开、它持有什么（压缩或精简对话框所属的对话、待删除目标、计划审阅草稿），以及这些对话框本身。 |
 | `commands.ts`、`use-command-wiring.ts` | 命令表（ADR-041）及其与原生菜单事件、窗口按键（含 Esc）和命令面板行的连接；查找和回复跳转信号。 |
