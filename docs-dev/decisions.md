@@ -2419,3 +2419,42 @@ end review mode when the verdict arrives (later calls in the same turn would
 run with the normal tools); parse the verdict from the reply text (fragile,
 and a reply can quote a verdict from the diff); a separate pi process for
 reviews (doubles the startup cost and loses the chat's context).
+
+## ADR-045 — Panel widths move the docking switches; resizing never overlays
+
+**Context.** The sidebar (280 px) and the right panel (360 px) had fixed
+widths, and docking switched at fixed App root widths, 900 and 1100 px, which
+kept more than 620 px for the transcript beside the sidebar alone and more
+than 460 px with both docked (#45). Making the panels resizable (#32) breaks
+those minimums at fixed switches: a 400 px sidebar at a 901 px root would
+leave 501 px. The interface size zooms the page, so the switches and widths
+must be compared in zoomed CSS px (P-076).
+
+**Decision.** Keep the transcript minimums and derive the switches from the
+widths (`panelFit` in `lib/panel-widths.ts`): the sidebar docks above its
+width + 620 px, the right panel docks beside it above both widths + 460 px,
+and with the sidebar closed by the user the right panel docks above its width
++ 460 px while the sidebar would still dock. At the default widths this is the
+900 and 1100 px layout unchanged. The resize handle limits a panel to the
+widest width that keeps the open docked panels docked at the current root
+width (`panelWidthLimit`), so a drag or a key never switches the layout; only
+Enter or a double-click to the default may. Widths are CSS px before the zoom,
+saved in brandy's `settings.json` (`sidebarWidth`, `rightWidth`) like the
+other interface preferences, within 220–440 px and 280–640 px; out-of-range
+or missing values load the default, so no schema version bump is needed.
+While the edge moves only the root's CSS variable changes; React state, the
+docking check, and the save follow when the drag ends or the keys pause.
+
+**Consequences.** A wider panel overlays at a wider window: with a 440 px
+sidebar it overlays at a 1060 px root instead of 900 px. The handle's
+`aria-valuemax` depends on the window and the other panel, which the
+separator pattern allows. Pointer deltas are divided by window width / root
+width, which assumes pointer coordinates are unzoomed in both engines; this
+was checked in Chrome only.
+
+**Alternatives.** Fixed switches with each docked panel shrunk to the room
+left (a panel would not keep the width the user chose, and the App would
+re-render on every window resize to compute it); fixed switches and ranges
+small enough to keep the minimums (none: the defaults already sit exactly at
+the minimums); width as a share of the window (a zoom change would resize the
+panels).

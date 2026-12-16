@@ -19,6 +19,17 @@ Press `⌘B` (`Ctrl+B` on Windows and Linux) to show or hide the sidebar.
 
 On launch, the sidebar is shown when the window is wide enough for it at the current interface size; otherwise it is hidden. In a narrow window or at a large interface size, the sidebar and the right panel open over the transcript; click outside them to close them.
 
+### Panel widths
+
+Drag the inner edge of the sidebar or the right panel to change its width. The sidebar can be 220 to 440 px wide (280 by default) and the right panel 280 to 640 px (360 by default), in interface px, which the interface size scales. With the keyboard, press Tab until the edge (Resize sidebar or Resize right panel) has focus, then:
+
+- Left and Right move the edge.
+- Home and End make the panel as narrow or as wide as it can be.
+- Enter restores the default width. A double-click on the edge does the same.
+- Escape while dragging puts the edge back.
+
+A panel can be widened only as far as the window keeps room for the transcript beside it, so dragging or the arrow keys never make a panel cover the transcript; restoring the default width can, when the default is wider and the window is narrow. A wider panel needs a wider window to stay beside the transcript: if you make the window narrower later, a wide panel opens over the transcript sooner. The widths are saved in `settings.json` and remain after a restart. A panel that opens over the transcript has no resize edge.
+
 ## Top bar
 
 The top bar shows the current location and state.

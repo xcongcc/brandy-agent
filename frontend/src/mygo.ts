@@ -506,6 +506,8 @@ export interface Preferences {
   codeFontSize?: number;
   uiFontSize?: number;
   sendOnEnter?: boolean;
+  sidebarWidth?: number;
+  rightWidth?: number;
   language?: string;
   policy?: string;
   guardDisabled?: boolean;
@@ -757,6 +759,8 @@ export interface Settings {
   codeFontSize: number;
   uiFontSize: number;
   sendOnEnter: boolean;
+  sidebarWidth: number;
+  rightWidth: number;
   language: Language;
   piConfigHash?: string;
   speech: Speech;
