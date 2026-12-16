@@ -148,6 +148,15 @@ export function SessionTranscript({
     rangeExtractor,
     paddingStart: canLoadEarlier ? PADDING_START + LOAD_EARLIER_HEIGHT : PADDING_START,
     paddingEnd: 40,
+    // When the row count or the first or last row changes (an earlier page,
+    // a new turn, a fold), the row at the top of the view keeps its offset
+    // (#322, P-111). The virtualizer moves its own offset before it picks the
+    // rows to render, so a new row above the view that measures other than
+    // the estimate moves the offset with it. The negative threshold turns off
+    // its pinning to the end on resize: `bindTranscriptViewport` follows the
+    // latest output with its glide (#301).
+    anchorTo: "end",
+    scrollEndThreshold: -1,
     // A scroll event, not polling: the window reaching the first row loads
     // the earlier page.
     onChange(instance) {
@@ -261,23 +270,19 @@ export function SessionTranscript({
     viewportBinding.current?.remeasure();
   }, [uiFontSize]);
 
-  // An earlier page prepends rows, and the root page removes the Load earlier
-  // row. The rows already shown keep their place on screen: every one of them
-  // moved by the same amount, so the scroll offset moves with the old first
-  // row. Sizes are cached by row id, so the
-  // old rows keep their measured heights.
+  // Prepended rows are anchored by the virtualizer (`anchorTo` above). The
+  // root page also removes the Load earlier row above the rows; when that
+  // moves the first row without adding rows before it, the offset moves with
+  // the row.
   const firstRow = useRef<{ id: string; start: number } | null>(null);
   const loadButtonFocused = useRef(false);
   const hadLoadButton = useRef(canLoadEarlier);
   useLayoutEffect(() => {
     const prev = firstRow.current;
-    if (prev) {
-      const index = items[0]?.id === prev.id ? 0 : items.findIndex((item) => item.id === prev.id);
-      const moved = index >= 0 ? virtualizer.measurementsCache[index] : undefined;
-      const viewport = scrollRef.current;
-      if (moved && viewport && moved.start !== prev.start) {
-        virtualizer.scrollToOffset(viewport.scrollTop + moved.start - prev.start);
-      }
+    const moved = items[0]?.id === prev?.id ? virtualizer.measurementsCache[0] : undefined;
+    const viewport = scrollRef.current;
+    if (prev && moved && viewport && moved.start !== prev.start) {
+      virtualizer.scrollToOffset(viewport.scrollTop + moved.start - prev.start);
     }
     const first = virtualizer.measurementsCache[0];
     firstRow.current = first && items[0] ? { id: items[0].id, start: first.start } : null;

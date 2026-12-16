@@ -1324,6 +1324,50 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "Find in chat" })).toBeFocused();
 });
 
+test("keeps the row at the top in place when earlier messages load mid-transcript", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const messages = page.getByRole("region", { name: "Messages" });
+  // The first row in view, by its text, and its offset from the top of the
+  // view, read after two frames so the rows just rendered have been measured.
+  const viewTop = () =>
+    messages.evaluate(async (el) => {
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      const top = el.getBoundingClientRect().top;
+      const [first] = [...el.querySelectorAll<HTMLElement>("[data-index]")]
+        .map((row) => ({ row, box: row.getBoundingClientRect() }))
+        .filter(({ box }) => box.bottom > top + 1)
+        .sort((a, b) => a.box.top - b.box.top);
+      return first ? `${first.row.innerText.trim()} @ ${Math.round(first.box.top - top)}` : null;
+    });
+  const height = () => messages.evaluate((el) => el.scrollHeight);
+
+  // The Load earlier action of the find bar loads a page wherever the view is.
+  await page.keyboard.press("Control+f");
+  const load = page.getByRole("button", { name: "Load earlier", exact: true });
+  const first = await height();
+  await load.click();
+  await expect.poll(height).toBeGreaterThan(first);
+
+  // Mock rows are shorter than the virtualizer's estimate: the page above is
+  // placed by estimates until its rows render (#322).
+  for (const offset of [366, 1066]) {
+    await messages.evaluate((el, top) => el.scrollTo({ top }), offset);
+    // Rows rendered by the scroll are measured, and the view keeps its row.
+    let before = await viewTop();
+    await expect.poll(async () => before === (before = await viewTop())).toBe(true);
+    expect(before).toContain("Earlier");
+    const was = await height();
+    await load.click();
+    await expect.poll(height).toBeGreaterThan(was);
+    await expect.poll(viewTop).toBe(before);
+    expect(await viewTop()).toBe(before);
+  }
+});
+
 test("resizes the docked panels by keyboard and pointer within the docking limits", async ({
   page,
 }) => {

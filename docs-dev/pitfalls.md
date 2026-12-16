@@ -1260,3 +1260,21 @@ the text change 7 times.
 Streamed text is revealed by a frame loop that renders synchronously at most
 once per frame (`lib/stream-reveal.ts`, ADR-036), so a slow render lowers
 the frame rate instead of stopping the text.
+
+### P-111 — A scroll correction after an earlier page was placed by estimates
+**Evidence.** #322: loading an earlier page from the middle of a chat moved
+the view down by one or two turns (Chrome, dev:web: from `scrollTop` 366 to
+2221, top row "Earlier answer 3.2" to "Earlier answer 3.3"). A layout effect
+moved the offset by the old first row's shift with `virtualizer.scrollToOffset`.
+By then the virtualizer had picked the rows to render at the old offset, and
+the offset it holds changes only when the scroll event reads the write back.
+Until then it skips its own correction for a row measured at other than the
+estimate, so the new rows above the view shrank from 120 px to their height
+and the content slid up under the view. The stale offset also left the window
+at the first row, which loaded the next page, and the next (all pages from
+one scroll to the top).
+**Rule.** Keep a row in place across an insert above it with the
+virtualizer's anchoring (`anchorTo: "end"`), which moves its offset before it
+picks the rows, not with a scroll write after the render. A test of it needs
+rows whose height differs from `estimateSize`; with equal sizes the estimate
+is the measurement and any correction passes.
