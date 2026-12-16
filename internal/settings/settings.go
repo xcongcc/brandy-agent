@@ -135,6 +135,11 @@ type Settings struct {
 	CodeFontSize int  `json:"codeFontSize"`
 	UIFontSize   int  `json:"uiFontSize"`
 	SendOnEnter  bool `json:"sendOnEnter"`
+	// SidebarWidth and RightWidth are the docked panel widths in CSS px,
+	// before the interface size zooms them. Files without the keys, or with
+	// a width outside its bounds, load the default.
+	SidebarWidth int `json:"sidebarWidth"`
+	RightWidth   int `json:"rightWidth"`
 	// Language is the interface language preference, not the language
 	// shown; internal/app resolves System against the operating system.
 	Language Language `json:"language"`
@@ -159,6 +164,23 @@ const (
 func ValidCompactAt(percent int) bool {
 	return percent == 0 || (percent >= CompactAtMin && percent <= CompactAtMax)
 }
+
+// Panel width bounds in CSS px. They match SIDEBAR_WIDTH_MIN/MAX and
+// RIGHT_WIDTH_MIN/MAX in frontend/src/lib/panel-widths.ts.
+const (
+	SidebarWidthMin     = 220
+	SidebarWidthMax     = 440
+	SidebarWidthDefault = 280
+	RightWidthMin       = 280
+	RightWidthMax       = 640
+	RightWidthDefault   = 360
+)
+
+// ValidSidebarWidth reports whether px can be stored as SidebarWidth.
+func ValidSidebarWidth(px int) bool { return px >= SidebarWidthMin && px <= SidebarWidthMax }
+
+// ValidRightWidth reports whether px can be stored as RightWidth.
+func ValidRightWidth(px int) bool { return px >= RightWidthMin && px <= RightWidthMax }
 
 // Speech limits. The speed bounds are the OpenAI speech API's.
 const (
@@ -250,6 +272,8 @@ func Defaults() Settings {
 		CodeFontSize:       13,
 		UIFontSize:         14,
 		SendOnEnter:        true,
+		SidebarWidth:       SidebarWidthDefault,
+		RightWidth:         RightWidthDefault,
 		Language:           LanguageSystem,
 		Speech:             Speech{Speed: SpeechSpeedDefault},
 	}
@@ -417,6 +441,12 @@ func merge(def, cfg Settings) Settings {
 	}
 	if cfg.UIFontSize < 11 || cfg.UIFontSize > 22 {
 		cfg.UIFontSize = def.UIFontSize
+	}
+	if !ValidSidebarWidth(cfg.SidebarWidth) {
+		cfg.SidebarWidth = def.SidebarWidth
+	}
+	if !ValidRightWidth(cfg.RightWidth) {
+		cfg.RightWidth = def.RightWidth
 	}
 	if !cfg.Language.Valid() {
 		cfg.Language = def.Language

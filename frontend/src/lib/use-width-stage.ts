@@ -10,8 +10,9 @@ import { useCallback, useState } from "react";
  * layout therefore reads the element's own width here instead of using a
  * breakpoint.
  *
- * - `stageOf` must be a module-level function: its identity is a ref
- *   dependency.
+ * - `stageOf` must keep its identity between renders (a module-level or
+ *   memoized function): its identity is a ref dependency, and a new one
+ *   measures again.
  * - The stage must not change the observed element's width, or the stage
  *   could oscillate. Observe an element whose width comes from its parent.
  * - `remeasureKey` re-attaches the observer when it changes. Pass the

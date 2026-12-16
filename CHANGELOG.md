@@ -34,6 +34,7 @@ The entries describe release contents, not whether installers have been publishe
 - Move between replies (#139): `⌘[` and `⌘]` (`Ctrl+[` and `Ctrl+]` on Windows and Linux), Session → Previous Reply and Next Reply, or the command palette move the view to the start of the previous or next reply. Moving up stops following a running reply; Next past the last reply returns to the latest message. Typing in the composer is not interrupted, and a screen reader announces which reply is shown.
 - Fix Find in chat… in the command palette, which closed the palette without opening the find bar.
 - Stage and commit from the Changes panel (#303): a checkbox on each file stages or unstages it, and the diff dialog stages, unstages, or discards chosen hunks (discarding asks first). The commit box below the list commits what is staged with your Git identity. brandy refuses a hunk action when the file changed after it was shown. Commits made in brandy run no Git hooks and are not signed; with `commit.gpgSign` set, brandy refuses to commit.
+- Resize the sidebar and the right panel (#32): drag the inner edge of a docked panel, or focus it and use the arrow keys, Home, End, and Enter (default width). The sidebar can be 220 to 440 px and the right panel 280 to 640 px; a panel widens only as far as it can stay beside the transcript, and a wider panel opens over the transcript at a wider window. The widths are kept after a restart.
 
 ## 0.1.0
 

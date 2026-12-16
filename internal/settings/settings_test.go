@@ -795,3 +795,36 @@ func TestCompactAtRoundTrip(t *testing.T) {
 		t.Fatalf("CompactAt after reload = %d, want 80", got)
 	}
 }
+
+func TestPanelWidthsDefaultsAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, file     string
+		sidebar, right int
+	}{
+		{"missing file", "", 280, 360},
+		{"older file without the keys", `{"version":7,"theme":"dark"}`, 280, 360},
+		{"current file without the keys", `{"version":8}`, 280, 360},
+		{"minimums", `{"version":8,"sidebarWidth":220,"rightWidth":280}`, 220, 280},
+		{"maximums", `{"version":8,"sidebarWidth":440,"rightWidth":640}`, 440, 640},
+		{"below the minimums", `{"version":8,"sidebarWidth":219,"rightWidth":279}`, 280, 360},
+		{"above the maximums", `{"version":8,"sidebarWidth":441,"rightWidth":641}`, 280, 360},
+		{"zero and negative", `{"version":8,"sidebarWidth":0,"rightWidth":-360}`, 280, 360},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := store.Snapshot()
+			if got.SidebarWidth != tc.sidebar || got.RightWidth != tc.right {
+				t.Fatalf("widths = %d, %d, want %d, %d", got.SidebarWidth, got.RightWidth, tc.sidebar, tc.right)
+			}
+		})
+	}
+}

@@ -320,6 +320,8 @@ type Preferences struct {
 	CodeFontSize  *int    `json:"codeFontSize,omitempty"`
 	UIFontSize    *int    `json:"uiFontSize,omitempty"`
 	SendOnEnter   *bool   `json:"sendOnEnter,omitempty"`
+	SidebarWidth  *int    `json:"sidebarWidth,omitempty"`
+	RightWidth    *int    `json:"rightWidth,omitempty"`
 	Language      *string `json:"language,omitempty"`
 	Policy        *string `json:"policy,omitempty"`
 	GuardDisabled *bool   `json:"guardDisabled,omitempty"`
@@ -364,6 +366,18 @@ func (s *Service) SetPreferences(p Preferences) error {
 		}
 		if p.SendOnEnter != nil {
 			c.SendOnEnter = *p.SendOnEnter
+		}
+		if p.SidebarWidth != nil {
+			if !settings.ValidSidebarWidth(*p.SidebarWidth) {
+				return fmt.Errorf("sidebarWidth must be %d to %d", settings.SidebarWidthMin, settings.SidebarWidthMax)
+			}
+			c.SidebarWidth = *p.SidebarWidth
+		}
+		if p.RightWidth != nil {
+			if !settings.ValidRightWidth(*p.RightWidth) {
+				return fmt.Errorf("rightWidth must be %d to %d", settings.RightWidthMin, settings.RightWidthMax)
+			}
+			c.RightWidth = *p.RightWidth
 		}
 		if p.Language != nil {
 			lang := settings.Language(*p.Language)

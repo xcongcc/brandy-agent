@@ -11,6 +11,13 @@ import { api, insideShell } from "../lib/api";
 import { crashCheck } from "../lib/crash-switch";
 import { setLocale, t } from "../lib/i18n";
 import { idleChoiceRevision, saveOptimisticChoice } from "../lib/optimistic-choice";
+import {
+  clampPanelWidth,
+  DEFAULT_PANEL_WIDTHS,
+  panelWidthsOf,
+  type PanelWidths,
+  type ResizablePanel,
+} from "../lib/panel-widths";
 import { setPlatform } from "../lib/platform";
 import { settingsNotices } from "../lib/settings-notices";
 import { toast } from "../lib/toast";
@@ -38,8 +45,8 @@ let piConfigChecked = false;
 /**
  * Starts the app: reads the bootstrap (again on `load()`), applies the
  * platform, sizes, and language before the first render with it, picks the
- * project to show, keeps pi's status current, and owns the theme and palette
- * with their optimistic saves.
+ * project to show, keeps pi's status current, and owns the theme, the palette,
+ * and the panel widths with their optimistic saves.
  */
 export function useAppBoot(setSelected: Dispatch<SetStateAction<Workspace | null>>) {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -49,12 +56,21 @@ export function useAppBoot(setSelected: Dispatch<SetStateAction<Workspace | null
   // The last theme and palette known to be saved; a failed save restores them.
   const savedTheme = useRef<Theme>("system");
   const savedPalette = useRef<Palette>("amber");
+  const [panelWidths, setPanelWidths] = useState<PanelWidths>(DEFAULT_PANEL_WIDTHS);
+  // The widths on screen, read by a choice made before React renders again.
+  const shownPanelWidths = useRef<PanelWidths>(DEFAULT_PANEL_WIDTHS);
+  const savedPanelWidths = useRef<PanelWidths>(DEFAULT_PANEL_WIDTHS);
+  const showPanelWidths = useCallback((next: PanelWidths) => {
+    shownPanelWidths.current = next;
+    setPanelWidths(next);
+  }, []);
 
   const loadRevision = useRef(0);
   const load = useCallback(async () => {
     const revision = ++loadRevision.current;
     const themeRevision = idleChoiceRevision(savedTheme);
     const paletteRevision = idleChoiceRevision(savedPalette);
+    const widthsRevision = idleChoiceRevision(savedPanelWidths);
     try {
       const next = await api.bootstrap();
       if (revision !== loadRevision.current) return;
@@ -73,6 +89,14 @@ export function useAppBoot(setSelected: Dispatch<SetStateAction<Workspace | null
         savedPalette.current = paletteOf(next.settings.palette);
         setColorPalette(savedPalette.current);
       }
+      if (widthsRevision !== undefined && widthsRevision === idleChoiceRevision(savedPanelWidths)) {
+        const widths = panelWidthsOf(next.settings);
+        savedPanelWidths.current = widths;
+        const shown = shownPanelWidths.current;
+        if (shown.sidebar !== widths.sidebar || shown.right !== widths.right) {
+          showPanelWidths(widths);
+        }
+      }
       setSelected((current) => {
         if (current) {
           return next.recents.find((r) => r.path === current.path) ?? current;
@@ -89,7 +113,7 @@ export function useAppBoot(setSelected: Dispatch<SetStateAction<Workspace | null
         setFatal(err instanceof Error ? err.message : String(err));
       }
     }
-  }, [setSelected]);
+  }, [setSelected, showPanelWidths]);
 
   useEffect(() => {
     void load();
@@ -166,7 +190,34 @@ export function useAppBoot(setSelected: Dispatch<SetStateAction<Workspace | null
     [],
   );
 
-  return { boot, fatal, load, theme, colorPalette, chooseTheme, choosePalette };
+  // Saves one panel's width; the other keeps what is on screen.
+  const choosePanelWidth = useCallback(
+    (panel: ResizablePanel, width: number) => {
+      const value = clampPanelWidth(panel, width);
+      if (shownPanelWidths.current[panel] === value) return Promise.resolve();
+      const next = { ...shownPanelWidths.current, [panel]: value };
+      return saveOptimisticChoice({
+        committed: savedPanelWidths,
+        next,
+        apply: (update) => showPanelWidths(update(shownPanelWidths.current)),
+        save: () =>
+          api.setPreferences(panel === "sidebar" ? { sidebarWidth: value } : { rightWidth: value }),
+      });
+    },
+    [showPanelWidths],
+  );
+
+  return {
+    boot,
+    fatal,
+    load,
+    theme,
+    colorPalette,
+    chooseTheme,
+    choosePalette,
+    panelWidths,
+    choosePanelWidth,
+  };
 }
 
 /**

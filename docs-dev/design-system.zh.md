@@ -106,7 +106,7 @@
 
 ## 响应式行为
 
-- 面板是否停靠取决于 App 根元素缩放后的 CSS px 宽度，通过 `data-layout-stage` 暴露（`lib/panel-layout.ts`）。900 px 及以下时，侧栏变为带遮罩的浮层，选择项目、会话或设置后自动关闭。1100 px 及以下时，右侧面板变为带遮罩的 sheet，但宽于 900 px 且用户主动关闭侧边栏时除外：实际布局级别为 0，右侧面板停靠。侧边栏状态转换仍依据测量所得的级别。两个浮层都相对 App 根元素定位，宽度用 `%` 而不是 `vw`。
+- 面板是否停靠取决于 App 根元素缩放后的 CSS px 宽度和面板宽度，通过 `data-layout-stage` 暴露（`lib/panel-layout.ts`、`lib/panel-widths.ts`）。根元素不宽于侧栏宽度 + 620 px（默认 900 px）时，侧栏变为带遮罩的浮层，选择项目、会话或设置后自动关闭。不宽于两个面板宽度之和 + 460 px（默认 1100 px）时，右侧面板变为带遮罩的 sheet，但用户主动关闭侧边栏、根元素仍宽于侧栏的切换点且宽于右侧面板宽度 + 460 px 时除外：实际布局级别为 0，右侧面板停靠。侧边栏状态转换仍依据测量所得的级别。两个浮层都相对 App 根元素定位，宽度用 `%` 而不是 `vw`。
 - 对话框宽度使用 `calc(100% - 48px)`，任何界面缩放下都不会超出窗口。
 - 间距（gap）使用 `styles.css` 中的 `--gap-*` 档位，单位为 CSS px，沿用 4 px 刻度；Tailwind 的 `gap-*`、`gap-x-*` 和 `gap-y-*` 先读取这些档位，找不到时才回退到基于 rem 的 `--spacing`。WKWebView 会缩放以 rem 表示的宽度、内边距和外边距，但不缩放 rem 间距，因此两个控件之间的 rem 间距始终是 6 或 8 屏幕 px，而控件本身从 22 px 放大到 44 px（[P-076](pitfalls.zh.md)，#41）。使用新的间距工具类前先在这里添加档位，也不要用 rem 写间距；`use-width-stage.test.ts` 中的测试会拒绝这两种情况。
 - 缩放界面内与尺寸相关的布局，通过 `useWidthStage`（`lib/use-width-stage.ts`）读取元素自身的 `clientWidth`：面板停靠、顶栏、输入框工具栏，以及起始卡片和 pi 配置表单的网格。界面字号会缩放页面；媒体查询不考虑这一缩放，WebKit 的容器查询按未缩放的宽度计算（[P-076](pitfalls.zh.md)）。不要使用视口断点、Tailwind 的响应式或容器变体，或带宽度条件的 `matchMedia`；`use-width-stage.test.ts` 中的测试会拒绝它们。`pointer-fine:` 和 `prefers-*` 查询描述的是设备而不是尺寸，可以使用。
