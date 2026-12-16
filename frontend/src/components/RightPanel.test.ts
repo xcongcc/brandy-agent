@@ -1137,7 +1137,10 @@ describe("review", () => {
     click(buttonByText("Review…"));
     await flush();
     expect(dialog()?.textContent).toContain("Edits and commands that change files are blocked");
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("What to review");
+    // The dialog moves focus after it opens, not in the same task.
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("What to review"),
+    );
 
     api.startReview.mockRejectedValueOnce(new Error("there are no changes to review"));
     click(start());
