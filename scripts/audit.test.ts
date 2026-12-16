@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 const scoped = "GHSA-w3gc-668g-rf8f";
 const latestScoped = "GHSA-3924-r96c-gp9w";
+const bothScoped = "GHSA-rfgr-cjwv-66j6";
 const legacy = "GHSA-m6qr-m48x-3xhh";
 const issue = "https://github.com/xcongcc/brandy-agent/issues/145";
 const minLock = "scripts/pi-contract/min/bun.lock";
@@ -34,8 +35,9 @@ function audit({
     "GHSA-cf2h-pxjq-68xw",
     "GHSA-c859-jr93-m5j4",
     "GHSA-hqmv-qgp3-jx75",
+    bothScoped,
   ),
-  latest = advisories(latestScoped),
+  latest = advisories(latestScoped, bothScoped),
   rootExit = root === "{}" ? 0 : 1,
   go = "",
   goExit = 0,
@@ -129,6 +131,8 @@ test(
     expect(status).toBe(0);
     expect(output).toContain(`::warning::acknowledged ${scoped} ${minLock} ${issue}`);
     expect(output).toContain(`::warning::acknowledged ${latestScoped} ${latestLock} ${issue}`);
+    expect(output).toContain(`::warning::acknowledged ${bothScoped} ${minLock} ${issue}`);
+    expect(output).toContain(`::warning::acknowledged ${bothScoped} ${latestLock} ${issue}`);
     expect(output.split(`::warning::acknowledged ${legacy} ${issue}`).length - 1).toBe(1);
     expect(output).toContain("== ok");
   },
