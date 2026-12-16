@@ -22,6 +22,9 @@ var boundAgentMethods = []string{
 	"DeleteMessages", "GetThinkingLevels", "GetTree", "NavigateTree", "Prompt", "RefreshModels", "RespondUI", "RestoreMessages",
 	"SetAutoCompaction", "SetModel", "SetName", "SetThinking", "SlimContext",
 	"Start",
+	// Review mode (ADR-044): the page names the session and what to review;
+	// Go takes the project from the session and reads the diff itself.
+	"StartReview", "CancelReview",
 }
 
 func TestBoundAgentSurfaceIsAllowlisted(t *testing.T) {
@@ -40,6 +43,12 @@ func TestBoundAgentSurfaceIsAllowlisted(t *testing.T) {
 	}
 	if _, ok := reflect.TypeFor[StartRequest]().FieldByName("BridgePath"); ok {
 		t.Fatal("StartRequest must not let the caller choose the extension")
+	}
+	review := reflect.TypeFor[ReviewRequest]()
+	for i := range review.NumField() {
+		if name := review.Field(i).Name; name != "SessionID" && name != "Target" && name != "Base" {
+			t.Fatalf("ReviewRequest must not let the caller supply %s", name)
+		}
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 
 	"brandy-agent/internal/bridge"
 	"brandy-agent/internal/companions"
+	"brandy-agent/internal/gitx"
 	"brandy-agent/internal/piinfo"
 	"brandy-agent/internal/sessions"
 	"brandy-agent/internal/settings"
@@ -47,6 +48,7 @@ type Manager struct {
 	guardGate   string
 	settings    *settings.Store
 	companions  *companions.Store
+	reviewGate  gitx.Gate
 	coalesce    *coalescer
 	diagnostics runtimeDiagnostics
 	// eventCounts, set only by tests, receives the bridge's per-event
@@ -862,6 +864,9 @@ func (m *Manager) refreshInfo(ctx context.Context, id string) (SessionInfo, erro
 func (m *Manager) Prompt(ctx context.Context, req PromptRequest) (PromptResult, error) {
 	if strings.TrimSpace(req.Message) == "" && len(req.Images) == 0 {
 		return PromptResult{}, errors.New("empty prompt")
+	}
+	if isReviewCommand(req.Message) {
+		return PromptResult{}, errors.New("start a review from the Changes panel")
 	}
 	command := map[string]any{"type": "prompt", "message": req.Message}
 	if len(req.Images) > 0 {

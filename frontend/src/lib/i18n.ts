@@ -249,6 +249,52 @@ export const zh = {
   "1 file staged. {shortcut} commits.": "已暂存 1 个文件。{shortcut} 提交。",
   "{count} files staged. {shortcut} commits.": "已暂存 {count} 个文件。{shortcut} 提交。",
   "Hooks and commit signing do not run.": "不运行钩子，也不签名提交。",
+  "Uncommitted changes": "未提交的更改",
+  "Staged changes": "已暂存的更改",
+  "Branch changes": "分支上的更改",
+  "{label} since {base}": "{label}（自 {base} 起）",
+  "Must fix": "必须修复",
+  "Should fix": "建议修复",
+  Note: "备注",
+  "1 file": "1 个文件",
+  "Review requested: {target} · {files}": "已请求审查：{target} · {files}",
+  "The diff was too large: {count} more files were left out, and pi was told the review covers part of the change.":
+    "差异过大：另有 {count} 个文件未包含，并已告知 pi 本次审查只覆盖部分更改。",
+  "The diff was too large and was cut short; pi was told the review covers part of the change.":
+    "差异过大，已被截短；并已告知 pi 本次审查只覆盖部分更改。",
+  "pi's verdict did not match the reviewed changes, so brandy did not accept it.":
+    "pi 给出的结论与所审查的更改不符，brandy 未予采纳。",
+  "The review ended without a verdict.": "审查结束，但没有给出结论。",
+  "The review was cancelled.": "审查已取消。",
+  "Review result": "审查结果",
+  Approved: "通过",
+  "Changes requested": "需要修改",
+  "1 finding": "1 条问题",
+  "{count} findings": "{count} 条问题",
+  Findings: "问题",
+  "Staged, unstaged, and untracked files, compared with HEAD.":
+    "已暂存、未暂存和未跟踪的文件，与 HEAD 比较。",
+  "What the next commit would record.": "下一次提交将记录的内容。",
+  "The commits on this branch since it left the base.": "此分支从基准分出后的提交。",
+  "Review changes": "审查更改",
+  "pi reviews the changes without editing anything and ends with a verdict that brandy checks against the diff.":
+    "pi 在不修改任何内容的情况下审查更改，最后给出结论，brandy 会对照差异核对该结论。",
+  "Close review dialog": "关闭审查对话框",
+  "What to review": "审查内容",
+  "Base branch or commit": "基准分支或提交",
+  "During the review pi can read files and run read-only commands, which still follow your approval mode. Edits and commands that change files are blocked without asking. A diff over 200 KB is cut short, and pi is told what was left out.":
+    "审查期间 pi 可以读取文件、运行只读命令，这些命令仍按你的审批模式处理。编辑和会更改文件的命令会被直接阻止，不会询问。超过 200 KB 的差异会被截短，并告知 pi 哪些内容未包含。",
+  "Start review": "开始审查",
+  "Open a chat in this project to review its changes.":
+    "请先在此项目中打开一个对话，再审查其更改。",
+  "Wait for the current run to finish before starting a review.":
+    "请等待当前运行结束后再开始审查。",
+  "A review is already running in this chat.": "此对话中已有审查正在进行。",
+  "Reviewing. pi can only read until the review ends.": "正在审查。审查结束前 pi 只能读取。",
+  "Ask pi for a read-only review with a checked verdict.": "让 pi 进行只读审查，并核对其结论。",
+  "Cancel review": "取消审查",
+  "Review…": "审查…",
+  "The review request could not be read. No review started.": "无法读取审查请求，未开始审查。",
   "This restores the file from HEAD and discards both staged and unstaged changes. This cannot be undone by brandy.":
     "这会从 HEAD 恢复文件，并丢弃已暂存和未暂存的更改。brandy 无法撤销。",
   "Desktop notifications": "桌面通知",

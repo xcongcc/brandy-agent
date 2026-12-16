@@ -25,10 +25,12 @@ const api = vi.hoisted(() => ({
   gitStageFile: vi.fn(),
   gitUnstageFile: vi.fn(),
   gitCommit: vi.fn(),
+  startReview: vi.fn(),
+  cancelReview: vi.fn(),
 }));
 vi.mock("../lib/api", () => ({ api }));
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("../lib/toast", () => ({ toast }));
 
 type Deferred<T> = {
@@ -319,7 +321,7 @@ describe("header", () => {
       root.render(
         createElement(RightPanel, {
           workspace: workspace("/projects/a"),
-          session: { entries, live: null } as unknown as ChatSession,
+          session: { entries, live: null, statuses: {} } as unknown as ChatSession,
           onClose: () => {},
         }),
       ),
@@ -814,7 +816,7 @@ describe("paged history", () => {
       root.render(
         createElement(RightPanel, {
           workspace: workspace("/projects/a"),
-          session: { entries: [], live: null, ...session } as unknown as ChatSession,
+          session: { entries: [], live: null, statuses: {}, ...session } as unknown as ChatSession,
           onClose: () => {},
           onLoadEarlier,
         }),
@@ -1107,5 +1109,116 @@ describe("staging and commit", () => {
     } finally {
       setLocale("en");
     }
+  });
+});
+
+// Review mode (ADR-044): the panel starts a review in the chat beside it.
+describe("review", () => {
+  function renderReview(session: Partial<ChatSession> | null) {
+    api.gitStatus.mockResolvedValue(status("a.ts"));
+    act(() =>
+      root.render(
+        createElement(RightPanel, {
+          workspace: workspace("/repo"),
+          session: session
+            ? ({ entries: [], live: null, statuses: {}, ...session } as unknown as ChatSession)
+            : null,
+          onClose: () => {},
+        }),
+      ),
+    );
+  }
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const start = () => buttonByText("Start review");
+
+  it("starts a review of the uncommitted changes in the chat beside the panel", async () => {
+    renderReview({ appId: "s1", streaming: false });
+    await flush();
+    click(buttonByText("Review…"));
+    await flush();
+    expect(dialog()?.textContent).toContain("Edits and commands that change files are blocked");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("What to review");
+
+    api.startReview.mockRejectedValueOnce(new Error("there are no changes to review"));
+    click(start());
+    await flush();
+    expect(api.startReview).toHaveBeenCalledWith({ sessionId: "s1", target: "uncommitted" });
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "there are no changes to review",
+    );
+    expect(dialog()).not.toBeNull();
+
+    api.startReview.mockResolvedValueOnce({ id: "r", files: 1, omittedCount: 3, truncated: true });
+    click(start());
+    await flush();
+    expect(toast.warning).toHaveBeenCalledWith(
+      "The diff was too large and was cut short; pi was told the review covers part of the change.",
+    );
+    await flush();
+    expect(dialog()).toBeNull();
+  });
+
+  it("sends the base of a branch review", async () => {
+    renderReview({ appId: "s1", streaming: false });
+    await flush();
+    click(buttonByText("Review…"));
+    await flush();
+    const user = userEvent.setup();
+    await act(() => user.click(byLabel("What to review")!));
+    await flush();
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (el) => el.textContent === "Branch changes",
+    );
+    // The open list can still carry `pointer-events: none` from opening; the click itself is real.
+    await act(() => userEvent.setup({ pointerEventsCheck: 0 }).click(option!));
+    await flush();
+    const label = [...document.querySelectorAll("label")].find(
+      (el) => el.textContent === "Base branch or commit",
+    );
+    const base = document.getElementById(label!.htmlFor) as HTMLInputElement | null;
+    expect(base?.value).toBe("main");
+    await act(() => user.clear(base!));
+    expect(start()?.disabled).toBe(true);
+    await act(() => user.type(base!, " origin/main "));
+    api.startReview.mockResolvedValueOnce({ id: "r", files: 2, omittedCount: 0, truncated: false });
+    click(start());
+    await flush();
+    expect(api.startReview).toHaveBeenCalledWith({
+      sessionId: "s1",
+      target: "branch",
+      base: "origin/main",
+    });
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("says why a review cannot start", async () => {
+    renderReview(null);
+    await flush();
+    click(buttonByText("Review…"));
+    await flush();
+    expect(dialog()?.textContent).toContain("Open a chat in this project to review its changes.");
+    expect(start()?.disabled).toBe(true);
+    act(() => root.unmount());
+    root = createRoot(container);
+    renderReview({ appId: "s1", streaming: true });
+    await flush();
+    click(buttonByText("Review…"));
+    await flush();
+    expect(dialog()?.textContent).toContain("Wait for the current run to finish");
+    expect(start()?.disabled).toBe(true);
+    expect(api.startReview).not.toHaveBeenCalled();
+  });
+
+  it("shows a review in progress and cancels one that is not running", async () => {
+    renderReview({ appId: "s1", streaming: true, statuses: { "brandy-agent:review": "r" } });
+    await flush();
+    expect(container.textContent).toContain("Reviewing. pi can only read until the review ends.");
+    expect(buttonByText("Cancel review")).toBeUndefined();
+    renderReview({ appId: "s1", streaming: false, statuses: { "brandy-agent:review": "r" } });
+    await flush();
+    api.cancelReview.mockResolvedValueOnce(undefined);
+    click(buttonByText("Cancel review"));
+    await flush();
+    expect(api.cancelReview).toHaveBeenCalledWith("s1");
   });
 });

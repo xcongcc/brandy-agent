@@ -215,6 +215,8 @@ After you turn plan mode off, pi restores the original tool set.
 
 brandy stores plan mode in the session. It restores plan mode when you open the session again.
 
+A [review from the Changes panel](/guide/changes#review) uses the same read-only rules for one run: edits, writes, and the commands listed above are blocked without asking, any tool outside the read-only set is blocked, and read-only commands still follow the session's permission mode. The rules end when that run ends, not when pi reports its verdict, and they are not restored when you reopen the session.
+
 ### Approve a plan
 
 When the model has finished a plan, a Plan ready card appears above the composer:

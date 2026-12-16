@@ -72,6 +72,28 @@ The commit box is below the Changes list. Write a message and click Commit, or p
 - brandy refuses to commit while a merge, rebase, cherry-pick, or revert is in progress, or while a file has conflicts.
 - brandy cannot amend a commit, push, or open a pull request.
 
+### Ask pi for a review {#review}
+
+Review… below the Changes list asks pi to review changes in the chat shown beside the panel. pi reads the changes, may look at more of the code, and ends with a verdict: Approved, or Changes requested with findings that each name a file and a line.
+
+1. Click Review…. The chat must be idle.
+2. Under What to review, choose:
+   - Uncommitted changes: staged, unstaged, and untracked files compared with `HEAD`.
+   - Staged changes: what the next commit would record.
+   - Branch changes: the commits on the current branch since it left a base branch or commit, such as `main` or `origin/main`. Uncommitted changes are not included.
+3. Click Start review.
+
+During the review:
+
+- pi can read files and run read-only commands. Edits, file writes, and commands that change files or the repository are blocked without asking. Read-only commands still follow your [approval mode](/guide/approvals), so a command that reads outside the project can still ask.
+- The chat shows a "Review requested" row naming what is reviewed, not the diff pi received.
+- A diff larger than 200 KB is cut short. The row says how many files were left out, and pi is told that the review covers part of the change.
+- To stop a running review, stop the run as usual. A review that has not started running can be ended with Cancel review below the Changes list.
+
+When pi finishes, brandy checks the verdict before showing it: every finding must name a file and lines shown in the reviewed diff, and Approved cannot carry a finding marked Must fix. pi gets the reasons and up to three attempts. A verdict that still does not match is not shown as a result; the chat says so and lists the reasons.
+
+The review is a guardrail like plan mode, not a sandbox: a command that is not recognised as writing can still change files. The review result is advice; brandy does not apply its findings.
+
 ### Revert a file
 
 Move the mouse over a file row, then click the revert button on the right.

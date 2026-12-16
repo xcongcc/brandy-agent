@@ -200,6 +200,13 @@ func TestRunArgv(t *testing.T) {
 	if _, err := svc.Commit(ctx, dir, "argv"); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(dir, "a.txt"), "one\nfour\n")
+	if _, err := Review(ctx, allowAll, dir, ReviewUncommitted, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Review(ctx, allowAll, dir, ReviewBranch, "HEAD~1"); err != nil {
+		t.Fatal(err)
+	}
 
 	seen := map[string]bool{}
 	for _, cmd := range rec.calls() {
@@ -256,7 +263,7 @@ func TestRunArgv(t *testing.T) {
 			t.Fatalf("%s: GIT_NO_LAZY_FETCH=1 set = %v", name, noLazy)
 		}
 	}
-	for _, want := range []string{"rev-parse --show-toplevel", "status", "diff --numstat", "diff", "restore", "worktree list", "worktree add", "worktree remove", "ls-files", "apply", "add", "reset", "config", "commit"} {
+	for _, want := range []string{"rev-parse --show-toplevel", "rev-parse --verify", "merge-base", "status", "diff --numstat", "diff", "restore", "worktree list", "worktree add", "worktree remove", "ls-files", "apply", "add", "reset", "config", "commit"} {
 		if !seen[want] {
 			t.Fatalf("no %q command recorded; saw %v", want, seen)
 		}

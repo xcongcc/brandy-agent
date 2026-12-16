@@ -37,6 +37,8 @@ import {
   type Preferences,
   type PromptRequest,
   type QueuedMessages,
+  type ReviewRequest,
+  type ReviewStarted,
   type SaveRequest,
   type ProviderInput,
   type SearchHit,
@@ -57,6 +59,7 @@ import {
   type Worktree,
 } from "../mygo";
 import { SLIM_STATUS } from "./context-slim";
+import { REVIEW_ENTRY, REVIEW_RESULT_ENTRY, REVIEW_STATUS } from "./review";
 import { t } from "./i18n";
 import { pathName } from "./paths";
 import { PLAN_CANDIDATE_STATUS, PLAN_EXECUTE_ENTRY, PLAN_STATUS } from "./plan-approval";
@@ -756,6 +759,24 @@ export const api = {
     if (!insideShell) return;
     await Git.unstageFile(workspace, path);
   },
+  /**
+   * Starts a read-only review of the session project's changes (ADR-044):
+   * Go reads the diff and the bridge runs the review. The browser preview
+   * plays a canned review.
+   */
+  async startReview(req: ReviewRequest): Promise<ReviewStarted> {
+    if (!insideShell && MOCK) return mockReview(req);
+    if (!insideShell) throw new Error("reviews need the desktop app");
+    return Agent.startReview(req);
+  },
+  /** Ends a review that is not running, recording it as cancelled. */
+  async cancelReview(id: string): Promise<void> {
+    if (!insideShell) {
+      if (MOCK) mockStatus(id, REVIEW_STATUS, undefined);
+      return;
+    }
+    await Agent.cancelReview(id);
+  },
   async gitCommit(workspace: string, message: string): Promise<CommitResult> {
     if (!insideShell && MOCK) return (await loadMock()).mockCommit(message);
     if (!insideShell) return { hash: "", subject: message };
@@ -1026,6 +1047,89 @@ function mockPlan(req: PromptRequest, emit: (ev: Event) => void, args: string) {
   emit({ sessionId, kind: "event", raw: { type: "agent_start" } });
   emit({ sessionId, kind: "event", raw: { type: "message_end", message } });
   mockRun(sessionId, [], emit);
+}
+
+// Like Go and the bridge: a review request row, then a verdict after a moment.
+async function mockReview(req: ReviewRequest): Promise<ReviewStarted> {
+  const sessionId = req.sessionId;
+  if (mockStream !== undefined && mockStreamSession === sessionId) {
+    throw new Error("wait for the current run to finish before starting a review");
+  }
+  if (req.target === "branch" && req.base?.startsWith("-")) {
+    throw new Error("the base must not start with -");
+  }
+  const id = `${Date.now().toString(16)}`.padStart(32, "0");
+  const files = [
+    { path: "src/cache.ts", ranges: [{ start: 12, end: 30 }] },
+    { path: "src/watcher.ts", ranges: [{ start: 40, end: 52 }] },
+  ];
+  mockStatus(sessionId, REVIEW_STATUS, id);
+  mockEmit({ sessionId, kind: "event", raw: { type: "agent_start" } });
+  mockEmit({
+    sessionId,
+    kind: "event",
+    raw: {
+      type: "message_end",
+      message: {
+        role: "custom",
+        customType: REVIEW_ENTRY,
+        content: "Review the uncommitted changes.",
+        display: true,
+        details: {
+          id,
+          target: req.target,
+          ...(req.base ? { base: req.base } : {}),
+          branch: "main",
+          files,
+          omitted: [],
+          omittedCount: 0,
+          truncated: false,
+        },
+        timestamp: Date.now(),
+      },
+    },
+  });
+  setTimeout(() => {
+    mockEmit({
+      sessionId,
+      kind: "event",
+      raw: {
+        type: "entry_appended",
+        entry: {
+          type: "custom",
+          id: `mock-review-result-${id}`,
+          customType: REVIEW_RESULT_ENTRY,
+          data: {
+            id,
+            status: "done",
+            verdict: "request_changes",
+            summary:
+              "Invalidates the cache on rename, but only for the new path; the old entry stays.",
+            findings: [
+              {
+                path: "src/cache.ts",
+                line: 18,
+                severity: "error",
+                title: "The old path is never removed",
+                body: "Delete the entry under oldPath too, or the next read returns stale data.",
+              },
+              {
+                path: "src/watcher.ts",
+                line: 44,
+                endLine: 47,
+                severity: "info",
+                title: "Debounce duplicates events",
+                body: "Two renames within 50 ms collapse into one; that is fine here.",
+              },
+            ],
+          },
+        },
+      },
+    });
+    mockStatus(sessionId, REVIEW_STATUS, undefined);
+    mockEmit({ sessionId, kind: "event", raw: { type: "agent_settled", aborted: false } });
+  }, 900);
+  return { id, files: files.length, omittedCount: 0, truncated: false };
 }
 
 function mockPrompt(req: PromptRequest, emit: (ev: Event) => void): { disposition: string } {

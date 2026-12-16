@@ -72,6 +72,15 @@ func TestUntrustedRunsNoGit(t *testing.T) {
 			if _, err := svc.Commit(ctx, ws, "message"); !errors.Is(err, ErrUntrusted) {
 				t.Fatalf("%s: commit err = %v", name, err)
 			}
+			for _, target := range []string{ReviewUncommitted, ReviewStaged, ReviewBranch} {
+				base := ""
+				if target == ReviewBranch {
+					base = "main"
+				}
+				if _, err := Review(ctx, gate, ws, target, base); !errors.Is(err, ErrUntrusted) {
+					t.Fatalf("%s: review %s err = %v", name, target, err)
+				}
+			}
 		}
 	}
 	if calls := rec.calls(); len(calls) != 0 {
@@ -108,6 +117,9 @@ func TestNonRepoRunsNoGit(t *testing.T) {
 	}
 	if _, err := svc.Commit(ctx, dir, "m"); err == nil || err.Error() != "not a git repository" {
 		t.Fatalf("commit err = %v", err)
+	}
+	if _, err := Review(ctx, allowAll, dir, ReviewUncommitted, ""); err == nil || err.Error() != "not a git repository" {
+		t.Fatalf("review err = %v", err)
 	}
 	if calls := rec.calls(); len(calls) != 0 {
 		t.Fatalf("git started outside a repository: %v", calls[0].Args)

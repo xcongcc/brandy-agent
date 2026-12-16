@@ -127,6 +127,8 @@ func main() {
 	// projects the user trusted (ADR-021).
 	gitAllowed := func(ws string) bool { return trust.GitAllowed(ws, sessions.AgentDir(), store) }
 	mygo.BindAs("Files", files.New(gitAllowed))
+	// A review reads the session's own project with the same gate.
+	agent.SetReviewGate(mgr, gitx.Gate{Allowed: gitAllowed})
 	mygo.BindAs("Git", gitx.New(gitx.Gate{
 		Allowed: gitAllowed,
 		Inherit: func(from, to string) error { return trust.InheritWorktree(store, from, to, sessions.AgentDir()) },

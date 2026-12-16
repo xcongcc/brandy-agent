@@ -37,6 +37,7 @@ import { slimParts, slimTokens } from "./SlimContextDialog";
 import { DeleteMessageButton, DeletedMessages, type DeleteRequest } from "./DeletedMessages";
 import { EarlierNotice } from "./EarlierNotice";
 import { PlanApproved } from "./PlanApproved";
+import { ReviewRequestRow, ReviewResultRow } from "./ReviewRows";
 import { ErrorBoundary, InlineErrorFallback } from "./ErrorBoundary";
 import { TranscriptFindBar, useTranscriptFind } from "./TranscriptFind";
 
@@ -613,6 +614,10 @@ const TranscriptRow = memo(function TranscriptRow({
       );
     case "plan-approved":
       return <PlanApproved item={item} />;
+    case "review-request":
+      return <ReviewRequestRow item={item} />;
+    case "review-result":
+      return <ReviewResultRow item={item} />;
     case "notification": {
       const failed = item.status === "failed" || item.status === "killed";
       return (

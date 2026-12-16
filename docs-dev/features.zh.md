@@ -208,6 +208,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 暂存和提交遵循 ADR-042。`Hunks`、`StageHunks`、`UnstageHunks`、`DiscardHunks`、`StageFile` 和 `UnstageFile` 读取完整的 `status -z`，只有恰好一条记录的路径与请求相同时才继续，因此已暂存的重命名会带上原路径。`Hunks` 返回一个路径的两侧，每个代码块带 id、头部、行和计数；或者返回 `whole` 及原因（`untracked`、`conflict`、`binary`、`new`、`deleted`、`renamed`、`submodule`、`symlink`、`large`、`other`），文本内容还附上该侧的补丁；`modeChange` 标出按代码块暂存时不包含的权限变化。代码块写入最多接受 10,000 个由 64 位小写十六进制组成的 id，按当前 diff 重新拼出补丁，缺少任何 id 时返回 `ErrStale`。`Commit` 接收提交信息，返回短哈希和标题。
 - diff 对话框列出 `Hunks` 的「未暂存」和「已暂存」两部分，每部分有一个全选复选框，每个代码块有一个以所属一侧和行范围命名的复选框（「未暂存代码块，第 12–19 行」）。「暂存所选」「丢弃所选」（先经危险确认）和「取消暂存所选」作用于所选 id；只能整体处理的一侧提供「暂存文件」或「取消暂存文件」并说明原因。每次操作之后，无论成功与否，对话框都会重新读取代码块、清空选择、刷新面板，并在获得焦点的控件消失时把焦点移到对话框正文。「复制补丁」仍复制 `Diff` 给出的相对 `HEAD` 的 diff。
 - 更改列表下方的提交框（仅在 Git 可以运行时出现）有提交信息输入框和「提交」按钮；在提交信息非空白且有已暂存文件之前禁用；在输入框中按 `Mod+Enter` 提交。成功的提示显示哈希和标题并清空输入框；被拒绝时保留内容。说明文字注明不运行钩子，也不签名提交。
+- 提交框上方的「审查…」请 pi 对未提交的更改、已暂存的更改或分支自某个基准以来的提交进行只读审查（`ReviewDialog.tsx`、`Agent.StartReview`）。Go 用 `gitx.Review` 读取差异（经信任检查，基准先检查再核实，200 KiB 截断），桥接层运行一次只读运行，必须以经过核对的结论结束；对话记录显示「已请求审查」行和结果（`ReviewRows.tsx`、`lib/review.ts`）。见[架构](architecture.zh.md#审批和计划模式)和 ADR-044。
 - 工作树列表、创建和移除封装 `git worktree`。`AddWorktree` 返回 `trustSaved`：新工作树已继承源项目的信任，或已创建但打开时需要确认信任。
 - 在不受信仓库中，`Status` 返回 `needsTrust: true` 和仓库根目录，不运行任何命令；其他方法返回 `ErrUntrusted`。
 

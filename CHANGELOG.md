@@ -33,6 +33,7 @@ The entries describe release contents, not whether installers have been publishe
 - Move between replies (#139): `⌘[` and `⌘]` (`Ctrl+[` and `Ctrl+]` on Windows and Linux), Session → Previous Reply and Next Reply, or the command palette move the view to the start of the previous or next reply. Moving up stops following a running reply; Next past the last reply returns to the latest message. Typing in the composer is not interrupted, and a screen reader announces which reply is shown.
 - Fix Find in chat… in the command palette, which closed the palette without opening the find bar.
 - Stage and commit from the Changes panel (#303): a checkbox on each file stages or unstages it, and the diff dialog stages, unstages, or discards chosen hunks (discarding asks first). The commit box below the list commits what is staged with your Git identity. brandy refuses a hunk action when the file changed after it was shown. Commits made in brandy run no Git hooks and are not signed; with `commit.gpgSign` set, brandy refuses to commit.
+- Ask pi for a read-only review from the Changes panel (#303): choose the uncommitted changes, the staged changes, or the commits on the branch since a base. During the review pi can read files and run read-only commands, while edits and commands that change files are blocked. brandy checks the verdict (Approved or Changes requested, with findings tied to a file and line in the reviewed diff) before showing it, and says so when it does not match. A diff over 200 KB is cut short and both you and pi are told.
 
 ## 0.1.0
 
