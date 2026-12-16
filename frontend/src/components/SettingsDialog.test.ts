@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   api: {
     diagnostics: vi.fn<() => Promise<Diagnostics | null>>(async () => null),
     runtimeDiagnostics: vi.fn<() => Promise<unknown>>(),
+    approvalGrants: vi.fn(async () => ({ grants: [] })),
     setPreferences: vi.fn<(patch: unknown) => Promise<void>>(async () => {}),
     setPiPath: vi.fn<(path: string) => Promise<PiStatus>>(),
   },

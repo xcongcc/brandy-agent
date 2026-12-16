@@ -177,7 +177,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 
 `internal/bridge/bridge.ts` 在 pi 进程内运行。
 
-- `tool_call` 处理程序检查开关、会话的权限模式和工具输入。顺序：先执行计划模式的拦截；开关关闭或模式为完全权限（`allow`）时直接放行；然后检查会话授权；再执行 Smart 检查（`classify`）；自动授权下最后检查底线并做 AI 判断（ADR-026，见[架构](architecture.zh.md#审批和计划模式)）。
+- `tool_call` 处理程序检查开关、会话的权限模式和工具输入。顺序：先执行计划模式的拦截；开关关闭或模式为完全权限（`allow`）时直接放行；然后检查会话授权；再执行 Smart 检查（`classify`）；然后检查已保存的授权（ADR-043）；自动授权下最后检查底线并做 AI 判断（ADR-026，见[架构](architecture.zh.md#审批和计划模式)）。
 - 开关（`BRANDY_AGENT_GUARD=on|off`）在进程启动时由「使用 brandy 审批」和防护检测决定（`app.GuardGate`），因此修改设置只对之后启动的会话生效，不影响运行中的会话。模式（`smart` 即默认权限，`auto` 即自动授权，`allow` 即完全权限）属于会话：`session_start` 时桥接从 `getEntries()` 恢复最后一条 `brandy-agent-permissions` 自定义条目，因此会话树导航不改变模式；没有条目时使用 `BRANDY_AGENT_PERMISSION_MODE`，即启动时设置中的默认值（新对话可由 `StartRequest.PermissionMode` 指定）。没有条目时，桥接在第一次 `before_agent_start` 时追加一条，因此打开会话不会写入会话文件。`/brandy-agent-permissions <mode>` 命令立即切换（运行中也一样），追加一条条目，并重新发布 `brandy-agent:guard`；无效值或开关关闭时不做任何改变。分叉和克隆在同一个 pi 进程中进行：桥接把最近的会话文件和模式记在一个 `Symbol.for` 全局变量上，`session_start` 的 `reason` 为 `"fork"` 且 `previousSessionFile` 匹配时，把该模式追加到新会话。状态 `brandy-agent:guard` 的值是模式，开关关闭时不设置；输入框的权限按钮读取它，状态栏不显示它。
 - Smart 检查破坏性 shell、敏感文件、shell 命令和编辑/写入中的工作区外路径，以及修改类工具。shell 路径片段包括盘符、UNC 和反斜杠相对路径；在 Windows 上按 Windows 路径规则比较。
 - 审批对话框的 select 标题为 `brandy-agent:approval` 加一行 JSON，含风险代码、底线代码和 AI 判断说明；由 `frontend/src/lib/approval.ts` 解析和翻译。AI 放行的调用会有一条 `brandy-agent-approval` 条目，在工具卡片上显示为「已自动授权」标记。
@@ -185,6 +185,7 @@ Markdown 按需加载。`Markdown.tsx` 配置 Streamdown 的 code、math、CJK �
 - 路径按 pi 工具的规则规范化：去掉开头的 `@`，把 `file://` URL 转成路径。
 - `internal/guard` 只在 `settings.json` 的 `packages` 列出已知 guard 时报告（npm 按不带版本的包名；Git URL 和本地路径按最后一段；排除 `extensions: []`）。测试：`internal/guard/guard_test.go`。
 - 会话 grant key 是 `工具 + 命令或路径`，再加上 `grep` 的 glob。
+- 始终允许（ADR-043）：设置了 `BRANDY_AGENT_GRANTS_FILE` 和 `BRANDY_AGENT_GRANTS_WORKSPACE`（Go 只为被明确信任的项目设置，即 `trust.Info.GitAllowed`）且 `savable()` 成立时，bridge 才提供该选项。Go 在 `internal/agent/always.go` 中记住每个提供了该选项的请求，在 `RespondUI` 转发回答之前保存授权。「设置 → 审批」按项目列出授权（`components/settings/ApprovalGrants.tsx`；`Desktop.ApprovalGrants`、`RevokeApprovalGrant`、`ClearApprovalGrants`）。测试：`internal/approvals/approvals_test.go`、`internal/agent/always_test.go`、`internal/bridge/bridge.test.ts` 中的 `saved grants` 部分、`frontend/src/components/settings/ApprovalGrants.test.ts`，以及 `TestAlwaysAllowRealPi`。
 - 拒绝调用时返回 `{ block: true, reason }`。
 - 计划模式限制活动工具，注入指令，并阻止修改类工具和常见修改 shell 命令。
 - 计划状态保存在 `brandy-agent-plan` 条目中，并在会话启动时恢复，恢复时不追加条目。

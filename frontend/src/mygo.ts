@@ -27,6 +27,15 @@ export interface AddWorktreeResult {
   trustSaved: boolean;
 }
 
+/**
+ * ApprovalGrants is the Settings list of saved "Always allow" grants.
+ * Damaged explains why none of them apply; the list is then empty.
+ */
+export interface ApprovalGrants {
+  grants: Grant[];
+  damaged?: string;
+}
+
 /** Info identifies a running login terminal. */
 export interface AuthInfo {
   id: string;
@@ -233,6 +242,13 @@ export interface FileView {
   size: number;
   truncated: boolean;
   binary: boolean;
+}
+
+export interface Grant {
+  workspace: string;
+  tool: string;
+  command: string;
+  created: string;
 }
 
 /**
@@ -973,6 +989,8 @@ export const Desktop = {
    * use it.
    */
   adoptCompanion: bind<[string, string, string], Companion>("Desktop.AdoptCompanion", (cwd: string, scope: string, file: string) => [cwd, scope, file]),
+  /** ApprovalGrants lists the saved grants. */
+  approvalGrants: bind<[], ApprovalGrants>("Desktop.ApprovalGrants", () => []),
   /**
    * Bootstrap returns the app's initial state and starts pi discovery in the
    * background. It never blocks the first paint on a process or the network.
@@ -993,6 +1011,11 @@ export const Desktop = {
    * It returns a zero Workspace when the user cancels.
    */
   chooseProject: bind<[], Workspace>("Desktop.ChooseProject", () => []),
+  /**
+   * ClearApprovalGrants removes every saved grant. A damaged file is kept as
+   * approvals.json.corrupt-<time>.
+   */
+  clearApprovalGrants: bind<[], void>("Desktop.ClearApprovalGrants", () => []),
   /** DeleteCompanion moves the companion file to the Trash. Its chats stay. */
   deleteCompanion: bind<[string, string], void>("Desktop.DeleteCompanion", (id: string, cwd: string) => [id, cwd]),
   /** Diagnostics returns paths and versions for a support report. */
@@ -1030,6 +1053,11 @@ export const Desktop = {
    * default application, which could execute a script or app bundle.
    */
   reveal: bind<[string], void>("Desktop.Reveal", (path: string) => [path]),
+  /**
+   * RevokeApprovalGrant removes one saved grant. Running sessions ask again
+   * from their next matching call.
+   */
+  revokeApprovalGrant: bind<[string, string, string], void>("Desktop.RevokeApprovalGrant", (workspace: string, tool: string, command: string) => [workspace, tool, command]),
   /** RuntimeDiagnostics returns the bounded fixed classifications without report metadata. */
   runtimeDiagnostics: bind<[], RuntimeDiagnostic[]>("Desktop.RuntimeDiagnostics", () => []),
   /** SaveCompanion creates a companion file or edits one. */

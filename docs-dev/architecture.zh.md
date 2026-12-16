@@ -73,7 +73,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 - 新会话：`--session-id <id>`，可选 `--name`、`--approve`、`-e <bridge>`。
 - 恢复会话：`--session <path>`。
-- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、伙伴相关变量（`BRANDY_AGENT_COMPANION_ID`、`BRANDY_AGENT_COMPANION_SESSION_ID`、`BRANDY_AGENT_COMPANIONS_INDEX`、`BRANDY_AGENT_PROJECT_AGENTS` 和 `BRANDY_AGENT_PROJECT_AGENT_HASHES`，见[伙伴](#伙伴)）、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理）、`BRANDY_AGENT_COMPACT_AT`（启动时「上下文压缩时机」设置的值，占上下文窗口的 50 到 95%；`0` 或其他取值表示交给 pi 自己的上限，见[压缩阈值](features.zh.md#压缩阈值)），以及下文所述的档案路径。
+- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、伙伴相关变量（`BRANDY_AGENT_COMPANION_ID`、`BRANDY_AGENT_COMPANION_SESSION_ID`、`BRANDY_AGENT_COMPANIONS_INDEX`、`BRANDY_AGENT_PROJECT_AGENTS` 和 `BRANDY_AGENT_PROJECT_AGENT_HASHES`，见[伙伴](#伙伴)）、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理）、`BRANDY_AGENT_COMPACT_AT`（启动时「上下文压缩时机」设置的值，占上下文窗口的 50 到 95%；`0` 或其他取值表示交给 pi 自己的上限，见[压缩阈值](features.zh.md#压缩阈值)）、`BRANDY_AGENT_GRANTS_FILE` 和 `BRANDY_AGENT_GRANTS_WORKSPACE`（brandy 的 `approvals.json` 和项目的信任键，项目未被明确信任时两者都为空；见[审批和计划模式](#审批和计划模式)），以及下文所述的档案路径。
 
 `Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
 
@@ -406,11 +406,12 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 - `tool_call` 事件里检查工具名和参数。
 - 开关（开或关）在进程启动时确定。修改「使用 brandy 审批」只对之后启动的会话（新会话或重新打开的会话）生效，不推送给运行中的进程（#24）。分叉或克隆已打开的会话时，新会话在原会话的进程中运行，沿用原会话的设置。权限模式属于会话：默认权限（`smart`）、自动授权（`auto`）或完全权限（`allow`），保存为 `brandy-agent-permissions` 自定义条目，由 `/brandy-agent-permissions` 命令切换。全局设置只是新会话的默认值，不会影响正在运行的会话。
 - `createPolicy(…).classify(name, input)` 是唯一的策略入口（#24）。它返回让默认权限询问的全部风险代码，以及自动授权不交给 AI 判断的全部底线代码；所有规则和所有路径片段都会检查。路径模块可注入，测试在 Linux 上用 `path.win32` 覆盖 Windows 规则（`C:\…`、`\\server\…`、反斜杠相对路径）。
-- `tool_call` 中的顺序：计划模式拦截；开关关闭或完全权限直接运行；用户授予的 grant 直接运行；没有风险代码直接运行；自动授权下，有底线代码则询问，命中 AI 放行缓存则运行，否则做 AI 判断（ADR-026）；没有 UI 时拦截；否则弹出审批对话框。
+- `tool_call` 中的顺序：计划模式拦截；开关关闭或完全权限直接运行；会话 grant 直接运行；没有风险代码直接运行；已保存的授权直接运行（ADR-043）；自动授权下，有底线代码则询问，命中 AI 放行缓存则运行，否则做 AI 判断（ADR-026）；没有 UI 时拦截；否则弹出审批对话框。
 - AI 判断通过 `callModelOnce` 发送工具名、命令或 JSON 输入（2 KB，更长则以 `too_long` 询问）、风险代码、工作区、操作系统和最后一条用户消息（1 KB，在字符边界截断并标注 `[truncated]`）。只有严格的 `{"decision","risk","reason"}` 回答且为 `allow`、`low` 时才运行；它从不拒绝。超时（8 秒）、错误、被截断、为空或格式不对的回答、没有模型都会附说明询问。运行被停止（`ctx.signal`）时返回 `Cancelled.`，不弹对话框。
 - AI 放行按 grant key 存在单独的内存表中，每次切换模式和会话启动时清空；相同调用在判断进行中共用一次判断。每次 AI 放行都会追加一条 `brandy-agent-approval` 自定义条目（`toolCallId`、`tool`、`risk`、`reason`、`model`、`cached`）。自定义条目不进入模型上下文；pi 以 `entry_appended` 推送它们，`transcript.ts` 按 `toolCallId` 挂到工具卡片上。
-- 审批对话框是一个 `select`，标题首行为 `brandy-agent:approval`，第二行为一行 JSON（`tool`、`command`、`path`、`glob`、`risks`、`floor`、`judge`）。选项仍是协议值 `Allow once`、`Allow for this session`、`Deny`。`DialogDock` 只渲染和翻译带标记的请求，其他 select 都是普通问题。
+- 审批对话框是一个 `select`，标题首行为 `brandy-agent:approval`，第二行为一行 JSON（`tool`、`command`、`path`、`glob`、`risks`、`floor`、`judge`）。选项是协议值 `Allow once`、`Allow for this session`、`Always allow`（仅在有已保存授权、且调用可保存时提供）和 `Deny`。`DialogDock` 只渲染和翻译带标记的请求，其他 select 都是普通问题。
 - 选择「本会话内允许」生成一个 grant key。会话内的 grant 存在内存中，切换模式后仍保留。
+- 已保存的授权（ADR-043）：一个被明确信任的项目中的一条完全相同的 `bash` 或 `powershell` 命令，保存在 brandy 数据目录的 `approvals.json` 中（`internal/approvals`，权限 0600，带版本）。由 Go 写入；bridge 在每次需要询问的调用时读取，所以在设置中移除后，已打开的会话从下一次调用起生效。只有 `savable()` 成立时授权才生效、才提供「始终允许」：没有底线代码，唯一的风险代码是 `destructive:package_change`，且整条命令是项目内的 `npm`/`pnpm`/`yarn`/`bun` `install`/`add`/`remove`，只带注册表包名和允许清单中的选项（不含全局或其他目录选项、路径、URL 或 shell 语法）。触及项目以外的命令（`outside_command`，包括只读）和整机安装（`destructive:package_install`）从不保存。文件损坏或无法读取时一条都不应用，bridge 在每个会话中提示一次。只有对 bridge 提供了该选项的请求回答 `Always allow` 时，Go 才在 `RespondUI` 中根据它转发过的请求保存授权（键名精确匹配，从不采用页面提供的内容），然后才把回答交给 pi；若 pi 没有收到回答，Go 删除刚新增的授权。其他回答原样交给 pi。
 - 没有 UI 时拒绝调用，无人值守时不会执行。
 
 计划模式：
@@ -486,7 +487,7 @@ Go 从不在会话中调用模型（只为模型列表、关闭思考检测和�
 ## 安全边界
 
 - 项目信任控制项目资源是否加载，以及 brandy 是否在项目中运行 Git。
-- 审批控制单次工具调用。
+- 审批控制单次工具调用。已保存的授权（ADR-043）只覆盖一个受信任项目中的一条完全相同的项目内包命令，从不覆盖底线上或触及项目以外的调用。
 - 计划模式控制当前会话是否允许修改。
 - 审查模式把一次运行限制为只读，并在页面显示前核对结论（ADR-044）。
 - 系统权限、容器和虚拟机才是隔离边界。
