@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 
 	"brandy-agent/internal/agent"
+	"brandy-agent/internal/approvals"
 	"brandy-agent/internal/auth"
 	"brandy-agent/internal/guard"
 	"brandy-agent/internal/sessions"
@@ -111,6 +112,8 @@ type Service struct {
 	pi    *PiResolver
 	// companions is set by SetCompanions.
 	companions *companions.Store
+	// grants is set by SetApprovalGrants.
+	grants *approvals.Store
 }
 
 // New creates the app service. dir is the user data directory. mgr may be nil

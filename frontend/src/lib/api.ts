@@ -18,11 +18,13 @@ import {
   type Companion,
   type Cursor,
   type Diagnostics,
+  type ApprovalGrants,
   type Entry,
   type Event,
   type Exit,
   type FileHunks,
   type FileView,
+  type Grant,
   type Hit,
   type Info,
   type List as CompanionList,
@@ -179,6 +181,24 @@ export const api = {
     if (!insideShell && MOCK) return (await loadMock()).mockDiagnostics();
     if (!insideShell) return null;
     return Desktop.diagnostics();
+  },
+  /** Saved "Always allow" grants (ADR-043). */
+  async approvalGrants(): Promise<ApprovalGrants> {
+    if (!insideShell && MOCK) return (await loadMock()).mockApprovalGrants();
+    if (!insideShell) return { grants: [] };
+    return Desktop.approvalGrants();
+  },
+  async revokeApprovalGrant(grant: Pick<Grant, "workspace" | "tool" | "command">): Promise<void> {
+    if (!insideShell && MOCK) {
+      return (await loadMock()).mockRevokeApprovalGrant(grant.workspace, grant.tool, grant.command);
+    }
+    if (!insideShell) return;
+    await Desktop.revokeApprovalGrant(grant.workspace, grant.tool, grant.command);
+  },
+  async clearApprovalGrants(): Promise<void> {
+    if (!insideShell && MOCK) return (await loadMock()).mockClearApprovalGrants();
+    if (!insideShell) return;
+    await Desktop.clearApprovalGrants();
   },
   async runtimeDiagnostics(): Promise<string[]> {
     if (!insideShell && MOCK) return (await loadMock()).mockRuntimeDiagnostics();

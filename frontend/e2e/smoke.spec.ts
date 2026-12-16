@@ -1376,3 +1376,37 @@ test("drops an unfinished drag when the window narrows to an overlay", async ({ 
   await page.setViewportSize({ width: 1000, height: 860 });
   await expect(handle).toHaveAttribute("aria-valuemax", "379");
 });
+
+test("lists and removes always allowed commands in Settings → Approvals", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Approvals", exact: true }).click();
+  const grants = settings.getByRole("group", { name: "Always allowed commands" });
+  const project = grants.getByRole("region", { name: "atlas" });
+  await expect(project.getByText("npm install", { exact: true })).toBeVisible();
+  const { violations } = await new AxeBuilder({ page })
+    .include("[data-approval-grants]")
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map(
+    (violation) =>
+      `${violation.id} (${violation.impact}): ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,
+  );
+  expect(report, report.join("\n")).toEqual([]);
+
+  // Removing a row by keyboard keeps focus on the next Remove button.
+  const remove = grants.getByRole("button", { name: "Remove npm install" });
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await expect(project.getByText("npm install", { exact: true })).toHaveCount(0);
+  await expect(grants.getByRole("button", { name: "Remove pnpm add -D vitest" })).toBeFocused();
+
+  await grants.getByRole("button", { name: "Remove all", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Remove all always allowed commands?" });
+  await confirm.getByRole("button", { name: "Remove all", exact: true }).click();
+  await expect(grants.getByText("No commands are always allowed.")).toBeVisible();
+  // The emptied list keeps focus instead of dropping it to body.
+  await expect(grants).toBeFocused();
+});
