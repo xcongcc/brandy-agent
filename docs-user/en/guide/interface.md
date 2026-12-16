@@ -28,7 +28,7 @@ Drag the inner edge of the sidebar or the right panel to change its width. The s
 - Enter restores the default width. A double-click on the edge does the same.
 - Escape while dragging puts the edge back.
 
-A panel can be widened only as far as the window keeps room for the transcript beside it, so resizing never makes a panel cover the transcript. A wider panel needs a wider window to stay beside the transcript: if you make the window narrower later, a wide panel opens over the transcript sooner. The widths are saved in `settings.json` and remain after a restart. A panel that opens over the transcript has no resize edge.
+A panel can be widened only as far as the window keeps room for the transcript beside it, so dragging or the arrow keys never make a panel cover the transcript; restoring the default width can, when the default is wider and the window is narrow. A wider panel needs a wider window to stay beside the transcript: if you make the window narrower later, a wide panel opens over the transcript sooner. The widths are saved in `settings.json` and remain after a restart. A panel that opens over the transcript has no resize edge.
 
 ## Top bar
 

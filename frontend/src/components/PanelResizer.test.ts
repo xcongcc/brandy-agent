@@ -10,11 +10,22 @@ let rootWidth = 1280;
 let host: HTMLDivElement;
 let root: Root;
 let commits: number[];
+const resizeCallbacks: Array<() => void> = [];
+class StubResizeObserver {
+  constructor(callback: () => void) {
+    resizeCallbacks.push(callback);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
 let leaves: number;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  resizeCallbacks.length = 0;
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get() {
@@ -208,5 +219,43 @@ describe("PanelResizer", () => {
       vi.advanceTimersByTime(32);
     });
     expect(leaves).toBe(1);
+  });
+
+  it("names its value in px", () => {
+    const handle = render("sidebar");
+    expect(handle.getAttribute("aria-valuetext")).toBe("280 px");
+    key(handle, "ArrowRight");
+    expect(handle.getAttribute("aria-valuetext")).toBe("296 px");
+  });
+
+  it("measures the widest width again when the App root resizes", () => {
+    const handle = render("sidebar");
+    // 1280 - 620 - 1 is above the range: the range maximum.
+    expect(handle.getAttribute("aria-valuemax")).toBe("440");
+    rootWidth = 1000;
+    act(() => resizeCallbacks.forEach((callback) => callback()));
+    expect(handle.getAttribute("aria-valuemax")).toBe("379");
+    key(handle, "End");
+    expect(handle.getAttribute("aria-valuenow")).toBe("379");
+  });
+
+  it("puts the saved width back when it unmounts during a drag", () => {
+    vi.stubGlobal("innerWidth", 1280);
+    const handle = render("sidebar");
+    pointer(handle, "pointerdown", 280);
+    pointer(handle, "pointermove", 380);
+    expect(cssWidth("sidebar")).toBe("380px");
+    act(() => root.render(null));
+    expect(cssWidth("sidebar")).toBe("280px");
+    expect(commits).toEqual([]);
+  });
+
+  it("saves a pending keyboard width when the page is hidden", () => {
+    const handle = render("right");
+    key(handle, "ArrowLeft");
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(commits).toEqual([376]);
   });
 });

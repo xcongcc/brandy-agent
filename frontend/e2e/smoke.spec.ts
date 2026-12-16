@@ -1349,3 +1349,30 @@ test("drags a panel edge in CSS px at a large interface size", async ({ page }) 
   // 60 window px are 40 CSS px.
   await expect(handle).toHaveAttribute("aria-valuenow", "320");
 });
+
+test("drops an unfinished drag when the window narrows to an overlay", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  const root = page.locator("[data-layout-stage]");
+  const handle = page.getByRole("separator", { name: "Resize sidebar" });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2, { steps: 4 });
+  await page.setViewportSize({ width: 880, height: 860 });
+  await expect(root).toHaveAttribute("data-layout-stage", "2");
+  await page.mouse.up();
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await expect(handle).toHaveAttribute("aria-valuenow", "280");
+  await expect(handle).toHaveAttribute("aria-valuemax", "440");
+  expect(
+    await root.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--sidebar-width")),
+  ).toBe("280px");
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  expect(await sidebar.evaluate((el) => el.getBoundingClientRect().width)).toBe(280);
+
+  // The widest width follows the window.
+  await page.setViewportSize({ width: 1000, height: 860 });
+  await expect(handle).toHaveAttribute("aria-valuemax", "379");
+});

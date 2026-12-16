@@ -886,6 +886,7 @@ export const zh = {
   "Hide sidebar": "隐藏侧边栏",
   "Resize sidebar": "调整侧边栏宽度",
   "Resize right panel": "调整右侧面板宽度",
+  "{width} px": "{width} px",
   "Session name": "会话名称",
   off: "关闭",
   low: "低",

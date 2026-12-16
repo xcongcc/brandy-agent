@@ -33,6 +33,19 @@ vi.mock("../lib/toast", () => ({
     promise: vi.fn(),
   }),
 }));
+// Counts the renders of a region the App renders, to show that a drag renders only the handle.
+const renders = vi.hoisted(() => ({ topBar: 0 }));
+vi.mock("../components/TopBar", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../components/TopBar")>();
+  const { createElement } = await import("react");
+  return {
+    ...mod,
+    TopBar: (props: Parameters<typeof mod.TopBar>[0]) => {
+      renders.topBar++;
+      return createElement(mod.TopBar, props);
+    },
+  };
+});
 class Observer {
   observe() {}
   unobserve() {}
@@ -188,4 +201,23 @@ it("adopts reloaded widths only when no width save overlapped the reload", async
   await command("openProject");
   // An out-of-range stored width loads as the default.
   expect(widths()).toEqual(["400px", "360px"]);
+});
+
+it("does not render the App again while a drag moves the edge", async () => {
+  vi.stubGlobal("innerWidth", 1280);
+  await mount();
+  const sidebar = separator("Resize sidebar")!;
+  const pointer = (type: string, clientX: number) =>
+    act(async () => {
+      sidebar.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, cancelable: true, clientX, pointerId: 1 }),
+      );
+    });
+  await pointer("pointerdown", 320);
+  const before = renders.topBar;
+  for (let x = 324; x <= 360; x += 4) await pointer("pointermove", x);
+  expect(widths()).toEqual(["360px", "360px"]);
+  expect(renders.topBar).toBe(before);
+  await pointer("pointerup", 360);
+  expect(mocks.setPreferences).toHaveBeenCalledWith({ sidebarWidth: 360 });
 });
