@@ -2155,8 +2155,12 @@ other Git command, only in a trusted project, with the ADR-021 hardening.
 message linters) do not run for commits made in brandy, and a repository that
 requires signed commits needs a terminal. A refused stale call makes the
 dialog read the hunks again. Amend, commit of chosen files without staging,
-push, and pull requests are not offered. Clean and smudge filters still run
-for `add` and `apply` in the working tree, as for `status` and `restore`.
+push, and pull requests are not offered. Clean filters still run for `add`,
+for `reset` and `commit` (their index refresh reads stat-dirty entries), and,
+with smudge filters, for `apply` in the working tree, as for `status` and
+`restore`. A commit stopped by the 8-second limit can leave a stale
+`index.lock`, which then blocks Git until it is removed; Diff and Revert
+share this exposure.
 
 **Alternatives.** Apply patch text from the page after checking its headers
 (PiS; a page bug or a compromised renderer could write arbitrary content);
