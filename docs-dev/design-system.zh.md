@@ -86,7 +86,7 @@
 | `Message`、`Bubble`、`Marker`、`Trace` | `components/ui/` | 会话记录原语。 |
 | `Toast` | `components/ui/toast.tsx` | 使用 popover 表面和 popover 阴影。 |
 
-不要使用原生浏览器 UI：`title=` 工具提示、原生 `<select>`、原生复选框、`<datalist>` 建议列表，或 `window.confirm`/`alert`/`prompt`。改用 `components/ui/` 中的 Base UI 封装。`dialog-inputs.test.ts` 用 TypeScript 类型检查器逐条检查：React 传给 HTML 元素的 `title`（直接写在元素上，或经 Button、TooltipTrigger 等原语传入）会失败，组件自己的 `title` 属性（如 FormSection 的标题）不受影响。
+不要使用原生浏览器 UI：`title=` 工具提示、原生 `<select>`、原生复选框、`<datalist>` 建议列表，或 `window.confirm`/`alert`/`prompt`。改用 `components/ui/` 中的 Base UI 封装。`dialog-inputs.test.ts` 检查这些规则。原生 `<select>`、`<option>`、复选框、单选框和 `<datalist>` 按标签名匹配。`title` 和对话框调用借助 TypeScript 类型检查器：React 传给 HTML 元素的 `title`（直接写在元素上，或经 Button、TooltipTrigger 等原语传入）会失败，组件自己的 `title` 属性（如 FormSection 的标题）不受影响；解析为浏览器 `alert`、`confirm` 或 `prompt` 的调用会失败。
 
 工具卡、diff、审批坞、扩展状态栏、更改面板和输入框等产品专用表面使用同一套 token，但保留自己的布局。
 

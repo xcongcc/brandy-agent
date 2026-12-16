@@ -86,7 +86,7 @@ The desktop body size is intentionally below the 16 px web baseline. Do not intr
 | `Message`, `Bubble`, `Marker`, `Trace` | `components/ui/` | Transcript primitives. |
 | `Toast` | `components/ui/toast.tsx` | Uses popover surface and the popover shadow. |
 
-Do not use native browser UI: `title=` tooltips, native `<select>`, checkboxes, and `<datalist>` suggestion lists, or `window.confirm`/`alert`/`prompt`. Use the Base UI wrapper in `components/ui/` instead. `dialog-inputs.test.ts` enforces each of these with the TypeScript checker: a `title` that React passes to an HTML element (directly or through a primitive such as Button or TooltipTrigger) fails, while a component's own `title` prop, such as FormSection's heading, passes.
+Do not use native browser UI: `title=` tooltips, native `<select>`, checkboxes, and `<datalist>` suggestion lists, or `window.confirm`/`alert`/`prompt`. Use the Base UI wrapper in `components/ui/` instead. `dialog-inputs.test.ts` enforces these. Native `<select>`, `<option>`, checkboxes, radios, and `<datalist>` are matched by tag. `title` and the dialog calls use the TypeScript checker: a `title` that React passes to an HTML element (directly or through a primitive such as Button or TooltipTrigger) fails, while a component's own `title` prop, such as FormSection's heading, passes; a call fails when it resolves to the engine's `alert`, `confirm`, or `prompt`.
 
 Product-specific surfaces (tool cards, diff, approval dock, extension rail, changes panel, composer) use the same tokens but keep their own layout.
 

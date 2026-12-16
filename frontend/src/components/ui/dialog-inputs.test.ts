@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API, type Project } from "typescript/unstable/sync";
+import { API, SymbolFlags, type Project } from "typescript/unstable/sync";
 import type { Node, SourceFile } from "typescript/unstable/ast";
 import {
   isCallExpression,
@@ -9,6 +9,7 @@ import {
   isJsxAttribute,
   isJsxExpression,
   isJsxOpeningLikeElement,
+  isJsxSpreadAttribute,
   isPropertyAccessExpression,
   isStringLiteral,
 } from "typescript/unstable/ast/is";
@@ -143,12 +144,12 @@ describe("text inputs", () => {
 
 /** The attributes with this name, in source order, each with its element's attribute list. */
 function attributes(sf: SourceFile, name: string) {
-  const found: Array<{ name: Node; props: Node }> = [];
+  const found: Array<{ name: Node; prop: string; props: Node }> = [];
   const visit = (node: Node) => {
     if (isJsxOpeningLikeElement(node)) {
       for (const prop of node.attributes.properties) {
         if (isJsxAttribute(prop) && sf.text.slice(prop.name.pos, prop.name.end).trim() === name) {
-          found.push({ name: prop.name, props: node.attributes });
+          found.push({ name: prop.name, prop: name, props: node.attributes });
         }
       }
     }
@@ -164,24 +165,53 @@ function attributes(sf: SourceFile, name: string) {
  * (`@types/react`) for an HTML element or a primitive that passes its props on to one, and the
  * component's own props type for a prop such as FormSection's `title` heading.
  */
-function declaredIn(found: Array<{ name: Node; props: Node }>, where: (path: string) => boolean) {
-  return found.map(({ name, props }) => {
+function declaredIn(found: Array<{ prop: string; props: Node }>, where: (path: string) => boolean) {
+  return found.map(({ prop, props }) => {
     const type = project.checker.getContextualType(props as never);
-    const text = (name as { text?: string }).text ?? "";
-    const prop = type && project.checker.getPropertyOfType(type, text);
-    if (!prop) throw new Error(`the checker does not resolve the ${text} prop`);
-    return prop.declarations.length > 0 && prop.declarations.every((d) => where(d.path));
+    const symbol = type && project.checker.getPropertyOfType(type, prop);
+    if (!symbol) throw new Error(`the checker does not resolve the ${prop} prop`);
+    return symbol.declarations.length > 0 && symbol.declarations.every((d) => where(d.path));
   });
 }
 
 const reactDom = (path: string) => path.includes("/@types/react/");
 
-/** `title` attributes that reach an HTML element, where the engine shows a native tooltip. */
+/**
+ * Spread attributes whose value always sets `title`: its type has a required `title`, as an
+ * object literal or a constant does. A component that passes its own props on (`{...props}`,
+ * where `title` is optional) is not counted; what a caller passes it is checked at the caller.
+ */
+function titleSpreads(sf: SourceFile) {
+  const found: Array<{ prop: string; props: Node; line: number }> = [];
+  const visit = (node: Node) => {
+    if (isJsxOpeningLikeElement(node)) {
+      for (const prop of node.attributes.properties) {
+        if (!isJsxSpreadAttribute(prop)) continue;
+        const type = project.checker.getTypeAtLocation(prop.expression);
+        const title = type && project.checker.getPropertyOfType(type, "title");
+        if (title && !(title.flags & SymbolFlags.Optional)) {
+          found.push({ prop: "title", props: node.attributes, line: lineOf(prop, sf) });
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/**
+ * Lines of `title` attributes, and of spreads that carry a `title`, that reach an HTML element,
+ * where the engine shows a native tooltip.
+ */
 function nativeTitles(sf: SourceFile) {
   const titles = attributes(sf, "title");
-  return declaredIn(titles, reactDom)
-    .map((native, i) => (native ? lineOf(titles[i]!.name, sf) : 0))
-    .filter(Boolean);
+  const direct = declaredIn(titles, reactDom).map((native, i) =>
+    native ? lineOf(titles[i]!.name, sf) : 0,
+  );
+  const spreads = titleSpreads(sf);
+  const spread = declaredIn(spreads, reactDom).map((native, i) => (native ? spreads[i]!.line : 0));
+  return [...direct, ...spread].filter(Boolean).sort((a, b) => a - b);
 }
 
 const NATIVE_DIALOGS = new Set(["alert", "confirm", "prompt"]);
@@ -235,7 +265,46 @@ function nativeChoices(sf: SourceFile) {
   return found;
 }
 
+/** Deliberate violations; the scans above must report each of them. */
+const FIXTURE = join(src, "components/ui/__fixtures__/native-ui.tsx");
+function fixture(): SourceFile {
+  const sf = project.program.getSourceFile(FIXTURE);
+  if (!sf) throw new Error("the fixture is not in the frontend program");
+  return sf;
+}
+
+/** The 1-based line of the first line of `sf` that contains `text`. */
+function lineIn(sf: SourceFile, text: string): number {
+  const index = sf.text.split("\n").findIndex((line) => line.includes(text));
+  if (index < 0) throw new Error(`the fixture has no ${text}`);
+  return index + 1;
+}
+
 describe("native browser UI", () => {
+  it("reports every violation in the fixture and nothing else", () => {
+    const sf = fixture();
+    expect(files.some(({ path }) => path.includes("__fixtures__"))).toBe(false);
+    expect(nativeTitles(sf)).toEqual(
+      [
+        '<span title="span">',
+        '<Button title="button">',
+        '<TooltipTrigger title="trigger">',
+        "<span {...{",
+        "<Button {...tip}>",
+      ].map((text) => lineIn(sf, text)),
+    );
+    expect(nativeDialogCalls(sf)).toEqual([
+      `${lineIn(sf, 'window.confirm("window")')} confirm()`,
+      `${lineIn(sf, 'alert("bare")')} alert()`,
+      `${lineIn(sf, 'globalThis.prompt("globalThis")')} prompt()`,
+    ]);
+    expect(nativeChoices(sf)).toEqual([
+      { tag: "select", line: lineIn(sf, "<select>") },
+      { tag: "option", line: lineIn(sf, "<option>") },
+      { tag: 'input type="checkbox"', line: lineIn(sf, '<input type="checkbox"') },
+    ]);
+  });
+
   it("tells a title that reaches an HTML element from a component's title prop", () => {
     const file = (name: string) => files.find(({ path }) => path.endsWith(name))!.sf;
     // FormSection, DialogHeader, and ConfirmDialog take `title` as their own prop.
@@ -292,10 +361,21 @@ describe("native browser UI", () => {
 });
 
 // Settings and pi configuration forms label each control with a shared field: Field,
-// StackedField, or InlineField from field.tsx, or CheckboxField. A native <label>, or any native
-// form control, in these folders bypasses the shared layout and naming.
+// StackedField, or InlineField from field.tsx, or CheckboxField. A native <label> in these folders
+// bypasses the shared layout and naming. Native controls are covered by the rules above.
 const SETTINGS_FORMS = ["../components/settings/", "../components/pi-config/"];
-const SETTINGS_NATIVE = new Set(["label", "input", "textarea", "select"]);
+
+function nativeLabels(sf: SourceFile) {
+  const lines: number[] = [];
+  const visit = (node: Node) => {
+    if (isJsxOpeningLikeElement(node) && tagName(node, sf) === "label") {
+      lines.push(lineOf(node, sf));
+    }
+    node.forEachChild(visit);
+  };
+  visit(sf);
+  return lines;
+}
 
 describe("settings forms", () => {
   const forms = () =>
@@ -310,18 +390,11 @@ describe("settings forms", () => {
   });
 
   it("label controls with the shared field components", () => {
+    expect(nativeLabels(fixture())).toEqual([lineIn(fixture(), "<label>")]);
     const offenders: string[] = [];
     for (const { path, sf } of forms()) {
-      const visit = (node: Node) => {
-        if (isJsxOpeningLikeElement(node) && SETTINGS_NATIVE.has(tagName(node, sf))) {
-          offenders.push(`${path}:${lineOf(node, sf)} <${tagName(node, sf)}>`);
-        }
-        node.forEachChild(visit);
-      };
-      visit(sf);
+      for (const line of nativeLabels(sf)) offenders.push(`${path}:${line} <label>`);
     }
-    expect(offenders, "use Field, StackedField, InlineField, TextInput, or CheckboxField").toEqual(
-      [],
-    );
+    expect(offenders, "use Field, StackedField, InlineField, or CheckboxField").toEqual([]);
   });
 });

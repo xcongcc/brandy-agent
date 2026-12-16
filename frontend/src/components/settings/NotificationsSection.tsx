@@ -2,6 +2,7 @@ import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { toast } from "../../lib/toast";
 import type { Bootstrap } from "../../lib/types";
+import { errorText } from "../../lib/use-save-action";
 import { Button } from "../ui/button";
 import { CheckboxField } from "../ui/checkbox";
 import { FormSection } from "../ui/form-section";
@@ -47,7 +48,7 @@ export function NotificationsSection({
           try {
             await api.notify("test", "brandy", "Notifications are working.");
           } catch (err) {
-            toast.error(err instanceof Error ? err.message : String(err));
+            toast.error(errorText(err));
           }
         }}
         className="mt-2"

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../lib/api";
-import type { SaveRun } from "../../lib/use-save-action";
+import { errorText, type SaveRun } from "../../lib/use-save-action";
 import type { AvailableModel, Snapshot } from "../../mygo";
 
 /** What a section needs to write pi's files: the panel's shared save state and the reload after a write. */
@@ -44,7 +44,7 @@ export function usePiConfig({
       setSnapshot(next);
       loaded.current(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setLoading(false);
     }
