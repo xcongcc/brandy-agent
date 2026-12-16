@@ -2213,7 +2213,7 @@ passphrase prompt may hang); commit unsigned when signing is configured
 (silently breaks the user's policy); line-level staging (more state to keep
 in step with the diff, for a first version).
 
-## ADR-043 — Panel widths move the docking switches; resizing never overlays
+## ADR-045 — Panel widths move the docking switches; resizing never overlays
 
 **Context.** The sidebar (280 px) and the right panel (360 px) had fixed
 widths, and docking switched at fixed App root widths, 900 and 1100 px, which
