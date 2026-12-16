@@ -1,13 +1,6 @@
 import { t } from "./i18n";
 
 /**
- * The bridge's status while it compacts at brandy's threshold (ADR-038,
- * COMPACTION_STATUS in internal/bridge/bridge.ts); the value is the
- * threshold in percent.
- */
-export const COMPACTION_STATUS = "brandy-agent:compaction";
-
-/**
  * The error the session shows for a compaction that pi ended with
  * aborted:true and no errorMessage: after abort, abortCompaction, or an
  * extension's cancel.

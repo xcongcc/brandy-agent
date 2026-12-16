@@ -1786,6 +1786,8 @@ for an upstream on-demand `context_edit` API (not offered by pi 1.8).
 
 ## ADR-038 — Compact at a share of the context window, after a run settles
 
+**Superseded by [ADR-046](#adr-046--the-compaction-threshold-is-pis-per-model-reservetokens)** (#331).
+
 **Context.** pi compacts by itself when the context exceeds
 `contextWindow - reserveTokens` (`compaction.reserveTokens`, 16,384 by
 default): on a 128k model at 87.5%, on a 1M model at 98.4%. Users want to
@@ -2458,3 +2460,69 @@ re-render on every window resize to compute it); fixed switches and ranges
 small enough to keep the minimums (none: the defaults already sit exactly at
 the minimums); width as a share of the window (a zoom change would resize the
 panels).
+
+---
+
+## ADR-046 — The compaction threshold is pi's per-model reserveTokens
+
+Supersedes ADR-038 (#331).
+
+**Context.** ADR-038 checked the threshold only after a run settled and then
+called `ctx.compact()`, pi's manual compaction. In agent work one prompt is
+often one long run of many tool turns, and the context grows inside it;
+there only pi's own limit applied (87.5% of a 128k window, 98.4% of a 1M
+window), so the setting did not act when it mattered. The manual path also
+refused prompts while it ran, and the bridge repeated pi's cut point in
+TypeScript (`hasSomethingToCompact`), a copy of pi internals that drifts
+between versions. pi itself checks `contextTokens > contextWindow -
+reserveTokens` between the turns of a run, before the next reply, and
+compacts there without aborting; prompts sent meanwhile are queued.
+`reserveTokens` resolves per model from `compaction.modelOverrides
+["provider/model"]`, then the ordinary value, then 16,384. In pi 1.6 to 1.8
+`compaction.reserveTokens` only decides when compaction starts; summary
+requests use the model's output limit, and branch summaries have their own
+`branchSummary.reserveTokens`.
+
+**Decision.** `PiConfig.SetCompactAt` stores `settings.CompactAt` (0, or 50 to
+95) and writes it to pi's `settings.json` as
+`compaction.modelOverrides["provider/model"].reserveTokens` for every model
+`pi --list-models` lists, under pi's settings lock. For a window `w` the
+threshold is `max(w × percent / 100, 2 × keepRecentTokens)`, with
+`keepRecentTokens` resolved as pi does; the floor keeps what pi retains after
+a compaction from reaching the threshold again at once. An override is
+written only when it makes compaction earlier than pi's own limit (the
+reserve is larger than the ordinary `reserveTokens` or 16,384), and not for a
+model whose window is unknown. The window comes from the list's context
+column, rounded to a tenth of a K or M; the threshold moves by at most
+`(1 − percent) × 5%` of the window (2.3 points at 50% on a 1,048,576 window).
+brandy records every value it writes in `settings.CompactOverrides` and
+changes or removes an override only while it still holds that value; a
+`reserveTokens` the user wrote is kept and reported (`CompactAtResult.Kept`).
+Turning the setting off removes brandy's values and any object left empty.
+Saving or removing a provider in brandy writes the stored threshold again
+for the models pi lists then. The bridge no longer compacts, and
+`BRANDY_AGENT_COMPACT_AT` and the `brandy-agent:compaction` status are gone;
+the page shows pi's own reason, "threshold".
+
+**Consequences.** pi compacts at the chosen share also in the middle of a
+run, never aborts it, and queues a prompt sent meanwhile.
+`TestThresholdCompactionRealPi` checks this against pi 1.6.0 and 1.8.0: a
+tool turn's reply at 60% of the window is followed by `compaction_start` and
+`compaction_end` with reason "threshold", then the run's final reply and
+`agent_settled` with `aborted: false`. brandy writes pi's `settings.json` only
+after these user actions, so a model that appears later (a pi upgrade, a
+sign-in) uses pi's own limit until the setting is changed or a provider is
+saved; Settings says so. pi reads its settings when a session starts, so a
+change applies to sessions started afterwards. The model picker's
+Auto-compact switch (`compaction.enabled`) turns compaction off as before.
+A user-started compaction still uses the manual path, so the page still
+holds a message sent during it (ADR-038's hold, `compactionBlocksPrompt`).
+
+**Alternatives.** Keep the bridge and add a `compaction` boundary draft at
+`turn_end` (no abort, but the bridge would still have to choose the cut and
+generate the summary; pi exports `findCutPoint` and `compact` but not the
+projection-aware `prepareCompaction`, so pi internals would be copied
+again). Read exact windows from a session's `get_available_models` (needs a
+running session; the list's rounding is small enough). Rewrite the overrides
+at every app start (writes pi's settings without a user action). Leave the
+percentage out and rely on pi's limit (the request in #303 stays open).

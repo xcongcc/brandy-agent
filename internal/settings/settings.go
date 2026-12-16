@@ -128,13 +128,19 @@ type Settings struct {
 	// first exchange. Each session reads it once when it starts.
 	AutoTitle bool `json:"autoTitle"`
 	// CompactAt is the share of the model's context window, in percent, at
-	// which the bridge asks pi to compact after a run settles (ADR-038). 0
-	// leaves compaction to pi's own limit. Each session reads it once when it
-	// starts. Files without the key load as 0, the default.
-	CompactAt    int  `json:"compactAt"`
-	CodeFontSize int  `json:"codeFontSize"`
-	UIFontSize   int  `json:"uiFontSize"`
-	SendOnEnter  bool `json:"sendOnEnter"`
+	// which pi compacts (ADR-046). piconf turns it into a per-model
+	// compaction.modelOverrides reserveTokens in pi's settings.json. 0
+	// leaves compaction to pi's own limit. Files without the key load as 0,
+	// the default.
+	CompactAt int `json:"compactAt"`
+	// CompactOverrides holds the reserveTokens brandy last wrote to pi's
+	// compaction.modelOverrides, keyed by "provider/model". brandy changes
+	// or removes an override only while it still holds this value, so a
+	// value the user wrote is kept.
+	CompactOverrides map[string]int `json:"compactOverrides,omitempty"`
+	CodeFontSize     int            `json:"codeFontSize"`
+	UIFontSize       int            `json:"uiFontSize"`
+	SendOnEnter      bool           `json:"sendOnEnter"`
 	// SidebarWidth and RightWidth are the docked panel widths in CSS px,
 	// before the interface size zooms them. Files without the keys, or with
 	// a width outside its bounds, load the default.
@@ -486,6 +492,7 @@ func copySettings(cfg Settings) Settings {
 	cfg.Companions = bytes.Clone(cfg.Companions)
 	cfg.Trust = maps.Clone(cfg.Trust)
 	cfg.TrustSnapshots = maps.Clone(cfg.TrustSnapshots)
+	cfg.CompactOverrides = maps.Clone(cfg.CompactOverrides)
 	return cfg
 }
 

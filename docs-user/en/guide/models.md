@@ -309,14 +309,14 @@ pi can compact the context automatically near the limit.
 
 By default pi compacts when fewer than 16,384 tokens of the context window are free: at about 87% of a 128,000-token window, and at over 98% of a 1,000,000-token window. To compact earlier, open Settings → Sessions and choose a share in **Compact the context at**, from 50% to 90%.
 
-- After a reply finishes, if the context uses that share of the model's context window or more, pi summarizes the older messages.
-- brandy never compacts in the middle of a reply. During a long run with many tool calls, pi's own limit still applies.
+- When the context uses that share of the model's context window, pi summarizes the older messages. pi checks between the steps of a run too, so a long task with many tool calls is compacted along the way and goes on without being stopped.
+- brandy writes the choice to pi's settings for every model pi lists at that moment. A model that appears later, for example after you sign in or update pi, gets it the next time you change this setting or save a provider in brandy; until then pi's own limit applies to it. Settings shows how many models it applied to.
+- If you set `reserveTokens` for a model yourself in pi's `compaction.modelOverrides`, brandy keeps your value and says so.
+- For a small context window the share is raised so that pi does not compact again right after a compaction: pi keeps the most recent part of the conversation, about 20,000 tokens unless your pi settings say otherwise, and the threshold stays at least twice that.
 - Each compaction is one more request to your provider.
-- pi always keeps the most recent part of the conversation, about 20,000 tokens unless your pi settings say otherwise. If only that part is newer than the last summary, there is nothing older to summarize, and brandy does not compact. This happens, for example, when the chat starts with one very large message.
-- If you send a message while it compacts, the composer turns read only and shows "Sends after the compaction · Esc cancels". The message goes when the compaction ends. To change it first, press Esc or click the cancel button in place of Send; the message stays in the composer.
+- If you send a message while pi compacts on its own, pi queues it. If you send one while a compaction you started runs, the composer turns read only and shows "Sends after the compaction · Esc cancels"; press Esc or click the cancel button in place of Send to keep the message in the composer.
 - Turning off the automatic compaction switch in the model picker turns off this threshold too.
 - The setting applies to chats opened after the change.
-- If a compaction at the threshold fails or you stop it, brandy does not try again in that chat until a compaction succeeds or you open the chat again.
 
 After compaction, the transcript shows a summary. brandy keeps the history on screen. pi continues with the summary.
 

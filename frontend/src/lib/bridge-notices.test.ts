@@ -7,7 +7,6 @@ import {
   PLAN_CHANGED,
   PLAN_REVIEW_INVALID,
   SLIM_NOTICES,
-  thresholdFailedNotice,
 } from "../../../internal/bridge/bridge";
 import { localizeNotice } from "./bridge-notices";
 import { setLocale } from "./i18n";
@@ -30,14 +29,6 @@ describe("localizeNotice", () => {
     expect(localizeNotice("Reopen this chat to apply companion A")).toBe(
       "Reopen this chat to apply companion A",
     );
-  });
-
-  it("translates the threshold compaction's failure notice", () => {
-    const notice = thresholdFailedNotice(new Error("boom"));
-    setLocale("zh");
-    expect(localizeNotice(notice)).toBe("无法开始按阈值压缩：boom");
-    setLocale("en");
-    expect(localizeNotice(notice)).toBe("Compaction at the threshold could not start: boom");
   });
 
   it("translates the damaged saved approvals notice", () => {

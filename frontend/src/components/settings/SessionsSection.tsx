@@ -1,5 +1,6 @@
 import { t } from "../../lib/i18n";
 import type { Bootstrap } from "../../lib/types";
+import type { CompactAtResult } from "../../mygo";
 import { CheckboxField } from "../ui/checkbox";
 import { InlineField } from "../ui/field";
 import { FormSection } from "../ui/form-section";
@@ -24,10 +25,14 @@ export function SessionsSection({
   boot,
   busy,
   savePref,
+  saveCompactAt,
+  compactResult,
 }: {
   boot: Bootstrap;
   busy: boolean;
   savePref: SavePreferences;
+  saveCompactAt: (percent: number) => Promise<void>;
+  compactResult?: CompactAtResult;
 }) {
   return (
     <FormSection
@@ -54,7 +59,7 @@ export function SessionsSection({
         <Select
           value={String(boot.settings.compactAt)}
           options={compactAtOptions(boot.settings.compactAt)}
-          onValueChange={(value) => void savePref({ compactAt: Number(value) })}
+          onValueChange={(value) => void saveCompactAt(Number(value))}
           ariaLabel={t("Compact the context at")}
           disabled={busy}
           className="w-44"
@@ -62,9 +67,17 @@ export function SessionsSection({
       </InlineField>
       <p className="mt-1.5 text-micro leading-4 text-faint">
         {t(
-          "After a reply, when the context uses this share of the model's context window, pi summarizes older messages. Each compaction is a model request. pi still compacts on its own when the context is nearly full, and turning off Auto-compact in the model picker turns off both.",
+          "pi summarizes older messages when the context uses this share of the model's context window, also in the middle of a long run. brandy writes it to pi's settings for each model pi lists now; a model added later gets it when you change this setting or save a provider here. Each compaction is a model request, and turning off Auto-compact in the model picker turns it off.",
         )}
       </p>
+      {compactResult && boot.settings.compactAt !== 0 ? (
+        <p role="status" className="mt-1.5 text-micro leading-4 text-subtle">
+          {t("Applied to {count} models.", { count: String(compactResult.applied) })}
+          {compactResult.kept.length > 0
+            ? ` ${t("Your own setting is kept for {name}.", { name: compactResult.kept.join(", ") })}`
+            : ""}
+        </p>
+      ) : null}
     </FormSection>
   );
 }

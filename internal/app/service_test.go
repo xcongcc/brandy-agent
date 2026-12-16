@@ -239,34 +239,6 @@ func TestSetPreferencesAutoTitle(t *testing.T) {
 	}
 }
 
-func TestSetPreferencesCompactAt(t *testing.T) {
-	s, store, _ := newLanguageTestService(t, nil)
-	percent := func(v int) *int { return &v }
-	if got := store.Snapshot().CompactAt; got != 0 {
-		t.Fatalf("CompactAt defaults to %d, want 0", got)
-	}
-	if err := s.SetPreferences(Preferences{CompactAt: percent(80)}); err != nil {
-		t.Fatal(err)
-	}
-	if got := store.Snapshot().CompactAt; got != 80 {
-		t.Fatalf("CompactAt = %d, want 80", got)
-	}
-	for _, bad := range []int{-1, 1, 49, 96, 100} {
-		if err := s.SetPreferences(Preferences{CompactAt: percent(bad)}); err == nil {
-			t.Fatalf("CompactAt %d was accepted", bad)
-		}
-	}
-	if got := store.Snapshot().CompactAt; got != 80 {
-		t.Fatalf("a refused value changed CompactAt to %d", got)
-	}
-	if err := s.SetPreferences(Preferences{CompactAt: percent(0)}); err != nil {
-		t.Fatal(err)
-	}
-	if got := store.Snapshot().CompactAt; got != 0 {
-		t.Fatalf("CompactAt = %d after turning it off, want 0", got)
-	}
-}
-
 func TestSetPreferencesPanelWidths(t *testing.T) {
 	s, store, _ := newLanguageTestService(t, nil)
 	px := func(v int) *int { return &v }

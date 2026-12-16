@@ -315,7 +315,6 @@ type Preferences struct {
 	ShowWidgets   *bool   `json:"showWidgets,omitempty"`
 	Notifications *bool   `json:"notifications,omitempty"`
 	AutoTitle     *bool   `json:"autoTitle,omitempty"`
-	CompactAt     *int    `json:"compactAt,omitempty"`
 	Palette       *string `json:"palette,omitempty"`
 	CodeFontSize  *int    `json:"codeFontSize,omitempty"`
 	UIFontSize    *int    `json:"uiFontSize,omitempty"`
@@ -342,12 +341,6 @@ func (s *Service) SetPreferences(p Preferences) error {
 		}
 		if p.AutoTitle != nil {
 			c.AutoTitle = *p.AutoTitle
-		}
-		if p.CompactAt != nil {
-			if !settings.ValidCompactAt(*p.CompactAt) {
-				return fmt.Errorf("compactAt must be 0 or %d to %d", settings.CompactAtMin, settings.CompactAtMax)
-			}
-			c.CompactAt = *p.CompactAt
 		}
 		if p.Palette != nil {
 			pal := settings.Palette(*p.Palette)
