@@ -6,6 +6,7 @@ The entries describe release contents, not whether installers have been publishe
 
 ## Unreleased
 
+- Always allow in this project (#303): an approval for a shell command that only installs packages or reads outside the project can be saved for a trusted project, so the exact same command no longer asks there, also in new chats. Calls brandy always asks about (elevated, destructive, credential, force push, changes outside the project, …) are never saved. Settings → Approvals lists the saved commands with Remove and Remove all, which apply from the next call in open chats too. A damaged saved-approvals file applies nothing and can be reset.
 - New application icon and wordmark featuring a terminal prompt and a branching execution path.
 - A companion can leave parts of pi's system prompt out of its chats: pi's coding assistant introduction, tool descriptions, usage guidelines, and documentation paths, and your `APPEND_SYSTEM.md`, `AGENTS.md` files, and skill list, each on its own.
 - Connect a provider from the model picker before a session starts, with guidance on when session model controls become available.

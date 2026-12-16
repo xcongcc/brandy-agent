@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"brandy-agent/internal/approvals"
 	"brandy-agent/internal/bridge"
 	"brandy-agent/internal/companions"
 	"brandy-agent/internal/piinfo"
@@ -31,6 +32,10 @@ type session struct {
 	info  SessionInfo
 	proc  *process
 	ready bool // under Manager.mu, after successful startup publication
+	// grantWorkspace is the key of the project's saved grants, set at start
+	// only for an explicitly trusted project; empty means none apply.
+	grantWorkspace string
+	always         alwaysOffers
 }
 
 // Manager owns one pi RPC process per open session.
@@ -43,10 +48,13 @@ type Manager struct {
 	resolve  func(context.Context) (piinfo.Executable, error)
 	// dataDir holds the bridge extension, which Start writes (when it
 	// differs) before every launch.
-	dataDir     string
-	guardGate   string
-	settings    *settings.Store
-	companions  *companions.Store
+	dataDir    string
+	guardGate  string
+	settings   *settings.Store
+	companions *companions.Store
+	// grants holds the saved "Always allow" grants (ADR-043); nil means
+	// sessions start without them.
+	grants      *approvals.Store
 	coalesce    *coalescer
 	diagnostics runtimeDiagnostics
 	// eventCounts, set only by tests, receives the bridge's per-event
@@ -345,6 +353,9 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		}
 		compactAt = snap.CompactAt
 	}
+	// Like --approve, fixed for the process: a trust change applies to
+	// sessions started afterwards.
+	grantsFile, grantWorkspace := m.grantsFor(trusted)
 	testEvents := ""
 	if eventCounts != nil {
 		testEvents = "1"
@@ -362,6 +373,10 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		"BRANDY_AGENT_COMPANION_SESSION_ID="+companionSessionID,
 		"BRANDY_AGENT_AUTO_TITLE="+autoTitle,
 		"BRANDY_AGENT_COMPACT_AT="+strconv.Itoa(compactAt),
+		// Always set, so a value in the user's environment never applies
+		// grants to an untrusted project.
+		"BRANDY_AGENT_GRANTS_FILE="+grantsFile,
+		"BRANDY_AGENT_GRANTS_WORKSPACE="+grantWorkspace,
 		// Always set, so a value in the user's environment never turns the
 		// bridge's test-only event counts on.
 		"BRANDY_AGENT_TEST_EVENTS="+testEvents,
@@ -374,7 +389,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		Cwd:         cwd,
 		Name:        req.Name,
 		StartedAt:   time.Now(),
-	}}
+	}, grantWorkspace: grantWorkspace}
 	// Every event goes through the one ordered coalescer queue, so a status
 	// or extension UI event never overtakes records read before it. Only a
 	// companion launch holds events back first: it can still reject after
@@ -443,6 +458,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 			if req.CompanionID != "" && isCompanionStatus(raw, req.CompanionID) {
 				companionReady.Store(true)
 			}
+			s.always.note(raw)
 			emit(Event{SessionID: id, Kind: "extension-ui", Raw: RawJSON(raw)})
 		},
 		onExit: func(err error, tail string) {
@@ -1148,6 +1164,13 @@ func (m *Manager) RespondUI(ctx context.Context, sessionID string, resp UIRespon
 	if s == nil {
 		return ErrNoSession
 	}
+	// The grant is saved before pi hears the answer, so the next identical
+	// call already matches it. A failure leaves the request open.
+	if resp.Value != nil && *resp.Value == allowAlways {
+		if err := m.saveAlways(s, resp.ID); err != nil {
+			return err
+		}
+	}
 	command := map[string]any{"type": "extension_ui_response", "id": resp.ID}
 	if resp.Value != nil {
 		command["value"] = *resp.Value
@@ -1164,7 +1187,11 @@ func (m *Manager) RespondUI(ctx context.Context, sessionID string, resp UIRespon
 	}
 	wctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	return s.proc.write(wctx, frame)
+	if err := s.proc.write(wctx, frame); err != nil {
+		return err
+	}
+	s.always.drop(resp.ID)
+	return nil
 }
 
 func (m *Manager) closeByFile(path string) {

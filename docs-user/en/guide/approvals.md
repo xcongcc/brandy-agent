@@ -149,7 +149,7 @@ The dialog shows:
 - The command or file path.
 - Every reason Smart flagged the call.
 - In Auto: why the call always asks, or what the AI check said.
-- Three options.
+- The options below. Always allow in this project appears only for some commands; see [Always allow](#always-allow).
 
 Options:
 
@@ -157,9 +157,26 @@ Options:
 |---|---|
 | Allow once | Allow this call |
 | Allow for this session | Do not ask again for the same operation in this session |
+| Always allow in this project | Do not ask again for exactly this command in this project, in this and later sessions |
 | Deny | Block the call and return the result to the model |
 
 brandy does not auto-deny. The request waits until you choose. Screen readers announce the request ("Approval needed: Allow bash?"); focus moves to it unless you are typing elsewhere, and never to an option, so a stray Enter does not approve. Esc moves focus back to the composer and leaves the request waiting.
+
+### Always allow
+
+**Always allow in this project** saves one shell command so that it no longer asks in this project, also in new sessions. It appears only when all of these hold:
+
+- You trusted the project in brandy, or pi's trust record approves it, and its resources have not changed since. A folder without pi resources that you never trusted does not qualify.
+- The call is a `bash` or PowerShell command. Edits, reads, searches, and extension tools are never saved.
+- The command asks only because it installs or changes packages (`npm install`, `pip install`, …) or reaches outside the project without changing files there (`ls /etc`). It is not a publish command.
+
+Calls that brandy always asks about are never saved, in any mode: elevated privileges, downloaded scripts, system and disk commands, fork bombs, force pushes, credentials and secrets, changes outside the project, recursive deletion, destructive Git commands, recursive permission changes, and options that run another program. brandy checks this again every time it uses a saved command.
+
+A saved command matches only the exact same text in the same project folder: `npm install` does not cover `npm install left-pad`, `npm install ` with a trailing space, or `npm install` in another project or a subfolder. A saved command runs whatever it runs at that moment; for example, `npm install` runs the package scripts in `package.json`.
+
+Settings → Approvals → Always allowed commands lists the saved commands by project. **Remove** removes one and **Remove all** removes every one. The change applies from the next call, also in chats that are open. After you stop trusting a project, its saved commands no longer apply in sessions started afterwards; a running session keeps using them until you close it.
+
+brandy stores the commands in `approvals.json` in its data folder; on macOS and Linux only your account can read it. If the file cannot be read, is damaged, or can be written by other users, brandy applies none of the saved commands, says so once in each chat, and shows the reason in Settings → Approvals. **Reset saved approvals** keeps the old file as a backup next to it and starts an empty list.
 
 ### Other guard extensions
 

@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { CheckboxField } from "../ui/checkbox";
 import { FormSection } from "../ui/form-section";
 import { SectionLabel } from "../ui/section-label";
+import { ApprovalGrants } from "./ApprovalGrants";
 import type { SavePreferences } from "./types";
 
 export function ApprovalsSection({
@@ -102,6 +103,7 @@ export function ApprovalsSection({
           })}
         </p>
       ) : null}
+      <ApprovalGrants />
     </FormSection>
   );
 }

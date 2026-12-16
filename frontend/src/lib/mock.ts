@@ -1,4 +1,5 @@
 import type {
+  ApprovalGrants,
   AvailableModel,
   Companion,
   List as CompanionList,
@@ -669,6 +670,36 @@ export function mockSetTrust(path: string, decision: string): TrustInfo {
   if (decision === "trusted" || decision === "untrusted") mockTrust[path] = decision;
   else delete mockTrust[path];
   return mockWorkspaceTrust(path);
+}
+
+// Saved "Always allow" grants for the preview's Settings → Approvals.
+let mockGrants: ApprovalGrants["grants"] = [
+  {
+    workspace: "/Users/you/Projects/atlas",
+    tool: "bash",
+    command: "npm install",
+    created: "2026-12-01T09:30:00Z",
+  },
+  {
+    workspace: "/Users/you/Projects/atlas",
+    tool: "bash",
+    command: "ls /usr/local/share/atlas-fixtures",
+    created: "2026-12-02T14:05:00Z",
+  },
+];
+
+export function mockApprovalGrants(): ApprovalGrants {
+  return { grants: mockGrants.map((grant) => ({ ...grant })) };
+}
+
+export function mockRevokeApprovalGrant(workspace: string, tool: string, command: string): void {
+  mockGrants = mockGrants.filter(
+    (grant) => grant.workspace !== workspace || grant.tool !== tool || grant.command !== command,
+  );
+}
+
+export function mockClearApprovalGrants(): void {
+  mockGrants = [];
 }
 
 /** A believable first-run state for the browser-only UI dev server. */

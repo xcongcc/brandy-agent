@@ -19,11 +19,13 @@
  *   BRANDY_AGENT_COMPANION_SESSION_ID  pi session eligible for the initial companion
  *   BRANDY_AGENT_AUTO_TITLE            on | off: title a new session after its first exchange
  *   BRANDY_AGENT_COMPACT_AT            50 to 95: compact after a run at this percent of the context window; 0 is off
+ *   BRANDY_AGENT_GRANTS_FILE           brandy's approvals.json, or empty: saved "Always allow" grants (ADR-043)
+ *   BRANDY_AGENT_GRANTS_WORKSPACE      the trusted project's key in that file, or empty; both empty in an untrusted project
  *   PI_CODING_AGENT_DIR       pi agent directory (default ~/.pi/agent)
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import * as nodePath from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -51,6 +53,8 @@ const APPROVAL_MARKER = "brandy-agent:approval";
 /** Protocol values of the approval options; the UI shows translated labels. */
 const ALLOW_ONCE = "Allow once";
 const ALLOW_SESSION = "Allow for this session";
+/** Offered only for a savable call in a trusted project; Go saves the grant. */
+const ALLOW_ALWAYS = "Always allow";
 const DENY = "Deny";
 /**
  * Process-global record of the last session file and its mode. Fork and clone
@@ -4489,6 +4493,106 @@ export function approvalTitle(request: {
   })}`;
 }
 
+// Saved grants ("Always allow", ADR-043).
+//
+// brandy's Go side writes approvals.json in its data directory; the bridge
+// only reads it, before it would ask, and applies nothing from a file that
+// fails any check below (the same checks as internal/approvals.Load).
+
+/** Schema of approvals.json; approvals.Version in Go. */
+export const GRANTS_VERSION = 1;
+/** approvals.MaxCommand and approvals.MaxFile in Go. */
+export const GRANT_COMMAND_LIMIT = 4096;
+export const GRANTS_FILE_LIMIT = 1 << 20;
+const GRANTS_MAX = 200;
+/**
+ * Risk codes a saved grant may cover. Everything else asks every time:
+ * every floor code, recursive deletes, destructive Git, recursive
+ * permission changes, programs run through options, and any code added
+ * later. These three are local and recoverable, or only read.
+ */
+const SAVABLE_RISKS = new Set([
+  "destructive:package_change",
+  "destructive:package_install",
+  "outside_command",
+]);
+/** Publishing is shared with others and cannot be taken back. */
+const PUBLISH = /\bpublish\b/i;
+
+/** Notice when approvals.json fails a check; the page translates it. */
+export const GRANTS_DAMAGED =
+  "brandy could not read the saved approvals, so none of them apply. Review them in Settings → Approvals.";
+
+/**
+ * Whether a call may be saved as, and matched by, a grant: one shell command
+ * whose whole text the dialog shows, off the floor, with only savable risks.
+ * Checked again on every match, so no saved grant can cover a floor call.
+ */
+export function savable(tool: string, input: Record<string, unknown>, c: Classification): boolean {
+  if (!SHELL_TOOLS.has(tool)) return false;
+  const command = input.command;
+  if (typeof command !== "string" || command === "") return false;
+  if (utf8Length(command) > GRANT_COMMAND_LIMIT) return false;
+  if (c.floor.length > 0 || c.risks.length === 0) return false;
+  if (!c.risks.every((code) => SAVABLE_RISKS.has(code))) return false;
+  return !PUBLISH.test(command);
+}
+
+export type SavedGrant = { workspace: string; tool: string; command: string };
+export type SavedGrants = { ok: true; grants: SavedGrant[] } | { ok: false; reason: string };
+
+/**
+ * Reads approvals.json. A missing file has no grants; anything else that
+ * is not exactly the schema is damaged and applies nothing.
+ */
+export function readSavedGrants(file: string, platform: string = process.platform): SavedGrants {
+  let stat;
+  try {
+    stat = lstatSync(file);
+  } catch (error: any) {
+    if (error?.code === "ENOENT") return { ok: true, grants: [] };
+    return { ok: false, reason: "unreadable" };
+  }
+  if (!stat.isFile()) return { ok: false, reason: "not a regular file" };
+  if (platform !== "win32" && (stat.mode & 0o022) !== 0) {
+    return { ok: false, reason: "writable by other users" };
+  }
+  if (stat.size > GRANTS_FILE_LIMIT) return { ok: false, reason: "too large" };
+  let doc: any;
+  try {
+    const text = readFileSync(file, "utf8");
+    if (Buffer.byteLength(text, "utf8") > GRANTS_FILE_LIMIT) {
+      return { ok: false, reason: "too large" };
+    }
+    doc = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
+  if (!doc || typeof doc !== "object" || doc.version !== GRANTS_VERSION) {
+    return { ok: false, reason: "unknown version" };
+  }
+  if (!Array.isArray(doc.grants) || doc.grants.length > GRANTS_MAX) {
+    return { ok: false, reason: "no grants list" };
+  }
+  const grants: SavedGrant[] = [];
+  for (const item of doc.grants) {
+    const { workspace, tool, command } = item ?? {};
+    if (
+      typeof workspace !== "string" ||
+      typeof tool !== "string" ||
+      typeof command !== "string" ||
+      !SHELL_TOOLS.has(tool) ||
+      command === "" ||
+      utf8Length(command) > GRANT_COMMAND_LIMIT ||
+      !(platform === "win32" ? nodePath.win32 : nodePath.posix).isAbsolute(workspace)
+    ) {
+      return { ok: false, reason: "invalid grant" };
+    }
+    grants.push({ workspace, tool, command });
+  }
+  return { ok: true, grants };
+}
+
 /** Limits shared with internal/companions/format.go. */
 const MAX_COMPANION_FILE = 256 * 1024;
 const MAX_COMPANION_PROMPT = 16000;
@@ -5595,6 +5699,11 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
   let plan = false;
   let savedTools: string[] | null = null;
   const grants = new Set<string>();
+  // Saved grants apply only when Go passed both values (a trusted project).
+  const grantsFile = process.env.BRANDY_AGENT_GRANTS_FILE || "";
+  const grantsWorkspace = process.env.BRANDY_AGENT_GRANTS_WORKSPACE || "";
+  const saving = grantsFile !== "" && grantsWorkspace !== "";
+  let damagedNoticed = false;
   const autoTitle = process.env.BRANDY_AGENT_AUTO_TITLE === "on";
   const compactAt = compactAtPercent(process.env.BRANDY_AGENT_COMPACT_AT);
   const countEvents = process.env.BRANDY_AGENT_TEST_EVENTS === "1";
@@ -6372,6 +6481,26 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
     const { risks, floor } = classify(name, input);
     if (risks.length === 0) return;
 
+    // A saved grant is read from the file on every call, so a grant removed
+    // in Settings stops applying at the next call. It never covers a floor
+    // code, in any mode.
+    let offerAlways = false;
+    if (saving && savable(name, input, { risks, floor })) {
+      const saved = readSavedGrants(grantsFile, options.platform ?? process.platform);
+      if (saved.ok) {
+        const command = input.command as string;
+        const match = saved.grants.some(
+          (grant) =>
+            grant.workspace === grantsWorkspace && grant.tool === name && grant.command === command,
+        );
+        if (match) return;
+        offerAlways = true;
+      } else if (!damagedNoticed) {
+        damagedNoticed = true;
+        ctx.ui.notify(GRANTS_DAMAGED, "warning");
+      }
+    }
+
     let judge: JudgeNote | undefined;
     if (mode === "auto" && floor.length === 0) {
       // Keyed on the judged field, not the grant key: two calls that share a
@@ -6406,8 +6535,13 @@ export function createBridge(pi: ExtensionAPI, options: BridgeOptions = {}) {
       judge,
     });
     // A mode change while this is open applies from the next call.
-    const choice = await ctx.ui.select(title, [ALLOW_ONCE, ALLOW_SESSION, DENY]);
+    const choices = offerAlways
+      ? [ALLOW_ONCE, ALLOW_SESSION, ALLOW_ALWAYS, DENY]
+      : [ALLOW_ONCE, ALLOW_SESSION, DENY];
+    const choice = await ctx.ui.select(title, choices);
     if (choice === ALLOW_ONCE) return;
+    // Go saved the grant before it answered; later calls match the file.
+    if (choice === ALLOW_ALWAYS && offerAlways) return;
     if (choice === ALLOW_SESSION) {
       grants.add(key);
       return;
