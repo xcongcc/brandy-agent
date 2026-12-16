@@ -126,9 +126,14 @@ export type ChatItem =
       contextEdit?: ContextEdit;
     }
   | {
-      /** The user approved a plan and its run started; the model input is not shown. */
+      /**
+       * The user approved a plan and its run started. The model input is not
+       * shown; the edited plan and the notes the user added in plan review are.
+       */
       kind: "plan-approved";
       id: string;
+      plan?: string;
+      notes?: string;
     }
   | {
       /** The user slimmed the context (ADR-040): what was taken out and the turns kept. */
@@ -300,6 +305,17 @@ function indexEntry(entry: Entry, ctx: RowContext): void {
   }
 }
 
+/** The approval row: the edited plan and the notes the bridge kept in the message's details. */
+function planApproved(id: string, details: unknown): ChatItem {
+  const row: Extract<ChatItem, { kind: "plan-approved" }> = { kind: "plan-approved", id };
+  if (details && typeof details === "object") {
+    const { plan, notes } = details as { plan?: unknown; notes?: unknown };
+    if (typeof plan === "string" && plan.trim()) row.plan = plan;
+    if (typeof notes === "string" && notes.trim()) row.notes = notes;
+  }
+  return row;
+}
+
 /** The row for one settled entry, or null when the entry has no row of its own. */
 function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
   switch (entry.type) {
@@ -354,7 +370,7 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
       }
       // A custom message of the current run, before the file is read again.
       if (msg.role === "custom" && msg.customType === PLAN_EXECUTE_ENTRY) {
-        return { kind: "plan-approved", id: entry.id };
+        return planApproved(entry.id, msg.details);
       }
       return null;
     }
@@ -379,7 +395,8 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
       return { kind: "slimmed", id: entry.id, slim, keep };
     }
     case "custom_message": {
-      if (entry.customType === PLAN_EXECUTE_ENTRY) return { kind: "plan-approved", id: entry.id };
+      // Go passes a custom message's details as `data`.
+      if (entry.customType === PLAN_EXECUTE_ENTRY) return planApproved(entry.id, entry.data);
       // pi writes {customType, content, display} with no role wrapper. Older
       // files may carry a full message object instead.
       const raw = entry.message;

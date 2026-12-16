@@ -84,6 +84,33 @@ it("approves once and disables every action while the request is pending", async
   expect(toast.error).not.toHaveBeenCalled();
 });
 
+it("approves once on a double click before the card re-renders", async () => {
+  const onApprove = vi.fn(async () => {});
+  render({ onApprove });
+  const approve = button("Approve and start");
+  await act(async () => {
+    approve.click();
+    approve.click();
+  });
+  expect(onApprove).toHaveBeenCalledOnce();
+});
+
+it("offers plan review after Approve and start when the plan's text is loaded", () => {
+  const onReview = vi.fn();
+  render({ onReview });
+  expect(buttons().map((b) => b.textContent)).toEqual([
+    "Approve and start",
+    "Edit plan…",
+    "Keep planning",
+    "Exit plan mode",
+  ]);
+  act(() => button("Edit plan…").click());
+  expect(onReview).toHaveBeenCalledOnce();
+  setLocale("zh");
+  render({ onReview });
+  expect(buttons().map((b) => b.textContent)).toContain("编辑计划…");
+});
+
 it("reports a failed request and enables the actions again", async () => {
   render({ onApprove: () => Promise.reject(new Error("pi is not running")) });
   await act(async () => button("Approve and start").click());
