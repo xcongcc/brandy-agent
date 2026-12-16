@@ -196,7 +196,7 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 
 每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。在 CI 中一次运行约 28 秒。
 
-测试保留 pi 固定的依赖版本，不使用 overrides，确保测试运行的 pi 与用户安装的一致。夹具依赖用于 Linux CI，不随 brandy 分发。已登记确认的安全公告列在 [`scripts/audit-allow.txt`](../scripts/audit-allow.txt)。`GHSA-w3gc-668g-rf8f` 适用于 Windows，只为 `scripts/pi-contract/min/bun.lock` 登记（pi 1.6.0 固定了 cross-spawn 7.0.6）。`GHSA-3924-r96c-gp9w` 只为 `scripts/pi-contract/latest/bun.lock` 登记，因为 pi 1.8.0 把 minimatch 精确固定为 11.0.9。这些限定锁文件的条目不适用于根锁文件中的发现。匹配规则见[安全扫描](development.zh.md#安全扫描)。[#145](https://github.com/xcongcc/brandy-agent/issues/145) 跟踪移除夹具条目。
+测试保留 pi 固定的依赖版本，不使用 overrides，确保测试运行的 pi 与用户安装的一致。夹具依赖用于 Linux CI，不随 brandy 分发。已登记确认的安全公告列在 [`scripts/audit-allow.txt`](../scripts/audit-allow.txt)。`GHSA-w3gc-668g-rf8f` 适用于 Windows，只为 `scripts/pi-contract/min/bun.lock` 登记（pi 1.6.0 固定了 cross-spawn 7.0.6）。`GHSA-3924-r96c-gp9w` 只为 `scripts/pi-contract/latest/bun.lock` 登记，因为 pi 1.8.0 把 minimatch 精确固定为 11.0.9。`GHSA-rfgr-cjwv-66j6` 为两个夹具锁文件分别登记，因为 pi 1.6.0 和 1.8.0 都把 semver 精确固定为 7.8.5。这些限定锁文件的条目不适用于根锁文件中的发现。匹配规则见[安全扫描](development.zh.md#安全扫描)。[#145](https://github.com/xcongcc/brandy-agent/issues/145) 跟踪移除夹具条目。
 
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 
