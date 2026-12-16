@@ -201,7 +201,7 @@ On Windows and Linux the app shows `Ctrl` for `⌘` and `Shift` for `⇧` (`lib/
 - `⌘[` and `⌘]` previous and next reply (see Transcript). Brackets have no text-editing meaning in a field on any platform. `⌘↑`/`⌘↓` move to the start and end of the text on macOS, and a native menu accelerator takes the key before the field does; `⌥↑`/`⌥↓` move by paragraph on macOS; `Ctrl+Alt` arrows switch workspaces on Linux desktops. Where the bracket key types another character, the physical key matches (`e.code`); where it is a dead key (French AZERTY), use the menu or the palette. The page falls back to the physical key only for a non-ASCII character: on a German layout the bracket-left key types Ü and matches, but the bracket-right key types `+` and does not. On Windows the native menu accelerators match the US key codes `VK_OEM_4` and `VK_OEM_6`, which a German layout puts on ß and ´, so `Ctrl+ß` and `Ctrl+´` fire Previous and Next reply there.
 - `Esc` stops a run when no dialog is open and focus is not in the find bar, after moving the queued messages back to the composer. In the interaction dock, Esc moves focus to the composer and leaves the request pending.
 
-The full list is in the [keyboard shortcuts guide](../docs-user/en/guide/shortcuts.md).
+The window shortcuts, the native menu accelerators, and the palette hints come from one table, `commands` in `frontend/src/app/commands.ts` (ADR-041); change a key there and in `menu.go`, and `app/commands.test.ts` fails until both agree. The full list for users is in the [keyboard shortcuts guide](../docs-user/en/guide/shortcuts.md).
 
 ## Tone
 

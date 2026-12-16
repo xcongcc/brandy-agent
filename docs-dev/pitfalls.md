@@ -937,9 +937,10 @@ on Windows) could fire a shortcut.
 **Rule.** Match every app shortcut with `matchesShortcut(e, spec)` from
 `frontend/src/lib/platform.ts`, using the spec that `formatShortcut` displays.
 Mod is Command on macOS and Ctrl on Windows and Linux, like the native menu's
-`CmdOrCtrl`; every modifier must match exactly. The window shortcuts are the
-table in `frontend/src/app/shortcuts.ts`, keyed by menu command; the palette
-hints read it, and `shortcuts.test.ts` checks it against `menu.go`.
+`CmdOrCtrl`; every modifier must match exactly. The window shortcuts come
+from the command table in `frontend/src/app/commands.ts`, keyed by menu
+command; the palette hints read it, and `commands.test.ts` checks it against
+`menu.go`.
 
 ### P-092 — `autoFocus` inside a Base UI dialog breaks focus return
 **Evidence.** #29: the command palette (opened with ⌘K) and the model picker,

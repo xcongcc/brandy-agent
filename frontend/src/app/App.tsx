@@ -1,28 +1,4 @@
-import {
-  AlertCircle,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  FolderOpen,
-  FolderGit2,
-  GitBranch,
-  HelpCircle,
-  LogIn,
-  Minimize2,
-  PanelLeft,
-  Palette as PaletteIcon,
-  PanelRight,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Server,
-  Settings2,
-  RotateCw,
-  Scissors,
-  Search,
-  ShieldAlert,
-  Sparkles,
-} from "lucide-react";
+import { AlertCircle, Sparkles } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -38,7 +14,7 @@ import { Toaster, toast } from "../lib/toast";
 
 import { ActiveTranscript } from "../components/ActiveTranscript";
 import { BrandMark } from "../components/BrandMark";
-import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPalette";
 import { Composer } from "../components/Composer";
 import { SessionCompactFocusDialog } from "../components/CompactFocusDialog";
 import { SessionSlimContextDialog } from "../components/SlimContextDialog";
@@ -94,7 +70,7 @@ import { sessionTitle } from "../lib/session-title";
 import { idleChoiceRevision, saveOptimisticChoice } from "../lib/optimistic-choice";
 import { usePanelLayout } from "../lib/panel-layout";
 import { pathName, workspaceAt } from "../lib/paths";
-import { formatShortcut, setPlatform } from "../lib/platform";
+import { setPlatform } from "../lib/platform";
 import { useProjectSessions } from "../lib/project-sessions";
 import { workspaceChatKey } from "../lib/session-selection";
 import { settingsNotices } from "../lib/settings-notices";
@@ -110,13 +86,12 @@ import {
   paletteOf,
   type Bootstrap,
   type PermissionPolicy,
-  type MenuCommand,
   type Palette,
   type Settings,
   type Theme,
   type Workspace,
 } from "../lib/types";
-import { shortcutCommand, shortcuts } from "./shortcuts";
+import { paletteActions, runCommand, shortcutCommand, type CommandContext } from "./commands";
 import { useSessionFocus } from "./use-session-focus";
 
 const LoginDialog = lazy(() =>
@@ -227,25 +202,10 @@ export function App() {
     setPlanReviews((drafts) => dropPlanReview(drafts, target));
     requestAnimationFrame(() => returnFocusTo(composerField));
   }, []);
-  // Bumped to open find in chat or move focus back to it.
+  // Bumped to open find in chat or move focus back to it (the find command).
   const [findSignal, setFindSignal] = useState(0);
-  /** Opens find in chat (Mod+F, the menu, the palette) unless a modal dialog holds focus. */
-  const requestFind = useCallback(() => {
-    if (document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]'))
-      return;
-    setFindSignal((n) => n + 1);
-  }, []);
-  // A new object for each press of Previous reply or Next reply.
+  // A new object for each Previous reply or Next reply command.
   const [replyJump, setReplyJump] = useState<ReplyJumpRequest | null>(null);
-  /**
-   * Moves the transcript to the previous or next reply unless a modal dialog
-   * holds focus. The palette runs it after it has closed (`afterClose`).
-   */
-  const requestReplyJump = useCallback((direction: 1 | -1) => {
-    if (document.querySelector('[data-slot="dialog-popup"], [role="dialog"][aria-modal="true"]'))
-      return;
-    setReplyJump({ direction });
-  }, []);
   // What a reply jump reports to the session announcer; a new object each time.
   const [jumpNotice, setJumpNotice] = useState<{ text: string } | null>(null);
   const announceJump = useCallback((text: string) => setJumpNotice({ text }), []);
@@ -990,85 +950,88 @@ export function App() {
     }
   }, []);
 
-  const runMenu = useCallback(
-    (command: MenuCommand["command"]) => {
-      switch (command) {
-        case "newChat":
-          void handleNewChat();
-          break;
-        case "openProject":
-          void handleOpenProject();
-          break;
-        case "settings":
-          setSettingsOpen(true);
-          break;
-        case "commandPalette":
-          setPaletteOpen(true);
-          break;
-        case "toggleSidebar":
-          toggleSidebar();
-          break;
-        case "toggleChanges":
-          toggleRight();
-          break;
-        case "stop":
-          stop();
-          break;
-        case "closeSession":
-          if (activeKey) void useChat.getState().close(activeKey);
-          break;
-        case "compact":
-          void handleCompact();
-          break;
-        case "compactFocus":
-          openCompactFocus();
-          break;
-        case "slimContext":
-          openSlim();
-          break;
-        case "sessionTree":
-          setTreeOpen(true);
-          break;
-        case "renameSession":
-          setRenameOpen(true);
-          break;
-        case "exportHtml":
-          void handleExport();
-          break;
-        case "revealSession":
-          void handleReveal();
-          break;
-        case "modelPicker":
-          setModelPickerOpen(true);
-          break;
-        case "find":
-          requestFind();
-          break;
-        case "previousReply":
-          requestReplyJump(-1);
-          break;
-        case "nextReply":
-          requestReplyJump(1);
-          break;
-        default:
-          toast(t("Unhandled menu command: {command}", { command }));
-      }
-    },
+  const chooseTheme = useCallback(
+    (next: Theme) =>
+      saveOptimisticChoice({
+        committed: savedTheme,
+        next,
+        apply: setTheme,
+        save: () => api.setTheme(next),
+      }),
+    [],
+  );
+
+  const choosePalette = useCallback(
+    (next: Palette) =>
+      saveOptimisticChoice({
+        committed: savedPalette,
+        next,
+        apply: setColorPalette,
+        save: () => api.setPreferences({ palette: next }),
+      }),
+    [],
+  );
+
+  const commandContext = useMemo<CommandContext>(
+    () => ({
+      open: (dialog) => {
+        const setOpen = {
+          palette: setPaletteOpen,
+          settings: setSettingsOpen,
+          sessionTree: setTreeOpen,
+          rename: setRenameOpen,
+          modelPicker: setModelPickerOpen,
+          worktrees: setWorktreeOpen,
+          login: setLoginOpen,
+          piConfig: setPiConfigOpen,
+          mcp: setMCPOpen,
+        }[dialog];
+        setOpen(true);
+      },
+      newChat: () => void handleNewChat(),
+      openProject: () => void handleOpenProject(),
+      closeSession: () => {
+        if (activeKey) void useChat.getState().close(activeKey);
+      },
+      toggleSidebar,
+      toggleChanges: toggleRight,
+      stop,
+      compact: () => void handleCompact(),
+      compactFocus: openCompactFocus,
+      slimContext: openSlim,
+      cloneBranch: () => void handleClone(),
+      exportHtml: () => void handleExport(),
+      revealSession: () => void handleReveal(),
+      find: () => setFindSignal((n) => n + 1),
+      replyJump: (direction) => setReplyJump({ direction }),
+      choosePalette: (palette) => void choosePalette(palette),
+      reload: load,
+      previewTrust: (info) => {
+        setTrustInfo(info);
+        setTrustOpen(true);
+      },
+    }),
     [
       activeKey,
+      choosePalette,
+      handleClone,
       handleCompact,
       handleExport,
       handleNewChat,
       handleOpenProject,
       handleReveal,
+      load,
       openCompactFocus,
       openSlim,
-      requestFind,
-      requestReplyJump,
       stop,
+      toggleRight,
+      toggleSidebar,
     ],
   );
-
+  const runMenu = useCallback(
+    (command: string) => runCommand(command, commandContext),
+    [commandContext],
+  );
   useEffect(() => {
     const offMenu = api.onMenuCommand((p) => runMenu(p.command));
     const offPi = api.onPiStatus((pi) => setBoot((b) => (b ? { ...b, pi } : b)));
@@ -1109,333 +1072,16 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [runMenu, stop]);
 
-  const chooseTheme = useCallback(
-    (next: Theme) =>
-      saveOptimisticChoice({
-        committed: savedTheme,
-        next,
-        apply: setTheme,
-        save: () => api.setTheme(next),
-      }),
-    [],
+  const actions = useMemo(
+    () =>
+      boot
+        ? paletteActions(commandContext, {
+            loginSupported: boot.loginSupported,
+            preview: !insideShell,
+          })
+        : [],
+    [boot, commandContext],
   );
-
-  const choosePalette = useCallback(
-    (next: Palette) =>
-      saveOptimisticChoice({
-        committed: savedPalette,
-        next,
-        apply: setColorPalette,
-        save: () => api.setPreferences({ palette: next }),
-      }),
-    [],
-  );
-
-  const actions = useMemo<PaletteAction[]>(() => {
-    if (!boot) return [];
-    return [
-      {
-        id: "new",
-        label: "New chat",
-        group: "Session",
-        icon: Plus,
-        shortcut: formatShortcut(shortcuts.newChat),
-        run: () => void handleNewChat(),
-      },
-      {
-        id: "open",
-        label: "Open project…",
-        group: "Workspace",
-        icon: FolderOpen,
-        shortcut: formatShortcut(shortcuts.openProject),
-        run: () => void handleOpenProject(),
-      },
-      {
-        id: "worktrees",
-        label: "Manage worktrees…",
-        group: "Workspace",
-        icon: FolderGit2,
-        run: () => setWorktreeOpen(true),
-      },
-      {
-        id: "tree",
-        label: "Session tree…",
-        group: "Session",
-        icon: GitBranch,
-        shortcut: formatShortcut(shortcuts.sessionTree),
-        run: () => setTreeOpen(true),
-      },
-      {
-        id: "find",
-        label: "Find in chat…",
-        group: "Session",
-        icon: Search,
-        shortcut: formatShortcut(shortcuts.find),
-        afterClose: true,
-        run: requestFind,
-      },
-      {
-        id: "previous-reply",
-        label: "Previous reply",
-        group: "Session",
-        icon: ChevronUp,
-        shortcut: formatShortcut(shortcuts.previousReply),
-        afterClose: true,
-        run: () => requestReplyJump(-1),
-      },
-      {
-        id: "next-reply",
-        label: "Next reply",
-        group: "Session",
-        icon: ChevronDown,
-        shortcut: formatShortcut(shortcuts.nextReply),
-        afterClose: true,
-        run: () => requestReplyJump(1),
-      },
-      {
-        id: "clone",
-        label: "Clone branch",
-        group: "Session",
-        icon: Copy,
-        run: () => void handleClone(),
-      },
-      {
-        id: "compact",
-        label: "Compact context",
-        group: "Session",
-        icon: Minimize2,
-        shortcut: formatShortcut(shortcuts.compact),
-        run: () => void handleCompact(),
-      },
-      {
-        id: "compact-focus",
-        label: "Compact with focus…",
-        group: "Session",
-        icon: Minimize2,
-        run: openCompactFocus,
-      },
-      {
-        id: "slim-context",
-        label: "Slim context…",
-        group: "Session",
-        icon: Scissors,
-        run: openSlim,
-      },
-      {
-        id: "rename",
-        label: "Rename session…",
-        group: "Session",
-        icon: Pencil,
-        run: () => setRenameOpen(true),
-      },
-      boot.loginSupported
-        ? {
-            id: "login",
-            label: "Connect a provider…",
-            group: "Providers",
-            icon: LogIn,
-            run: () => setLoginOpen(true),
-          }
-        : {
-            id: "login-terminal",
-            label: "Sign in from a terminal…",
-            group: "Providers",
-            icon: LogIn,
-            detail: t("See Models and providers in Pi configuration."),
-            run: () => setPiConfigOpen(true),
-          },
-      {
-        id: "mcp",
-        label: "Manage MCP servers…",
-        group: "Providers",
-        icon: Server,
-        run: () => setMCPOpen(true),
-      },
-      {
-        id: "model",
-        label: "Model & thinking…",
-        group: "Preferences",
-        icon: Sparkles,
-        shortcut: formatShortcut(shortcuts.modelPicker),
-        run: () => setModelPickerOpen(true),
-      },
-      {
-        id: "palette-amber",
-        label: "Palette: Amber",
-        group: "Preferences",
-        icon: PaletteIcon,
-        run: () => void choosePalette("amber"),
-      },
-      {
-        id: "palette-graphite",
-        label: "Palette: Graphite",
-        group: "Preferences",
-        icon: PaletteIcon,
-        run: () => void choosePalette("graphite"),
-      },
-      {
-        id: "palette-teal",
-        label: "Palette: Teal",
-        group: "Preferences",
-        icon: PaletteIcon,
-        run: () => void choosePalette("teal"),
-      },
-      {
-        id: "palette-ink",
-        label: "Palette: Ink",
-        group: "Preferences",
-        icon: PaletteIcon,
-        run: () => void choosePalette("ink"),
-      },
-      {
-        id: "settings",
-        label: "Open settings",
-        group: "Preferences",
-        icon: Settings2,
-        shortcut: formatShortcut(shortcuts.settings),
-        run: () => setSettingsOpen(true),
-      },
-      {
-        id: "sidebar",
-        label: "Toggle sidebar",
-        group: "View",
-        icon: PanelLeft,
-        shortcut: formatShortcut(shortcuts.toggleSidebar),
-        run: toggleSidebar,
-      },
-      {
-        id: "changes",
-        label: "Toggle changes panel",
-        group: "View",
-        icon: PanelRight,
-        shortcut: formatShortcut(shortcuts.toggleChanges),
-        run: toggleRight,
-      },
-      {
-        id: "pi",
-        label: "Check pi installation",
-        group: "Help",
-        icon: RefreshCw,
-        run: async () => {
-          const st = await api.checkPi();
-          toast(
-            st.compatible
-              ? t("pi {version} is ready", { version: st.version ?? "" })
-              : (st.error ?? t("pi was not found")),
-          );
-          await load();
-        },
-      },
-      {
-        id: "pi-docs",
-        label: "Open pi documentation",
-        group: "Help",
-        icon: HelpCircle,
-        run: () => void api.openExternal("https://pi.dev/docs/latest"),
-      },
-      ...(!insideShell
-        ? ([
-            {
-              id: "preview-trust",
-              label: "Preview trust dialog",
-              group: "Preview",
-              icon: Settings2,
-              run: () => {
-                setTrustInfo({
-                  path: "/Users/you/Projects/atlas",
-                  requiresTrust: true,
-                  resources: [".pi/settings.json", ".pi/extensions/local-tools.ts", ".pi/skills"],
-                  decision: "undecided",
-                  source: "none",
-                  effective: false,
-                  changed: false,
-                  gitAllowed: false,
-                  gitRoot: "/Users/you/Projects/atlas",
-                });
-                setTrustOpen(true);
-              },
-            },
-            {
-              id: "preview-trust-changed",
-              label: "Preview changed trust dialog",
-              group: "Preview",
-              icon: Settings2,
-              run: () => {
-                setTrustInfo({
-                  path: "/Users/you/Projects/atlas",
-                  requiresTrust: true,
-                  resources: [".pi/extensions", ".pi/mcp.json", ".pi/settings.json"],
-                  decision: "undecided",
-                  source: "app",
-                  effective: false,
-                  changed: true,
-                  gitAllowed: false,
-                  gitRoot: "/Users/you/Projects/atlas",
-                });
-                setTrustOpen(true);
-              },
-            },
-            {
-              id: "preview-approval",
-              label: "Preview approval dock",
-              group: "Preview",
-              icon: ShieldAlert,
-              run: () => {
-                const state = useChat.getState();
-                const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
-                if (!active?.appId) {
-                  toast(t("Open a chat before previewing an approval."));
-                  return;
-                }
-                void api.previewApproval(active.appId);
-              },
-            },
-            {
-              id: "preview-retry",
-              label: "Preview automatic retry",
-              group: "Preview",
-              icon: RotateCw,
-              run: () => {
-                const state = useChat.getState();
-                const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
-                if (!active?.appId) {
-                  toast(t("Open a chat before previewing a retry."));
-                  return;
-                }
-                api.previewRetry(active.appId);
-              },
-            },
-            {
-              id: "preview-overflow",
-              label: "Preview context overflow",
-              group: "Preview",
-              icon: Minimize2,
-              run: () => {
-                const state = useChat.getState();
-                const active = state.activeKey ? state.sessions[state.activeKey] : undefined;
-                if (!active?.appId) {
-                  toast(t("Open a chat before previewing a context overflow."));
-                  return;
-                }
-                void api.previewOverflow(active.appId);
-              },
-            },
-          ] satisfies PaletteAction[])
-        : []),
-    ];
-  }, [
-    boot,
-    load,
-    handleClone,
-    handleCompact,
-    handleNewChat,
-    handleOpenProject,
-    openCompactFocus,
-    openSlim,
-    choosePalette,
-    requestFind,
-    requestReplyJump,
-  ]);
 
   if (fatal) {
     return (
