@@ -7,6 +7,14 @@ declare module "@earendil-works/pi-coding-agent" {
     on(event: string, handler: (event: any, ctx: any) => unknown): void;
     getActiveTools(): string[] | null;
     setActiveTools(tools: string[]): void;
+    registerTool(tool: {
+      name: string;
+      label: string;
+      description: string;
+      defaultActive?: boolean;
+      parameters: unknown;
+      execute: (toolCallId: string, params: any, ...rest: any[]) => Promise<unknown>;
+    }): void;
     appendEntry(customType: string, data: unknown): void;
     sendMessage(
       message: { customType: string; content: string; display: boolean; details?: unknown },

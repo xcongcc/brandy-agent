@@ -1206,6 +1206,58 @@ test("stages hunks, discards one after confirming, and commits from the Changes 
   await expect(watch).toBeHidden();
 });
 
+test("starts a read-only review from the Changes panel and shows its findings", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  const panel = page.getByRole("complementary", { name: "Changes panel" });
+  if (!(await panel.isVisible())) await page.keyboard.press("Control+Shift+G");
+  await expect(panel).toBeVisible();
+  const axe = async (selector: string) => {
+    const { violations } = await new AxeBuilder({ page })
+      .include(selector)
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+      .analyze();
+    const report = violations.map(
+      (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+    );
+    expect(report, report.join("\n")).toEqual([]);
+  };
+
+  const open = panel.getByRole("button", { name: "Review…" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Review changes" });
+  const target = dialog.getByRole("combobox", { name: "What to review" });
+  await expect(target).toBeFocused();
+  await axe('[role="dialog"]');
+
+  // A branch review takes a base; the mock refuses an option-like one in the dialog.
+  await target.click();
+  await page.getByRole("option", { name: "Branch changes" }).click();
+  const base = dialog.getByRole("textbox", { name: "Base branch or commit" });
+  await expect(base).toHaveValue("main");
+  await base.fill("--output=x");
+  await dialog.getByRole("button", { name: "Start review" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("the base must not start with -");
+  await expect(page.locator("body")).not.toBeFocused();
+  await base.fill("origin/main");
+  await dialog.getByRole("button", { name: "Start review" }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(page.getByText(/Review requested: Branch changes since origin\/main/)).toBeVisible();
+  const result = page.getByRole("region", { name: "Review result" }).last();
+  await expect(result).toContainText("Changes requested");
+  const findings = result.getByRole("list", { name: "Findings" });
+  await expect(findings.getByRole("listitem")).toHaveCount(2);
+  await expect(findings).toContainText("src/cache.ts:18");
+  await result.evaluate((el) => el.setAttribute("data-axe", "review"));
+  await axe('[data-axe="review"]');
+  await expect(panel.getByRole("button", { name: "Cancel review" })).toBeHidden();
+  await expect(open).toBeEnabled();
+});
+
 test("moves between replies by keyboard and from the palette", async ({ page }) => {
   await page.goto(start);
   await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();

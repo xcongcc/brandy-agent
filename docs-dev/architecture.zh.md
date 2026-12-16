@@ -373,7 +373,7 @@ brandy 只在用户信任的项目中运行 git（ADR-021），并且只通过 `
 
 `workspace.FindGitRepo` 只读取文件系统。从文件夹开始逐级向上：通过 git 有效性检查的 `.git` 目录就是仓库（HEAD 是指向 `refs/` 的符号链接、`ref: refs/…` 或完整的十六进制对象 ID；共享 Git 目录下的 `objects/` 和 `refs/` 可访问），未通过的会被跳过；`.git` 文件不超过 1 MiB，内容必须是 `gitdir: <路径>`（只去掉末尾的 `\r` 和 `\n`）并指向有效的 Git 目录，否则查找结束且没有仓库；本身就是有效 Git 目录的层级是裸仓库。`commondir` 指出链接工作树的共享 Git 目录，同样只去掉末尾的 `\r` 和 `\n`；HEAD 中 `ref:` 之后只跳过空格、制表符、`\r` 和 `\n`，与 git 一致。`trust.Info` 给出 `gitRoot`；共享目录不在根目录下时还给出 `gitCommonDir`。
 
-`run` 以 `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>` 启动，在开头的 `diff` 之后插入 `--no-textconv --no-ext-diff`，移除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE` 和 `GIT_OBJECT_DIRECTORY`，设置 `GIT_LITERAL_PATHSPECS=1` 和 `GIT_TERMINAL_PROMPT=0`，除 `worktree add` 外的命令都设置 `GIT_NO_LAZY_FETCH=1`，命令超过 8 秒即终止。`commit` 之前加 `-c commit.gpgSign=false -c gc.auto=0 -c maintenance.auto=false`，之后加 `--no-verify --no-gpg-sign`（ADR-042）。`runInput` 通过标准输入把补丁交给 `apply`、把提交信息交给 `commit -F -`；其他命令不读取标准输入。`-c` 通过 `GIT_CONFIG_PARAMETERS` 传给 git 自己的子进程。各子命令仍可能运行的内容（在 git 2.53 上核对）：
+`run` 以 `git -c core.fsmonitor=false -c core.hooksPath=<os.DevNull> -C <dir> <args>` 启动，在开头的 `diff` 之后插入 `--no-textconv --no-ext-diff`，移除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE` 和 `GIT_OBJECT_DIRECTORY`，设置 `GIT_LITERAL_PATHSPECS=1` 和 `GIT_TERMINAL_PROMPT=0`，除 `worktree add` 外的命令都设置 `GIT_NO_LAZY_FETCH=1`，命令超过 8 秒即终止。`commit` 之前加 `-c commit.gpgSign=false -c gc.auto=0 -c maintenance.auto=false`，之后加 `--no-verify --no-gpg-sign`（ADR-042）。`runInput` 通过标准输入把补丁交给 `apply`、把提交信息交给 `commit -F -`；其他命令不读取标准输入。`runCapped` 读取审查差异：保留标准输出的前 200 KiB，其余部分读完但不保留，git 不会因管道写满而阻塞。`-c` 通过 `GIT_CONFIG_PARAMETERS` 传给 git 自己的子进程。各子命令仍可能运行的内容（在 git 2.53 上核对）：
 
 | 子命令（调用方） | 不加参数时会运行的仓库配置 | 由此阻止 | 信任后仍会运行 |
 | --- | --- | --- | --- |
@@ -390,6 +390,9 @@ brandy 只在用户信任的项目中运行 git（ADR-021），并且只通过 `
 | `rev-parse --git-path`、`ls-files --unmerged`、`diff --cached --name-only`、`config --get commit.gpgSign`（Commit 检查） | `core.fsmonitor` | 仍然加参数 | — |
 | `commit -F -`（Commit） | `pre-commit`、`prepare-commit-msg`、`commit-msg`、`post-commit`、`reference-transaction` 和 `post-index-change` 钩子；签名程序（`gpg.program`、`gpg.ssh.program`、`gpg.x509.program`）；自动 `gc` 或 `maintenance` | `core.hooksPath`、`--no-verify`、`commit.gpgSign=false`、`--no-gpg-sign`、`gc.auto=0`、`maintenance.auto=false`；`commit.gpgSign` 为 true 时在运行 `commit` 之前拒绝 | clean 和 process 过滤器（刷新暂存区时，针对 stat 信息已变的条目） |
 | `worktree list`（Worktrees） | 没有 | 仍然加参数 | — |
+| `rev-parse --verify --quiet --end-of-options <rev>^{commit}`、`rev-parse --abbrev-ref HEAD`、`merge-base <id> <id>`（Review） | 实际上没有 | 仍然加参数；运行任何 git 之前先检查基准，之后的命令只使用对象 ID | — |
+| `diff --name-only -z` 和 `diff --no-color --src-prefix=a/ --dst-prefix=b/ --unified=3 --inter-hunk-context=0 --no-renames --submodule=short <revs> --`（Review） | 同上面的 `diff`；以及 Hunks 一行所列的格式选项 | 同上面的 `diff`，另加固定的格式参数；超过 200 KiB 的输出被读完并丢弃（`runCapped`） | clean 过滤器（仅 `uncommitted`，它比较工作区） |
+| `ls-files --others --exclude-standard -z`（Review，`uncommitted`） | `core.fsmonitor` | `core.fsmonitor=false` | — |
 | `worktree add [-b]`（AddWorktree） | `post-checkout`、`reference-transaction`、`post-index-change`、smudge 过滤器 | `core.hooksPath` | smudge 过滤器 |
 | 部分克隆中按需获取缺失对象（`diff`、`restore`、`status`、`worktree add`） | `core.sshCommand`、`remote.<name>.*`、凭据和远程助手 | `GIT_NO_LAZY_FETCH=1`（git 2.44 及之后），`worktree add` 除外 | 部分克隆中的 `worktree add` |
 | `worktree remove`（RemoveWorktree） | 在该工作树中运行 `status`（`core.fsmonitor`、clean 过滤器） | `core.fsmonitor=false` | clean 过滤器 |
@@ -423,6 +426,17 @@ git 2.36 之前会把 `core.fsmonitor=false` 当作钩子命令 `false`，运行
 - `/brandy-agent-plan approve <entryId> [审阅 JSON]` 关闭计划模式，并以 `triggerTurn` 发送 `brandy-agent-plan-execute` 自定义消息，记录批准并在同一会话中开始执行（ADR-009）。计划审阅提交的内容（`{plan?, notes?}`）加入这条消息的模型输入和 `details`；计划回复本身不变。无法读取的审阅内容不会批准任何东西。
 
 计划模式是规则保护。解释器命令和未知扩展工具可能绕过检查。ADR-009 和 ADR-010 记录了这个边界。
+
+审查模式（ADR-044）：
+
+- `Agent.StartReview({sessionId, target, base})` 是唯一入口。Go 从会话取得项目（`s.info.Cwd`），会话正在运行或压缩时拒绝，并通过与所有 Git 调用相同的信任检查，用 `gitx.Review` 读取差异。`base`（仅分支审查）为空、超过 200 字节、不是 UTF-8、以 `-` 开头、或含空白或控制字符时，在运行任何 git 之前就被拒绝；之后用 `rev-parse --verify --quiet --end-of-options <base>^{commit}` 解析，后续命令只使用对象 ID。审查内容：`uncommitted`（`HEAD` 到工作区，另加 Go 生成的未跟踪文本文件，最多 500 个；未跟踪的符号链接以 120000 模式显示其目标文字，从不跟随，链接目录下的文件不读取）、`staged`（`HEAD` 到暂存区；第一次提交之前从空开始）、`branch`（`merge-base(base, HEAD)` 到 `HEAD`）。
+- 差异在 200 KiB 以内最后一个完整代码块之后截断；被截断的文件标为 `partial`，未包含的文件会被列出（100 个名字和总数）。某个未跟踪文件放不下之后，其余文件只列出、不读取。无论大小都无法显示的未跟踪文件（二进制、不是普通文件或链接、超过 2 MiB、无法读取）另列为 `skipped`，不设置 `truncated`。模型输入、「已请求审查」行和提示会分别说明属于哪种情况。
+- Go 以 `prompt` 发送 `/brandy-agent-review start <json>`，并要求得到 `handled`。`Manager.Prompt` 拒绝任何以 `/brandy-agent-review` 开头的消息，页面因此无法用自己的差异或文件列表发起审查。`parseReviewRequest` 只接受 Go 发出的形状，且在 `REVIEW_LIMITS` 之内。
+- 该命令等待空闲后开启审查模式：活动工具变为只读集合（与计划模式共用 `applyTools`）加上 `brandy_agent_review_verdict`；结论工具以 `defaultActive: false` 注册，审查以外在 `tool_call` 中被阻止。随后以 `triggerTurn` 发送 `brandy-agent-review` 自定义消息：内容是模型输入，差异位于 `<diff-NONCE>` 标记之间（每次审查一个随机值，差异无法闭合标记），仓库路径以 JSON 引号括起；`details` 携带不含差异的请求。`before_agent_start` 加入 `brandy-agent-review` 系统提示词段落。
+- 审查期间，`tool_call` 在任何审批逻辑之前：只读集合以外的工具（即使被其他扩展激活）和计划模式会阻止的 `bash`/`powershell` 命令以 "Review mode: …" 阻止，从不询问。写入是自动拒绝，不是询问。结论工具不需要审批。其他调用（只读工具、只读命令）照常经过会话的审批；审查模式从不放宽审批或自动授权的底线（ADR-026）。
+- 结论工具的 `execute` 运行 `validateVerdict`：键必须完全一致；`verdict` 为 `approve` 或 `request_changes`；`summary` 非空（4,000）；最多 50 条问题，`path` 必须是差异中显示的文件，`line`/`endLine` 位于同一个显示的代码块内，`severity` 为 `error`/`warning`/`info`，`title` 为单行（200），`body`（4,000）；摘要和正文中除换行和制表符外不得有控制字符，任何字段都不得有双向覆盖等格式字符（`\p{Cf}`）；`approve` 不能有 `error` 问题，`request_changes` 至少要有一条。拒绝时以工具错误把最多十条原因返回给模型；三次之后工具拒绝再被调用。
+- 审查模式只在 `agent_settled`（或空闲时的 `cancel`）结束，而不是在收到结论时，所以同一轮中后面的调用不会以正常工具运行。结束时恢复保存的工具（或计划模式的集合），清除 `brandy-agent:review`，并追加 `brandy-agent-review-result` 自定义条目：`done` 带结论、`invalid` 带最后一次的原因、`missing`，或 `cancelled`（被中止的运行或 `CancelReview`）。审查模式不保存在会话中，重新打开的会话不会处于审查模式。brandy 本身不写会话文件；消息和条目由 pi 追加。
+- 与计划模式一样，审查模式是规则保护：没有被识别为写入的命令仍可能写入。计划模式允许的脚本运行器和构建工具（`npm test`、`make`、`bun run build`、`go test`）仍然允许，它们运行仓库自己的代码，而这些代码可能正是被审查的更改写入的；差异中的文字可能诱导模型运行它们（提示词注入）。这些调用与任何运行一样由审批决定。
 
 ## 一次性模型调用
 
@@ -477,6 +491,7 @@ Go 从不在会话中调用模型（只为模型列表、关闭思考检测和�
 - 项目信任控制项目资源是否加载，以及 brandy 是否在项目中运行 Git。
 - 审批控制单次工具调用。已保存的授权（ADR-043）只覆盖一个受信任项目中的一条完全相同的项目内包命令，从不覆盖底线上或触及项目以外的调用。
 - 计划模式控制当前会话是否允许修改。
+- 审查模式把一次运行限制为只读，并在页面显示前核对结论（ADR-044）。
 - 系统权限、容器和虚拟机才是隔离边界。
 
 其他事实：

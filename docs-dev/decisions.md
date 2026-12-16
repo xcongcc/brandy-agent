@@ -2330,6 +2330,96 @@ shows only the path). Normalize whitespace or match prefixes (a prefix of
 `ls` matches `ls; rm -rf ~`). One global list (a grant would follow the user
 into untrusted folders).
 
+## ADR-044 — Read-only review of changes with a checked verdict
+
+**Context.** #303 asks for review in the Changes panel; ADR-042 covered
+staging and commit. A review asks pi to read a set of changes and report
+what is wrong. Three things can go wrong: the review run changes files (a
+"review" that edits is not a review, and the user did not approve edits),
+the diff pi sees is not the one the user chose (a page bug or a compromised
+renderer could send any text, and repository content can carry
+instructions), and the result the page shows is not grounded in the diff
+(findings on files or lines that were never shown, or an "approve" that lists
+blocking problems). PiS builds the diff in the page and trusts the model's
+reply text.
+
+**Decision.** Go reads the diff, the bridge runs exactly one read-only run,
+and a verdict is shown only after the bridge checks it against that diff.
+
+- **Go owns the diff.** `Agent.StartReview({sessionId, target, base})` takes
+  the project from the session, never from the page, and reads it with
+  `gitx.Review` through `run.go` behind the ADR-021 trust gate, with fixed
+  argv. Targets: uncommitted (`HEAD` to the working tree, with untracked text
+  files), staged (`HEAD` to the index, also before the first commit), and
+  branch (`merge-base(base, HEAD)` to `HEAD`). A single commit is a branch
+  review with base `HEAD~1`.
+- **The base is data, not an option.** It is refused before any git runs when
+  it starts with `-`, holds whitespace or control characters, is not UTF-8, or
+  is longer than 200 bytes, then resolved with `rev-parse --verify --quiet
+  --end-of-options <base>^{commit}`; later commands get only object ids.
+- **Bounded, and the cut is told.** The diff is read with fixed format
+  options and cut at 200 KiB after the last whole hunk (`runCapped` drains the
+  rest). Cut and left-out files are listed to the model and in the transcript
+  row; the page also shows a warning toast.
+- **Only Go starts a review.** Go sends `/brandy-agent-review start <json>`;
+  `Manager.Prompt` refuses any message starting with that command, and the
+  bridge accepts only Go's exact shape. The diff sits between markers with a
+  random nonce per review and repository paths are JSON-quoted, and the model
+  is told the diff is data.
+- **Read-only for the whole run, by the plan-mode rules.** Review mode shares
+  plan mode's restriction (`applyTools`): the read-only tools plus the
+  verdict tool. In `tool_call`, before approvals, any other tool and any
+  command plan mode blocks are **denied without asking**: asking would let a
+  single click turn a review into an edit, and a user who wants edits can ask
+  after the review. Read-only calls keep the session's approvals and the Auto
+  floor unchanged (ADR-026); review mode never loosens them. Review mode ends
+  only when the run settles (or on cancel while idle), not when the verdict
+  arrives, so calls after the verdict in the same turn are still restricted.
+  It is not restored when a session reopens.
+- **The verdict is a tool call, checked.** `brandy_agent_review_verdict`
+  (registered inactive; blocked outside a review) takes `{verdict, summary,
+  findings[]}`. `validateVerdict` requires exact keys and types, text without
+  control characters, each finding's path to be a file shown in the diff and
+  its lines to lie inside one shown hunk, `approve` without `error` findings,
+  and `request_changes` with at least one. A rejected verdict returns the
+  reasons to the model; after three, the review ends without one.
+- **The outcome is pi's entry, not brandy's file write.** The bridge appends
+  a `brandy-agent-review-result` custom entry (`done`, `invalid` with reasons,
+  `missing`, or `cancelled`); the page shows it as the result row and never
+  treats an unchecked reply as a verdict. brandy never writes the session
+  file.
+- **API.** The bridge needs `pi.registerTool`; it joins `missingApis`, so a
+  pi without it fails the handshake instead of running reviews without a
+  checked verdict (ADR-030). `TestReviewRealPi` runs a valid and an invalid
+  verdict on the minimum and latest pinned pi.
+
+**Consequences.** A review cannot write through recognised tools and
+commands, but it is a rule guard like plan mode, not a sandbox: an
+interpreter or a command not recognised as writing can still change files.
+Script runners and build tools that plan mode allows (`npm test`, `make`,
+`bun run build`, `go test`) stay allowed, and they run the repository's own
+code, which may be the change under review; text in the diff can try to make
+the model run them (prompt injection), and only the session's approvals stand
+in the way. Untracked symbolic links are shown as their target text and never
+followed, so a link to an ignored or Git-internal file does not put its
+content in the review; untracked files that cannot be shown are listed apart
+from files the size limit left out. Verdict text may not hold control or
+format characters (bidi overrides).
+Findings outside the shown lines (for example in a file the cut left out)
+cannot be reported as findings; the model is told to put them in the
+summary. A review whose run never starts (no model, a provider error before
+the first turn) can stay on until Cancel review; the panel offers it whenever
+the chat is idle. Verdict reasons are shown in English, as the model got
+them. Pull request access (`gh`, `glab`) is not part of this decision.
+
+**Alternatives.** Build the diff in the page (PiS; the page could review
+anything and claim it was the user's change); ask before each write during a
+review (one click ends read-only, and approval prompts mid-review are noise);
+end review mode when the verdict arrives (later calls in the same turn would
+run with the normal tools); parse the verdict from the reply text (fragile,
+and a reply can quote a verdict from the diff); a separate pi process for
+reviews (doubles the startup cost and loses the chat's context).
+
 ## ADR-045 — Panel widths move the docking switches; resizing never overlays
 
 **Context.** The sidebar (280 px) and the right panel (360 px) had fixed

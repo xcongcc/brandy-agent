@@ -4,6 +4,14 @@ import { APPROVAL_ENTRY, approvalBadgeOf, type ApprovalBadge } from "./approval"
 import { slimRecordOf, type SlimCount } from "./context-slim";
 import { PLAN_EXECUTE_ENTRY } from "./plan-approval";
 import {
+  REVIEW_ENTRY,
+  REVIEW_RESULT_ENTRY,
+  reviewOutcomeOf,
+  reviewRequestOf,
+  type ReviewOutcomeView,
+  type ReviewRequestView,
+} from "./review";
+import {
   compactedEntries,
   deletedEntries,
   isDeleteRecord,
@@ -134,6 +142,18 @@ export type ChatItem =
       id: string;
       plan?: string;
       notes?: string;
+    }
+  | {
+      /** A review started (ADR-044): what is reviewed. The diff the model got is not shown. */
+      kind: "review-request";
+      id: string;
+      review: ReviewRequestView;
+    }
+  | {
+      /** How a review ended: the verdict and findings, or why there is none. */
+      kind: "review-result";
+      id: string;
+      result: ReviewOutcomeView;
     }
   | {
       /** The user slimmed the context (ADR-040): what was taken out and the turns kept. */
@@ -316,6 +336,12 @@ function planApproved(id: string, details: unknown): ChatItem {
   return row;
 }
 
+/** The review request row, or null when the details are not a review's. */
+function reviewRequestRow(id: string, details: unknown): ChatItem | null {
+  const review = reviewRequestOf(details);
+  return review ? { kind: "review-request", id, review } : null;
+}
+
 /** The row for one settled entry, or null when the entry has no row of its own. */
 function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
   switch (entry.type) {
@@ -372,6 +398,9 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
       if (msg.role === "custom" && msg.customType === PLAN_EXECUTE_ENTRY) {
         return planApproved(entry.id, msg.details);
       }
+      if (msg.role === "custom" && msg.customType === REVIEW_ENTRY) {
+        return reviewRequestRow(entry.id, msg.details);
+      }
       return null;
     }
     case "compaction":
@@ -389,6 +418,10 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
         fromId: entry.fromId,
       };
     case "custom": {
+      if (entry.customType === REVIEW_RESULT_ENTRY) {
+        const result = reviewOutcomeOf(entry.data);
+        return result ? { kind: "review-result", id: entry.id, result } : null;
+      }
       const record = slimRecordOf(entry);
       if (!record) return null;
       const { keep, ...slim } = record;
@@ -397,6 +430,8 @@ function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
     case "custom_message": {
       // Go passes a custom message's details as `data`.
       if (entry.customType === PLAN_EXECUTE_ENTRY) return planApproved(entry.id, entry.data);
+      // The review's model input holds the whole diff; the row shows what was reviewed.
+      if (entry.customType === REVIEW_ENTRY) return reviewRequestRow(entry.id, entry.data);
       // pi writes {customType, content, display} with no role wrapper. Older
       // files may carry a full message object instead.
       const raw = entry.message;

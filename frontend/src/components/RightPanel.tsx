@@ -8,6 +8,7 @@ import {
   Loader2,
   PanelRightClose,
   RefreshCw,
+  ScanSearch,
   Search,
   ShieldCheck,
   Undo2,
@@ -21,6 +22,7 @@ import { canStage, stageState } from "../lib/git-changes";
 import { t } from "../lib/i18n";
 import { pathName } from "../lib/paths";
 import { RIGHT_PANEL_ID } from "../lib/panel-widths";
+import { REVIEW_STATUS, type ReviewTarget } from "../lib/review";
 import { extractSubagents, type SubagentRun } from "../lib/subagents";
 import { extractTodos, type TodoItem } from "../lib/todos";
 import { toast } from "../lib/toast";
@@ -30,8 +32,10 @@ import type { Workspace } from "../lib/types";
 import { CommitBox } from "./CommitBox";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffDialog } from "./DiffDialog";
+import { DialogBoundary } from "./ErrorBoundary";
 import { EarlierNotice } from "./EarlierNotice";
 import { FilePreviewDialog } from "./FilePreviewDialog";
+import { ReviewDialog } from "./ReviewDialog";
 import { crashCheck } from "../lib/crash-switch";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -124,7 +128,49 @@ function ProjectPanel({
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [filePath, setFilePath] = useState<string | null>(null);
   const [revertPath, setRevertPath] = useState<string | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const staging = useRef(false);
+
+  // A review runs in the chat shown beside the panel; Go reads that chat's
+  // own project (ADR-044).
+  const sessionId = session?.appId;
+  const reviewing = Boolean(session?.statuses[REVIEW_STATUS]);
+  const reviewBusy = !sessionId
+    ? t("Open a chat in this project to review its changes.")
+    : session?.streaming
+      ? t("Wait for the current run to finish before starting a review.")
+      : reviewing
+        ? t("A review is already running in this chat.")
+        : null;
+  const startReview = async (target: ReviewTarget, base: string) => {
+    if (!sessionId) return;
+    const started = await api.startReview({ sessionId, target, ...(base ? { base } : {}) });
+    if (started.truncated) {
+      toast.warning(
+        t(
+          "The diff was too large and was cut short; pi was told the review covers part of the change.",
+        ),
+      );
+    }
+    if (started.skippedCount > 0) {
+      toast.warning(
+        started.skippedCount === 1
+          ? t("1 untracked file is not shown: it is binary, not a regular file, or unreadable.")
+          : t(
+              "{count} untracked files are not shown: they are binary, not regular files, or unreadable.",
+              { count: started.skippedCount },
+            ),
+      );
+    }
+  };
+  const cancelReview = async () => {
+    if (!sessionId) return;
+    try {
+      await api.cancelReview(sessionId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   // The row checkbox stages every change of a file, or unstages a fully
   // staged one; a partly staged file is staged in full. It stays enabled
@@ -375,6 +421,27 @@ function ProjectPanel({
           )}
         </div>
         {tab === "changes" && canCommit && workspace ? (
+          <div
+            data-slot="review-bar"
+            className="flex items-center gap-2 border-t border-border/60 px-2 py-1.5"
+          >
+            <p className="min-w-0 flex-1 text-micro leading-4 text-faint" aria-live="polite">
+              {reviewing
+                ? t("Reviewing. pi can only read until the review ends.")
+                : t("Ask pi for a read-only review with a checked verdict.")}
+            </p>
+            {reviewing && !session?.streaming ? (
+              <Button size="sm" variant="ghost" onClick={() => void cancelReview()}>
+                {t("Cancel review")}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={() => setReviewOpen(true)}>
+              <ScanSearch size={12} />
+              {t("Review…")}
+            </Button>
+          </div>
+        ) : null}
+        {tab === "changes" && canCommit && workspace ? (
           <CommitBox
             workspace={workspace.path}
             stagedCount={stagedCount}
@@ -393,6 +460,14 @@ function ProjectPanel({
           onChanged={() => setRefresh((v) => v + 1)}
         />
       ) : null}
+      <DialogBoundary region="review" open={reviewOpen} onOpenChange={setReviewOpen}>
+        <ReviewDialog
+          open={reviewOpen}
+          onOpenChange={setReviewOpen}
+          busy={reviewBusy}
+          onStart={startReview}
+        />
+      </DialogBoundary>
       {workspace && filePath ? (
         <FilePreviewDialog
           open

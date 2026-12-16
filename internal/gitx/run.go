@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -112,6 +113,47 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 // `apply`, or a message for `commit -F -`. A nil input leaves standard
 // input empty.
 func runInput(ctx context.Context, dir string, input []byte, args ...string) (string, error) {
+	var stdout bytes.Buffer
+	if err := start(ctx, dir, input, &stdout, args); err != nil {
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+// runCapped is run for output that may be large: it keeps the first max
+// bytes of standard output, reads and drops the rest so git never blocks on
+// a full pipe, and reports whether anything was dropped.
+func runCapped(ctx context.Context, dir string, max int, args ...string) (string, bool, error) {
+	out := &cappedWriter{max: max}
+	if err := start(ctx, dir, nil, out, args); err != nil {
+		return "", false, err
+	}
+	return out.buf.String(), out.dropped, nil
+}
+
+// cappedWriter keeps the first max bytes written to it.
+type cappedWriter struct {
+	buf     bytes.Buffer
+	max     int
+	dropped bool
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	room := w.max - w.buf.Len()
+	if room < len(p) {
+		w.dropped = true
+		if room > 0 {
+			w.buf.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	w.buf.Write(p)
+	return len(p), nil
+}
+
+// start runs one git command with the fixed hardening, writing its standard
+// output to stdout. A failure is reported with git's standard error.
+func start(ctx context.Context, dir string, input []byte, stdout io.Writer, args []string) error {
 	cctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := command(cctx, "git", gitArgs(dir, args)...)
@@ -119,8 +161,8 @@ func runInput(ctx context.Context, dir string, input []byte, args ...string) (st
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
@@ -132,9 +174,9 @@ func runInput(ctx context.Context, dir string, input []byte, args ...string) (st
 		if errors.As(err, &exit) {
 			code = exit.ExitCode()
 		}
-		return "", &gitError{msg: msg, code: code}
+		return &gitError{msg: msg, code: code}
 	}
-	return stdout.String(), nil
+	return nil
 }
 
 // gitError is a failed git command: git's standard error, and its exit code

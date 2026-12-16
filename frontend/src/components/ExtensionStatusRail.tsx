@@ -5,6 +5,7 @@ import { t } from "../lib/i18n";
 import { COMPACTION_STATUS } from "../lib/compaction-notices";
 import { SLIM_STATUS } from "../lib/context-slim";
 import { PLAN_CANDIDATE_STATUS, PLAN_STATUS } from "../lib/plan-approval";
+import { REVIEW_STATUS } from "../lib/review";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const ANSI =
@@ -17,6 +18,7 @@ const OWN_STATUSES = new Set([
   PLAN_CANDIDATE_STATUS,
   COMPACTION_STATUS,
   SLIM_STATUS,
+  REVIEW_STATUS,
 ]);
 
 function clean(text: string): string {

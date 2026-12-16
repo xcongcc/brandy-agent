@@ -2,8 +2,9 @@ import { t, type MessageKey } from "./i18n";
 
 /**
  * Notices the bundled bridge sends in English (`companionNotice`, the plan
- * command, `thresholdFailedNotice`, `DELETE_NOTICES`, `SLIM_NOTICES`, and `GRANTS_DAMAGED` in
- * internal/bridge/bridge.ts), matched exactly
+ * command, `thresholdFailedNotice`, `DELETE_NOTICES`, `SLIM_NOTICES`,
+ * `GRANTS_DAMAGED`, and `REVIEW_NOTICES` in internal/bridge/bridge.ts),
+ * matched exactly
  * and shown in the interface language. Any other notice text is shown as is.
  */
 const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
@@ -32,6 +33,8 @@ const NOTICES: [RegExp, MessageKey][] = [
       "Wait for the current run to finish before slimming the context.",
       "Nothing to slim before the turns you keep.",
       "brandy could not read the saved approvals, so none of them apply. Review them in Settings → Approvals.",
+      "The review request could not be read. No review started.",
+      "A review is already running in this chat.",
     ] satisfies MessageKey[]
   ).map((key): [RegExp, MessageKey] => [exact(key), key]),
 ];

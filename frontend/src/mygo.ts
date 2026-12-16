@@ -649,6 +649,26 @@ export interface Resource {
   stillDiscovered?: boolean;
 }
 
+/**
+ * ReviewRequest asks for a read-only review of changes in a session's
+ * project. Target is "uncommitted", "staged", or "branch"; Base names the
+ * branch or commit a branch review compares with.
+ */
+export interface ReviewRequest {
+  sessionId: string;
+  target: string;
+  base?: string;
+}
+
+/** ReviewStarted describes the review StartReview sent to pi. */
+export interface ReviewStarted {
+  id: string;
+  files: number;
+  omittedCount: number;
+  skippedCount: number;
+  truncated: boolean;
+}
+
 /** RuntimeDiagnostic is a fixed classification, with no instance-specific data. */
 export type RuntimeDiagnostic = "oversized_record" | "malformed_record" | "malformed_response" | "response_deadline" | "unexpected_exit";
 
@@ -1076,6 +1096,13 @@ export const Agent = {
    */
   abortRetry: bind<[string], void>("Agent.AbortRetry", (id: string) => [id]),
   /**
+   * CancelReview ends the session's review once pi is idle, recording it as
+   * cancelled: a review whose run never started stays on until then. It never
+   * changes the tools of a run in progress; Abort stops a running review, and
+   * the bridge records that as cancelled too.
+   */
+  cancelReview: bind<[string], void>("Agent.CancelReview", (id: string) => [id]),
+  /**
    * ClearQueue removes every queued steering and follow-up message and returns
    * their text. pi has no command that removes a single queued message.
    */
@@ -1149,6 +1176,13 @@ export const Agent = {
   slimContext: bind<[string, number], void>("Agent.SlimContext", (id: string, keep: number) => [id, keep]),
   /** Start opens a pi session and waits until its state is readable. */
   start: bind<[StartRequest], SessionInfo>("Agent.Start", (req: StartRequest) => [req]),
+  /**
+   * StartReview reads the chosen changes of the session's project with Go's
+   * hardened git and starts a read-only review run in the session through the
+   * bridge. The session must be idle. The project is the session's own
+   * directory, never one the page names.
+   */
+  startReview: bind<[ReviewRequest], ReviewStarted>("Agent.StartReview", (req: ReviewRequest) => [req]),
 } as const;
 
 /**
