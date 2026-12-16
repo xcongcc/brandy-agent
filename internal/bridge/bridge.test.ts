@@ -504,7 +504,7 @@ describe("bridge plan approval", () => {
   });
 
   it("approves nothing when the review cannot be read", async () => {
-    for (const rest of ["not json", "[]", '{"plan":3}', '"text"', "{"]) {
+    for (const rest of ["not json", "[]", '{"plan":3}', '"text"', "{", '{"plans":"p"}']) {
       const session = await planned();
       const before = session.entries.length;
       await session.plan(`approve a1 ${rest}`);
@@ -527,10 +527,10 @@ describe("bridge plan approval", () => {
 
   it("parses a review", () => {
     expect(parsePlanReview("")).toEqual({});
-    expect(parsePlanReview(' {"plan":" p ","notes":"n","extra":1} ')).toEqual({
-      plan: "p",
-      notes: "n",
-    });
+    expect(parsePlanReview(' {"plan":" p ","notes":"n"} ')).toEqual({ plan: "p", notes: "n" });
+    // A key the bridge does not know may hold the user's edits under another name.
+    expect(parsePlanReview('{"plan":"p","extra":1}')).toBeUndefined();
+    expect(parsePlanReview('{"edited":"p"}')).toBeUndefined();
     expect(parsePlanReview('{"notes":null}')).toBeUndefined();
     expect(executePrompt({})).toBe(executePrompt());
   });

@@ -525,6 +525,10 @@ describe("chat store", () => {
       await expect(useChat.getState().approvePlan(key, "a1", { model: impl })).rejects.toThrow(
         "The selected model was not confirmed",
       );
+      // The dialog reports the error; the picker's toast does not repeat it.
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(mocks.piConfigSetDefaultModel).not.toHaveBeenCalled();
+      expect(useChat.getState().sessions[key]?.model).toEqual(current);
       // A model the session does not list.
       await expect(
         useChat.getState().approvePlan(key, "a1", { model: { provider: "p", id: "gone" } }),

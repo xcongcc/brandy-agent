@@ -141,9 +141,10 @@ export type PlanReview = { plan?: string; notes?: string };
 
 /**
  * Reads the review an approve request carries after the entry id: a JSON
- * object with optional string `plan` and `notes`. Blank fields count as
- * absent. Returns `{}` for no text, and undefined when the text is not such
- * an object, so a damaged request approves nothing.
+ * object with optional string `plan` and `notes` and no other key. Blank
+ * fields count as absent. Returns `{}` for no text, and undefined when the
+ * text is not such an object, so a damaged or renamed field approves nothing
+ * instead of dropping the user's edits.
  */
 export function parsePlanReview(text: string): PlanReview | undefined {
   if (text.trim() === "") return {};
@@ -154,6 +155,7 @@ export function parsePlanReview(text: string): PlanReview | undefined {
     return undefined;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  if (Object.keys(raw).some((key) => key !== "plan" && key !== "notes")) return undefined;
   const review: PlanReview = {};
   for (const field of ["plan", "notes"] as const) {
     const value = (raw as Record<string, unknown>)[field];

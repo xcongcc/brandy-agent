@@ -1,11 +1,19 @@
 import userEvent from "@testing-library/user-event";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../lib/i18n";
 import type { Model } from "../lib/pi-types";
-import { PlanReviewDialog } from "./PlanReviewDialog";
+import { useChat, type ChatSession } from "../store/chat";
+import {
+  dropPlanReview,
+  openPlanReview,
+  PlanReviewDialog,
+  PlanReviewDialogs,
+  type PlanReviewTarget,
+  setPlanReviewOpen,
+} from "./PlanReviewDialog";
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 
@@ -225,4 +233,90 @@ it("has a Chinese interface", async () => {
   const title = document.getElementById(dialog()!.getAttribute("aria-labelledby")!);
   expect(title?.textContent).toBe("审阅计划");
   expect(button("批准并开始")).toBeDefined();
+});
+
+describe("drafts per chat and plan", () => {
+  const a = { key: "A", entryId: "a1", plan: "Plan A" };
+  const b = { key: "B", entryId: "b1", plan: "Plan B" };
+
+  it("keeps the other chat's draft when a review opens", () => {
+    let drafts = openPlanReview([], a);
+    expect(drafts).toEqual([{ ...a, open: true }]);
+    drafts = openPlanReview(drafts, b);
+    expect(drafts).toEqual([
+      { ...a, open: false },
+      { ...b, open: true },
+    ]);
+    // Opening A again reuses its draft; the text it started from stays.
+    drafts = openPlanReview(drafts, { ...a, plan: "newer text" });
+    expect(drafts).toEqual([
+      { ...a, open: true },
+      { ...b, open: false },
+    ]);
+    expect(setPlanReviewOpen(drafts, a, false)[0]?.open).toBe(false);
+    // A new plan in chat A is another draft; the old one goes when it is no longer offered.
+    drafts = openPlanReview(drafts, { ...a, entryId: "a2" });
+    expect(drafts.map((d) => `${d.key}:${d.entryId}:${d.open}`)).toEqual([
+      "A:a1:false",
+      "B:b1:false",
+      "A:a2:true",
+    ]);
+    expect(dropPlanReview(drafts, a).map((d) => `${d.key}:${d.entryId}`)).toEqual(["B:b1", "A:a2"]);
+  });
+
+  const session = (key: string, offered: string | undefined) =>
+    ({
+      key,
+      appId: key,
+      status: "ready",
+      statuses: { "brandy-agent:plan": "plan", "brandy-agent:plan-candidate": offered },
+      streaming: false,
+      compacting: false,
+      dialogs: [],
+      queues: { steering: [], followUp: [] },
+      models: [current, impl],
+      model: current,
+    }) as unknown as ChatSession;
+
+  it("keeps chat A's edits across chat B's review and drops only a plan no longer offered", async () => {
+    useChat.setState({ sessions: { A: session("A", "a1"), B: session("B", "b1") } });
+    const onGone = vi.fn();
+    let drafts: PlanReviewTarget[] = [];
+    const render = () =>
+      act(() =>
+        root.render(
+          createElement(PlanReviewDialogs, {
+            drafts,
+            onOpenChange: (target: PlanReviewTarget, open: boolean) => {
+              drafts = setPlanReviewOpen(drafts, target, open);
+              render();
+            },
+            onGone,
+          }),
+        ),
+      );
+    const notes = () =>
+      document.querySelectorAll<HTMLTextAreaElement>('[role="dialog"] textarea')[1]!;
+    drafts = openPlanReview(drafts, a);
+    render();
+    await frames(2);
+    await act(() => userEvent.type(notes(), "note for A"));
+    await act(() => userEvent.keyboard("{Escape}"));
+    drafts = openPlanReview(drafts, b);
+    render();
+    await frames(2);
+    expect(notes().value).toBe("");
+    drafts = openPlanReview(drafts, a);
+    render();
+    await frames(2);
+    expect(notes().value).toBe("note for A");
+    expect(onGone).not.toHaveBeenCalled();
+    // Chat A's run starts: only its draft is gone.
+    act(() =>
+      useChat.setState((state) => ({
+        sessions: { ...state.sessions, A: session("A", undefined) },
+      })),
+    );
+    expect(onGone.mock.calls.map(([t]) => t.key)).toEqual(["A"]);
+  });
 });

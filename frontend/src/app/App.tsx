@@ -56,7 +56,13 @@ import {
 import { LoginUnsupportedNote } from "../components/LoginUnsupported";
 import { ExtensionStatusRail } from "../components/ExtensionStatusRail";
 import { PlanApprovalDock } from "../components/PlanApprovalDock";
-import { type PlanReviewTarget, SessionPlanReviewDialog } from "../components/PlanReviewDialog";
+import {
+  dropPlanReview,
+  openPlanReview,
+  PlanReviewDialogs,
+  type PlanReviewTarget,
+  setPlanReviewOpen,
+} from "../components/PlanReviewDialog";
 import { QueuedMessages } from "../components/QueuedMessages";
 import { MCPDialog } from "../components/MCPDialog";
 import { ModelPickerDialog } from "../components/ModelPickerDialog";
@@ -205,17 +211,18 @@ export function App() {
   const [slimKey, setSlimKey] = useState<string | null>(null);
   const closeSlim = useCallback(() => setSlimKey(null), []);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  // The plan review and its draft; kept closed until another plan is offered.
-  const [planReviewTarget, setPlanReviewTarget] = useState<PlanReviewTarget | null>(null);
-  const closePlanReview = useCallback(
-    (open: boolean) => setPlanReviewTarget((cur) => (cur ? { ...cur, open } : cur)),
+  // Plan review drafts, one per chat and offered plan; at most one is open.
+  const [planReviews, setPlanReviews] = useState<PlanReviewTarget[]>([]);
+  const planReviewOpenChange = useCallback(
+    (target: PlanReviewTarget, open: boolean) =>
+      setPlanReviews((drafts) => setPlanReviewOpen(drafts, target, open)),
     [],
   );
   // The plan is no longer offered (approved, a run started, the chat closed).
   // An open dialog unmounts without its close, so focus that fell to the page
   // goes to the composer.
-  const dropPlanReview = useCallback(() => {
-    setPlanReviewTarget(null);
+  const planReviewGone = useCallback((target: PlanReviewTarget) => {
+    setPlanReviews((drafts) => dropPlanReview(drafts, target));
     requestAnimationFrame(() => returnFocusTo(composerField));
   }, []);
   // Bumped to open find in chat or move focus back to it.
@@ -1810,15 +1817,12 @@ export function App() {
                       planReplyText === null
                         ? undefined
                         : () =>
-                            setPlanReviewTarget((cur) =>
-                              cur?.key === active.key && cur.entryId === planReply
-                                ? { ...cur, open: true }
-                                : {
-                                    key: active.key,
-                                    entryId: planReply,
-                                    plan: planReplyText,
-                                    open: true,
-                                  },
+                            setPlanReviews((drafts) =>
+                              openPlanReview(drafts, {
+                                key: active.key,
+                                entryId: planReply,
+                                plan: planReplyText,
+                              }),
                             )
                     }
                     onKeepPlanning={focusComposer}
@@ -2244,20 +2248,11 @@ export function App() {
           }}
         />
       </DialogBoundary>
-      {planReviewTarget ? (
-        <DialogBoundary
-          region="plan-review"
-          open={planReviewTarget.open}
-          onOpenChange={closePlanReview}
-        >
-          <SessionPlanReviewDialog
-            key={`${planReviewTarget.key}:${planReviewTarget.entryId}`}
-            target={planReviewTarget}
-            onOpenChange={closePlanReview}
-            onGone={dropPlanReview}
-          />
-        </DialogBoundary>
-      ) : null}
+      <PlanReviewDialogs
+        drafts={planReviews}
+        onOpenChange={planReviewOpenChange}
+        onGone={planReviewGone}
+      />
       <DialogBoundary
         region="compact-focus"
         open={compactFocusKey !== null}

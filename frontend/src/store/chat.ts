@@ -139,7 +139,13 @@ type Store = {
   rename: (key: string, name: string) => Promise<boolean>;
   refreshModels: (key: string) => Promise<void>;
   refreshAllModels: () => Promise<void>;
-  chooseModel: (key: string, model: Model) => Promise<void>;
+  /**
+   * Switches the session's model and saves it as the default for new chats.
+   * When pi reports another model, the default is not saved: by default a
+   * toast says so; with `strict` it throws instead, for a caller that must
+   * not go on (plan review).
+   */
+  chooseModel: (key: string, model: Model, strict?: boolean) => Promise<void>;
   chooseThinking: (key: string, level: string) => Promise<void>;
   setAutoCompaction: (key: string, enabled: boolean) => Promise<void>;
   togglePlan: (key: string) => Promise<void>;
@@ -1088,7 +1094,7 @@ export const useChat = create<Store>((set, get) => ({
     await Promise.allSettled(keys.map((key) => get().refreshModels(key)));
   },
 
-  async chooseModel(key, model) {
+  async chooseModel(key, model, strict = false) {
     const s = get().sessions[key];
     if (!s?.appId) return;
     const next = await api.setModel(s.appId, model.provider, model.id);
@@ -1097,13 +1103,14 @@ export const useChat = create<Store>((set, get) => ({
       if (!cur) return state;
       return { sessions: { ...state.sessions, [key]: { ...cur, model: next } } };
     });
-    try {
-      if (next.provider !== model.provider || next.id !== model.id) {
-        throw new Error(t("The selected model was not confirmed"));
+    const confirmed = next.provider === model.provider && next.id === model.id;
+    if (confirmed || !strict) {
+      try {
+        if (!confirmed) throw new Error(t("The selected model was not confirmed"));
+        await api.piConfigSetDefaultModel(next.provider, next.id);
+      } catch (err) {
+        toast.error(t("Could not remember the default model"), { description: errorText(err) });
       }
-      await api.piConfigSetDefaultModel(next.provider, next.id);
-    } catch (err) {
-      toast.error(t("Could not remember the default model"), { description: errorText(err) });
     }
     const levels = await api.getThinkingLevels(s.appId).catch(() => []);
     set((state) => {
@@ -1111,6 +1118,7 @@ export const useChat = create<Store>((set, get) => ({
       if (!cur) return state;
       return { sessions: { ...state.sessions, [key]: { ...cur, thinkingLevels: levels } } };
     });
+    if (!confirmed && strict) throw new Error(t("The selected model was not confirmed"));
   },
 
   async chooseThinking(key, level) {
@@ -1164,11 +1172,7 @@ export const useChat = create<Store>((set, get) => ({
     if (model && (model.provider !== s.model?.provider || model.id !== s.model?.id)) {
       const choice = s.models.find((m) => m.provider === model.provider && m.id === model.id);
       if (!choice) throw new Error(t("The selected model is not available"));
-      await get().chooseModel(key, choice);
-      const now = get().sessions[key]?.model;
-      if (now?.provider !== model.provider || now?.id !== model.id) {
-        throw new Error(t("The selected model was not confirmed"));
-      }
+      await get().chooseModel(key, choice, true);
     }
     await api.prompt({ sessionId: s.appId, message: approveCommand(entryId, changes) });
   },

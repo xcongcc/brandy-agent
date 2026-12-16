@@ -229,7 +229,8 @@ for fields that changed), and the bridge appends them to the execute
 message's model input ("follow this edited plan instead of the plan above")
 and keeps them in its `details`, which the transcript shows under the
 approval marker. The bridge runs the same candidate check first and approves
-nothing when the JSON cannot be read. With no change the command and the
+nothing when the JSON cannot be read or holds a key other than `plan` and
+`notes`, so a renamed field never drops the user's edits. With no change the command and the
 message are the same as a plain approval. A chosen model other than the
 current one is switched first through `set_model`, exactly as the model
 picker does (this chat, and saved as the personal default); if pi refuses it

@@ -204,13 +204,20 @@ func TestPlanReviewRealPi(t *testing.T) {
 	}
 
 	var executes []piEntry
+	planKept := false
 	for _, e := range entries() {
-		if e.ID == planID && string(e.Message) != string(planMessage) {
-			t.Fatalf("the plan reply changed: %s", e.Message)
+		if e.ID == planID {
+			if string(e.Message) != string(planMessage) {
+				t.Fatalf("the plan reply changed: %s", e.Message)
+			}
+			planKept = true
 		}
 		if e.Type == "custom_message" && e.CustomType == "brandy-agent-plan-execute" {
 			executes = append(executes, e)
 		}
+	}
+	if !planKept {
+		t.Fatalf("the plan reply %s is no longer in the session", planID)
 	}
 	if len(executes) != 1 {
 		t.Fatalf("execute messages = %d; want 1", len(executes))

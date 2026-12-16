@@ -305,7 +305,6 @@ function indexEntry(entry: Entry, ctx: RowContext): void {
   }
 }
 
-/** The row for one settled entry, or null when the entry has no row of its own. */
 /** The approval row: the edited plan and the notes the bridge kept in the message's details. */
 function planApproved(id: string, details: unknown): ChatItem {
   const row: Extract<ChatItem, { kind: "plan-approved" }> = { kind: "plan-approved", id };
@@ -317,6 +316,7 @@ function planApproved(id: string, details: unknown): ChatItem {
   return row;
 }
 
+/** The row for one settled entry, or null when the entry has no row of its own. */
 function entryRow(entry: Entry, ctx: RowContext): ChatItem | null {
   switch (entry.type) {
     case "message": {

@@ -432,8 +432,8 @@ export const zh = {
   "Model for the implementation": "实现所用模型",
   "No models are available. The current model carries out the plan.":
     "没有可用的模型，将由当前模型执行计划。",
-  "Another model is switched for this chat before the approval, as in the model picker.":
-    "选择其他模型时，会在批准前为此对话切换模型，与模型选择器相同。",
+  "Another model is switched for this chat before the approval and becomes the default model for new chats, as in the model picker.":
+    "选择其他模型时，会在批准前为此对话切换模型，并成为新对话的默认模型，与模型选择器相同。",
   "The plan is not waiting for approval now. Your edits are kept.":
     "计划当前不在等待批准。你的修改会保留。",
   "Enter a plan to approve it.": "请输入计划后再批准。",

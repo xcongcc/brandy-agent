@@ -236,7 +236,7 @@ The card waits while the model is still working, a request is open, or messages 
 - **Add notes for the implementation**, such as "keep the public API" or "add tests first".
 - **Choose the model for the implementation.** The list is the one in the model picker. A different model is switched for this chat before the approval, just as choosing it in the model picker does, so it also becomes the default model for new chats. If pi cannot switch to it, brandy shows the error and nothing is approved: plan mode stays on and the card stays.
 
-**Approve and start** in the dialog approves with your changes. If you change nothing, it approves exactly like the card's button. Enter adds a new line; there is no shortcut that approves. Esc or Cancel closes the dialog without approving; your edits are kept while the same plan is offered, so **Edit plan…** opens them again. A new plan starts from its own text.
+**Approve and start** in the dialog approves with your changes. If you change nothing, it approves exactly like the card's button. Enter adds a new line; there is no shortcut that approves. Esc or Cancel closes the dialog without approving; your edits are kept while the same plan is offered, so **Edit plan…** opens them again. Each chat keeps its own edits. A new plan starts from its own text.
 
 After a reviewed approval, the chat shows your notes under "Plan approved. Starting.", and an **Edited plan** line that opens to the plan you approved. If the plan stops waiting for approval while the dialog is open (for example, a request comes in), Approve and start is unavailable and says why; your edits are kept.
 

@@ -15,6 +15,7 @@ import {
   type PlanReview,
 } from "../lib/plan-approval";
 import { toast } from "../lib/toast";
+import { DialogBoundary } from "./ErrorBoundary";
 import { useChat } from "../store/chat";
 
 type ModelRef = Pick<Model, "provider" | "id">;
@@ -176,7 +177,7 @@ export function PlanReviewDialog({
               )}
               <p className="text-micro leading-4 text-faint">
                 {t(
-                  "Another model is switched for this chat before the approval, as in the model picker.",
+                  "Another model is switched for this chat before the approval and becomes the default model for new chats, as in the model picker.",
                 )}
               </p>
             </div>
@@ -208,7 +209,7 @@ export function PlanReviewDialog({
   );
 }
 
-/** The plan a review was opened for. */
+/** The plan a review was opened for, with its draft's open state. */
 export type PlanReviewTarget = {
   /** The chat's session key. */
   key: string;
@@ -219,12 +220,75 @@ export type PlanReviewTarget = {
   open: boolean;
 };
 
+const idOf = (target: Pick<PlanReviewTarget, "key" | "entryId">) =>
+  `${target.key}:${target.entryId}`;
+
+/**
+ * Opens the review of a plan: its draft if one exists, else a new one. Every
+ * other draft is closed but kept, so each chat keeps its own while its plan
+ * is offered.
+ */
+export function openPlanReview(
+  drafts: readonly PlanReviewTarget[],
+  target: Omit<PlanReviewTarget, "open">,
+): PlanReviewTarget[] {
+  const id = idOf(target);
+  const kept = drafts.map((d) => ({ ...d, open: idOf(d) === id }));
+  return kept.some((d) => idOf(d) === id) ? kept : [...kept, { ...target, open: true }];
+}
+
+/** Closes or reopens one draft. */
+export function setPlanReviewOpen(
+  drafts: readonly PlanReviewTarget[],
+  target: Pick<PlanReviewTarget, "key" | "entryId">,
+  open: boolean,
+): PlanReviewTarget[] {
+  return drafts.map((d) => (idOf(d) === idOf(target) ? { ...d, open } : d));
+}
+
+/** Removes the draft of a plan that is no longer offered. */
+export function dropPlanReview(
+  drafts: readonly PlanReviewTarget[],
+  target: Pick<PlanReviewTarget, "key" | "entryId">,
+): PlanReviewTarget[] {
+  return drafts.filter((d) => idOf(d) !== idOf(target));
+}
+
+/**
+ * Every plan review draft, one per chat and plan, each mounted so it keeps
+ * its edits while closed. `onGone` drops a draft whose plan is no longer
+ * offered.
+ */
+export function PlanReviewDialogs({
+  drafts,
+  onOpenChange,
+  onGone,
+}: {
+  drafts: readonly PlanReviewTarget[];
+  onOpenChange: (target: PlanReviewTarget, open: boolean) => void;
+  onGone: (target: PlanReviewTarget) => void;
+}) {
+  return drafts.map((target) => (
+    <DialogBoundary
+      key={idOf(target)}
+      region="plan-review"
+      open={target.open}
+      onOpenChange={(open) => onOpenChange(target, open)}
+    >
+      <SessionPlanReviewDialog
+        target={target}
+        onOpenChange={(open) => onOpenChange(target, open)}
+        onGone={() => onGone(target)}
+      />
+    </DialogBoundary>
+  ));
+}
+
 /**
  * Plan review for one chat: the chat it was opened from, not whichever is
  * active later, since the native menu can switch chats while it is open.
- * The app keys it by chat and plan, so a closed review opened again for the
- * same plan keeps its draft. `onGone` runs when the bridge no longer offers
- * that plan: it was approved, a run started, or the chat closed.
+ * `onGone` runs when the bridge no longer offers that plan: it was approved,
+ * a run started, or the chat closed.
  */
 export function SessionPlanReviewDialog({
   target,
