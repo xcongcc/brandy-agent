@@ -44,11 +44,11 @@ const ALLOWED_ATTRIBUTES = new Set([
   // The product name, which is not translated.
   "../components/Sidebar.tsx brandy",
   // Example values in the pi configuration and MCP forms (ids, commands, URLs), not copy.
-  "../components/PiConfigDialog.tsx my-provider",
-  "../components/PiConfigDialog.tsx https://api.example.com/v1",
-  "../components/ProviderModelRow.tsx qwen3-coder",
-  "../components/ProviderModelRow.tsx Qwen3 Coder",
-  "../components/PiConfigDialog.tsx npm:pi-web-access",
+  "../components/pi-config/ProviderForm.tsx my-provider",
+  "../components/pi-config/ProviderForm.tsx https://api.example.com/v1",
+  "../components/pi-config/ProviderModelRow.tsx qwen3-coder",
+  "../components/pi-config/ProviderModelRow.tsx Qwen3 Coder",
+  "../components/pi-config/PiPackages.tsx npm:pi-web-access",
   "../components/MCPDialog.tsx filesystem",
   "../components/MCPDialog.tsx npx",
   "../components/MCPDialog.tsx -y @modelcontextprotocol/server-filesystem .",

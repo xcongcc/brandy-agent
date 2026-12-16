@@ -2,7 +2,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setLocale } from "../lib/i18n";
+import { setLocale } from "../../lib/i18n";
 import type {
   Preferences,
   Speech,
@@ -10,7 +10,7 @@ import type {
   SpeechRequest,
   SpeechResult,
   SpeechVoicesResult,
-} from "../mygo";
+} from "../../mygo";
 import { VoiceSettings } from "./VoiceSettings";
 
 const mocks = vi.hoisted(() => ({
@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({
   players: [] as { closed: boolean; onStart: (() => void) | null }[],
   failPlayer: false,
 }));
-vi.mock("../lib/api", () => ({
+vi.mock("../../lib/api", () => ({
   api: {
     piConfigInspect: mocks.inspect,
     setPreferences: mocks.setPreferences,
@@ -36,8 +36,8 @@ vi.mock("../lib/api", () => ({
     speechVoices: mocks.speechVoices,
   },
 }));
-vi.mock("../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("../lib/speech-player", () => ({
+vi.mock("../../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("../../lib/speech-player", () => ({
   SpeechPlayer: class {
     closed = false;
     onStart: (() => void) | null = null;

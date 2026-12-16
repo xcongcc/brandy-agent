@@ -28,6 +28,45 @@ export function Field({
   );
 }
 
+/**
+ * A compact settings field: the label text above its control, both inside one
+ * `<label>`, so the control is named by the text without an id.
+ */
+export function StackedField({
+  label,
+  children,
+  className,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={cn("flex flex-col gap-1 text-micro text-subtle", className)}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+/** A settings field with the label text before its control on one row, inside one `<label>`. */
+export function InlineField({
+  label,
+  children,
+  className,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={cn("flex items-center gap-2", className)}>
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
 export function TextInput({ className, ...props }: ComponentProps<"input">) {
   return <input data-slot="text-input" className={cn(controlClass, "h-8", className)} {...props} />;
 }

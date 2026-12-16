@@ -2,10 +2,10 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setLocale, t } from "../lib/i18n";
-import { pressWithMouse } from "../lib/test-press";
-import type { ListModelsRequest, ListModelsResult, ProviderInput } from "../mygo";
-import { ProviderForm } from "./PiConfigDialog";
+import { setLocale, t } from "../../lib/i18n";
+import { pressWithMouse } from "../../lib/test-press";
+import type { ListModelsRequest, ListModelsResult, ProviderInput } from "../../mygo";
+import { ProviderForm } from "./ProviderForm";
 import { ProviderModelFetch } from "./ProviderModelFetch";
 
 const mocks = vi.hoisted(() => ({
@@ -13,14 +13,14 @@ const mocks = vi.hoisted(() => ({
   saveProvider: vi.fn(),
   setDefaults: vi.fn(),
 }));
-vi.mock("../lib/api", () => ({
+vi.mock("../../lib/api", () => ({
   api: {
     piConfigListModels: mocks.listModels,
     piConfigSaveProvider: mocks.saveProvider,
     piConfigSetDefaults: mocks.setDefaults,
   },
 }));
-vi.mock("../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("../../lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 class StubResizeObserver {
   observe() {}
