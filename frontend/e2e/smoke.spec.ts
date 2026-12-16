@@ -275,6 +275,49 @@ test("compacts with a focus from the context panel", async ({ page }) => {
   await expect(page.getByText("Context compacted", { exact: true }).last()).toBeVisible();
 });
 
+test("slims old turns from the context panel", async ({ page }) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const main = page.getByRole("main");
+
+  const contextButton = main.getByRole("button", { name: /context used/i });
+  await contextButton.click();
+  await page.getByRole("button", { name: "Slim context…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Slim context" });
+  const keep = dialog.getByRole("combobox", { name: "Keep intact" });
+  await expect(keep).toBeFocused();
+  // The mock preview: the default keeps the last 2 turns.
+  const preview = dialog.locator("[data-slim-preview]");
+  await expect(preview).toContainText("7 tool outputs, 1 image, 5 thinking blocks");
+  await expect(preview).toContainText("about 24k tokens");
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+    .analyze();
+  const report = violations.map((violation) => `${violation.id} (${violation.impact})`);
+  expect(report, report.join("\n")).toEqual([]);
+
+  await keep.click();
+  await page.getByRole("option", { name: "The last turn" }).click();
+  await expect(preview).toContainText("9 tool outputs, 1 image, 6 thinking blocks");
+  await dialog.getByRole("button", { name: "Slim", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(contextButton).toBeFocused();
+  const row = main.locator("[data-slimmed]");
+  await expect(row).toContainText("Context slimmed");
+  await expect(row).toContainText("last turn kept");
+
+  // Nothing is left before the kept turn.
+  await contextButton.click();
+  await page.getByRole("button", { name: "Slim context…" }).click();
+  await expect(dialog.locator("[data-slim-preview]")).toHaveText(
+    "Nothing to slim before the turns you keep.",
+  );
+  await expect(dialog.getByRole("button", { name: "Slim", exact: true })).toBeDisabled();
+});
+
 test("holds a message sent during a compaction and refuses files meanwhile", async ({ page }) => {
   const draft = "Send this after the compaction";
   await page.goto(start);

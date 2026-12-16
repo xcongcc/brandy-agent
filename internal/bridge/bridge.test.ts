@@ -18,6 +18,17 @@ import loadExtension, {
   createPolicy,
   DELETE_KEY,
   DELETE_NOTICES,
+  messageOwners,
+  pendingSlims,
+  SLIM_IMAGE_PLACEHOLDER,
+  SLIM_KEY,
+  SLIM_MIN_OUTPUT,
+  SLIM_NOTICES,
+  SLIM_STATUS,
+  slimCandidates,
+  isClaudeModel,
+  slimContent,
+  withSlimmed,
   deletedIds,
   deletionSpan,
   JUDGE_PROMPT,
@@ -221,29 +232,30 @@ function context(
  * message on the branch, without compaction, honoring context_edit removals.
  */
 function project(entries: readonly any[]) {
-  const removed = new Set<string>();
+  const edits = new Map<string, any>();
   for (const entry of entries) {
-    if (entry?.type !== "context_edit") continue;
-    if (entry.replacement === null) removed.add(entry.targetId);
-    else removed.delete(entry.targetId);
+    if (entry?.type === "context_edit") edits.set(entry.targetId, entry.replacement);
   }
+  const edited = (id: string, message: any) =>
+    edits.get(id) ? { ...message, content: edits.get(id).content } : message;
   const projected = entries
     .filter((entry) => entry?.type === "message" || entry?.type === "custom_message")
     .map((entry) => ({
       sourceEntry: entry,
-      messages: removed.has(entry.id)
-        ? []
-        : entry.type === "message"
-          ? [entry.message]
-          : [
-              {
-                role: "custom",
-                customType: entry.customType,
-                content: entry.content,
-                details: entry.details,
-                timestamp: 0,
-              },
-            ],
+      messages:
+        edits.has(entry.id) && edits.get(entry.id) === null
+          ? []
+          : entry.type === "message"
+            ? [edited(entry.id, entry.message)]
+            : [
+                edited(entry.id, {
+                  role: "custom",
+                  customType: entry.customType,
+                  content: entry.content,
+                  details: entry.details,
+                  timestamp: 0,
+                }),
+              ],
     }));
   return { entries: projected, messages: projected.flatMap((entry) => entry.messages) };
 }
@@ -4101,5 +4113,353 @@ describe("bridge threshold compaction", () => {
         missing: ["pi.getSettings", "ctx.hasPendingMessages", "ctx.getContextUsage", "ctx.compact"],
       }),
     );
+  });
+});
+
+describe("bridge context slimming", () => {
+  const big = "x".repeat(SLIM_MIN_OUTPUT);
+  const image = { type: "image", data: "AAAA", mimeType: "image/png" };
+  const user = (id: string, content: unknown, timestamp: number) => ({
+    id,
+    type: "message" as const,
+    message: { role: "user", content, timestamp },
+  });
+  const reply = (id: string, timestamp: number, calls: string[] = [], thought = "") => ({
+    id,
+    type: "message" as const,
+    message: {
+      role: "assistant",
+      content: [
+        ...(thought ? [{ type: "thinking", thinking: thought, thinkingSignature: "sig" }] : []),
+        { type: "text", text: `reply ${id}` },
+        ...calls.map((call) => ({ type: "toolCall", id: call, name: "read", arguments: {} })),
+      ],
+      api: "anthropic-messages",
+      model: "claude-sonnet-4-5",
+      stopReason: calls.length ? "toolUse" : "stop",
+      timestamp,
+    },
+  });
+  const result = (id: string, call: string, timestamp: number, content: unknown) => ({
+    id,
+    type: "message" as const,
+    message: { role: "toolResult", toolCallId: call, content, timestamp },
+  });
+  /** Three turns; the first two read a large file and think. */
+  const threeTurns = () =>
+    [
+      user("u1", [{ type: "text", text: "look" }, image], 1),
+      reply("a1", 2, ["c1"], "thinking one"),
+      result("r1", "c1", 3, [{ type: "text", text: big }]),
+      reply("a2", 4),
+      user("u2", "second", 5),
+      reply("a3", 6, ["c2"], "thinking two"),
+      result("r2", "c2", 7, [{ type: "text", text: "small" }]),
+      result("r3", "c2", 8, [{ type: "text", text: big }, image]),
+      reply("a4", 9),
+      user("u3", "third", 10),
+      reply("a5", 11, ["c3"], "thinking three"),
+      result("r4", "c3", 12, [{ type: "text", text: big }]),
+      reply("a6", 13),
+    ] as any[];
+  const messages = (branch: any[]) =>
+    structuredClone(branch.filter((e) => e.type === "message").map((e) => e.message));
+
+  function slimBridge(branch: any[]) {
+    const loaded = loadBridge({}, undefined, {
+      appendEntry(customType: string, data: unknown) {
+        branch.push({ id: `x${branch.length}`, type: "custom", customType, data });
+      },
+    });
+    const notices: string[] = [];
+    const ctx = context(() => {}, branch as Entry[]) as any;
+    ctx.ui.notify = (message: string) => notices.push(message);
+    loaded.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+    const slim = (args: string) => loaded.commands.get(SLIM_KEY)!(args, ctx);
+    const status = () => JSON.parse(ctx.statuses.get(SLIM_STATUS)) as { turns: number[][] };
+    return { ...loaded, ctx, notices, slim, status };
+  }
+
+  it("replaces large tool outputs and images and drops thinking", () => {
+    const output = slimContent({ role: "toolResult", content: [{ type: "text", text: big }] });
+    expect(output?.count).toMatchObject({ tools: 1, images: 0, thinking: 0 });
+    expect(output?.content).toEqual([
+      { type: "text", text: expect.stringContaining(`${SLIM_MIN_OUTPUT} characters`) },
+    ]);
+    // A small output stays; its images become placeholders.
+    expect(slimContent({ role: "toolResult", content: "small" })).toBeUndefined();
+    expect(
+      slimContent({ role: "toolResult", content: [{ type: "text", text: "ok" }, image] })?.content,
+    ).toEqual([
+      { type: "text", text: "ok" },
+      { type: "text", text: SLIM_IMAGE_PLACEHOLDER },
+    ]);
+    const thought = slimContent(reply("a", 1, ["c"], "hmm").message);
+    expect(thought?.content.map((block: any) => block.type)).toEqual(["text", "toolCall"]);
+    expect(thought?.count.thinking).toBe(1);
+    // A reply that is only thinking keeps it: empty content would fail the
+    // request, and pi-ai skips blank text, which would drop the reply.
+    const thinkingOnly = (rest: any[]) => ({
+      role: "assistant",
+      api: "anthropic-messages",
+      content: [{ type: "thinking", thinking: "hmm", thinkingSignature: "s" }, ...rest],
+    });
+    expect(slimContent(thinkingOnly([]))).toBeUndefined();
+    expect(slimContent(thinkingOnly([{ type: "text", text: "  " }]))).toBeUndefined();
+    expect(slimContent(thinkingOnly([{ type: "text", text: "ok" }]))?.content).toEqual([
+      { type: "text", text: "ok" },
+    ]);
+    // Redacted thinking is opaque and stays.
+    expect(
+      slimContent(
+        thinkingOnly([
+          { type: "thinking", thinking: "[redacted]", thinkingSignature: "x", redacted: true },
+          { type: "text", text: "ok" },
+        ]),
+      )?.content.map((block: any) => block.type),
+    ).toEqual(["thinking", "text"]);
+    expect(slimContent({ role: "user", content: "text only" })).toBeUndefined();
+    expect(slimContent({ role: "bashExecution", output: big })).toBeUndefined();
+    // Slimming a slimmed message changes nothing.
+    expect(slimContent({ role: "toolResult", content: output!.content })).toBeUndefined();
+  });
+
+  it("drops thinking only where the provider accepts an earlier turn without it", () => {
+    const withApi = (api: string | undefined, calls: string[]) => ({
+      ...reply("a", 1, calls, "hmm").message,
+      api,
+    });
+    for (const api of [
+      "anthropic-messages",
+      "bedrock-converse-stream",
+      "google-generative-ai",
+      "google-vertex",
+      "mistral-conversations",
+    ]) {
+      expect(slimContent(withApi(api, ["c"]))?.count.thinking, api).toBe(1);
+    }
+    // On the Anthropic and Bedrock APIs only Claude loses the thinking of a
+    // reply with tool calls; other models there may need it, as through chat
+    // completions, and a missing or unrecognized model id counts as another.
+    for (const api of ["anthropic-messages", "bedrock-converse-stream"]) {
+      for (const model of [
+        "MiniMax-M2.7",
+        "accounts/fireworks/models/deepseek-v4p1-flash",
+        undefined,
+      ]) {
+        const other = { ...withApi(api, ["c"]), model };
+        expect(slimContent(other), `${api} ${model}`).toBeUndefined();
+        expect(slimContent({ ...withApi(api, []), model })?.count.thinking).toBe(1);
+      }
+    }
+    for (const model of [
+      "claude-haiku-4-5",
+      "anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "us.anthropic.claude-opus-4-5-v1:0",
+      "anthropic/claude-sonnet-4.5",
+      "~anthropic/claude-opus-latest",
+    ]) {
+      expect(isClaudeModel(model), model).toBe(true);
+    }
+    for (const model of [
+      "alibaba/qwen3-coder-next",
+      "MiniMax-M2.7",
+      "arn:aws:bedrock:us-east-1:1:application-inference-profile/abc",
+      "notclaude-1",
+      "",
+      undefined,
+    ]) {
+      expect(isClaudeModel(model), String(model)).toBe(false);
+    }
+    // Responses APIs and pi-messages pair a message or call with its reasoning
+    // item: a slimmed GPT reply would keep its msg_ id without the reasoning.
+    const gpt = {
+      role: "assistant",
+      api: "pi-messages",
+      content: [
+        { type: "thinking", thinking: "t", thinkingSignature: '{"type":"reasoning","id":"rs_1"}' },
+        { type: "text", text: "hi", textSignature: "msg_1" },
+      ],
+    };
+    expect(slimContent(gpt)).toBeUndefined();
+    for (const api of [
+      "openai-responses",
+      "azure-openai-responses",
+      "openai-codex-responses",
+      "some-future-api",
+      undefined,
+    ]) {
+      expect(slimContent(withApi(api, [])), String(api)).toBeUndefined();
+    }
+    // Chat completions: hosts like DeepSeek and Moonshot require the reasoning
+    // of a message with tool calls, so only a reply without calls loses it.
+    expect(slimContent(withApi("openai-completions", ["c"]))).toBeUndefined();
+    expect(slimContent(withApi("openai-completions", []))?.count.thinking).toBe(1);
+    // The preview counts what slimming takes: no thinking where it stays.
+    const kept = slimCandidates(
+      [
+        { id: "u1", messages: [{ role: "user", content: "a", timestamp: 1 }] },
+        { id: "a1", messages: [withApi("openai-completions", ["c"])] },
+        { id: "a2", messages: [gpt] },
+        { id: "u2", messages: [{ role: "user", content: "b", timestamp: 2 }] },
+      ] as any,
+      new Set(),
+    );
+    expect(kept).toEqual([]);
+  });
+
+  it("dates candidates by turn, newest first, and publishes them per turn", () => {
+    const branch = threeTurns();
+    const projected = project(branch).entries.map((entry: any) => ({
+      id: entry.sourceEntry.id,
+      messages: entry.messages,
+    }));
+    const candidates = slimCandidates(projected, new Set());
+    expect(candidates.map((c) => [c.id, c.age])).toEqual([
+      ["u1", 2],
+      ["a1", 2],
+      ["r1", 2],
+      ["a3", 1],
+      ["r3", 1],
+      ["a5", 0],
+      ["r4", 0],
+    ]);
+    expect(slimCandidates(projected, new Set(["r1"])).map((c) => c.id)).not.toContain("r1");
+    const { status } = slimBridge(threeTurns());
+    const turns = status().turns;
+    expect(turns.map((turn) => turn.slice(0, 4))).toEqual([
+      [0, 1, 0, 1],
+      [1, 1, 1, 1],
+      [2, 1, 1, 1],
+    ]);
+  });
+
+  it("records the turns before the kept ones and slims every request until pi holds the edits", async () => {
+    const branch = threeTurns();
+    const { handlers, ctx, slim, notices, status } = slimBridge(branch);
+    await slim("1");
+    expect(notices).toEqual([]);
+    expect(branch.at(-1)).toMatchObject({
+      type: "custom",
+      customType: SLIM_KEY,
+      data: { ids: ["u1", "a1", "r1", "a3", "r3"], keep: 1, tools: 2, images: 2, thinking: 2 },
+    });
+    // Only the kept turn is left to slim.
+    expect(status().turns.map((turn) => turn[0])).toEqual([0]);
+    const out = handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx);
+    const byTime = new Map(out.messages.map((m: any) => [m.timestamp, m]));
+    expect((byTime.get(1) as any).content[1]).toEqual({
+      type: "text",
+      text: SLIM_IMAGE_PLACEHOLDER,
+    });
+    expect(JSON.stringify(byTime.get(3))).not.toContain(big);
+    expect(JSON.stringify(byTime.get(2))).not.toContain("thinking one");
+    // Pairing: every call keeps its result, and the kept turn is untouched.
+    expect(out.messages).toHaveLength(messages(branch).length);
+    expect(JSON.stringify(byTime.get(11))).toContain("thinking three");
+    expect(JSON.stringify(byTime.get(12))).toContain(big);
+    expect((byTime.get(7) as any).content).toEqual([{ type: "text", text: "small" }]);
+
+    const committed = handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+    expect(committed.entries.map((draft: any) => draft.targetId)).toEqual([
+      "u1",
+      "a1",
+      "r1",
+      "a3",
+      "r3",
+    ]);
+    const r1 = committed.entries.find((draft: any) => draft.targetId === "r1");
+    expect(r1.replacement.content[0].text).toContain(`${SLIM_MIN_OUTPUT} characters`);
+    for (const draft of committed.entries) branch.push({ id: `e-${draft.targetId}`, ...draft });
+    expect(pendingSlims(branch).size).toBe(0);
+    // pi's projection now carries the slimmed content; the bridge adds nothing.
+    expect(handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx)).toBeUndefined();
+    expect(
+      handlers.get("context")!(
+        { type: "context", messages: project(branch).messages.map((m) => structuredClone(m)) },
+        ctx,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("leaves pending deletions to the deletion and slims what remains", async () => {
+    const branch = threeTurns();
+    const { handlers, ctx, slim, commands } = slimBridge(branch);
+    await slim("1");
+    await commands.get(DELETE_KEY)!("delete u1", ctx);
+    const out = handlers.get("context")!({ type: "context", messages: messages(branch) }, ctx);
+    const times = out.messages.map((m: any) => m.timestamp);
+    expect(times).not.toContain(1);
+    expect(JSON.stringify(out.messages.find((m: any) => m.timestamp === 8))).not.toContain(big);
+    const committed = handlers.get("turn_end")!({ type: "turn_end", entries: [] }, ctx);
+    const r1 = committed.entries.filter((draft: any) => draft.targetId === "r1");
+    expect(r1).toEqual([{ type: "context_edit", targetId: "r1", replacement: null }]);
+  });
+
+  it("slims the messages a compaction or a tree summary reads", async () => {
+    const branch = threeTurns();
+    const { handlers, ctx, slim } = slimBridge(branch);
+    await slim("2");
+    const preparation = {
+      messagesToSummarize: messages(branch).slice(0, 4),
+      turnPrefixMessages: [],
+    };
+    handlers.get("session_before_compact")!({ type: "session_before_compact", preparation }, ctx);
+    expect(preparation.messagesToSummarize).toHaveLength(4);
+    expect(JSON.stringify(preparation.messagesToSummarize)).not.toContain(big);
+    const tree = { entriesToSummarize: branch.slice(0, 4) };
+    handlers.get("session_before_tree")!({ type: "session_before_tree", preparation: tree }, ctx);
+    expect(JSON.stringify(tree.entriesToSummarize)).not.toContain(big);
+    expect(tree.entriesToSummarize.map((entry: any) => entry.id)).toEqual(["u1", "a1", "r1", "a2"]);
+    // The branch itself is not changed.
+    expect(JSON.stringify(branch[2])).toContain(big);
+  });
+
+  it("refuses while busy, on bad input, and when nothing is old enough", async () => {
+    const branch = threeTurns();
+    const { ctx, slim, notices } = slimBridge(branch);
+    const length = branch.length;
+    for (const args of ["", "0", "-1", "1.5", "abc", "101"]) await slim(args);
+    expect(notices).toEqual(Array(6).fill(SLIM_NOTICES.usage));
+    ctx.idle = false;
+    await slim("1");
+    expect(notices.at(-1)).toBe(SLIM_NOTICES.busy);
+    ctx.idle = true;
+    await slim("3");
+    expect(notices.at(-1)).toBe(SLIM_NOTICES.nothing);
+    expect(branch).toHaveLength(length);
+  });
+
+  it("does not slim a message it cannot tell apart from another", () => {
+    const projected = [
+      {
+        id: "n1",
+        messages: [{ role: "custom", customType: "n", content: [image], details: null }],
+      },
+      {
+        id: "n2",
+        messages: [{ role: "custom", customType: "n", content: [image], details: null }],
+      },
+    ];
+    const request = [projected[0]!.messages[0]];
+    expect(messageOwners(request, projected)).toEqual([undefined]);
+    expect(withSlimmed(request, projected, new Set(["n1"])).changed).toBe(false);
+    const both = [projected[0]!.messages[0], projected[1]!.messages[0]];
+    expect(messageOwners(both, projected)).toEqual(["n1", "n2"]);
+    const out = withSlimmed(both, projected, new Set(["n2"]));
+    expect(out.messages[0].content).toEqual([image]);
+    expect(out.messages[1].content).toEqual([{ type: "text", text: SLIM_IMAGE_PLACEHOLDER }]);
+  });
+
+  it("reads slims as pending until a later edit of the same target", () => {
+    const branch = [
+      ...threeTurns(),
+      { id: "s1", type: "custom", customType: SLIM_KEY, data: { ids: ["r1", "r3"] } },
+      { id: "e1", type: "context_edit", targetId: "r1", replacement: { content: "x" } },
+    ];
+    expect([...pendingSlims(branch)]).toEqual(["r3"]);
+    // An edit before the record does not count.
+    const earlier = [branch[14], ...threeTurns(), branch[13]];
+    expect([...pendingSlims(earlier)]).toEqual(["r1", "r3"]);
   });
 });
