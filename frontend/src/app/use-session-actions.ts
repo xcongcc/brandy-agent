@@ -196,7 +196,8 @@ export function useSessionActions({
   /**
    * Shows an open chat chosen in the sidebar, with its project. A dormant chat
    * (restored after a restart) starts pi now, once its project's trust is
-   * settled; if trust is not given it stays dormant.
+   * settled; if trust is not given it stays dormant. A chat closed or started
+   * while the trust dialog was open is read again: a closed one stays closed.
    */
   const selectOpenSession = useCallback(
     async (key: string) => {
@@ -208,8 +209,17 @@ export function useSessionActions({
           focus.cancel();
           return;
         }
+        const now = useChat.getState().sessions[key];
+        if (!now) {
+          focus.cancel();
+          return;
+        }
         setSelected(ws);
-        const { path, cwd, firstMessage } = s;
+        if (now.status !== "dormant" || !now.path) {
+          focus.select(() => useChat.getState().setActive(key));
+          return;
+        }
+        const { path, cwd, firstMessage } = now;
         await focus.select(() =>
           useChat.getState().openSummary({ path, title: firstMessage, cwd }),
         );

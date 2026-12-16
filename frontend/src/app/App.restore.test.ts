@@ -257,4 +257,123 @@ describe("restoring the open list", () => {
     expect(useChat.getState().activeKey).toBe("other");
     expect(useChat.getState().sessions[`path:${savedB}`]?.status).toBe("dormant");
   });
+
+  describe("opening a dormant chat in a project whose trust is undecided", () => {
+    const other = "/other";
+    beforeEach(() => {
+      summarySession.mockImplementation(async (path: string) => ({
+        ...summary(path, titles[path]!),
+        cwd: path === savedC ? other : "/work",
+      }));
+      startSession.mockImplementation(async ({ path, cwd }: { path: string; cwd: string }) => ({
+        ...sessionInfo(path),
+        cwd,
+      }));
+      workspaceTrust.mockImplementation(async (path: string) =>
+        path === other
+          ? { requiresTrust: true, decision: "", path: other, resources: [] }
+          : { requiresTrust: false },
+      );
+    });
+
+    const openC = () =>
+      act(async () => {
+        const item = row("Chat C")!;
+        (item.querySelector<HTMLElement>("[data-tree-row]") ?? item).click();
+      });
+    const trustDialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    const button = (name: string) =>
+      [...trustDialog()!.querySelectorAll<HTMLButtonElement>("button")].find(
+        (el) => el.textContent?.trim() === name,
+      )!;
+
+    it("starts it once, after the project is trusted", async () => {
+      await mount();
+      expect(startSession).toHaveBeenCalledExactlyOnceWith({ path: savedB, cwd: "/work" });
+      await openC();
+      expect(trustDialog()?.textContent).toContain("Trust this project?");
+      expect(startSession).toHaveBeenCalledTimes(1);
+      expect(useChat.getState().sessions[`path:${savedC}`]?.status).toBe("dormant");
+      await act(async () => button("Trust project").click());
+      expect(startSession).toHaveBeenCalledTimes(2);
+      expect(startSession).toHaveBeenLastCalledWith({ path: savedC, cwd: other });
+      expect(useChat.getState().activeKey).toBe(`live-${savedC}`);
+    });
+
+    it("leaves it dormant when the dialog is dismissed", async () => {
+      await mount();
+      await openC();
+      expect(trustDialog()).not.toBeNull();
+      await act(async () => {
+        trustDialog()!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      });
+      expect(trustDialog()).toBeNull();
+      expect(startSession).toHaveBeenCalledTimes(1);
+      expect(useChat.getState().sessions[`path:${savedC}`]?.status).toBe("dormant");
+      expect(useChat.getState().activeKey).toBe(`live-${savedB}`);
+    });
+
+    it("does not bring it back when it is closed while the dialog is open", async () => {
+      await mount();
+      await openC();
+      await act(async () => useChat.getState().close(`path:${savedC}`));
+      await act(async () => button("Trust project").click());
+      expect(startSession).toHaveBeenCalledTimes(1);
+      expect(useChat.getState().sessions[`path:${savedC}`]).toBeUndefined();
+      expect(JSON.parse(localStorage.getItem(openList)!)).toEqual([savedA, savedB]);
+      expect(useChat.getState().activeKey).toBe(`live-${savedB}`);
+    });
+  });
+
+  it("reads at most four files at once, in order", async () => {
+    const paths = Array.from({ length: 7 }, (_, index) => `/sessions/${index}.jsonl`);
+    localStorage.setItem(openList, JSON.stringify(paths));
+    localStorage.setItem(lastSession, paths[6]!);
+    let reading = 0;
+    let most = 0;
+    summarySession.mockImplementation(async (path: string) => {
+      reading++;
+      most = Math.max(most, reading);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      reading--;
+      return summary(path, path);
+    });
+    await mount();
+    await act(async () => {
+      await vi.waitFor(() => expect(startSession).toHaveBeenCalled());
+    });
+    expect(most).toBe(4);
+    expect(summarySession.mock.calls.map(([path]) => path)).toEqual(paths);
+    expect(Object.values(useChat.getState().sessions).map((s) => s.path)).toEqual(paths);
+  });
+
+  it("lists the chats but starts only the deep-linked one", async () => {
+    history.replaceState(null, "", `/?session=${encodeURIComponent(savedC)}`);
+    // The deep link's read finishes after the restore's, so the restore must
+    // leave the last chat dormant by itself.
+    const deepRead = Promise.withResolvers<void>();
+    let reads = 0;
+    summarySession.mockImplementation(async (path: string) => {
+      if (path === savedC && reads++ === 0) await deepRead.promise;
+      return summary(path, titles[path]!);
+    });
+    await mount();
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(useChat.getState().sessions[`path:${savedB}`]?.status).toBe("dormant"),
+      );
+    });
+    expect(startSession).not.toHaveBeenCalled();
+    await act(async () => deepRead.resolve());
+    await act(async () => {
+      await vi.waitFor(() => expect(startSession).toHaveBeenCalled());
+    });
+    expect(window.location.search).toBe("");
+    expect(startSession).toHaveBeenCalledExactlyOnceWith({ path: savedC, cwd: "/work" });
+    expect(useChat.getState().activeKey).toBe(`live-${savedC}`);
+    expect(useChat.getState().sessions[`path:${savedB}`]?.status).toBe("dormant");
+    expect(JSON.parse(localStorage.getItem(openList)!)).toEqual([savedA, savedB, savedC]);
+  });
 });

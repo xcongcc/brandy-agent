@@ -158,6 +158,16 @@ describe("dormant chats", () => {
 });
 
 describe("open list", () => {
+  it("does not record when the store module first loads", async () => {
+    vi.resetModules();
+    const fresh = await import("./chat");
+    localStorage.setItem("brandy-agent:open-sessions", JSON.stringify([file("old")]));
+    fresh.useChat.getState().restoreDormant([{ path: file("a"), title: "Chat a", cwd: "/work" }]);
+    expect(openList()).toEqual([file("old")]);
+    fresh.trackOpenSessions();
+    expect(openList()).toEqual([file("a")]);
+  });
+
   it("records nothing until restore has read the previous list", async () => {
     localStorage.setItem("brandy-agent:open-sessions", JSON.stringify([file("old")]));
     mocks.startSession.mockResolvedValueOnce(info("a"));

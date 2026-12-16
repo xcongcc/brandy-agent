@@ -5,24 +5,41 @@ import { workspaceAt } from "../lib/paths";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
 import type { Bootstrap, Workspace } from "../lib/types";
+import type { Summary } from "../mygo";
 import { readOpenSessions, trackOpenSessions, useChat } from "../store/chat";
 
 const LAST_SESSION = "brandy-agent:last-session";
 
+/** How many session files the restore reads at once. */
+export const RESTORE_READS = 4;
+
+/** The development deep link in the page URL, read once when the App mounts. */
+export interface SessionDeepLink {
+  session: string;
+  prompt: string;
+}
+
+export function readSessionDeepLink(): SessionDeepLink {
+  const params = new URLSearchParams(window.location.search);
+  return { session: params.get("session") ?? "", prompt: params.get("prompt") ?? "" };
+}
+
 /**
  * Development-only deep link: `mygo dev` can open a real session for QA with
- * `?session=<path>` and send `?prompt=`.
+ * `?session=<path>` and send `?prompt=`. The App reads the link once, before
+ * this hook removes it from the URL, so the restore can see it too.
  */
 export function useSessionDeepLink(
   boot: Bootstrap | null,
   setSelected: Dispatch<SetStateAction<Workspace | null>>,
+  link: SessionDeepLink,
 ) {
+  const handled = useRef(false);
   useEffect(() => {
-    if (!boot || !insideShell) return;
-    const params = new URLSearchParams(window.location.search);
-    const path = params.get("session");
-    const prompt = params.get("prompt");
+    if (!boot || !insideShell || handled.current) return;
+    const { session: path, prompt } = link;
     if (!path && !prompt) return;
+    handled.current = true;
     history.replaceState(null, "", window.location.pathname);
     if (!path) return;
     void (async () => {
@@ -39,7 +56,7 @@ export function useSessionDeepLink(
         if (key) await useChat.getState().send(key, prompt);
       }
     })().catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
-  }, [boot, setSelected]);
+  }, [boot, link, setSelected]);
 }
 
 /**
@@ -49,19 +66,19 @@ export function useSessionDeepLink(
  * after its project's trust is settled. A file that no longer opens is dropped
  * with a notice, and a failed restore target is forgotten unless a newer
  * selection replaced it. If the user shows another chat before the last one
- * starts, it stays dormant.
+ * starts, or a development deep link (`?session=`) opens a chat, the last one
+ * stays dormant. At most `RESTORE_READS` files are read at once.
  */
 export function useRestoreOpenSessions(
   boot: Bootstrap | null,
   setSelected: Dispatch<SetStateAction<Workspace | null>>,
   ensureTrust: (ws: Workspace | null) => Promise<boolean>,
   refreshProjectSessions: () => Promise<unknown>,
+  deepLinked: boolean,
 ) {
   const restored = useRef(false);
   useEffect(() => {
     if (!boot || !insideShell || restored.current) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("session")) return;
     restored.current = true;
     let last = "";
     let open: string[] = [];
@@ -79,14 +96,7 @@ export function useRestoreOpenSessions(
       return;
     }
     void (async () => {
-      const found = await Promise.all(
-        paths.map((path) =>
-          api.summarySession(path).then(
-            (summary) => (summary.path ? summary : null),
-            () => null,
-          ),
-        ),
-      );
+      const found = await readSummaries(paths);
       const chats = found.flatMap((summary) =>
         summary ? [{ path: summary.path, title: summary.title, cwd: summary.cwd }] : [],
       );
@@ -106,7 +116,7 @@ export function useRestoreOpenSessions(
           },
         );
       }
-      if (!last) return;
+      if (!last || deepLinked) return;
       const selected = found[paths.indexOf(last)];
       if (!selected) {
         forgetFailedTarget(last);
@@ -129,7 +139,27 @@ export function useRestoreOpenSessions(
         forgetFailedTarget(last);
       }
     })();
-  }, [boot, ensureTrust, refreshProjectSessions, setSelected]);
+  }, [boot, deepLinked, ensureTrust, refreshProjectSessions, setSelected]);
+}
+
+/**
+ * Reads the summary of each file, `RESTORE_READS` at a time, in the order
+ * given; a file that is missing or unreadable gives null.
+ */
+async function readSummaries(paths: string[]): Promise<(Summary | null)[]> {
+  const found: (Summary | null)[] = Array.from({ length: paths.length }, () => null);
+  let next = 0;
+  const worker = async () => {
+    while (next < paths.length) {
+      const index = next++;
+      found[index] = await api.summarySession(paths[index]!).then(
+        (summary) => (summary.path ? summary : null),
+        () => null,
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RESTORE_READS, paths.length) }, worker));
+  return found;
 }
 
 /** Forgets a restore target that failed, unless a newer selection replaced it. */
