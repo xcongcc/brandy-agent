@@ -111,7 +111,7 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 Smart 检查以下情况：
 
-- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。安装软件包包括 npm 的简写（如 `npm i`、`npm isntall`）、`pnpm i`、`bun i` 和 `bun a`，以及命令中任意位置的全局安装（`-g`、`--global`、`--location=global`、`npm -g i x`、`yarn global add`）。`npm ci` 不询问：它只安装锁文件中列出的内容，并像 `npm run` 一样运行项目自己的脚本。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`）、删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`），以及 `git stash drop` 和 `git stash clear`。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
+- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。安装软件包包括 npm 的简写（如 `npm i`、`npm isntall`）、`pnpm i`、`bun i` 和 `bun a`，以及命令中任意位置的全局安装（`-g`、`--global`、`--location=global`、`npm -g i x`、`yarn global add`）。`npm ci` 不询问：它安装锁文件中列出的内容，并像 `npm run` 一样运行项目自己的脚本。它还会运行锁文件中各依赖的安装脚本；npm 12 默认阻止这些脚本，除非你允许，更早的 npm 版本会运行它们。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`）、删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`），以及 `git stash drop` 和 `git stash clear`。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
   改写或删除本地历史不询问：`git rebase`、`git commit --amend`、`git branch -D`/`-f` 和 `git tag -d` 都可以通过 `git reflog` 或 Git 打印的 id 撤销；`git stash pop` 无法干净应用时会保留 stash。被丢弃或清空的 stash 无法再列出，所以这两个操作会询问。
 - 通过选项运行其他程序的命令：带 `--pre`、`--pre-glob` 或 `--hostname-bin` 的 `rg`。
 - shell 命令中工作区外的路径，包括绝对路径、`../` 相对路径和 `$HOME` 路径。在 Windows 上，`$env:USERPROFILE`、`${env:USERPROFILE}` 和 `%USERPROFILE%` 开头的路径按主目录路径处理。
@@ -170,7 +170,7 @@ brandy 不会自动拒绝。没有你的选择，请求会保持等待。读屏�
 - 调用是 `bash` 或 PowerShell 命令。编辑、读取、搜索和扩展工具从不保存。
 - 整条命令用 npm、pnpm、yarn 或 bun 在项目中添加、安装或移除软件包，例如 `npm install`、`pnpm add -D typescript` 或 `yarn remove left-pad`。命令中只有注册表中的包名（可带版本），以及让更改留在项目内的选项，例如 `-D` 或 `--save-dev`。`npm i` 这类简写不会被保存，请写 `npm install`。
 
-其他命令每次都会询问，在任何模式下都不会被保存。包括任何触及项目之外的命令，即使只是在那里读取（`ls /etc`、`cat ~/.netrc`）；全局安装（`npm install -g`、`yarn global add`）；为整台电脑安装（`pip install`、`brew install`、`cargo install`）；来自路径、URL 或 Git 仓库的包；以 `.tgz`、`.tar` 或 `.tar.gz` 结尾的包名或版本（npm 会从文件安装它们）；带 `*` 的版本（shell 会按文件名展开它，不写版本即可）；发布；以及与其他命令连在一起的包命令（`npm install && …`）。brandy 始终询问的调用也不会被保存：提权、下载的脚本、系统和磁盘命令、fork 炸弹、强制推送、凭据和密钥、递归删除、破坏性 Git 命令、递归修改权限，以及通过选项运行其他程序。每次使用已保存的命令时，brandy 都会重新检查这一点。
+其他命令每次都会询问，在任何模式下都不会被保存。包括任何触及项目之外的命令，即使只是在那里读取（`ls /etc`、`cat ~/.netrc`）；全局安装（`npm install -g`、`yarn global add`）；为整台电脑安装（`pip install`、`brew install`、`cargo install`）；来自路径（包括以 `.` 开头的版本，如 `x@..`）、URL 或 Git 仓库的包；以 `.tgz`、`.tar` 或 `.tar.gz` 结尾的包名或版本（npm 会从文件安装它们）；带 `*` 的版本（shell 会按文件名展开它，不写版本即可）；发布；以及与其他命令连在一起的包命令（`npm install && …`）。brandy 始终询问的调用也不会被保存：提权、下载的脚本、系统和磁盘命令、fork 炸弹、强制推送、凭据和密钥、递归删除、破坏性 Git 命令、递归修改权限，以及通过选项运行其他程序。每次使用已保存的命令时，brandy 都会重新检查这一点。
 
 已保存的命令只匹配同一项目文件夹中完全相同的文本：`npm install` 不覆盖 `npm install left-pad`、末尾带空格的 `npm install `，也不覆盖其他项目或子文件夹中的 `npm install`。已保存的命令运行时会做它当时要做的一切，例如 `npm install` 会运行 `package.json` 中的软件包脚本。
 

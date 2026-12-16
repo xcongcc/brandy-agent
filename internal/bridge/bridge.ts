@@ -757,8 +757,10 @@ const DANGEROUS_BASH = [
     re: /\b(npm|pnpm|yarn|bun)\s+(publish|install|add|remove)\b/,
     id: "package_change",
   },
-  // `npm ci` is not here: it installs only the lockfile and, like `npm run`,
-  // runs the project's own scripts.
+  // `npm ci` is not here: like `npm run` it runs the project's own scripts,
+  // and it installs what the lockfile lists, with the install scripts of
+  // those dependencies (npm 12 blocks them unless allowed; older npm runs
+  // them).
   {
     re: new RegExp(String.raw`\b(npm|pnpm|bun)\s+(${PACKAGE_INSTALL_ALIASES})${WORD_END}`),
     id: "package_change",
@@ -5042,8 +5044,9 @@ const LOCAL_PACKAGE_FLAGS = new Set([
 /**
  * A registry package name with an optional version: `left-pad`,
  * `@scope/name@^1.2`. No `*`: bash expands it against the project's files.
+ * A version may not start with `.`: npm reads `x@..` as the path `..`.
  */
-const REGISTRY_PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(?:@[\w.^~+-]+)?$/i;
+const REGISTRY_PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(?:@(?!\.)[\w.^~+-]+)?$/i;
 /** npm installs a name or version ending like this from a local file (`x.tgz`, `x@1.tar`). */
 const TARBALL = /\.(?:tgz|tar|tar\.gz)$/i;
 /** C0/C1 controls and format characters such as bidi overrides; never in a grant. */

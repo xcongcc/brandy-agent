@@ -2065,9 +2065,11 @@ describe("approval policy", () => {
           floor: [],
         });
       }
-      expect(posix.classify(tool, { command: "npm i --global-style x" }).risks, tool).toEqual([
-        CHANGE,
-      ]);
+      // A local option named like the global one, and package names with a
+      // `-…g` part.
+      for (const command of ["npm i --global-style x", "npm i x-ng", "npm i angular-config-ng"]) {
+        expect(posix.classify(tool, { command }).risks, `${tool} ${command}`).toEqual([CHANGE]);
+      }
     }
     resetCarry();
     const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
@@ -4847,6 +4849,7 @@ describe("saved grants (Always allow)", () => {
       "bun remove left-pad",
       "npm install tar",
       "npm install x@1.2.x",
+      "npm install x@~1.2",
       "npm install x@^1.2.3-rc.1",
     ]) {
       expect(savable("bash", { command }, policy.classify("bash", { command })), command).toBe(
@@ -4880,6 +4883,14 @@ describe("saved grants (Always allow)", () => {
       "npm install X.TGZ",
       "npm install x@1.tgz",
       "pnpm add @scope/x.tgz",
+      // npm reads a version that starts with `.` as a path.
+      "npm install x@.",
+      "npm install x@..",
+      "npm install x@.foo",
+      "npm install @a/b@..",
+      "pnpm add x@..",
+      "yarn add x@..",
+      "bun add x@..",
       // bash expands * against the project's file names.
       "npm install x@*",
       "npm install x@1.*",
