@@ -193,17 +193,34 @@ export function useSessionActions({
     [boot?.recents, selected, ensureTrust, beginSessionFocus, setSelected],
   );
 
-  /** Shows an open chat chosen in the sidebar, with its project. */
+  /**
+   * Shows an open chat chosen in the sidebar, with its project. A dormant chat
+   * (restored after a restart) starts pi now, once its project's trust is
+   * settled; if trust is not given it stays dormant.
+   */
   const selectOpenSession = useCallback(
-    (key: string) => {
+    async (key: string) => {
       const focus = beginSessionFocus();
       const s = useChat.getState().sessions[key];
+      if (s?.status === "dormant" && s.path) {
+        const ws = workspaceAt(s.cwd, boot?.recents);
+        if (!(await ensureTrust(ws))) {
+          focus.cancel();
+          return;
+        }
+        setSelected(ws);
+        const { path, cwd, firstMessage } = s;
+        await focus.select(() =>
+          useChat.getState().openSummary({ path, title: firstMessage, cwd }),
+        );
+        return;
+      }
       if (s) {
         setSelected(workspaceAt(s.cwd, boot?.recents));
       }
       focus.select(() => useChat.getState().setActive(key));
     },
-    [beginSessionFocus, boot?.recents, setSelected],
+    [beginSessionFocus, boot?.recents, ensureTrust, setSelected],
   );
 
   const startingFirstSend = useRef(false);

@@ -2,9 +2,10 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 
 import { api, insideShell } from "../lib/api";
 import { workspaceAt } from "../lib/paths";
+import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
 import type { Bootstrap, Workspace } from "../lib/types";
-import { useChat } from "../store/chat";
+import { readOpenSessions, trackOpenSessions, useChat } from "../store/chat";
 
 const LAST_SESSION = "brandy-agent:last-session";
 
@@ -42,51 +43,100 @@ export function useSessionDeepLink(
 }
 
 /**
- * Reopens the session that was shown last, once per mount in the desktop
- * shell, after its project's trust is settled. A file that no longer opens
- * is forgotten.
+ * Restores the open chats once per mount in the desktop shell (#32): the saved
+ * chats that were open come back in the sidebar as dormant chats, which start
+ * pi only when the user opens one, and the chat that was shown last starts
+ * after its project's trust is settled. A file that no longer opens is dropped
+ * with a notice, and a failed restore target is forgotten unless a newer
+ * selection replaced it. If the user shows another chat before the last one
+ * starts, it stays dormant.
  */
-export function useRestoreLastSession(
+export function useRestoreOpenSessions(
   boot: Bootstrap | null,
   setSelected: Dispatch<SetStateAction<Workspace | null>>,
   ensureTrust: (ws: Workspace | null) => Promise<boolean>,
   refreshProjectSessions: () => Promise<unknown>,
 ) {
-  const restoredLast = useRef(false);
+  const restored = useRef(false);
   useEffect(() => {
-    if (!boot || !insideShell || restoredLast.current) return;
+    if (!boot || !insideShell || restored.current) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("session")) return;
-    restoredLast.current = true;
+    restored.current = true;
     let last = "";
+    let open: string[] = [];
     try {
       last = localStorage.getItem(LAST_SESSION) ?? "";
+      open = readOpenSessions();
     } catch {
+      trackOpenSessions();
       return;
     }
-    if (!last) return;
+    // A profile from before the open list recorded only the selected chat.
+    const paths = last && !open.includes(last) ? [...open, last] : open;
+    if (paths.length === 0) {
+      trackOpenSessions();
+      return;
+    }
     void (async () => {
+      const found = await Promise.all(
+        paths.map((path) =>
+          api.summarySession(path).then(
+            (summary) => (summary.path ? summary : null),
+            () => null,
+          ),
+        ),
+      );
+      const chats = found.flatMap((summary) =>
+        summary ? [{ path: summary.path, title: summary.title, cwd: summary.cwd }] : [],
+      );
+      useChat.getState().restoreDormant(chats);
+      trackOpenSessions();
+      const missing = found.filter((summary) => !summary).length;
+      if (missing > 0) {
+        toast.warning(
+          missing === 1
+            ? t("A chat that was open could not be reopened")
+            : t("{count} chats that were open could not be reopened", { count: missing }),
+          {
+            description:
+              missing === 1
+                ? t("Its session file is missing or could not be read.")
+                : t("Their session files are missing or could not be read."),
+          },
+        );
+      }
+      if (!last) return;
+      const selected = found[paths.indexOf(last)];
+      if (!selected) {
+        forgetFailedTarget(last);
+        return;
+      }
+      // The user showed another chat meanwhile; this one stays dormant.
+      if (useChat.getState().activeKey !== null) return;
+      const ws = workspaceAt(selected.cwd, boot.recents);
+      setSelected(ws);
+      if (!(await ensureTrust(ws))) return;
+      if (useChat.getState().activeKey !== null) return;
       try {
-        const summary = await api.summarySession(last);
-        if (!summary.path) return;
-        const ws = workspaceAt(summary.cwd, boot.recents);
-        setSelected(ws);
-        if (!(await ensureTrust(ws))) return;
         await useChat.getState().openSummary({
-          path: summary.path,
-          title: summary.title,
-          cwd: summary.cwd,
+          path: selected.path,
+          title: selected.title,
+          cwd: selected.cwd,
         });
         void refreshProjectSessions();
       } catch {
-        try {
-          if (localStorage.getItem(LAST_SESSION) === last) {
-            localStorage.removeItem(LAST_SESSION);
-          }
-        } catch {
-          // ignore
-        }
+        forgetFailedTarget(last);
       }
     })();
   }, [boot, ensureTrust, refreshProjectSessions, setSelected]);
+}
+
+/** Forgets a restore target that failed, unless a newer selection replaced it. */
+function forgetFailedTarget(path: string) {
+  try {
+    if (localStorage.getItem(LAST_SESSION) === path) localStorage.removeItem(LAST_SESSION);
+  } catch {
+    // ignore
+  }
 }

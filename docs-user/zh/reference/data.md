@@ -11,7 +11,7 @@ brandy 使用 `~/.brandy-agent/` 下的独立档案，不导入其他应用安�
 | `sessions/` | pi 的 JSONL 会话历史 |
 | `extensions/` | 应用自带的 bridge，与 pi 的个人扩展目录 `agent/extensions/` 分开 |
 
-「设置 → 诊断」显示档案和应用设置文件的路径。「设置 → pi 配置 → 默认值」显示 pi 使用的配置文件。窗口状态保存在系统配置目录的 `brandy-agent` 子目录下。草稿和上次打开的会话记录保存在 WebView 中，不写入 JSONL。Windows 上，brandy 使用 `~/.brandy-agent/WebView2` 保存这类数据。
+「设置 → 诊断」显示档案和应用设置文件的路径。「设置 → pi 配置 → 默认值」显示 pi 使用的配置文件。窗口状态保存在系统配置目录的 `brandy-agent` 子目录下。草稿、打开中的会话列表和最后选中的会话记录保存在 WebView 中，不写入 JSONL。Windows 上，brandy 使用 `~/.brandy-agent/WebView2` 保存这类数据。
 
 ## brandy 和 pi 分别写入什么
 

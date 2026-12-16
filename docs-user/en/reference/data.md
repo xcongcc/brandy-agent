@@ -11,7 +11,7 @@ brandy uses a fresh profile at `~/.brandy-agent/`. It does not import personal s
 | `sessions/` | Session history in pi's JSONL format |
 | `extensions/` | The app's bundled bridge, separate from pi's personal `agent/extensions/` |
 
-**Settings → Diagnostics** shows the profile path and app settings file. **Settings → Pi configuration → Defaults** shows which configuration files pi uses. Window state lives in the platform configuration directory under `brandy-agent`. Drafts and last-opened session records are WebView data, not part of the JSONL history. On Windows, brandy uses `~/.brandy-agent/WebView2` for this data.
+**Settings → Diagnostics** shows the profile path and app settings file. **Settings → Pi configuration → Defaults** shows which configuration files pi uses. Window state lives in the platform configuration directory under `brandy-agent`. Drafts, the list of open chats, and the last selected chat are WebView data, not part of the JSONL history. On Windows, brandy uses `~/.brandy-agent/WebView2` for this data.
 
 ## What brandy and pi write
 

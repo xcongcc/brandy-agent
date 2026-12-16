@@ -245,8 +245,8 @@ sessions even if pi normally writes usage.
 returns to the home state because the store is in memory.
 **Rule.** Do not treat this as production behavior. For QA, relaunch with the
 dev deep link (`BRANDY_AGENT_OPEN_SESSION` / `?session=`). A full reload, in
-development or production, stops every session (ADR-039) and reopens the
-last selected saved chat; hot module replacement loads no new page and stops
+development or production, stops every session (ADR-039), lists the open
+saved chats again, and starts only the last selected one; hot module replacement loads no new page and stops
 nothing.
 
 ### P-037 — `--session` resume with crafted history can break extensions

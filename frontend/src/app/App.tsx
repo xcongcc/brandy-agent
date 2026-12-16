@@ -39,7 +39,7 @@ import { useCommandWiring } from "./use-command-wiring";
 import { useProjectTrust } from "./use-project-trust";
 import { useRunNotifications, useSessionActions } from "./use-session-actions";
 import { useSessionFocus } from "./use-session-focus";
-import { useRestoreLastSession, useSessionDeepLink } from "./use-session-restore";
+import { useRestoreOpenSessions, useSessionDeepLink } from "./use-session-restore";
 
 /**
  * The window: it wires startup (`use-app-boot`), project trust, the panels,
@@ -160,7 +160,7 @@ export function App() {
     refreshCompanions,
     beginSessionFocus,
   });
-  useRestoreLastSession(boot, setSelected, trust.ensureTrust, refreshProjectSessions);
+  useRestoreOpenSessions(boot, setSelected, trust.ensureTrust, refreshProjectSessions);
 
   const { actions, findSignal, replyJump } = useCommandWiring({
     boot,
@@ -290,7 +290,7 @@ export function App() {
             onDeleteSessions={(paths) => setDeleteTargets(paths)}
             onSelectOpen={(key) => {
               closeSidebarIfOverlay(true);
-              session.selectOpenSession(key);
+              void session.selectOpenSession(key);
             }}
           />
         </SidebarShell>

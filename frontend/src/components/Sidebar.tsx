@@ -170,7 +170,9 @@ export function Sidebar({
             ? undefined
             : profileOf(
                 session.companionId ??
-                  (session.status === "loading" && session.path && !session.hasApp
+                  ((session.status === "loading" || session.status === "dormant") &&
+                  session.path &&
+                  !session.hasApp
                     ? indexedProfiles.get(session.path)
                     : undefined),
               ),
@@ -182,7 +184,9 @@ export function Sidebar({
                 ? t("Starting pi…")
                 : session.status === "error" || session.status === "exited"
                   ? t("Stopped")
-                  : t("Open"),
+                  : session.status === "dormant"
+                    ? t("Not started")
+                    : t("Open"),
           leading: (
             <span
               className={cn(
@@ -195,7 +199,9 @@ export function Sidebar({
                       ? "bg-brand pulse-soft"
                       : session.status === "loading"
                         ? "bg-warning pulse-soft"
-                        : "bg-success/70",
+                        : session.status === "dormant"
+                          ? "bg-faint/60"
+                          : "bg-success/70",
               )}
             />
           ),

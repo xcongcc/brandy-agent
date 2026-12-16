@@ -67,8 +67,18 @@ type Store = {
   /** The permission mode picked on the blank composer for the next new chat. */
   blankMode: PermissionPolicy | undefined;
   setBlankMode: (mode: PermissionPolicy | undefined) => void;
+  /** Shows an open chat; a dormant chat is not shown until `openSummary` starts it. */
   setActive: (key: string | null) => void;
+  /**
+   * Opens a saved chat: shows it if it is open, else starts pi for it. A
+   * dormant chat starts in place.
+   */
   openSummary: (input: { path: string; title: string; cwd: string }) => Promise<void>;
+  /**
+   * Lists saved chats as open but dormant, without starting pi, after those
+   * already open. Used when the open list is restored after a restart.
+   */
+  restoreDormant: (chats: Array<{ path: string; title: string; cwd: string }>) => void;
   startNew: (input: {
     cwd: string;
     companionId?: string;
@@ -174,6 +184,7 @@ let nextStartToken = 0;
 
 const DRAFT_PREFIX = "brandy-agent:draft:";
 const LAST_SESSION = "brandy-agent:last-session";
+const OPEN_SESSIONS = "brandy-agent:open-sessions";
 
 // Session ids are unique per pi process. Once a session is closed, late
 // events are dropped instead of piling up in `orphan`.
@@ -347,16 +358,39 @@ export const useChat = create<Store>((set, get) => ({
   blankMode: undefined,
   setBlankMode: (mode) => set({ blankMode: mode }),
 
-  setActive: (key) => set({ activeKey: key }),
+  setActive: (key) => {
+    // A dormant chat has no pi to show; only openSummary starts and shows it.
+    if (key && get().sessions[key]?.status === "dormant") return;
+    set({ activeKey: key });
+  },
+
+  restoreDormant(chats) {
+    set((state) => {
+      const open = new Set(Object.values(state.sessions).map((s) => s.path));
+      const sessions = { ...state.sessions };
+      for (const { path, title, cwd } of chats) {
+        const key = `path:${path}`;
+        if (open.has(path) || sessions[key]) continue;
+        open.add(path);
+        sessions[key] = {
+          ...emptySession({ key, cwd, firstMessage: title, path }),
+          status: "dormant",
+          persisted: true,
+        };
+      }
+      return { sessions };
+    });
+  },
 
   async openSummary({ path, title, cwd }) {
     const existing = Object.values(get().sessions).find((s) => s.path === path);
-    if (existing) {
+    if (existing && existing.status !== "dormant") {
       set({ activeKey: existing.key });
       return;
     }
-    const tempKey = `path:${path}`;
-    if (get().sessions[tempKey]) {
+    // A dormant chat starts under its own key, so it keeps its place in the list.
+    const tempKey = existing?.key ?? `path:${path}`;
+    if (!existing && get().sessions[tempKey]) {
       set({ activeKey: tempKey });
       return;
     }
@@ -414,8 +448,6 @@ export const useChat = create<Store>((set, get) => ({
         const s = state.sessions[tempKey];
         if (s?.startToken !== token) return state;
         kept = true;
-        const next: Record<string, ChatSession> = { ...state.sessions };
-        delete next[tempKey];
         const session: ChatSession = {
           ...s,
           entries: s.entries.length > 0 ? s.entries : (transcript?.entries ?? []),
@@ -444,7 +476,12 @@ export const useChat = create<Store>((set, get) => ({
           startToken: undefined,
           droppedEarlyEvents: dropped,
         };
-        next[info.id] = session;
+        // The live key takes the provisional key's place in the open list.
+        const next: Record<string, ChatSession> = {};
+        for (const [key, value] of Object.entries(state.sessions)) {
+          if (key === tempKey) next[info.id] = session;
+          else if (key !== info.id) next[key] = value;
+        }
         // Replay events emitted before the app id was known.
         for (const ev of state.orphan[info.id] ?? []) queueMicrotask(() => get().applyEvent(ev));
         return {
@@ -619,7 +656,11 @@ export const useChat = create<Store>((set, get) => ({
       delete next[key];
       const orphan = s.appId ? withoutOrphan(state.orphan, s.appId) : state.orphan;
       // Decide here, after the awaited close: the user may have switched chats.
-      const activeKey = state.activeKey === key ? (Object.keys(next)[0] ?? null) : state.activeKey;
+      // A dormant chat is not shown in its place: it would start pi.
+      const activeKey =
+        state.activeKey === key
+          ? (Object.values(next).find((other) => other.status !== "dormant")?.key ?? null)
+          : state.activeKey;
       return { sessions: next, activeKey, orphan };
     });
     // The selection subscriber may already have recorded a different file.
@@ -1665,6 +1706,58 @@ useChat.subscribe((state) => {
     // The last session is a convenience; storage failures are ignored.
   }
 });
+
+// Restore also lists the saved chats that were open, in order (#32). The list
+// is written only after restore has read the previous one, so the empty store
+// of a starting page cannot replace it. It holds every open saved file,
+// dormant ones included; explicit close removes a file, and a blank chat is
+// not listed until its file exists.
+let openFiles: string | undefined;
+let trackingOpen = false;
+
+function recordOpenSessions(state: { sessions: Record<string, ChatSession> }) {
+  if (!trackingOpen) return;
+  const files = JSON.stringify(
+    Object.values(state.sessions)
+      .filter((s) => s.persisted && s.path)
+      .map((s) => s.path),
+  );
+  if (files === openFiles) return;
+  openFiles = files;
+  try {
+    localStorage.setItem(OPEN_SESSIONS, files);
+  } catch {
+    // The open list is a convenience; storage failures are ignored.
+  }
+}
+
+useChat.subscribe(recordOpenSessions);
+
+/** The saved chats that were open when the previous page ended, in order. */
+export function readOpenSessions(): string[] {
+  const raw = localStorage.getItem(OPEN_SESSIONS);
+  if (!raw) return [];
+  try {
+    const list: unknown = JSON.parse(raw);
+    return Array.isArray(list)
+      ? list.filter((item): item is string => typeof item === "string" && item !== "")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Starts recording the open list; restore calls it once it has read the old list. */
+export function trackOpenSessions() {
+  trackingOpen = true;
+  recordOpenSessions(useChat.getState());
+}
+
+/** Test hook: forgets the recording state between tests. */
+export function resetOpenSessionsTracking() {
+  trackingOpen = false;
+  openFiles = undefined;
+}
 
 // A start that finishes after the user closed the tab must not leave an
 // invisible pi process or a growing orphan queue.

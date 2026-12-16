@@ -29,7 +29,11 @@ export const LIVE_ENTRY_PREFIX = "live-";
 // auto_retry_end after abort_retry or abort.
 const RETRY_CANCELLED = "Retry cancelled";
 
-export type SessionStatus = "loading" | "ready" | "error" | "exited";
+/**
+ * "dormant" is a saved chat restored to the open list after a restart whose pi
+ * has not started; `openSummary` starts it when the user opens it.
+ */
+export type SessionStatus = "dormant" | "loading" | "ready" | "error" | "exited";
 
 export type ErrorSource = "reply" | "overflow" | "compaction";
 
