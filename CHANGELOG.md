@@ -6,6 +6,7 @@ The entries describe release contents, not whether installers have been publishe
 
 ## Unreleased
 
+- Fix the chat sliding down by one or two turns when earlier messages load while you read in the middle of it (#322): the message at the top of the view stays where it was, also while a reply streams. Scrolling to the top of a long chat once no longer loads every earlier page at once.
 - Always allow in this project (#303): an approval for a package command that changes only the project (npm, pnpm, yarn, or bun install, add, or remove, without global options) can be saved for a trusted project, so the exact same command no longer asks there, also in new chats. Every other command still asks each time, including commands that reach outside the project, global and machine-wide installs, and calls brandy always asks about (elevated, destructive, credential, force push, …). Settings → Approvals lists the saved commands with Remove and Remove all, which apply from the next call in open chats too. A damaged saved-approvals file applies nothing and can be reset.
 - New application icon and wordmark featuring a terminal prompt and a branching execution path.
 - A companion can leave parts of pi's system prompt out of its chats: pi's coding assistant introduction, tool descriptions, usage guidelines, and documentation paths, and your `APPEND_SYSTEM.md`, `AGENTS.md` files, and skill list, each on its own.

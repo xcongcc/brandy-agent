@@ -1260,3 +1260,47 @@ the text change 7 times.
 Streamed text is revealed by a frame loop that renders synchronously at most
 once per frame (`lib/stream-reveal.ts`, ADR-036), so a slow render lowers
 the frame rate instead of stopping the text.
+
+### P-111 — A scroll correction after an earlier page was placed by estimates
+**Evidence.** #322: loading an earlier page from the middle of a chat moved
+the view down by one or two turns (Chrome, dev:web: from `scrollTop` 366 to
+2221, top row "Earlier answer 3.2" to "Earlier answer 3.3"). A layout effect
+moved the offset by the old first row's shift with `virtualizer.scrollToOffset`.
+By then the virtualizer had picked the rows to render at the old offset, and
+the offset it holds changes only when the scroll event reads the write back.
+Until then it skips its own correction for a row measured at other than the
+estimate, so the new rows above the view shrank from 120 px to their height
+and the content slid up under the view. The stale offset also left the window
+at the first row, which loaded the next page, and the next (all pages from
+one scroll to the top).
+Under reduced motion the view still moved by about a page: the rule in
+`styles.css` gives every element a 0.01ms transition of every property, so
+the list height and the row positions changed a frame late, and the anchored
+scroll write was clamped to the old height (`scrollTop` 1963 written, 1770
+kept, the list growing from 2546 to 4251 px a frame later). With those
+transitions gone, a reply that settled while followed lost following in 3 of
+10 runs with an earlier page loaded during the stream: the list shrank
+(3162 px), layout clamped the offset to the lower bottom, and the list grew
+again (3307 px) before the clamp's scroll event, so `bindTranscriptViewport`
+compared the clamped offset with the new bottom and took it for the reader
+scrolling up. The 0.01ms transitions had hidden the race.
+**Rule.** Keep a row in place across an insert above it with the
+virtualizer's anchoring (`anchorTo: "end"`), which moves its offset before it
+picks the rows, not with a scroll write after the render. `anchorTo: "end"`
+also pins the bottom on every resize while the view is at the end, which
+turns the follow glide into jumps; `scrollEndThreshold: -1` turns that off
+(the browser smoke "glides to new lines of a streaming reply while following
+it" fails without it). The list and its rows have `transition-none`, so no
+transition delays their height or position. The transcript reads the offset
+after every commit (`contentChanged()`), so a clamp is seen against the bottom
+it was clamped to, before the list can grow again. The scroller has
+`overflow-anchor: none`: Chrome's native scroll anchoring also moved the
+offset when content inside a row changed, outside the binding and the
+virtualizer, and a followed stream with an earlier page loaded lost
+following in 3 of 30 runs (0 of 30 without native anchoring); without the
+earlier page, main lost it in 2 of 40 (0 of 30 now). The cost: content that
+grows above the view inside the row crossing its top edge (a Thinking block
+opened there) now moves the view's content down, since the virtualizer only
+corrects rows wholly above the view. A test of the anchoring needs
+rows whose height differs from `estimateSize`; with equal sizes the estimate
+is the measurement and any correction passes. Run it with reduced motion too.

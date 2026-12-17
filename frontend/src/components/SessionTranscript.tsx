@@ -148,6 +148,15 @@ export function SessionTranscript({
     rangeExtractor,
     paddingStart: canLoadEarlier ? PADDING_START + LOAD_EARLIER_HEIGHT : PADDING_START,
     paddingEnd: 40,
+    // When the row count or the first or last row changes (an earlier page,
+    // a new turn, a fold), the row at the top of the view keeps its offset
+    // (#322, P-111). The virtualizer moves its own offset before it picks the
+    // rows to render, so a new row above the view that measures other than
+    // the estimate moves the offset with it. The negative threshold turns off
+    // its pinning to the end on resize: `bindTranscriptViewport` follows the
+    // latest output with its glide (#301).
+    anchorTo: "end",
+    scrollEndThreshold: -1,
     // A scroll event, not polling: the window reaching the first row loads
     // the earlier page.
     onChange(instance) {
@@ -261,23 +270,25 @@ export function SessionTranscript({
     viewportBinding.current?.remeasure();
   }, [uiFontSize]);
 
-  // An earlier page prepends rows, and the root page removes the Load earlier
-  // row. The rows already shown keep their place on screen: every one of them
-  // moved by the same amount, so the scroll offset moves with the old first
-  // row. Sizes are cached by row id, so the
-  // old rows keep their measured heights.
+  // After every commit, so a clamp from rows that got shorter is read before
+  // they can grow again (P-111).
+  useLayoutEffect(() => {
+    viewportBinding.current?.contentChanged();
+  });
+
+  // Prepended rows are anchored by the virtualizer (`anchorTo` above). The
+  // root page also removes the Load earlier row above the rows; when that
+  // moves the first row without adding rows before it, the offset moves with
+  // the row.
   const firstRow = useRef<{ id: string; start: number } | null>(null);
   const loadButtonFocused = useRef(false);
   const hadLoadButton = useRef(canLoadEarlier);
   useLayoutEffect(() => {
     const prev = firstRow.current;
-    if (prev) {
-      const index = items[0]?.id === prev.id ? 0 : items.findIndex((item) => item.id === prev.id);
-      const moved = index >= 0 ? virtualizer.measurementsCache[index] : undefined;
-      const viewport = scrollRef.current;
-      if (moved && viewport && moved.start !== prev.start) {
-        virtualizer.scrollToOffset(viewport.scrollTop + moved.start - prev.start);
-      }
+    const moved = items[0]?.id === prev?.id ? virtualizer.measurementsCache[0] : undefined;
+    const viewport = scrollRef.current;
+    if (prev && moved && viewport && moved.start !== prev.start) {
+      virtualizer.scrollToOffset(viewport.scrollTop + moved.start - prev.start);
     }
     const first = virtualizer.measurementsCache[0];
     firstRow.current = first && items[0] ? { id: items[0].id, start: first.start } : null;
@@ -396,7 +407,10 @@ export function SessionTranscript({
       ) : null}
       {/* Focusable and named, so the keyboard can scroll the history (WebKit
           does not make a scroller focusable on its own). The pane clips its
-          overflow, so the focus ring is drawn inside. */}
+          overflow, so the focus ring is drawn inside. No native scroll
+          anchoring: the virtualizer anchors the rows, and Chrome's own
+          adjustment would move the offset behind both it and the follow
+          binding (P-111). */}
       <div
         ref={scrollRef}
         tabIndex={0}
@@ -405,11 +419,15 @@ export function SessionTranscript({
         onFocus={trackFocus}
         onBlur={clearFocus}
         onScroll={settleOnScroll}
-        className="scroll-thin min-h-0 flex-1 overflow-y-auto focus-visible:-outline-offset-2"
+        className="scroll-thin min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] focus-visible:-outline-offset-2"
       >
+        {/* No transitions on the list height and the row positions: the
+            reduced-motion rule in styles.css gives every property a 0.01ms
+            transition, which applies them a frame late, so an anchored
+            scroll write is clamped to the old height (P-111). */}
         <div
           ref={contentRef}
-          className="relative w-full"
+          className="relative w-full transition-none"
           style={{ height: virtualizer.getTotalSize() }}
         >
           {loadEarlierButton ? (
@@ -432,7 +450,7 @@ export function SessionTranscript({
                 ref={virtualizer.measureElement}
                 // A row takes focus from a reply jump or Load earlier; the
                 // scroller clips its overflow, so the ring is drawn inside.
-                className="absolute left-0 top-0 w-full focus-visible:-outline-offset-2"
+                className="absolute left-0 top-0 w-full transition-none focus-visible:-outline-offset-2"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <div

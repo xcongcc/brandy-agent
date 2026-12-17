@@ -1324,6 +1324,128 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "Find in chat" })).toBeFocused();
 });
 
+// Under reduced motion styles.css gives every transition 0.01ms; a transition
+// on the list height or a row position would clamp the anchored scroll (P-111).
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`keeps the row at the top in place when earlier messages load mid-transcript (${reducedMotion} motion)`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto(start);
+    await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+    await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+    const messages = page.getByRole("region", { name: "Messages" });
+    // The first row in view, by its text, and its offset from the top of the
+    // view, read after two frames so the rows just rendered have been measured.
+    const viewTop = () =>
+      messages.evaluate(async (el) => {
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        const top = el.getBoundingClientRect().top;
+        const [first] = [...el.querySelectorAll<HTMLElement>("[data-index]")]
+          .map((row) => ({ row, box: row.getBoundingClientRect() }))
+          .filter(({ box }) => box.bottom > top + 1)
+          .sort((a, b) => a.box.top - b.box.top);
+        return first ? `${first.row.innerText.trim()} @ ${Math.round(first.box.top - top)}` : null;
+      });
+    const height = () => messages.evaluate((el) => el.scrollHeight);
+
+    // The Load earlier action of the find bar loads a page wherever the view is.
+    await page.keyboard.press("Control+f");
+    const load = page.getByRole("button", { name: "Load earlier", exact: true });
+    const first = await height();
+    await load.click();
+    await expect.poll(height).toBeGreaterThan(first);
+
+    // Mock rows are shorter than the virtualizer's estimate: the page above is
+    // placed by estimates until its rows render (#322).
+    for (const offset of [366, 1066]) {
+      await messages.evaluate((el, top) => el.scrollTo({ top }), offset);
+      // Rows rendered by the scroll are measured, and the view keeps its row.
+      let before = await viewTop();
+      await expect.poll(async () => before === (before = await viewTop())).toBe(true);
+      expect(before).toContain("Earlier");
+      const was = await height();
+      await load.click();
+      await expect.poll(height).toBeGreaterThan(was);
+      await expect.poll(viewTop).toBe(before);
+      expect(await viewTop()).toBe(before);
+    }
+  });
+}
+
+test("glides to new lines of a streaming reply while following it", async ({ page }) => {
+  await page.goto(start);
+  await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+  await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+  const messages = page.getByRole("region", { name: "Messages" });
+  // The distance left to the bottom at each scroll: a glide step leaves some,
+  // a jump to the bottom leaves none.
+  await messages.evaluate((el) => {
+    const gaps: number[] = [];
+    (window as unknown as { gaps: number[] }).gaps = gaps;
+    el.addEventListener("scroll", () =>
+      gaps.push(Math.round(el.scrollHeight - el.clientHeight - el.scrollTop)),
+    );
+  });
+  await composer(page).fill("Check the rename path again");
+  await composer(page).press("Enter");
+  const main = page.getByRole("main");
+  await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const gaps = await page.evaluate(() => (window as unknown as { gaps: number[] }).gaps);
+  const steps = gaps.filter((gap) => gap > 1).length;
+  // About 75 scrolls, nearly all glide steps (about 30 on a saturated CPU).
+  // With the virtualizer pinning the bottom on resize (`scrollEndThreshold`),
+  // 5 to 11 steps of about 25 scrolls.
+  expect(steps, gaps.join(" ")).toBeGreaterThanOrEqual(10);
+  expect(steps / gaps.length, gaps.join(" ")).toBeGreaterThan(0.6);
+  await expect(page.getByRole("button", { name: "Scroll to latest" })).toBeHidden();
+});
+
+// A settling reply can shrink the list and grow it again before the scroll
+// event of the clamp arrives; under reduced motion nothing hides it (P-111).
+// These check the end state; the race itself rarely happens here, and the
+// unit tests in lib/transcript-viewport.test.ts are its regression guard.
+for (const loadEarlier of [false, true]) {
+  test(`follows a streamed reply to the end with reduced motion${loadEarlier ? " after loading earlier messages" : ""}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(start);
+    await page.getByRole("treeitem", { name: "Fix cache invalidation on rename" }).click();
+    await expect(page.getByText("The rename branch invalidates only")).toBeVisible();
+    const messages = page.getByRole("region", { name: "Messages" });
+    // The offset and the bottom at each scroll, for the failure message.
+    await messages.evaluate((el) => {
+      const scrolls: string[] = [];
+      (window as unknown as { scrolls: string[] }).scrolls = scrolls;
+      el.addEventListener("scroll", () =>
+        scrolls.push(`${el.scrollTop}/${el.scrollHeight - el.clientHeight}`),
+      );
+    });
+    await composer(page).fill("Check the rename path again");
+    await composer(page).press("Enter");
+    const main = page.getByRole("main");
+    await expect(main.getByText("Working", { exact: true })).toBeVisible();
+    if (loadEarlier) {
+      const height = await messages.evaluate((el) => el.scrollHeight);
+      await page.keyboard.press("Control+f");
+      await page.getByRole("button", { name: "Load earlier", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect.poll(() => messages.evaluate((el) => el.scrollHeight)).toBeGreaterThan(height);
+    }
+    await expect(main.getByText("Ready", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const scrolls = () =>
+      page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls.join(" "));
+    await expect
+      .poll(() => messages.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(1);
+    await expect(
+      page.getByRole("button", { name: "Scroll to latest" }),
+      await scrolls(),
+    ).toBeHidden();
+  });
+}
+
 test("resizes the docked panels by keyboard and pointer within the docking limits", async ({
   page,
 }) => {

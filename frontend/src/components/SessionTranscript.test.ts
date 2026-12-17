@@ -741,6 +741,97 @@ describe("earlier pages", () => {
     expect(rowTop("u125", scroller)).toBe(before);
   });
 
+  // Rows whose height differs from the 120 px estimate, as Markdown and tool
+  // output do: a prepended page is placed by estimates until its rows render
+  // (#322). A row without a number (the live reply) is 90 px.
+  const heightOf = (row: HTMLElement) => {
+    const n = Number(/message (\d+)/.exec(row.textContent ?? "")?.[1] ?? 1.5);
+    return 60 + (n % 4) * 35;
+  };
+  function stubRowHeights() {
+    patch(HTMLElement.prototype, "offsetHeight", {
+      get(this: HTMLElement) {
+        return this.hasAttribute("data-index") ? heightOf(this) : 0;
+      },
+    });
+  }
+  /** The first row in view and its offset from the top of the view. */
+  const viewTop = (scroller: HTMLElement) => {
+    const [first] = [...document.querySelectorAll<HTMLElement>("[data-index]")]
+      .map((row) => {
+        const top =
+          Number.parseFloat(row.style.transform.replace("translateY(", "")) - scroller.scrollTop;
+        return { text: row.textContent, top, bottom: top + heightOf(row) };
+      })
+      .filter((row) => row.bottom > 0)
+      .sort((a, b) => a.top - b.top);
+    return { text: first!.text, top: first!.top };
+  };
+
+  it("keeps the row at the top in place when the prepended rows differ from the estimate", async () => {
+    stubRowHeights();
+    const onLoadEarlier = vi.fn();
+    const scroller = await draw(rows(100, 400), { earlier }, onLoadEarlier);
+    await scroll(scroller, bottom(scroller));
+
+    // Near the top, the new rows render above the view in the same frame.
+    await scroll(scroller, 400);
+    const nearTop = viewTop(scroller);
+    expect(nearTop.text).toContain("message 103");
+    await draw(rows(60, 400), { earlier }, onLoadEarlier);
+    await act(async () => {});
+    expect(viewTop(scroller)).toEqual(nearTop);
+
+    // In the middle of the loaded rows.
+    await scroll(scroller, scroller.scrollTop + 2000);
+    const middle = viewTop(scroller);
+    await draw(rows(20, 400), { earlier }, onLoadEarlier);
+    await act(async () => {});
+    expect(viewTop(scroller)).toEqual(middle);
+
+    // A prepended page that reaches the top does not load the next one by itself.
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    // The list height and the row positions never transition, so the
+    // reduced-motion rule cannot apply them a frame late (P-111).
+    expect(scroller.firstElementChild!.classList).toContain("transition-none");
+    for (const row of document.querySelectorAll("[data-index]")) {
+      expect(row.classList).toContain("transition-none");
+    }
+  });
+
+  it("keeps the row at the top in place while a reply streams and when the old first row folds", async () => {
+    stubRowHeights();
+    const live = (text: string): ChatItem =>
+      ({
+        kind: "assistant",
+        id: "live",
+        blocks: [{ type: "text", text }],
+        live: true,
+      }) as unknown as ChatItem;
+    const onLoadEarlier = vi.fn();
+    const scroller = await draw([...rows(100, 400), live("a")], { earlier }, onLoadEarlier);
+    await scroll(scroller, bottom(scroller));
+    await scroll(scroller, 500);
+    const before = viewTop(scroller);
+
+    // The old first row is a result that the earlier page folds into its call.
+    await draw([...rows(60, 100), ...rows(101, 400), live("ab")], { earlier }, onLoadEarlier);
+    await act(async () => {});
+    expect(viewTop(scroller)).toEqual(before);
+    expect(document.querySelector('[aria-label="Scroll to latest"]')).not.toBeNull();
+  });
+
+  it("stays at the latest output when a page is prepended while following it", async () => {
+    stubRowHeights();
+    const onLoadEarlier = vi.fn();
+    const scroller = await draw(rows(100, 400), { earlier }, onLoadEarlier);
+    await scroll(scroller, bottom(scroller));
+    await draw(rows(60, 400), { earlier }, onLoadEarlier);
+    await act(async () => {});
+    expect(bottom(scroller) - scroller.scrollTop).toBe(0);
+    expect(document.querySelector('[aria-label="Scroll to latest"]')).toBeNull();
+  });
+
   it("moves focus to the first new row when the Load earlier button leaves", async () => {
     const onLoadEarlier = vi.fn();
     await draw(rows(100, 110), { earlier }, onLoadEarlier);
