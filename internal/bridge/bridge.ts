@@ -5743,7 +5743,7 @@ function textChars(blocks: readonly any[]): number {
   return chars;
 }
 
-/** pi counts an image as this many characters (estimateTokens, 1.6 to 1.8). */
+/** pi counts an image as this many characters (estimateTokens, 1.6 to 1.10). */
 const IMAGE_CHARS = 4800;
 const tokensOf = (chars: number) => Math.max(0, Math.ceil(chars / 4));
 

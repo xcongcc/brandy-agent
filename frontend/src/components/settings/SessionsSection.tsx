@@ -1,6 +1,7 @@
 import { t } from "../../lib/i18n";
 import type { Bootstrap } from "../../lib/types";
 import type { CompactAtResult } from "../../mygo";
+import { Button } from "../ui/button";
 import { CheckboxField } from "../ui/checkbox";
 import { InlineField } from "../ui/field";
 import { FormSection } from "../ui/form-section";
@@ -21,6 +22,20 @@ function compactAtOptions(current: number) {
   ];
 }
 
+/** How many models "Your own setting is kept for" names before it counts the rest. */
+const KEPT_SHOWN = 3;
+
+function keptText(kept: string[]) {
+  if (kept.length === 0) return "";
+  const name = kept.slice(0, KEPT_SHOWN).join(", ");
+  return kept.length > KEPT_SHOWN
+    ? t("Your own setting is kept for {name} and {count} more.", {
+        name,
+        count: String(kept.length - KEPT_SHOWN),
+      })
+    : t("Your own setting is kept for {name}.", { name });
+}
+
 export function SessionsSection({
   boot,
   busy,
@@ -34,6 +49,10 @@ export function SessionsSection({
   saveCompactAt: (percent: number) => Promise<void>;
   compactResult?: CompactAtResult;
 }) {
+  // brandy's record of the overrides it wrote to pi's settings (ADR-046).
+  const applied = Object.keys(boot.settings.compactOverrides ?? {}).length;
+  const status = t("Applied to {count} models.", { count: String(applied) });
+  const kept = keptText(compactResult?.kept ?? []);
   return (
     <FormSection
       title={t("Sessions")}
@@ -67,16 +86,24 @@ export function SessionsSection({
       </InlineField>
       <p className="mt-1.5 text-micro leading-4 text-faint">
         {t(
-          "pi summarizes older messages when the context uses this share of the model's context window, also in the middle of a long run. brandy writes it to pi's settings for each model pi lists now; a model added later gets it when you change this setting or save a provider here. Each compaction is a model request, and turning off Auto-compact in the model picker turns it off.",
+          "pi summarizes older messages when the context uses this share of the model's context window, also in the middle of a long run. brandy writes it to pi's settings for each model pi lists, and again after you sign in or save or remove a provider here; for a model that appears another way, choose Apply again. A model whose window is too small for this share keeps pi's own limit. Each compaction is a model request, and turning off Auto-compact in the model picker turns it off.",
         )}
       </p>
-      {compactResult && boot.settings.compactAt !== 0 ? (
-        <p role="status" className="mt-1.5 text-micro leading-4 text-subtle">
-          {t("Applied to {count} models.", { count: String(compactResult.applied) })}
-          {compactResult.kept.length > 0
-            ? ` ${t("Your own setting is kept for {name}.", { name: compactResult.kept.join(", ") })}`
-            : ""}
-        </p>
+      {boot.settings.compactAt !== 0 ? (
+        <div className="mt-1.5 flex items-center gap-2">
+          <p role="status" className="min-w-0 break-words text-micro leading-4 text-subtle">
+            {kept ? `${status} ${kept}` : status}
+          </p>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="shrink-0"
+            disabled={busy}
+            onClick={() => void saveCompactAt(boot.settings.compactAt)}
+          >
+            {t("Apply again")}
+          </Button>
+        </div>
       ) : null}
     </FormSection>
   );

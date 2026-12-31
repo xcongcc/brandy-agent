@@ -78,13 +78,23 @@ export function mockLanguage(): Locale {
     : mockSystemLanguage();
 }
 
-/** Applies a Preferences patch so the browser preview reflects its own UI. */
 /** The browser preview stores the threshold; it applies to its three mock models. */
 export function mockSetCompactAt(percent: number): { applied: number; kept: string[] } {
   settings.compactAt = percent;
-  return { applied: percent === 0 ? 0 : 3, kept: [] };
+  if (percent === 0) {
+    delete settings.compactOverrides;
+    return { applied: 0, kept: [] };
+  }
+  const reserve = 2000 * (100 - percent);
+  settings.compactOverrides = {
+    "mock/model-a": reserve,
+    "mock/model-b": reserve,
+    "mock/model-c": reserve,
+  };
+  return { applied: 3, kept: [] };
 }
 
+/** Applies a Preferences patch so the browser preview reflects its own UI. */
 export function setMockPreferences(p: Preferences): void {
   if (p.language === "system" || p.language === "en" || p.language === "zh") {
     settings.language = p.language;

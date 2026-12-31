@@ -158,8 +158,8 @@ export function SettingsDialog({
       onReload();
     });
 
-  // What the last threshold change wrote to pi's settings; shown until the
-  // dialog closes.
+  // The models whose own setting the last threshold change kept. The count
+  // of applied models comes from the saved settings instead.
   const [compactResult, setCompactResult] = useState<CompactAtResult>();
   const saveCompactAt = (percent: number) =>
     run(async () => {

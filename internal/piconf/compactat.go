@@ -1,6 +1,7 @@
 package piconf
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -32,33 +33,17 @@ type CompactAtResult struct {
 // model pi lists now (ADR-046). pi then compacts at that share itself, also
 // between the turns of a run.
 func (s *Service) SetCompactAt(percent int) (CompactAtResult, error) {
+	// The page also calls this with the stored percent after an action that
+	// changes pi's model list (a provider saved or removed, a sign-in).
 	if !settings.ValidCompactAt(percent) {
 		return CompactAtResult{}, fmt.Errorf("compactAt must be 0 or %d to %d", settings.CompactAtMin, settings.CompactAtMax)
 	}
-	return s.applyCompactAt(percent)
-}
-
-// reapplyCompactAt writes the stored threshold again after the model list
-// may have changed. With the threshold off, or without brandy settings, it
-// does nothing.
-func (s *Service) reapplyCompactAt() error {
 	if s.store == nil {
-		return nil
+		return CompactAtResult{}, errors.New("brandy's settings are not available")
 	}
-	percent := s.store.Snapshot().CompactAt
-	if percent == 0 {
-		return nil
-	}
-	if _, err := s.applyCompactAt(percent); err != nil {
-		return fmt.Errorf("the compaction threshold was not updated for the new models: %w", err)
-	}
-	return nil
-}
-
-func (s *Service) applyCompactAt(percent int) (CompactAtResult, error) {
 	var models []AvailableModel
 	if percent != 0 {
-		listed, err := s.Models()
+		listed, err := s.compactModels()
 		if err != nil {
 			return CompactAtResult{}, err
 		}
@@ -66,7 +51,9 @@ func (s *Service) applyCompactAt(percent int) (CompactAtResult, error) {
 	}
 	var result CompactAtResult
 	var owned map[string]int
-	err := s.updateSettings(func(root map[string]any) error {
+	// Turning the threshold off for a profile without a settings.json has
+	// nothing to remove and does not create the file.
+	err := s.editSettings(false, func(root map[string]any) error {
 		want := compactReserves(root, percent, models)
 		var err error
 		owned, result, err = mergeCompactReserves(root, want, s.store.Snapshot().CompactOverrides)
@@ -80,14 +67,44 @@ func (s *Service) applyCompactAt(percent int) (CompactAtResult, error) {
 		c.CompactOverrides = owned
 		return nil
 	})
-	return result, err
+	if err != nil {
+		// pi's file already holds the new values (ADR-046, known limits).
+		return CompactAtResult{}, fmt.Errorf("pi's settings.json was updated, but brandy could not record it: %w", err)
+	}
+	return result, nil
+}
+
+// noModelsNotice starts the line `pi --list-models` prints, with exit code
+// 0, when no provider has credentials (formatNoModelsAvailableMessage, pi
+// 1.6 to 1.10).
+const noModelsNotice = "No models available."
+
+// compactModels lists pi's models for the threshold. Output with neither
+// pi's table header nor its "No models available." notice is an error: an
+// empty list here removes the overrides brandy wrote.
+func (s *Service) compactModels() ([]AvailableModel, error) {
+	output, err := s.listModelsOutput()
+	if err != nil {
+		return nil, err
+	}
+	models, header := parseModelTable(output)
+	if header {
+		return models, nil
+	}
+	for _, line := range strings.Split(output, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), noModelsNotice) {
+			return nil, nil
+		}
+	}
+	return nil, errors.New("pi --list-models printed no model table, so the compaction threshold was not changed")
 }
 
 // compactReserves returns the reserveTokens that make pi compact at
-// `percent` of each model's window. The threshold never falls below twice
-// keepRecentTokens, so the context pi keeps after a compaction does not
-// reach it again at once; a model whose threshold would not be earlier than
-// pi's own limit, or whose window is unknown, gets no override.
+// `percent` of each model's window. A model gets no override when its window
+// is unknown, when the threshold would not be earlier than pi's own limit,
+// or when the threshold would be below twice keepRecentTokens: what pi keeps
+// after a compaction would reach it again within a turn or two, so a small
+// window stays on pi's limit.
 func compactReserves(root map[string]any, percent int, models []AvailableModel) map[string]int {
 	want := map[string]int{}
 	if percent == 0 {
@@ -111,8 +128,8 @@ func compactReserves(root map[string]any, percent int, models []AvailableModel) 
 		if n, ok := tokenSetting(modelOverride(compaction, key), "keepRecentTokens"); ok {
 			keep = n
 		}
-		threshold := max(window*percent/100, 2*keep)
-		if window-threshold > reserve {
+		threshold := window * percent / 100
+		if threshold >= 2*keep && window-threshold > reserve {
 			want[key] = window - threshold
 		}
 	}

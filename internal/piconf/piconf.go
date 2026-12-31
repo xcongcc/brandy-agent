@@ -247,11 +247,20 @@ func (s *Service) Inspect(workspace string) (Snapshot, error) {
 // Models lists the models pi can use. It runs the installed pi, so the list
 // includes built-in, configured, and signed-in providers.
 func (s *Service) Models() ([]AvailableModel, error) {
+	output, err := s.listModelsOutput()
+	if err != nil {
+		return nil, err
+	}
+	return parseModels(output), nil
+}
+
+// listModelsOutput returns what `pi --list-models` printed.
+func (s *Service) listModelsOutput() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	exe, err := s.resolve(ctx)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	dir, err := os.MkdirTemp("", "brandy-agent-models-")
 	if err != nil {
@@ -270,11 +279,11 @@ func (s *Service) Models() ([]AvailableModel, error) {
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
-			return nil, fmt.Errorf("pi --list-models: %s", strings.TrimSpace(string(exitErr.Stderr)))
+			return "", fmt.Errorf("pi --list-models: %s", strings.TrimSpace(string(exitErr.Stderr)))
 		}
-		return nil, fmt.Errorf("pi --list-models: %w", err)
+		return "", fmt.Errorf("pi --list-models: %w", err)
 	}
-	return parseModels(string(out)), nil
+	return string(out), nil
 }
 
 // SetDefaults writes pi's startup model choices. Empty values remove the key
@@ -380,12 +389,9 @@ func (s *Service) SaveProvider(in ProviderInput) error {
 	if err != nil {
 		return err
 	}
-	if err := withModelsLock(dir, func(path string) error {
+	return withModelsLock(dir, func(path string) error {
 		return saveProvider(path, in, models)
-	}); err != nil {
-		return err
-	}
-	return s.reapplyCompactAt()
+	})
 }
 
 // withModelsLock runs a read-modify-write of models.json under its lock.
@@ -739,7 +745,7 @@ func (s *Service) RemoveProvider(id string) error {
 	if err != nil {
 		return err
 	}
-	err = withModelsLock(dir, func(path string) error {
+	return withModelsLock(dir, func(path string) error {
 		root, data, err := readModels(path)
 		if err != nil {
 			return err
@@ -755,10 +761,6 @@ func (s *Service) RemoveProvider(id string) error {
 		delete(providers, id)
 		return writeModels(path, data, root)
 	})
-	if err != nil {
-		return err
-	}
-	return s.reapplyCompactAt()
 }
 
 // AddPath adds a skill or extension path to pi's user settings.
@@ -845,6 +847,12 @@ func (s *Service) RemovePackage(source string) error {
 }
 
 func (s *Service) updateSettings(fn func(map[string]any) error) error {
+	return s.editSettings(true, fn)
+}
+
+// editSettings runs a read-modify-write of pi's settings.json under its
+// lock. Without create, a missing file that fn leaves empty is not written.
+func (s *Service) editSettings(create bool, fn func(map[string]any) error) error {
 	dir, err := agentDir()
 	if err != nil {
 		return err
@@ -856,12 +864,15 @@ func (s *Service) updateSettings(fn func(map[string]any) error) error {
 	// pi takes the same "<path>.lock", so a concurrent pi write waits for
 	// brandy instead of losing a change.
 	return atomicfile.WithLock(path, func() error {
-		root, _, err := readObjectStrict(path)
+		root, exists, err := readObjectStrict(path)
 		if err != nil {
 			return err
 		}
 		if err := fn(root); err != nil {
 			return err
+		}
+		if !create && !exists && len(root) == 0 {
+			return nil
 		}
 		return writeObject(path, root)
 	})
@@ -1527,8 +1538,13 @@ func packageSource(value any) string {
 }
 
 func parseModels(output string) []AvailableModel {
-	var out []AvailableModel
-	header := false
+	models, _ := parseModelTable(output)
+	return models
+}
+
+// parseModelTable reads the table of `pi --list-models`. header reports
+// whether the output had the table's header line.
+func parseModelTable(output string) (out []AvailableModel, header bool) {
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "provider" && fields[1] == "model" {
@@ -1544,7 +1560,7 @@ func parseModels(output string) []AvailableModel {
 		}
 		out = append(out, m)
 	}
-	return out
+	return out, header
 }
 
 func fingerprint(snap Snapshot) string {

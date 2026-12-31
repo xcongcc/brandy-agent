@@ -42,13 +42,17 @@ manager 把 app id 映射到进程。进程持有 stdin、stdout、stderr、等�
 
 pi 在上下文超过 `contextWindow - reserveTokens` 时自行压缩，检查发生在运行的轮与轮之间和提示之前，不中止运行（`compaction.reserveTokens`，默认 16,384）。「设置 → 会话 → 上下文压缩时机」设置 pi 按每个模型上下文窗口的多大比例压缩：0 为默认，沿用 pi 的上限；否则为 50 到 95，界面提供 50 到 90、步长 10（ADR-046）。
 
-选择框调用 `PiConfig.SetCompactAt`（`internal/piconf/compactat.go`）。它拒绝其他值，运行 `pi --list-models`，并在 pi 的设置锁下把 `compaction.modelOverrides["provider/model"].reserveTokens` 写进 pi 的 `settings.json`。窗口为 `w` 时阈值是 `max(w × 百分比 / 100, 2 × keepRecentTokens)`；只有当这样比 pi 自己的上限更早压缩、且窗口已知时，模型才会得到覆盖值。brandy 把写入的值记在 `settings.CompactOverrides` 中，只在覆盖值仍是这个值时才修改或删除它；用户自己写的 `reserveTokens` 会保留，结果（`CompactAtResult`：已应用的模型数、保留的覆盖值）显示在选择框下方。关闭时删除 brandy 写入的值。`SaveProvider` 和 `RemoveProvider` 会按 pi 当时列出的模型重新写入已保存的阈值。pi 在会话启动时读取设置，所以修改只对之后启动的会话生效。模型选择器中的「自动压缩」开关（`compaction.enabled`）会关闭压缩。
+选择框调用 `PiConfig.SetCompactAt`（`internal/piconf/compactat.go`）。它拒绝其他值，运行 `pi --list-models`，并在 pi 的设置锁下把 `compaction.modelOverrides["provider/model"].reserveTokens` 写进 pi 的 `settings.json`。窗口为 `w` 时阈值是 `w × 百分比 / 100`；只有窗口已知、阈值不低于 `2 × keepRecentTokens`、并且比 pi 自己的上限更早压缩时，模型才会得到覆盖值，所以窗口较小的模型沿用 pi 的上限（结果表见 ADR-046）。`pi --list-models` 的输出既没有表头、也不是 pi 的 "No models available." 提示时报错，不做任何修改。brandy 把写入的值记在 `settings.CompactOverrides` 中，只在覆盖值仍是这个值时才修改或删除它；用户自己写的 `reserveTokens` 会保留。关闭时删除 brandy 写入的值，并且不会创建原本不存在的 `settings.json`。阈值开启时，选择框下方显示「已应用到 N 个模型。」，N 是 `settings.compactOverrides` 的条目数，所以重新打开设置时仍然显示；上一次修改保留了用户自己的值的模型（`CompactAtResult.Kept`）最多列出三个，其余只给数量。旁边的「重新应用」把已保存的百分比再写一次；保存了阈值却没有覆盖值时显示「已应用到 0 个模型。」。
+
+在应用内做了会改变 pi 模型列表的操作之后，页面会重新写入已保存的阈值：`AppDialogs` 在提供商保存或删除之后（`onProvidersChanged`）以及登录终端以退出码 0 结束之后（`LoginDialog` 的 `onDone`）调用 `modelsChanged`（`frontend/src/app/models-changed.ts`）。它刷新已打开会话的模型列表，在 `boot.settings.compactAt` 不为 0 时用它调用 `SetCompactAt`，然后重新读取 bootstrap。`SaveProvider` 和 `RemoveProvider` 只写 `models.json`，所以提供商表单照常关闭、列表照常刷新；阈值没写成时另外弹出错误提示「压缩阈值未能按当前的模型更新：…」。Go 不会自行写阈值。pi 的文件写成功之后 brandy 自己的设置保存失败时，`SetCompactAt` 会报告（ADR-046 的已知限制）。
+
+pi 在会话启动时读取设置，所以修改只对之后启动的会话生效。模型选择器中的「自动压缩」开关（`compaction.enabled`）会关闭压缩。
 
 pi 以 reason "threshold" 报告这些压缩；输入框上方显示「上下文达到压缩阈值，pi 正在压缩」，期间发送的提示立即发出，由 pi 排队。
 
 用户发起的压缩（「压缩上下文」、`/compact`）走 pi 的手动路径。任何手动路径的压缩期间 pi 都拒绝新的提示，所以 reducer 对 reason "manual" 设置 `compactionBlocksPrompt`（重新连接到正在运行外压缩的会话时也设置），`useChat.send` 暂缓消息（`held`）到压缩结束。暂缓期间 `Composer` 为只读，显示「压缩结束后发送 · Esc 取消」；按 Esc 或其取消按钮调用 `cancelHeld`，把消息留在输入框中不发送。`send` 检查之后压缩才开始、因而被 pi 以 "compaction is in progress" 拒绝的提示，同样暂缓，直到提示发出之后有一次压缩结束（`blocksEnded`，reducer 在 `compaction_end` 时计数）；若 pi 的应答到达前已有一次压缩结束（例如压缩瞬间失败），则立即重发。会话树导航期间 pi 也拒绝提示：`navigateTree` 在新分支显示之前设置 `navigating`，`send` 期间暂缓消息，导航结束计入 `blocksEnded`；此时提示文字为「会话树移动完成后发送 · Esc 取消」。暂缓期间输入框拒绝粘贴、拖入或选择的文件并给出提示，「附加文件」不可用。pi 自己的阈值或超限压缩在运行内进行，提示立即发送，由 pi 排队。
 
-测试：`internal/piconf/compactat_test.go`（窗口解析、阈值与下限、`keepRecentTokens` 覆盖值、保留用户的值、关闭、写出的 `settings.json`）、`frontend/src/store/session-reducer.test.ts`、`frontend/src/store/chat.test.ts`（暂缓、取消、被拒绝的提示、压缩已结束后的拒绝、会话树导航、重新连接）、`frontend/src/components/Composer.test.ts`（暂缓时只读、暂缓时拒绝文件）、`frontend/src/components/SettingsDialog.test.ts`；`TestThresholdCompactionRealPi` 针对固定的 pi 版本检查：pi 在工具轮次与这次运行的下一次回复之间以 reason "threshold" 压缩，运行以 `aborted: false` 结束。
+测试：`internal/piconf/compactat_test.go`（窗口解析、各窗口各比例的保留量、`keepRecentTokens` 覆盖值、保留用户的值、关闭、写出的 `settings.json`、模型列表为空和无法解析、brandy 没能记录的写入、不创建空的 `settings.json`、没有 brandy 设置的服务）、`internal/settings/settings_test.go`（`CompactOverrides` 写盘、重新打开、清除）、`frontend/src/app/models-changed.test.ts`（提供商保存或删除之后以及登录之后的写入、关闭时不写、单独的错误提示）、`frontend/src/store/session-reducer.test.ts`、`frontend/src/store/chat.test.ts`（暂缓、取消、被拒绝的提示、压缩已结束后的拒绝、会话树导航、重新连接）、`frontend/src/components/Composer.test.ts`（暂缓时只读、暂缓时拒绝文件）、`frontend/src/components/SettingsDialog.test.ts`；`TestThresholdCompactionRealPi` 针对固定的 pi 版本检查：pi 在工具轮次与这次运行的下一次回复之间以 reason "threshold" 压缩，运行以 `aborted: false` 结束。
 
 ## 精简上下文
 
