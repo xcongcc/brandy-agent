@@ -321,7 +321,9 @@ export const zh = {
   "pi summarizes older messages when the context uses this share of the model's context window, also in the middle of a long run. brandy writes it to pi's settings for each model pi lists, and again after you sign in or save or remove a provider here; for a model that appears another way, choose Apply again. A model whose window is too small for this share keeps pi's own limit. Each compaction is a model request, and turning off Auto-compact in the model picker turns it off.":
     "上下文占用达到模型上下文窗口的这一比例时，pi 会总结较早的消息，长时间运行的中途也会。brandy 会把它写进 pi 设置，应用到 pi 列出的每个模型；在这里登录、保存或删除提供商之后会再写一次，以其他方式新增的模型请点「重新应用」。窗口太小、用不了这一比例的模型仍按 pi 自己的上限压缩。每次压缩都会发起一次模型请求；在模型选择器中关闭「自动压缩」会将其关闭。",
   "Applied to {count} models.": "已应用到 {count} 个模型。",
+  "Applied to 1 model.": "已应用到 1 个模型。",
   "Apply again": "重新应用",
+  "Compaction threshold applied": "压缩阈值已重新应用",
   "Your own setting is kept for {name}.": "{name} 保留了你自己的设置。",
   "Your own setting is kept for {name} and {count} more.":
     "{name} 和另外 {count} 个模型保留了你自己的设置。",

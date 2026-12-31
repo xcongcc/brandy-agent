@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { COMPACT_AT_STORED, useCompactAtWrites } from "../lib/compact-at";
 import { setLocale, t } from "../lib/i18n";
 import { setPlatform } from "../lib/platform";
 import { pressWithMouse } from "../lib/test-press";
@@ -157,6 +158,7 @@ afterEach(() => {
   mocks.api.setPreferences.mockReset();
   mocks.api.setPiPath.mockReset();
   mocks.api.piConfigSetCompactAt.mockClear();
+  useCompactAtWrites.setState({ writing: 0, kept: [] });
   mocks.toast.error.mockReset();
   mocks.toast.success.mockReset();
   mocks.api.runtimeDiagnostics.mockReset();
@@ -384,11 +386,31 @@ describe("compaction threshold setting", () => {
     await act(async () => {
       await new Promise((resolve) => setImmediate(resolve));
     });
-    expect(mocks.api.piConfigSetCompactAt.mock.calls).toEqual([[70]]);
+    // Go reads the stored percent itself.
+    expect(mocks.api.piConfigSetCompactAt.mock.calls).toEqual([[COMPACT_AT_STORED]]);
     expect(onReload).toHaveBeenCalledTimes(1);
+    expect(mocks.toast.success.mock.calls).toEqual([["Compaction threshold applied"]]);
     // The list of kept models is cut after three names.
     expect(document.body.querySelector("[role=status]")?.textContent).toBe(
-      "Applied to 1 models. Your own setting is kept for a/1, a/2, a/3 and 2 more.",
+      "Applied to 1 model. Your own setting is kept for a/1, a/2, a/3 and 2 more.",
+    );
+  });
+
+  it("waits for a write that a changed model list started", async () => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.compactAt = 70;
+    render(boot);
+    await click(button("Sessions"));
+    expect(button("Apply again").disabled).toBe(false);
+    act(() => useCompactAtWrites.setState({ writing: 1 }));
+    expect(button("Apply again").disabled).toBe(true);
+    const select = trigger();
+    expect(select.hasAttribute("disabled") || select.hasAttribute("data-disabled")).toBe(true);
+    // Its result replaces the models the last change named.
+    act(() => useCompactAtWrites.setState({ writing: 0, kept: ["lab/own"] }));
+    expect(button("Apply again").disabled).toBe(false);
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe(
+      "Applied to 0 models. Your own setting is kept for lab/own.",
     );
   });
 

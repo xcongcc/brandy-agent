@@ -18,6 +18,10 @@ const (
 	piKeepRecentTokens = 20000
 )
 
+// CompactAtStored is the percent that makes SetCompactAt write the stored
+// threshold again, after pi's model list may have changed.
+const CompactAtStored = -1
+
 // CompactAtResult says what SetCompactAt left in pi's settings.json.
 type CompactAtResult struct {
 	// Applied counts the models that compact at the chosen share.
@@ -31,15 +35,26 @@ type CompactAtResult struct {
 // context window (0 for pi's own limit), and writes it to pi's settings.json
 // as compaction.modelOverrides["provider/model"].reserveTokens for every
 // model pi lists now (ADR-046). pi then compacts at that share itself, also
-// between the turns of a run.
+// between the turns of a run. CompactAtStored as percent writes the stored
+// threshold again and changes no setting. Calls run one at a time.
 func (s *Service) SetCompactAt(percent int) (CompactAtResult, error) {
-	// The page also calls this with the stored percent after an action that
-	// changes pi's model list (a provider saved or removed, a sign-in).
-	if !settings.ValidCompactAt(percent) {
+	if percent != CompactAtStored && !settings.ValidCompactAt(percent) {
 		return CompactAtResult{}, fmt.Errorf("compactAt must be 0 or %d to %d", settings.CompactAtMin, settings.CompactAtMax)
 	}
 	if s.store == nil {
 		return CompactAtResult{}, errors.New("brandy's settings are not available")
+	}
+	// Listing the models takes seconds. Without the lock, a call that
+	// started earlier could finish later and undo a newer choice; a write
+	// for a changed model list reads the stored percent inside the lock for
+	// the same reason.
+	s.compactMu.Lock()
+	defer s.compactMu.Unlock()
+	if percent == CompactAtStored {
+		percent = s.store.Snapshot().CompactAt
+		if percent == 0 {
+			return CompactAtResult{Kept: []string{}}, nil
+		}
 	}
 	var models []AvailableModel
 	if percent != 0 {

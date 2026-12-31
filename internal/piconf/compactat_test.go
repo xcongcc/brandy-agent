@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"brandy-agent/internal/settings"
 )
@@ -223,15 +224,22 @@ func TestSetCompactAtWritesPiSettings(t *testing.T) {
 	svc, store, _ := fakePi(t, fakeModelList)
 	writeFile(t, filepath.Join(agent, "settings.json"), `{"defaultModel":"big"}`)
 
-	for _, bad := range []int{-1, 1, 49, 96, 100} {
+	for _, bad := range []int{-2, 1, 49, 96, 100} {
 		if _, err := svc.SetCompactAt(bad); err == nil {
 			t.Fatalf("SetCompactAt(%d) was accepted", bad)
 		}
 	}
-	// The page sends the stored percent again after the model list changed;
-	// the second call leaves the same values.
-	for range 2 {
-		result, err := svc.SetCompactAt(70)
+	// With the threshold off, writing the stored one again does nothing.
+	if result, err := svc.SetCompactAt(CompactAtStored); err != nil || result.Applied != 0 {
+		t.Fatalf("stored while off: %+v, %v", result, err)
+	}
+	if root := readPiSettings(t, agent); root["compaction"] != nil {
+		t.Fatalf("stored while off wrote %v", root)
+	}
+	// The page asks for the stored percent again after the model list
+	// changed; that leaves the same values.
+	for _, percent := range []int{70, CompactAtStored} {
+		result, err := svc.SetCompactAt(percent)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,5 +372,82 @@ func TestSetCompactAtWithoutBrandySettings(t *testing.T) {
 		if _, err := svc.SetCompactAt(percent); err == nil || !strings.Contains(err.Error(), "settings are not available") {
 			t.Fatalf("SetCompactAt(%d): err = %v", percent, err)
 		}
+	}
+}
+
+// A write for a changed model list that is still listing models must not
+// undo the choice the user makes meanwhile.
+func TestSetCompactAtKeepsAChoiceMadeDuringAStoredWrite(t *testing.T) {
+	agent := setupAgent(t)
+	svc, store, _ := fakePi(t, fakeModelList)
+	if _, err := svc.SetCompactAt(70); err != nil {
+		t.Fatal(err)
+	}
+	gate := t.TempDir()
+	t.Setenv(modelListGateEnv, gate)
+	stored := make(chan error, 1)
+	go func() {
+		_, err := svc.SetCompactAt(CompactAtStored)
+		stored <- err
+	}()
+	// pi is listing models for the stored 70%.
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(gate, "started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fake pi did not start")
+		}
+	}
+	off := make(chan error, 1)
+	go func() {
+		_, err := svc.SetCompactAt(0)
+		off <- err
+	}()
+	// Give the user's call time to finish first if nothing made it wait.
+	time.Sleep(200 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(gate, "release"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, done := range map[string]chan error{"stored": stored, "off": off} {
+		if err := <-done; err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if snap := store.Snapshot(); snap.CompactAt != 0 || snap.CompactOverrides != nil {
+		t.Fatalf("brandy settings = %d, %v; the user turned the threshold off", snap.CompactAt, snap.CompactOverrides)
+	}
+	if root := readPiSettings(t, agent); root["compaction"] != nil {
+		t.Fatalf("settings.json = %v; the user turned the threshold off", root)
+	}
+}
+
+// An override raised to twice keepRecentTokens by the first version of
+// ADR-046 (24,000 for a 64K window at 50%) goes with the next write.
+func TestSetCompactAtRemovesAnOverrideFromTheOldLowerBound(t *testing.T) {
+	agent := setupAgent(t)
+	svc, store, _ := fakePi(t, "provider  model  context  max-out\nlab       mid    64K      8K\nlab       big    1M       32K\n")
+	writeFile(t, filepath.Join(agent, "settings.json"),
+		`{"compaction":{"modelOverrides":{"lab/mid":{"reserveTokens":24000},"lab/big":{"reserveTokens":500000}}}}`)
+	if err := store.Update(func(c *settings.Settings) error {
+		c.CompactAt = 50
+		c.CompactOverrides = map[string]int{"lab/mid": 24_000, "lab/big": 500_000}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.SetCompactAt(CompactAtStored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Applied != 1 || len(result.Kept) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	overrides := readPiSettings(t, agent)["compaction"].(map[string]any)["modelOverrides"].(map[string]any)
+	if _, ok := overrides["lab/mid"]; ok || len(overrides) != 1 {
+		t.Fatalf("modelOverrides = %v", overrides)
+	}
+	if snap := store.Snapshot(); snap.CompactAt != 50 || !reflect.DeepEqual(snap.CompactOverrides, map[string]int{"lab/big": 500_000}) {
+		t.Fatalf("brandy settings = %d, %v", snap.CompactAt, snap.CompactOverrides)
 	}
 }

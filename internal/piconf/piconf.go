@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -36,6 +37,8 @@ import (
 type Service struct {
 	store   *settings.Store
 	resolve func(context.Context) (string, error)
+	// compactMu makes SetCompactAt calls run one at a time.
+	compactMu sync.Mutex
 }
 
 // New creates a pi configuration service. resolve returns the compatible pi

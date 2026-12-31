@@ -182,7 +182,7 @@ export function AppDialogs({
           workspace={workspace}
           confirmedHash={piConfigHash}
           onConfirmed={setPiConfigHash}
-          onProvidersChanged={() => void modelsChanged(boot.settings.compactAt, load)}
+          onProvidersChanged={() => void modelsChanged(load)}
         />
       </DialogBoundary>
       <DialogBoundary
@@ -197,7 +197,7 @@ export function AppDialogs({
           workspace={workspace}
           confirmedHash={piConfigHash}
           onConfirmed={setPiConfigHash}
-          onProvidersChanged={() => void modelsChanged(boot.settings.compactAt, load)}
+          onProvidersChanged={() => void modelsChanged(load)}
           onOpenMCP={() => {
             setPiConfigOpen(false);
             setMCPOpen(true);
@@ -239,7 +239,7 @@ export function AppDialogs({
             codeFontSize={boot.settings.codeFontSize}
             onDone={() => {
               void load();
-              void modelsChanged(boot.settings.compactAt, load);
+              void modelsChanged(load);
             }}
           />
         </Suspense>

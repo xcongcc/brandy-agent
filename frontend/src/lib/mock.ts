@@ -79,7 +79,9 @@ export function mockLanguage(): Locale {
 }
 
 /** The browser preview stores the threshold; it applies to its three mock models. */
-export function mockSetCompactAt(percent: number): { applied: number; kept: string[] } {
+export function mockSetCompactAt(requested: number): { applied: number; kept: string[] } {
+  // -1 writes the stored threshold again (COMPACT_AT_STORED).
+  const percent = requested === -1 ? settings.compactAt : requested;
   settings.compactAt = percent;
   if (percent === 0) {
     delete settings.compactOverrides;

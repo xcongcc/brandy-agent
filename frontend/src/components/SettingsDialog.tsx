@@ -5,9 +5,9 @@ import { api } from "../lib/api";
 import { crashCheck } from "../lib/crash-switch";
 import { platformName } from "../lib/format";
 import { t } from "../lib/i18n";
+import { COMPACT_AT_STORED, writeCompactAt } from "../lib/compact-at";
 import { toast } from "../lib/toast";
 import type { Bootstrap, Diagnostics, Palette, Theme } from "../lib/types";
-import type { CompactAtResult } from "../mygo";
 import { useSaveAction } from "../lib/use-save-action";
 import { PiConfigPanel, type PiConfigSection } from "./PiConfigDialog";
 import { ApprovalsSection } from "./settings/ApprovalsSection";
@@ -158,14 +158,16 @@ export function SettingsDialog({
       onReload();
     });
 
-  // The models whose own setting the last threshold change kept. The count
-  // of applied models comes from the saved settings instead.
-  const [compactResult, setCompactResult] = useState<CompactAtResult>();
   const saveCompactAt = (percent: number) =>
     run(async () => {
-      setCompactResult(undefined);
-      setCompactResult(await api.piConfigSetCompactAt(percent));
+      await writeCompactAt(percent);
       onReload();
+    });
+  const applyCompactAgain = () =>
+    run(async () => {
+      await writeCompactAt(COMPACT_AT_STORED);
+      onReload();
+      toast.success(t("Compaction threshold applied"));
     });
 
   return (
@@ -214,7 +216,7 @@ export function SettingsDialog({
                       busy={busy}
                       savePref={savePref}
                       saveCompactAt={saveCompactAt}
-                      compactResult={compactResult}
+                      applyCompactAgain={applyCompactAgain}
                     />
                   ) : null}
                   {section === "voice" ? (

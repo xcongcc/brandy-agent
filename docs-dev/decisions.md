@@ -2522,13 +2522,20 @@ changes or removes an override only while it still holds that value; a
 Turning the setting off removes brandy's values and any object left empty,
 and does not create a `settings.json` that was not there. After an action in
 the app that changes pi's model list (a provider saved or removed, a
-finished sign-in) the page calls `SetCompactAt` again with the stored
-percent (`modelsChanged`); `SaveProvider` and `RemoveProvider` do not write
-the threshold themselves, so a provider that was saved while the threshold
-could not be written is reported as that, after the page has refreshed.
-Settings shows the number of overrides in `settings.CompactOverrides`
-whenever the threshold is on, and Apply again writes the stored percent once
-more. The bridge no longer compacts, and
+finished sign-in) the page calls `SetCompactAt` with `CompactAtStored` (-1)
+in place of a percent (`modelsChanged`), and Go writes the threshold it has
+stored, or nothing while it is off. `SetCompactAt` holds a mutex from
+listing the models to saving brandy's settings and reads the stored percent
+inside it: listing takes seconds, and a write that carried the page's
+percent could otherwise finish after the user chose another value and put
+the old one back. `SaveProvider` and `RemoveProvider` do not write the
+threshold themselves, so a provider that was saved while the threshold could
+not be written is reported as that, after the page has refreshed; the page
+starts the write whenever `models.json` was written, also when reading the
+configuration again failed. Settings shows the number of overrides in
+`settings.CompactOverrides` whenever the threshold is on, Apply again writes
+the stored percent once more, and both controls wait while a write runs.
+The bridge no longer compacts, and
 `BRANDY_AGENT_COMPACT_AT` and the `brandy-agent:compaction` status are gone;
 the page shows pi's own reason, "threshold".
 
@@ -2558,7 +2565,13 @@ Settings, and they have to be removed from pi's `settings.json` by hand.
 Settings names at most three kept models and counts the rest. A threshold
 stored by a build that did not write pi's settings shows "Applied to 0
 models." until Apply again. brandy has no sign-out; overrides for models pi
-no longer lists stay until the next write removes them.
+no longer lists stay until the next write removes them. Two actions in the
+app that can change pi's model list do not start a write: adding or removing
+an extension path or a package (an extension can add or remove models with
+`registerProvider`), and choosing another pi executable; Apply again covers
+them. With a damaged `models.json`, pi still exits with code 0 and lists
+only its built-in models, so a write then removes brandy's overrides for the
+custom providers' models; after repairing the file, choose Apply again.
 
 **Alternatives.** Keep the bridge and add a `compaction` boundary draft at
 `turn_end` (no abort, but the bridge would still have to choose the cut and

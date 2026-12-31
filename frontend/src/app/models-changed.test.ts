@@ -46,6 +46,7 @@ vi.mock("../components/SettingsDialog", () => ({ SettingsDialog: mocks.recording
 vi.mock("../components/PiConfigDialog", () => ({ PiConfigDialog: mocks.recording("piConfig") }));
 vi.mock("../components/LoginDialog", () => ({ LoginDialog: mocks.recording("login") }));
 
+import { COMPACT_AT_STORED, useCompactAtWrites } from "../lib/compact-at";
 import { AppDialogs } from "./AppDialogs";
 import { modelsChanged } from "./models-changed";
 
@@ -59,6 +60,7 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
   for (const name of Object.keys(mocks.props)) delete mocks.props[name];
+  useCompactAtWrites.setState({ writing: 0, kept: [] });
 });
 
 describe("modelsChanged", () => {
@@ -71,38 +73,47 @@ describe("modelsChanged", () => {
     const reload = vi.fn(async () => {
       order.push("reload");
     });
-    await modelsChanged(70, reload);
+    await modelsChanged(reload);
     expect(mocks.refreshAllModels).toHaveBeenCalledTimes(1);
-    expect(mocks.setCompactAt.mock.calls).toEqual([[70]]);
+    // Go reads the stored percent itself; the page sends none of its own.
+    expect(mocks.setCompactAt.mock.calls).toEqual([[COMPACT_AT_STORED]]);
     // The settings are read after the write, so they hold its record.
     expect(order).toEqual(["write", "reload"]);
     expect(mocks.toast.error).not.toHaveBeenCalled();
   });
 
-  it("writes nothing to pi's settings while the threshold is off", async () => {
-    const reload = vi.fn(async () => {});
-    await modelsChanged(0, reload);
-    expect(mocks.refreshAllModels).toHaveBeenCalledTimes(1);
-    expect(mocks.setCompactAt).not.toHaveBeenCalled();
-    expect(reload).not.toHaveBeenCalled();
+  it("holds the setting's controls while it writes and replaces the kept models", async () => {
+    useCompactAtWrites.setState({ kept: ["lab/old"] });
+    let finish: (result: { applied: number; kept: string[] }) => void = () => {};
+    const pending = new Promise<{ applied: number; kept: string[] }>((resolve) => {
+      finish = resolve;
+    });
+    mocks.setCompactAt.mockReturnValue(pending);
+    const done = modelsChanged(async () => {});
+    expect(useCompactAtWrites.getState().writing).toBe(1);
+    finish({ applied: 3, kept: [] });
+    await done;
+    expect(useCompactAtWrites.getState()).toEqual({ writing: 0, kept: [] });
   });
 
   it("reports a threshold that could not be written, apart from the action", async () => {
     mocks.setCompactAt.mockRejectedValue(new Error("pi --list-models: exit status 1"));
     const reload = vi.fn(async () => {});
-    await modelsChanged(70, reload);
+    await modelsChanged(reload);
     expect(mocks.toast.error.mock.calls).toEqual([
       [
         "The compaction threshold was not updated for the current models: pi --list-models: exit status 1",
       ],
     ]);
+    expect(reload).not.toHaveBeenCalled();
     expect(mocks.refreshAllModels).toHaveBeenCalledTimes(1);
+    expect(useCompactAtWrites.getState().writing).toBe(0);
   });
 
   it("does not fail when a session cannot refresh its models", async () => {
     mocks.refreshAllModels.mockRejectedValue(new Error("session closed"));
-    await modelsChanged(70, async () => {});
-    expect(mocks.setCompactAt.mock.calls).toEqual([[70]]);
+    await modelsChanged(async () => {});
+    expect(mocks.setCompactAt.mock.calls).toEqual([[COMPACT_AT_STORED]]);
   });
 });
 
@@ -110,7 +121,7 @@ describe("AppDialogs", () => {
   let root: Root;
   const load = vi.fn(async () => {});
 
-  async function mount(compactAt: number) {
+  async function mount() {
     const noop = () => {};
     const props = {
       dialogs: {
@@ -152,7 +163,7 @@ describe("AppDialogs", () => {
         planReviewOpenChange: noop,
         planReviewGone: noop,
       },
-      boot: { loginSupported: true, settings: { compactAt, codeFontSize: 13 } },
+      boot: { loginSupported: true, settings: { compactAt: 70, codeFontSize: 13 } },
       theme: "system",
       colorPalette: "amber",
       chooseTheme: async () => {},
@@ -203,18 +214,10 @@ describe("AppDialogs", () => {
     // A finished sign-in also reads the bootstrap at once.
     { after: "a finished sign-in", dialog: "login", loads: 2 },
   ])("writes the threshold again after $after", async ({ dialog, loads }) => {
-    await mount(70);
+    await mount();
     await fire(dialog, dialog === "login" ? "onDone" : "onProvidersChanged");
-    expect(mocks.setCompactAt.mock.calls).toEqual([[70]]);
+    expect(mocks.setCompactAt.mock.calls).toEqual([[COMPACT_AT_STORED]]);
     expect(mocks.refreshAllModels).toHaveBeenCalledTimes(1);
     expect(load).toHaveBeenCalledTimes(loads);
-  });
-
-  it("leaves pi's settings alone after a sign-in while the threshold is off", async () => {
-    await mount(0);
-    await fire("login", "onDone");
-    expect(mocks.setCompactAt).not.toHaveBeenCalled();
-    expect(mocks.refreshAllModels).toHaveBeenCalledTimes(1);
-    expect(load).toHaveBeenCalledTimes(1);
   });
 });

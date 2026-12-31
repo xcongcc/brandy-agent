@@ -1,6 +1,6 @@
+import { useCompactAtWrites } from "../../lib/compact-at";
 import { t } from "../../lib/i18n";
 import type { Bootstrap } from "../../lib/types";
-import type { CompactAtResult } from "../../mygo";
 import { Button } from "../ui/button";
 import { CheckboxField } from "../ui/checkbox";
 import { InlineField } from "../ui/field";
@@ -41,18 +41,24 @@ export function SessionsSection({
   busy,
   savePref,
   saveCompactAt,
-  compactResult,
+  applyCompactAgain,
 }: {
   boot: Bootstrap;
   busy: boolean;
   savePref: SavePreferences;
   saveCompactAt: (percent: number) => Promise<void>;
-  compactResult?: CompactAtResult;
+  applyCompactAgain: () => Promise<void>;
 }) {
+  // A write after a saved provider or a sign-in may still be listing models.
+  const writes = useCompactAtWrites();
+  const waiting = busy || writes.writing > 0;
   // brandy's record of the overrides it wrote to pi's settings (ADR-046).
   const applied = Object.keys(boot.settings.compactOverrides ?? {}).length;
-  const status = t("Applied to {count} models.", { count: String(applied) });
-  const kept = keptText(compactResult?.kept ?? []);
+  const status =
+    applied === 1
+      ? t("Applied to 1 model.")
+      : t("Applied to {count} models.", { count: String(applied) });
+  const kept = keptText(writes.kept);
   return (
     <FormSection
       title={t("Sessions")}
@@ -80,7 +86,7 @@ export function SessionsSection({
           options={compactAtOptions(boot.settings.compactAt)}
           onValueChange={(value) => void saveCompactAt(Number(value))}
           ariaLabel={t("Compact the context at")}
-          disabled={busy}
+          disabled={waiting}
           className="w-44"
         />
       </InlineField>
@@ -98,8 +104,8 @@ export function SessionsSection({
             variant="ghost"
             size="xs"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => void saveCompactAt(boot.settings.compactAt)}
+            disabled={waiting}
+            onClick={() => void applyCompactAgain()}
           >
             {t("Apply again")}
           </Button>
