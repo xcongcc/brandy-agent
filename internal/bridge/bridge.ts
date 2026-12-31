@@ -726,10 +726,59 @@ const FORCE_PUSH =
   /\bgit\s+push\b[^;&|\n]*?\s(?:--force(?:-with-lease)?(?:=[^\s;&|)\x60'"]*)?|-[A-Za-z]*f[A-Za-z]*|\+[^\s;&|)\x60'"]+)(?=[\s;&|)\x60'"]|$)/;
 
 /**
+ * `-g` (also in a group such as `-gD`), `--global`, or `--location global`
+ * in the raw text; `--global-style` is a local option.
+ */
+const GLOBAL_OPTION = new RegExp(
+  String.raw`(?<=\s)(-[A-Za-z]*g[A-Za-z]*|--global|--location[=\s]+['"]?global)(?=[\s;&|)\x60'"=]|$)`,
+);
+/** A subcommand of npm, pnpm, or bun that installs, adds, or updates packages. */
+const GLOBAL_VERB = new RegExp(
+  String.raw`(?<=\s)(install|add|update|up|upgrade|${PACKAGE_INSTALL_ALIASES})${WORD_END}`,
+);
+
+/**
+ * Global installs in the raw text: in one stretch without `;`, `&`, `|`, or
+ * a line break, `npm`, `pnpm`, or `bun` followed by an installing subcommand
+ * and a global option, in either order. Each stretch is read from its first
+ * program name, which sees every later word, so the scan is linear in the
+ * input. The span runs from the program name to the end of the option.
+ */
+function globalInstallSpans(text: string): [number, number][] {
+  const spans: [number, number][] = [];
+  let from = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i < text.length && !";&|\n".includes(text[i])) continue;
+    const part = text.slice(from, i);
+    const head = /\b(?:npm|pnpm|bun)\s/.exec(part);
+    if (head) {
+      // The space after the name stays in `rest` for the lookbehinds.
+      const at = head.index + head[0].length - 1;
+      const rest = part.slice(at);
+      const option = GLOBAL_VERB.test(rest) ? GLOBAL_OPTION.exec(rest) : null;
+      if (option) spans.push([from + head.index, from + at + option.index + option[0].length]);
+    }
+    from = i + 1;
+  }
+  return spans;
+}
+
+/**
+ * A shell rule: a pattern, or `find` for a scan a pattern cannot do in linear
+ * time. `evidence` names the `EVIDENCE_OF_RULE` row when it is not the id's.
+ */
+type ShellRule = {
+  id: string;
+  re?: RegExp;
+  find?: (text: string) => [number, number][];
+  evidence?: string;
+};
+
+/**
  * Shell rules the Default mode asks about. The id becomes the risk code
  * `destructive:<id>`; several rules may share an id.
  */
-const DANGEROUS_BASH = [
+const DANGEROUS_BASH: ShellRule[] = [
   { re: new RegExp(`${WORD_START}(sudo|doas|su)\\b`), id: "privilege" },
   // PowerShell elevation: `Start-Process … -Verb RunAs` and runas.exe.
   { re: /-Verb(?:\s+|:)['"]?RunAs\b|(^|\s)runas(\.exe)?\s/i, id: "privilege" },
@@ -772,14 +821,7 @@ const DANGEROUS_BASH = [
   // Global installs change the whole machine: `-g` (also in a group such as
   // `-gD`), `--global`, or `--location global` anywhere in an npm, pnpm, or
   // bun command that installs, adds, or updates packages; `yarn global add`.
-  {
-    re: new RegExp(
-      String.raw`\b(npm|pnpm|bun)\s` +
-        String.raw`(?=[^;&|\n]*?(?<=\s)(install|add|update|up|upgrade|${PACKAGE_INSTALL_ALIASES})${WORD_END})` +
-        String.raw`[^;&|\n]*?(?<=\s)(-[A-Za-z]*g[A-Za-z]*|--global|--location[=\s]+['"]?global)(?=[\s;&|)\x60'"=]|$)`,
-    ),
-    id: "package_install",
-  },
+  { find: globalInstallSpans, id: "package_install", evidence: "package_global" },
   { re: /\byarn\s+global\s+(add|upgrade)\b/, id: "package_install" },
   { re: /:\s*\(\s*\)\s*\{/, id: "fork_bomb" },
 ];
@@ -798,7 +840,7 @@ const FLOOR_OF_RULE: Record<string, FloorCode> = {
  * blocks them, and the outside-path floor reads them through `MUTATING_BASH`;
  * Default does not ask for them.
  */
-const WRITE_BASH = [
+const WRITE_BASH: ShellRule[] = [
   { re: /(^|\s)(touch|mkdir|mv|cp|rm|ln|tee|truncate)\b/, id: "file_command" },
   { re: /\bsed\s+-i\b/, id: "in_place_edit" },
   {
@@ -813,7 +855,14 @@ const MUTATING_BASH = [...DANGEROUS_BASH, ...WRITE_BASH];
 
 const globalCopy = (re: RegExp) =>
   new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
-const MUTATING_BASH_ALL = MUTATING_BASH.map((rule) => ({ ...rule, re: globalCopy(rule.re) }));
+
+/** Every match of a rule in a text, as spans. */
+function ruleSpans(rule: ShellRule): (text: string) => [number, number][] {
+  if (rule.find) return rule.find;
+  const re = globalCopy(rule.re!);
+  return (text) => spansOf(re, text);
+}
+const MUTATING_BASH_ALL = MUTATING_BASH.map((rule) => ({ id: rule.id, spans: ruleSpans(rule) }));
 
 // Either separator: Windows paths from resolve() use `\`.
 const SENSITIVE =
@@ -997,7 +1046,9 @@ function sensitiveGlob(glob: string, windows: boolean) {
 /** A `MUTATING_BASH` hit anywhere in the raw text: the outside-path floor. */
 function isMutatingBash(command: string) {
   if (!command.trim()) return false;
-  return MUTATING_BASH.some(({ re }) => re.test(command));
+  return MUTATING_BASH.some((rule) =>
+    rule.re ? rule.re.test(command) : rule.find!(command).length > 0,
+  );
 }
 
 // Shell words.
@@ -1008,8 +1059,11 @@ function isMutatingBash(command: string) {
 // `rg --pre=doas`, `echo x >|f`) and can show that a regex hit is only text
 // (a commit message, an echo or grep argument). It never replaces the
 // regexes: it adds risks, and removes a regex hit only with one of the
-// evidence kinds in `createPolicy`. Static analysis has limits: variables,
-// aliases, functions, and `GIT_*` overrides are not resolved. Command names
+// evidence kinds in `createPolicy`. The command rules on parsed words
+// (`commandRisks`) read `rm`, the system commands, and the package commands
+// from the same words. Static analysis has limits: variables, aliases,
+// functions, brace expansion, and `GIT_*` overrides are not resolved; a
+// command word the parser cannot read is treated as any package manager. Command names
 // are found as the shell finds them: exactly on POSIX, and in any case with
 // `.exe`, `.com`, `.cmd`, or `.bat` in PowerShell, `cmd`, and bash on Windows
 // (Git Bash); text arguments keep exact names.
@@ -2374,9 +2428,18 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         s.i = src.indexOf(")", s.i) + 1;
         separate(false);
       } else {
+        // `& (…) i -g x` and `. (…) …` run what the group returns: the words
+        // after it are the arguments of a command whose name is unknown.
+        const call =
+          ps &&
+          words.length === 1 &&
+          !words[0].quoted &&
+          (words[0].text === "&" || words[0].text === ".");
+        const start = s.i;
         separate(false);
         s.i++;
         nested(s, ")", () => parseList(s, ")", false));
+        if (call) words.push({ ...literalWord("", start), expand: true, end: s.i });
       }
     } else if (ps && c === "<" && next === "#") {
       const end = src.indexOf("#>", s.i + 2);
@@ -2647,7 +2710,11 @@ function readWord(s: ParseState): Word | null {
         body += src[j++];
       }
       // `$'…'` decodes escapes; with a backslash the quote may end elsewhere.
-      if (ansi && body.includes("\\")) s.a.complete = false;
+      // The decoded value is unknown, so the word counts as an expansion.
+      if (ansi && body.includes("\\")) {
+        s.a.complete = false;
+        cut();
+      }
       ansi = false;
       if (closed) {
         add(body);
@@ -2737,10 +2804,75 @@ function readWord(s: ParseState): Word | null {
   };
 }
 
+/** PowerShell's `Start-Process` and its aliases. */
+const PS_STARTERS = new Set(["start-process", "start", "saps"]);
+/** `Start-Process` parameters without a value; any other parameter takes one. */
+const PS_START_SWITCHES = [
+  "loaduserprofile",
+  "lup",
+  "nonewwindow",
+  "nnw",
+  "passthru",
+  "usenewenvironment",
+  "wait",
+  "whatif",
+  "wi",
+  "confirm",
+  "cf",
+];
+
+/**
+ * The command `Start-Process` runs, as PowerShell text: the program from
+ * `-FilePath` or the first positional word, then the words of
+ * `-ArgumentList` or the later positional words, with the commas of an
+ * argument array read as spaces (`Start-Process npm 'i -g x'`,
+ * `saps -FilePath npm -Args i,-g,x`). Parameter names match by prefix, as
+ * PowerShell reads them.
+ */
+function startProcessCommand(args: Word[], at: number) {
+  let file: string | undefined;
+  const list: string[] = [];
+  const rest: string[] = [];
+  for (let k = at + 1; k < args.length; k++) {
+    const word = args[k];
+    if (word.quoted || !/^-[A-Za-z]/.test(word.text)) {
+      rest.push(word.text);
+      continue;
+    }
+    const colon = word.text.indexOf(":");
+    const param = (colon < 0 ? word.text : word.text.slice(0, colon)).slice(1).toLowerCase();
+    if (PS_START_SWITCHES.includes(param)) continue;
+    const value = colon < 0 ? (args[++k]?.text ?? "") : word.text.slice(colon + 1);
+    if ("filepath".startsWith(param)) file = value;
+    else if ("argumentlist".startsWith(param) || param === "args") list.push(value);
+  }
+  file ??= rest.shift() ?? "";
+  const quotedFile = `'${file.replaceAll("'", "''")}'`;
+  return [quotedFile, ...list, ...rest].join(" ").replaceAll(",", " ");
+}
+
+/**
+ * The command `start` runs in `cmd`: the words after its `/…` switches and
+ * a quoted window title.
+ */
+function cmdStartCommand(args: Word[], at: number) {
+  let k = at + 1;
+  if (args[k]?.quoted) k++;
+  while (k < args.length && args[k].text.startsWith("/")) {
+    // `/d path` takes a value.
+    k += /^\/d$/i.test(args[k].text) ? 2 : 1;
+  }
+  return args
+    .slice(k)
+    .map((word) => word.text)
+    .join(" ");
+}
+
 /**
  * Re-reads text that runs as commands: quoted words that are not text
  * arguments (`bash -c "…"`, `ssh host "…"`, `watch "…"`), the word after a
- * shell's `-c`, `eval` arguments, `cmd /c …`, and `env -S` strings.
+ * shell's `-c`, `eval` arguments, `cmd /c …`, `env -S` strings, and the
+ * program and arguments of PowerShell's `Start-Process` and `cmd`'s `start`.
  */
 function reread(s: ParseState, cmd: Cmd, splits: string[]) {
   const { a, depth } = s;
@@ -2759,7 +2891,11 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
   for (const split of splits) code(split);
   for (const at of w.cands) {
     const name = base(args[at], cmd.names);
-    if (SHELL_NAMES.test(name) || name === "su") {
+    if (cmd.dialect === "powershell" && PS_STARTERS.has(name) && bareCommand(args[at].name)) {
+      code(startProcessCommand(args, at));
+    } else if (cmd.dialect === "cmd" && name === "start") {
+      code(cmdStartCommand(args, at), "cmd");
+    } else if (SHELL_NAMES.test(name) || name === "su") {
       for (let j = at + 1; j + 1 < args.length; j++) {
         if (/^-[A-Za-z]*c$/.test(args[j].text) && !args[j + 1].quoted) code(args[j + 1].text);
       }
@@ -2780,6 +2916,325 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
         }
         if (!/^\/([sqdau]|[efv]:.*)$/i.test(text)) break;
       }
+    }
+  }
+}
+
+// Command rules on parsed words.
+//
+// The regex rules above read the raw text, so a quote or an escape in the
+// program name or the subcommand hides a command from them (`npm "i" -g x`,
+// `"rm" -rf build`, `'pip' install x`). The rules below read the same
+// commands from the parser's words: the program is a command word of `walk`,
+// and the subcommand and options are the unquoted values of the words after
+// it. They only add risks.
+
+const wordSet = (list: string) => new Set(list.split(" "));
+
+type ArgTest = (args: Word[], k: number) => boolean;
+
+const argIndexes = new WeakMap<Word[], Map<string, Int32Array>>();
+
+/**
+ * For each index, the first argument at or after it that passes `test`
+ * (`args.length` when none). Built once per command and key, so a command
+ * with many command words stays linear.
+ */
+function nextArg(args: Word[], key: string, test: ArgTest): Int32Array {
+  let byKey = argIndexes.get(args);
+  if (!byKey) argIndexes.set(args, (byKey = new Map()));
+  let next = byKey.get(key);
+  if (!next) {
+    next = new Int32Array(args.length + 1);
+    next[args.length] = args.length;
+    for (let k = args.length - 1; k >= 0; k--) next[k] = test(args, k) ? k : next[k + 1];
+    byKey.set(key, next);
+  }
+  return next;
+}
+
+const isOptionText = (text: string) => text.length > 1 && text.startsWith("-");
+const DASHES: ArgTest = (args, k) => args[k].text === "--";
+const OPERAND: ArgTest = (args, k) => !isOptionText(args[k].text);
+/** `-g` (also in a group such as `-gD`), `--global`, `--global=…`, `--location global`. */
+const GLOBAL_WORD = /^(?:-[A-Za-z]*g[A-Za-z]*|--global|--location=global)(?:=.*)?$/;
+const GLOBAL: ArgTest = (args, k) =>
+  GLOBAL_WORD.test(args[k].text) ||
+  (args[k].text === "--location" && args[k + 1]?.text === "global");
+/** As the raw rule reads `rm`: an option with `r` or `f`; also `-R`. */
+const RM_OPTION: ArgTest = (args, k) => /^-.*[rRf]/.test(args[k].text);
+const RM_RECURSIVE: ArgTest = (args, k) =>
+  /^(?:-[rRfivdI]*[rR][rRfivdI]*|--recursive)$/.test(args[k].text);
+const RM_FORCE: ArgTest = (args, k) => /^(?:-[rRfivdI]*f[rRfivdI]*|--force)$/.test(args[k].text);
+const RECURSIVE: ArgTest = (args, k) => /^(?:-[A-Za-z]*R[A-Za-z]*|--recursive)$/.test(args[k].text);
+const DD_INPUT: ArgTest = (args, k) => args[k].text.startsWith("if=");
+
+/** An argument from `from` on, before any `--`, passes `test`. */
+function optionFrom(args: Word[], from: number, key: string, test: ArgTest) {
+  const at = Math.min(from, args.length);
+  return nextArg(args, key, test)[at] < nextArg(args, "--", DASHES)[at];
+}
+
+/** Options that take no value, so the next word is not their value. */
+const PLAIN_OPTIONS = wordSet(
+  "-s --silent -q --quiet -d --verbose -r --recursive -y --yes -f --force --offline --json",
+);
+
+/** An option that may take the next word as its value. */
+const valueOption = (word: Word | undefined) =>
+  word !== undefined &&
+  isOptionText(word.text) &&
+  word.text !== "--" &&
+  !word.text.includes("=") &&
+  !PLAIN_OPTIONS.has(word.text) &&
+  !GLOBAL_WORD.test(word.text);
+
+/** How many words `operands` returns at most. */
+const MAX_OPERANDS = 8;
+
+/**
+ * The words from `from` on that may be the subcommand: the first word that
+ * is not an option, and, while such a word may be the value of the option
+ * before it (`npm --prefix dir install`, `yarn --cwd dir global add x`),
+ * the next one as well. The search ends at `--`; with `pass`, the word
+ * after `--` counts when nothing before it did (`npm exec -- npm i -g x`).
+ */
+function operands(args: Word[], from: number, pass = false): number[] {
+  const out: number[] = [];
+  const start = Math.min(from, args.length);
+  const end = nextArg(args, "--", DASHES)[start];
+  const operand = nextArg(args, "operand", OPERAND);
+  let k = start;
+  while (out.length < MAX_OPERANDS) {
+    k = operand[k];
+    if (k >= end) break;
+    out.push(k);
+    if (k === start || !valueOption(args[k - 1])) return out;
+    k++;
+  }
+  if (pass && out.length < MAX_OPERANDS && end + 1 < args.length) out.push(end + 1);
+  return out;
+}
+
+type PackageTool = {
+  /** Subcommands that change the project's packages, or the machine's with a global option. */
+  change: Set<string>;
+  /** Subcommands that ask only with a global option (`npm update -g`). */
+  global?: Set<string>;
+  /** Subcommands that change the machine or the user's configuration. */
+  machine?: Set<string>;
+  /** Subcommands whose next word decides; true when it changes the machine. */
+  nested?: Record<string, (next: string) => boolean>;
+  /** Subcommands that run the next word as a command (`pnpm exec`, `npm x`). */
+  exec?: Set<string>;
+  /** Subcommands that are a program themselves (`corepack pnpm add -g x`). */
+  runs?: Set<string>;
+};
+
+const configWrites = (next: string) => /^(set|delete|rm|unset|edit)$/.test(next);
+
+/**
+ * npm, pnpm, yarn, bun, and corepack by subcommand. A local `update` and
+ * `npm ci` stay silent, as in the raw rules.
+ */
+const PACKAGE_TOOLS: Record<string, PackageTool> = {
+  npm: {
+    change: wordSet(
+      "install add i in ins inst insta instal isnt isnta isntal isntall it install-test " +
+        "uninstall unlink remove rm r un publish",
+    ),
+    global: wordSet("update up upgrade udpate"),
+    // `npm link` registers the package for every project of the user; `npm
+    // set` writes the user's configuration (`npm set global true`).
+    machine: wordSet("link ln set"),
+    nested: { config: configWrites, c: configWrites },
+    exec: wordSet("exec x"),
+  },
+  pnpm: {
+    change: wordSet("install i add remove rm uninstall un unlink dislink publish install-test it"),
+    global: wordSet("update up upgrade"),
+    machine: wordSet("link ln setup self-update"),
+    nested: {
+      env: (next) => /^(use|add|remove|rm)$/.test(next),
+      config: configWrites,
+      c: configWrites,
+    },
+    exec: wordSet("exec dlx"),
+  },
+  yarn: {
+    change: wordSet("install add remove publish unlink"),
+    machine: wordSet("link"),
+    nested: { global: (next) => !/^(list|ls|bin|dir)$/.test(next), config: configWrites },
+    exec: wordSet("exec dlx"),
+  },
+  bun: {
+    change: wordSet("install i add a remove rm publish"),
+    global: wordSet("update"),
+    // `bun upgrade` replaces bun itself.
+    machine: wordSet("link unlink upgrade"),
+    exec: wordSet("x"),
+  },
+  corepack: {
+    change: wordSet("use up"),
+    global: wordSet("install"),
+    machine: wordSet("enable disable prepare hydrate"),
+    runs: wordSet("npm npx pnpm pnpx yarn yarnpkg bun bunx"),
+  },
+};
+
+/** The tools a command word with an unknown name is read as. */
+const ANY_PACKAGE_TOOL = ["npm", "pnpm", "yarn", "bun"];
+
+/** Programs that run their first operand as a command. */
+const PACKAGE_RUNNERS = wordSet("npx pnpx bunx");
+
+/**
+ * Other installers that change the machine, with the subcommands that do;
+ * `a/b` is subcommand `a` followed by `b` (`uv tool install`).
+ */
+const MACHINE_INSTALLERS: Record<string, Set<string>> = {
+  pip: wordSet("install uninstall"),
+  pipx: wordSet(
+    "install install-all uninstall uninstall-all upgrade upgrade-all reinstall reinstall-all " +
+      "inject uninject ensurepath",
+  ),
+  uv: wordSet(
+    "tool/install tool/uninstall tool/upgrade tool/update-shell pip/install pip/uninstall " +
+      "pip/sync python/install python/uninstall self/update",
+  ),
+  brew: wordSet("install reinstall uninstall remove rm upgrade"),
+  cargo: wordSet("install uninstall"),
+  gem: wordSet("install uninstall update"),
+  go: wordSet("install"),
+  volta: wordSet("install uninstall fetch setup"),
+  nvm: wordSet("install uninstall"),
+};
+
+const SYSTEM_NAMES = wordSet("mkfs shutdown reboot halt poweroff");
+
+/**
+ * An environment setting that makes npm install globally or elsewhere:
+ * `npm_config_global=true npm i x`, `export NPM_CONFIG_PREFIX=…`,
+ * `$env:npm_config_global = "true"`.
+ */
+const NPM_GLOBAL_ENV =
+  /^(?:npm_config_(?:global|location|prefix)=|\$env:npm_config_(?:global|location|prefix)(?:=|$))/i;
+
+/** Adds the rule ids of one package tool's command at word `at`. */
+function packageRisks(
+  cmd: Cmd,
+  at: number,
+  tool: string,
+  out: Set<string>,
+  depth: number,
+  any = false,
+) {
+  const { args } = cmd;
+  const spec = PACKAGE_TOOLS[tool];
+  const global = optionFrom(args, at + 1, "global", GLOBAL);
+  const hit = (machine: boolean) => out.add(machine ? "package_install" : "package_change");
+  for (const i of operands(args, at + 1)) {
+    const sub = args[i];
+    if (sub.expand) {
+      // `npm $verb x`: the subcommand is unknown. A word that may be an
+      // option's value (`npm --prefix "$dir" run build`) is not one.
+      if (!any && !valueOption(args[i - 1])) hit(global);
+      continue;
+    }
+    const text = sub.text;
+    if (spec.machine?.has(text)) hit(true);
+    else if (spec.change.has(text)) hit(global);
+    else if (spec.global?.has(text)) {
+      if (global) hit(true);
+    } else if (spec.nested && Object.hasOwn(spec.nested, text)) {
+      const test = spec.nested[text];
+      if (operands(args, i + 1).some((n) => args[n].expand || test(args[n].text))) hit(true);
+    } else if (spec.exec?.has(text)) {
+      for (const n of operands(args, i + 1, true)) commandRisks(cmd, n, out, depth + 1);
+    } else if (spec.runs?.has(text)) commandRisks(cmd, i, out, depth + 1);
+  }
+}
+
+/**
+ * Adds the rule ids (`DANGEROUS_BASH` ids) of the command whose program is
+ * word `at`: `rm` with a recursive or force option, recursive `chmod` and
+ * `chown`, `dd if=`, the system commands, and the package commands that
+ * change the project (`package_change`) or the machine (`package_install`).
+ * A program name the parser cannot read (an expansion, a substitution, a
+ * glob) may be any of them, so its arguments are read as npm's, pnpm's,
+ * yarn's, and bun's, and as `rm`'s when they are `-r` and `-f`.
+ */
+function commandRisks(cmd: Cmd, at: number, out: Set<string>, depth = 0) {
+  const { args } = cmd;
+  const word = args[at];
+  if (!word || depth > 4) return;
+  const glob =
+    cmd.dialect === "posix" &&
+    !word.quoted &&
+    word.plain === word.text &&
+    /[*?[]/.test(word.text);
+  if (word.expand || glob) {
+    if (
+      optionFrom(args, at + 1, "rm-r", RM_RECURSIVE) &&
+      optionFrom(args, at + 1, "rm-f", RM_FORCE)
+    ) {
+      out.add("recursive_removal");
+    }
+    for (const tool of ANY_PACKAGE_TOOL) packageRisks(cmd, at, tool, out, depth, true);
+    return;
+  }
+  let name = base(word, cmd.names);
+  if (cmd.names === "windows") name = name.replace(/\.ps1$/, "");
+  if (name === "yarnpkg") name = "yarn";
+  if (/^pip[0-9.]+$/.test(name)) name = "pip";
+  if (name === "rm" && optionFrom(args, at + 1, "rm", RM_OPTION)) out.add("recursive_removal");
+  if ((name === "chmod" || name === "chown") && optionFrom(args, at + 1, "recursive", RECURSIVE)) {
+    out.add("recursive_permission");
+  }
+  if (name === "dd" && nextArg(args, "dd", DD_INPUT)[at + 1] < args.length) {
+    out.add("raw_disk_write");
+  }
+  if (SYSTEM_NAMES.has(name) || name.startsWith("mkfs.")) out.add("system");
+  if (Object.hasOwn(PACKAGE_TOOLS, name)) packageRisks(cmd, at, name, out, depth);
+  if (PACKAGE_RUNNERS.has(name)) {
+    for (const n of operands(args, at + 1, true)) commandRisks(cmd, n, out, depth + 1);
+  }
+  if (/^(python[0-9.]*|py)$/.test(name)) {
+    // `python -m pip install x`, `python -mpip install x`.
+    const [first] = operands(args, at + 1);
+    if (first === undefined) return;
+    const before = args[first - 1].text;
+    if (args[first].text === "pip" && before === "-m") installerRisks(cmd, first, "pip", out);
+    else if (first - 1 > at && before === "-mpip") installerRisks(cmd, first - 1, "pip", out);
+    return;
+  }
+  if (name === "deno") {
+    // `deno install -g x`; Deno 1 installs a named script for the user
+    // without `-g`. A bare `deno install` reads the project's own list.
+    const global = optionFrom(args, at + 1, "global", GLOBAL);
+    for (const i of operands(args, at + 1)) {
+      const sub = args[i].text;
+      const named = operands(args, i + 1).length > 0;
+      if ((sub === "install" || sub === "i") && (global || named)) out.add("package_install");
+      if (sub === "uninstall" && global) out.add("package_install");
+    }
+    return;
+  }
+  if (Object.hasOwn(MACHINE_INSTALLERS, name)) installerRisks(cmd, at, name, out);
+}
+
+/** Adds `package_install` for a `MACHINE_INSTALLERS` command at word `at`. */
+function installerRisks(cmd: Cmd, at: number, tool: string, out: Set<string>) {
+  const { args } = cmd;
+  const subs = MACHINE_INSTALLERS[tool];
+  let from = at + 1;
+  // `cargo +nightly install x`.
+  if (tool === "cargo" && args[from]?.text.startsWith("+")) from++;
+  for (const i of operands(args, from)) {
+    const text = args[i].text;
+    if (subs.has(text)) out.add("package_install");
+    else if (operands(args, i + 1).some((n) => subs.has(`${text}/${args[n].text}`))) {
+      out.add("package_install");
     }
   }
 }
@@ -4026,6 +4481,8 @@ function shellAdditions(a: Analysis): Additions {
   const floor = new Set<FloorCode>();
   let mutating = false;
   let downloaded = false;
+  /** Rule ids of the command rules on parsed words (`commandRisks`). */
+  const found = new Set<string>();
   const names = (cmd: Cmd) => cmd.walk.cands.map((at) => base(cmd.args[at], cmd.names));
   const downloads = (cmd: Cmd) => names(cmd).some((name) => DOWNLOADER_NAMES.test(name));
   for (const cmd of a.cmds) {
@@ -4048,6 +4505,16 @@ function shellAdditions(a: Analysis): Additions {
     }
     if (own.some((name) => DOWNLOADER_NAMES.test(name))) downloaded = true;
     if (cmd.fileWrites || gluedWrites(cmd, a.windows)) mutating = true;
+    for (const at of cmd.walk.cands) commandRisks(cmd, at, found);
+    if (cmd.dialect === "powershell" && !a.plan) {
+      // `$x = npm i -g x`, `$x = & "npm" i -g x`: Default reads the command
+      // after the assignment for these rules; the plan-mode parse starts
+      // `walk` there itself.
+      let at = assignedFrom(cmd.args);
+      if (at > 0 && !cmd.args[at]?.quoted && cmd.args[at]?.text === "&") at++;
+      if (at > 0 && !cmd.walk.cands.includes(at)) commandRisks(cmd, at, found);
+    }
+    if (cmd.args.some((word) => NPM_GLOBAL_ENV.test(word.text))) found.add("package_install");
     cmd.walk.cands.forEach((at, index) => {
       if (FILE_COMMANDS.has(own[index]) && (index > 0 || at + 1 < cmd.args.length)) {
         mutating = true;
@@ -4073,6 +4540,10 @@ function shellAdditions(a: Analysis): Additions {
       if (verdict.force) floor.add("force_push");
       if (verdict.mutating) mutating = true;
     });
+  }
+  for (const id of found) {
+    risks.add(`destructive:${id}`);
+    if (Object.hasOwn(FLOOR_OF_RULE, id)) floor.add(FLOOR_OF_RULE[id]);
   }
   return { risks, floor, mutating };
 }
@@ -4162,6 +4633,12 @@ type Evidence = {
   text: [number, number][];
   /** The input is a harmless git push, checkout, or restore (kind "git"). */
   git: boolean;
+  /**
+   * The input is one npm, pnpm, or bun command that the parser reads as no
+   * machine-wide change and that has no global option before `--`
+   * (`npm test -- -g update`; kind "package").
+   */
+  pkg: boolean;
 };
 
 /**
@@ -4198,9 +4675,10 @@ const RG_RUNS = ["--pre", "--pre-glob", "--hostname-bin"];
  * Evidence that a regex hit is not a command. It exists only when the whole
  * input is one simple command of literal words with no leading assignment:
  * `git commit|tag` with the hit in its message, `echo`/`printf`/`grep`/`rg`
- * with the hit in an argument (message), or a `git push|checkout|restore`
- * without global options whose options are all known and harmless (git).
- * A text command never runs its arguments, except `printf -v` (bash
+ * with the hit in an argument (message), a `git push|checkout|restore`
+ * without global options whose options are all known and harmless (git), or
+ * an `npm`, `pnpm`, or `bun` command whose global option only follows `--`
+ * (package). A text command never runs its arguments, except `printf -v` (bash
  * evaluates an array subscript such as `a[$(…)]`) and the `rg` options in
  * `RG_RUNS`; those get no message evidence. Options are read from the
  * unquoted word, so `"-v"` counts as `-v`.
@@ -4214,7 +4692,7 @@ function evidence(a: Analysis, command: string): Evidence | null {
   }
   const [head, sub] = cmd.args;
   const name = command.slice(head.start, head.end);
-  const out: Evidence = { text: [], git: false };
+  const out: Evidence = { text: [], git: false, pkg: false };
   const span = (word: Word): [number, number] => [word.start, word.end];
   if (TEXT_COMMANDS.has(name)) {
     const rest = cmd.args.slice(1);
@@ -4231,6 +4709,13 @@ function evidence(a: Analysis, command: string): Evidence | null {
     else if (["push", "checkout", "restore"].includes(subName)) {
       out.git = gitVerdict(cmd.args, 0).harmless;
     }
+  } else if (name === "npm" || name === "pnpm" || name === "bun") {
+    const found = new Set<string>();
+    commandRisks(cmd, 0, found);
+    out.pkg =
+      !found.has("package_install") &&
+      !cmd.args.some((word) => NPM_GLOBAL_ENV.test(word.text)) &&
+      !optionFrom(cmd.args, 1, "global", GLOBAL);
   }
   return out;
 }
@@ -4269,7 +4754,11 @@ function psEvidence(a: Analysis, command: string): Evidence | null {
     return null;
   }
   const rest = cmd.args.slice(1);
-  return { text: rest.length ? [[rest[0].start, rest[rest.length - 1].end]] : [], git: false };
+  return {
+    text: rest.length ? [[rest[0].start, rest[rest.length - 1].end]] : [],
+    git: false,
+    pkg: false,
+  };
 }
 
 // Approval policy.
@@ -4304,16 +4793,17 @@ export type Classification = { risks: RiskCode[]; floor: FloorCode[] };
  * rg argument (`message`: privilege, recursive_removal, system,
  * raw_disk_write, recursive_permission, package_change, package_install), or
  * a git command the parser reads as not destructive (`git`, destructive_git
- * and force_push only).
+ * and force_push only), or one npm, pnpm, or bun command whose global option
+ * comes only after `--` (`package`, the raw global-install rule only).
  */
-export type SuppressKind = "message" | "git";
+export type SuppressKind = "message" | "git" | "package";
 
 export type Explanation = Classification & {
   suppressed: { code: RiskCode; kind: SuppressKind }[];
 };
 
-const DANGEROUS_BASH_ALL = DANGEROUS_BASH.map((rule) => globalCopy(rule.re));
-const FORCE_PUSH_ALL = globalCopy(FORCE_PUSH);
+const DANGEROUS_BASH_ALL = DANGEROUS_BASH.map(ruleSpans);
+const FORCE_PUSH_ALL = ruleSpans({ id: "force_push", re: FORCE_PUSH });
 
 /**
  * Evidence kinds that may explain a hit of each rule id; other rules
@@ -4330,6 +4820,7 @@ const EVIDENCE_OF_RULE: Record<string, SuppressKind[]> = {
   recursive_permission: ["message"],
   package_change: ["message"],
   package_install: ["message"],
+  package_global: ["message", "package"],
   destructive_git: ["git"],
   force_push: ["git"],
   file_command: ["message"],
@@ -4353,8 +4844,8 @@ function planWrites(
   gitRead = false,
   sink: (target: string) => boolean = () => false,
 ) {
-  return MUTATING_BASH_ALL.some(({ re, id }) => {
-    let spans = spansOf(re, command);
+  return MUTATING_BASH_ALL.some(({ spans: find, id }) => {
+    let spans = find(command);
     if (id === "redirect") {
       spans = spans.filter(
         ([start, end]) => !sink(command.slice(start, end).replace(/^[^>]*>+\s*/, "")),
@@ -4393,6 +4884,7 @@ function explainHit(
   for (const span of spans) {
     if (kinds.includes("message") && inside(keySpan(command, span), ev.text)) kind = "message";
     else if (kinds.includes("git") && ev.git) kind = "git";
+    else if (kinds.includes("package") && ev.pkg) kind = "package";
     else return undefined;
   }
   return kind;
@@ -4522,12 +5014,12 @@ export function createPolicy(options: {
         const folded = foldedNames(analysis, command);
         const hits: { risk?: RiskCode; floor?: FloorCode; kind?: SuppressKind }[] = [];
         const hit = (
-          re: RegExp,
+          find: (text: string) => [number, number][],
           id: string,
           risk: RiskCode | undefined,
           code: FloorCode | undefined,
         ) => {
-          const spans = spansOf(re, command);
+          const spans = find(command);
           if (!spans.length) return;
           const kinds = EVIDENCE_OF_RULE[id] ?? [];
           hits.push({
@@ -4537,15 +5029,20 @@ export function createPolicy(options: {
           });
         };
         DANGEROUS_BASH.forEach((rule, index) =>
-          hit(DANGEROUS_BASH_ALL[index], rule.id, `destructive:${rule.id}`, FLOOR_OF_RULE[rule.id]),
+          hit(
+            DANGEROUS_BASH_ALL[index],
+            rule.evidence ?? rule.id,
+            `destructive:${rule.id}`,
+            FLOOR_OF_RULE[rule.id],
+          ),
         );
         hit(FORCE_PUSH_ALL, "force_push", undefined, "force_push");
         if (folded !== null) {
           DANGEROUS_BASH.forEach((rule, index) => {
-            if (!spansOf(DANGEROUS_BASH_ALL[index], folded).length) return;
+            if (!DANGEROUS_BASH_ALL[index](folded).length) return;
             hits.push({ risk: `destructive:${rule.id}`, floor: FLOOR_OF_RULE[rule.id] });
           });
-          if (spansOf(FORCE_PUSH_ALL, folded).length) hits.push({ floor: "force_push" });
+          if (FORCE_PUSH_ALL(folded).length) hits.push({ floor: "force_push" });
         }
         for (const { risk, floor: code, kind } of hits) {
           if (kind) continue;
