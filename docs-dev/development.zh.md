@@ -136,7 +136,7 @@ bun install --minimum-release-age=604800 --ignore-scripts
 
 手动增加已测版本时，修改固定版本，并用同样方法重新生成 lockfile。Bun 跳过 pi 依赖的生命周期脚本，pi 不需要它们。
 
-`package.json` 的 `overrides.katex` 是 `$katex`，跟随直接依赖 `katex`，lockfile 中只保留一个 KaTeX 版本。
+`package.json` 的 `overrides.katex` 是 `$katex`，跟随直接依赖 `katex`，lockfile 中只保留一个 KaTeX 版本。`overrides.parse5` 是 `^8.1.1`：Rspress 构建文档站用到的 `unhead` 2 依赖 parse5 7，而 parse5 7 没有修复 GHSA-wp8c-jm64-5g84 的版本。Rspress 依赖的 `unhead` 不再需要 parse5 7 后删除这一项。
 
 ### 安全扫描
 
