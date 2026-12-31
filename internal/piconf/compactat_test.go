@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"brandy-agent/internal/settings"
@@ -148,15 +147,15 @@ func TestMergeCompactReservesKeepsTheUsersValues(t *testing.T) {
 }
 
 func TestSetCompactAtWritesPiSettings(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake pi is a shell script")
-	}
 	agent := setupAgent(t)
-	pi := filepath.Join(t.TempDir(), "pi")
-	writeFile(t, pi, "#!/bin/sh\nprintf 'provider  model  context  max-out\\nlab       big    1M       32K\\nlab       tiny   8K       4K\\n'\n")
-	if err := os.Chmod(pi, 0o755); err != nil {
+	// The test binary is the fake pi (TestMain).
+	pi, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	// A race-enabled binary otherwise sleeps a second before it exits.
+	t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
+	t.Setenv(modelListEnv, "provider  model  context  max-out\nlab       big    1M       32K\nlab       tiny   8K       4K\n")
 	writeFile(t, filepath.Join(agent, "settings.json"), `{"defaultModel":"big"}`)
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
