@@ -79,6 +79,12 @@ export function mockLanguage(): Locale {
 }
 
 /** Applies a Preferences patch so the browser preview reflects its own UI. */
+/** The browser preview stores the threshold; it applies to its three mock models. */
+export function mockSetCompactAt(percent: number): { applied: number; kept: string[] } {
+  settings.compactAt = percent;
+  return { applied: percent === 0 ? 0 : 3, kept: [] };
+}
+
 export function setMockPreferences(p: Preferences): void {
   if (p.language === "system" || p.language === "en" || p.language === "zh") {
     settings.language = p.language;
@@ -86,7 +92,6 @@ export function setMockPreferences(p: Preferences): void {
   if (typeof p.showWidgets === "boolean") settings.showWidgets = p.showWidgets;
   if (typeof p.notifications === "boolean") settings.notifications = p.notifications;
   if (typeof p.autoTitle === "boolean") settings.autoTitle = p.autoTitle;
-  if (typeof p.compactAt === "number") settings.compactAt = p.compactAt;
   if (p.palette) settings.palette = p.palette;
   if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
   if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;
