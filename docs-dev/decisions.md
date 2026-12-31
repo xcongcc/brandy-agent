@@ -2481,7 +2481,7 @@ between versions. pi itself checks `contextTokens > contextWindow -
 reserveTokens` between the turns of a run, before the next reply, and
 compacts there without aborting; prompts sent meanwhile are queued.
 `reserveTokens` resolves per model from `compaction.modelOverrides
-["provider/model"]`, then the ordinary value, then 16,384. In pi 1.6 to 1.8
+["provider/model"]`, then the ordinary value, then 16,384. In pi 1.6 to 1.10
 `compaction.reserveTokens` only decides when compaction starts; summary
 requests use the model's output limit, and branch summaries have their own
 `branchSummary.reserveTokens`.
@@ -2509,7 +2509,7 @@ the page shows pi's own reason, "threshold".
 
 **Consequences.** pi compacts at the chosen share also in the middle of a
 run, never aborts it, and queues a prompt sent meanwhile.
-`TestThresholdCompactionRealPi` checks this against pi 1.6.0 and 1.8.0: a
+`TestThresholdCompactionRealPi` checks this against pi 1.6.0 and 1.10.0: a
 tool turn's reply at 60% of the window is followed by `compaction_start` and
 `compaction_end` with reason "threshold", then the run's final reply and
 `agent_settled` with `aborted: false`. brandy writes pi's `settings.json` only

@@ -11,7 +11,7 @@ import (
 	"brandy-agent/internal/settings"
 )
 
-// pi's compaction defaults (DEFAULT_COMPACTION_SETTINGS, pi 1.6 to 1.8).
+// pi's compaction defaults (DEFAULT_COMPACTION_SETTINGS, pi 1.6 to 1.10).
 const (
 	piReserveTokens    = 16384
 	piKeepRecentTokens = 20000
