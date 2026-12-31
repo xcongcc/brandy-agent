@@ -72,6 +72,12 @@ import {
   EXECUTORS,
   GAPS,
   HARMLESS,
+  MACHINE_COMMANDS,
+  PACKAGE_EVIDENCE,
+  PACKAGE_EVIDENCE_KEEP,
+  PACKAGE_SILENT,
+  POWERSHELL_COMMANDS,
+  QUOTED_COMMANDS,
   INVERSES,
   KEEP,
   NULL_SINK_BLOCKS,
@@ -2070,6 +2076,110 @@ describe("approval policy", () => {
       const { asked } = await decide(handlers, ctx, { toolName: "bash", input: { command } });
       expect(asked, command).toBe(true);
     }
+  });
+
+  it("reads quoted, escaped, and wrapped commands from parsed words (#334)", async () => {
+    resetCarry();
+    const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
+    const ctx = context(() => {});
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    for (const [command, risks, floor] of QUOTED_COMMANDS) {
+      const got = posix.classify("bash", { command });
+      expect([...got.risks].sort(), command).toEqual([...risks].sort());
+      expect([...got.floor].sort() as string[], command).toEqual([...floor].sort());
+      const { asked } = await decide(handlers, ctx, { toolName: "bash", input: { command } });
+      expect(asked, command).toBe(true);
+    }
+  });
+
+  it("asks for commands that change the machine, off the floor (#334)", async () => {
+    resetCarry();
+    const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
+    const ctx = context(() => {});
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    for (const [command, risks] of MACHINE_COMMANDS) {
+      for (const tool of ["bash", "powershell"]) {
+        const got = posix.classify(tool, { command });
+        expect([...got.risks].sort(), `${tool} ${command}`).toEqual([...risks].sort());
+        expect(got.floor, `${tool} ${command}`).toEqual([]);
+      }
+      const { asked } = await decide(handlers, ctx, { toolName: "bash", input: { command } });
+      expect(asked, command).toBe(true);
+    }
+  });
+
+  it("keeps package reads, scripts, and option values silent (#334)", async () => {
+    resetCarry();
+    const { handlers } = loadBridge({ BRANDY_AGENT_WORKSPACE: "/work/project" });
+    const ctx = context(() => {});
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    for (const command of PACKAGE_SILENT) {
+      expect(posix.classify("bash", { command }), command).toEqual({ risks: [], floor: [] });
+      const { asked } = await decide(handlers, ctx, { toolName: "bash", input: { command } });
+      expect(asked, command).toBe(false);
+    }
+  });
+
+  it("drops a global option after -- only with package evidence (#334)", () => {
+    for (const [command, codes] of PACKAGE_EVIDENCE) {
+      const got = posix.explain("bash", { command });
+      expect(got.risks, command).toEqual([]);
+      expect(got.floor, command).toEqual([]);
+      expect(got.suppressed, command).toEqual(
+        codes.map((code) => ({ code, kind: "package" as SuppressKind })),
+      );
+      // PowerShell never drops a hit.
+      const ps = posix.explain("powershell", { command });
+      expect(ps.risks, command).toEqual(codes);
+      expect(ps.suppressed, command).toEqual([]);
+    }
+    for (const command of PACKAGE_EVIDENCE_KEEP) {
+      const got = posix.explain("bash", { command });
+      expect(got.risks, command).toContain("destructive:package_install");
+      expect(got.suppressed, command).toEqual([]);
+    }
+  });
+
+  it("reads PowerShell package commands from parsed words on Windows (#334)", async () => {
+    const windows = createPolicy({ ...WINDOWS_OPTIONS });
+    for (const [command, risks] of POWERSHELL_COMMANDS) {
+      const got = windows.classify("powershell", { command });
+      expect([...got.risks].sort(), command).toEqual([...risks].sort());
+    }
+    resetCarry();
+    const { handlers } = loadBridge(
+      { BRANDY_AGENT_WORKSPACE: "C:\\work\\project" },
+      { path: win32, platform: "win32" },
+    );
+    const ctx = context(() => {});
+    handlers.get("session_start")!({ reason: "startup" }, ctx);
+    for (const [command] of POWERSHELL_COMMANDS) {
+      const { asked } = await decide(handlers, ctx, { toolName: "powershell", input: { command } });
+      expect(asked, command).toBe(true);
+    }
+  });
+
+  it("reads long package commands in linear time (#334)", () => {
+    // The raw global-install rule took seconds on these before it scanned
+    // each stretch once; a regression to quadratic time is far over the bound.
+    for (const command of [
+      "npm ".repeat(16 * 1024),
+      `${"npm x ".repeat(11 * 1024)}-g`,
+      "npm i ".repeat(11 * 1024),
+      `npm i ${"-a ".repeat(20 * 1024)}-g`,
+      `npm ${"--prefix a ".repeat(6 * 1024)}i -g x`,
+    ]) {
+      for (const tool of ["bash", "powershell"]) {
+        const start = performance.now();
+        posix.classify(tool, { command });
+        expect(performance.now() - start, `${tool} ${command.slice(0, 24)}`).toBeLessThan(1500);
+      }
+    }
+    const far = `npm i ${"-a ".repeat(20 * 1024)}-g`;
+    expect(posix.classify("bash", { command: far }).risks).toEqual([
+      "destructive:package_change",
+      "destructive:package_install",
+    ]);
   });
 
   it("reads backslashes and drive letters as escapes, not paths, on POSIX", async () => {
@@ -4478,6 +4588,12 @@ describe("saved grants (Always allow)", () => {
       "npm install x@1.2.x",
       "npm install x@~1.2",
       "npm install x@^1.2.3-rc.1",
+      // A package named like a subcommand that changes the machine.
+      "npm install link",
+      "npm install -D uninstall",
+      "yarn add global",
+      "pnpm add env",
+      "bun add upgrade",
     ]) {
       expect(savable("bash", { command }, policy.classify("bash", { command })), command).toBe(
         true,
@@ -4569,6 +4685,52 @@ describe("saved grants (Always allow)", () => {
         const classification = policy.classify(tool, { command });
         expect(savable(tool, { command }, classification), `${tool} ${command}`).toBe(false);
       }
+    }
+  });
+
+  it("saves no quoted, wrapped, or machine-wide command (#334)", async () => {
+    const policy = createPolicy({ ...POSIX_OPTIONS, workspace: WORKSPACE });
+    const windows = createPolicy({ ...WINDOWS_OPTIONS });
+    const commands = [
+      ...QUOTED_COMMANDS.map(([command]) => command),
+      ...MACHINE_COMMANDS.map(([command]) => command),
+      ...POWERSHELL_COMMANDS.map(([command]) => command),
+      // `npm remove x` is in the table as the row the others are compared
+      // with; it is the savable shape.
+    ].filter((command) => command !== "npm remove x");
+    for (const command of commands) {
+      for (const tool of ["bash", "powershell"]) {
+        expect(
+          savable(tool, { command }, policy.classify(tool, { command })),
+          `${tool} ${command}`,
+        ).toBe(false);
+        expect(
+          savable(tool, { command }, windows.classify(tool, { command })),
+          `win32 ${tool} ${command}`,
+        ).toBe(false);
+      }
+    }
+    // A grant in the file for one of them is never applied or offered, and a
+    // grant for the plain command does not cover its quoted spelling.
+    for (const [command, saved] of [
+      ["npm link", "npm link"],
+      ["npm uninstall x", "npm uninstall x"],
+      ["npm config set global true", "npm config set global true"],
+      ["corepack enable", "corepack enable"],
+      ['npm "install" left-pad', SAVED],
+      ["'npm' install left-pad", SAVED],
+      ["npm install left-pad -g", SAVED],
+      ['npm "install" left-pad', 'npm "install" left-pad'],
+    ]) {
+      const session = grantSession(grantsFile([grant(saved)]));
+      expect(await session.call("bash", { command }), command).toEqual({
+        block: true,
+        reason: "Denied by the user.",
+      });
+      expect(
+        session.asked.map((ask) => ask.options),
+        command,
+      ).toEqual([BASE]);
     }
   });
 

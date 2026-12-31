@@ -928,7 +928,7 @@ completely; it has no `;`, `&`, `|`, newline, carriage return, redirection,
 here-doc or here-string, `$`, backtick, backslash, `(`, `)`, `{`, `}`, glob
 (`*?[]`), `~`, or `#` outside quotes, and no `$`, backtick, backslash, or line
 break inside them; and its first word is not a `NAME=value` assignment. Then
-two kinds of evidence apply: **message** (`privilege`, `recursive_removal`,
+three kinds of evidence apply: **message** (`privilege`, `recursive_removal`,
 `system`, `raw_disk_write`, `recursive_permission`, `package_change`,
 `package_install`) — the command word is literally `git` with the subcommand
 `commit` or `tag` and the keyword lies in the `-m`/`--message` value, or the
@@ -939,7 +939,11 @@ literally `git` with no global options, the subcommand is `push`, `checkout`,
 or `restore`, and every option is in that subcommand's table and not
 destructive; a `checkout` also needs `--track`, `-t`, `-b`, `-B`, `--orphan`,
 or `--detach`, because without one its arguments may be paths it overwrites
-(`git checkout --quiet .`). A text command that runs text through its own
+(`git checkout --quiet .`); **package** (the raw global-install rule only) —
+the command word is literally `npm`, `pnpm`, or `bun`, the command rules on
+parsed words read no machine-wide change in it, and no global option stands
+before `--`, so `npm test -- -g update` runs while `npm run update -g` asks.
+A text command that runs text through its own
 options gets no message evidence: `printf` with any argument starting with
 `-v` (bash evaluates an array subscript such as `-v 'a[$(sudo ls)]'`), and
 `rg` with `--pre`, `--pre-glob`, or `--hostname-bin` (rg runs the program they
@@ -1030,13 +1034,53 @@ argument. The floor asks about paths outside the workspace and reads the raw
 patterns. So `grep -rn rm /etc` runs in plan mode, but in Auto it still asks
 the user directly.
 
+**Command rules on parsed words (#334).** The raw rules for `rm`, `chmod`,
+`chown`, `dd`, the system commands, and package commands match the program
+name and the subcommand as text, so a quote or an escape hid the command:
+`npm "i" -g x`, `"npm" i -g x`, `n\pm i -g x`, `npm $'i' -g x`,
+`yarn 'global' add x`, `"rm" -rf build`, `'pip' install x`, a line
+continuation between the words, and in PowerShell `& "npm" i -g x`,
+``npm `i -g x``, and `Start-Process npm 'i -g x'`. One more regex per quoting
+style would repeat P-081, so these rules now also run on the parser's words
+(`commandRisks`), the way the privilege names already did: the program is a
+command word of `walk` (after wrappers, in every simple command, subshell,
+substitution, and re-read string), and the subcommand and options are the
+unquoted values of the words after it. They add the same rule ids as the raw
+rules and never remove one. The subcommand is the first word that is not an
+option; while that word may be the value of the option before it
+(`npm --prefix dir install`, `yarn --cwd dir global add x`), the next one
+counts as well, because asking once more is the cheaper error. `npx`, `pnpx`,
+`bunx`, `npm exec`/`x`, `pnpm exec`/`dlx`, `yarn exec`/`dlx`, `bun x`, and
+`corepack <tool>` pass the same check on to the command they run, and
+PowerShell's `Start-Process` (`start`, `saps`) and `cmd`'s `start` are
+re-read as the command they start. A program name the parser cannot read (a
+variable, a substitution, an ANSI-C escape, a glob, PowerShell's `& (…)`) may
+be any program: its arguments are read as npm's, pnpm's, yarn's, and bun's,
+and as `rm`'s when they are `-r` and `-f`; a subcommand it cannot read
+(`npm $verb x`) is a package change. The same pass asks for commands that
+change the machine and were silent: `link`, global and local `uninstall`
+aliases (a local `npm uninstall x` asks like `npm remove x`),
+`npm|pnpm|yarn config set` (after `npm config set global true` a saved
+`npm install x` would install globally), `pnpm env use`, `pnpm setup`,
+`bun upgrade`, `corepack enable`/`disable`/`prepare` and
+`corepack install -g`, an `npm_config_global`, `npm_config_location`, or
+`npm_config_prefix` setting, and the installers of other ecosystems (`pipx`,
+`uv tool`, `gem`, `go install`, `deno install -g`, `volta`, `nvm`, and the
+uninstall forms of `pip`, `brew`, and `cargo`). A hit of these rules counts
+as a write for the `outside_write` floor, like the raw hit it mirrors. The
+raw global-install rule is now a scan of each stretch between separators
+from its first program name, linear in the input (64 KB took seconds as a
+regex); `FORCE_PUSH` keeps its regex. What stays unread is listed in
+[features](features.md#approvals-and-plan-mode) and in the paragraph below.
+
 Static analysis does not resolve variables (`a=sudo; $a`, `${x:-sudo}`,
 `x=$(curl u); sh -c "$x"`), aliases, functions, brace expansion
 (`{sudo,ls}`), `git -c alias.x='!sudo ls' x`, `git -c core.sshCommand=…`,
 `--exec-path`, `GIT_*` overrides, `curl u > x && bash x`,
 `powershell -EncodedCommand`, ANSI-C escapes (`$'\x73udo'`), or code quoted
 more than eight levels deep; main did not ask for these either. An
-unresolved `$x` never asks on its own. Interpreters run code that static rules
+unresolved `$x` asks only as a program name followed by a package
+subcommand or by `-r` and `-f`. Interpreters run code that static rules
 cannot read; plan mode blocks inline and stdin code, not scripts by path. Plan
 mode catches accidental changes, not a command written to get around it:
 encoded or indirect code (`printf '\x74ouch f' | (sh)`,
@@ -2257,7 +2301,9 @@ There are no user-written rules.
   that reaches outside the project (`outside_command`, reads included: a
   read can send a credential file elsewhere), machine-wide installs (`pip`,
   `brew`, `cargo`, and global npm, pnpm, bun, and yarn installs:
-  `destructive:package_install`), publishing, recursive deletes, destructive
+  `destructive:package_install`; since #334 also `link`, `config set`,
+  `corepack enable`, `pnpm env use`, and the other commands ADR-010 lists,
+  however they are quoted), publishing, recursive deletes, destructive
   Git, recursive permission changes, programs run through options
   (`rg --pre`), and any risk code added later. The check runs again at every
   match, so a grant written by hand or saved under an older policy cannot

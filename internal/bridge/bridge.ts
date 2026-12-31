@@ -3234,7 +3234,13 @@ function installerRisks(cmd: Cmd, at: number, tool: string, out: Set<string>) {
   }
 }
 
-type Additions = { risks: Set<RiskCode>; floor: Set<FloorCode>; mutating: boolean };
+type Additions = {
+  risks: Set<RiskCode>;
+  floor: Set<FloorCode>;
+  mutating: boolean;
+  /** A command rule on parsed words hit: the command counts as a `MUTATING_BASH` hit. */
+  command: boolean;
+};
 
 /**
  * Plan mode: command words that change files, wherever they run (`$(touch f)`,
@@ -4540,7 +4546,7 @@ function shellAdditions(a: Analysis): Additions {
     risks.add(`destructive:${id}`);
     if (Object.hasOwn(FLOOR_OF_RULE, id)) floor.add(FLOOR_OF_RULE[id]);
   }
-  return { risks, floor, mutating };
+  return { risks, floor, mutating, command: found.size > 0 };
 }
 
 /**
@@ -5068,12 +5074,17 @@ export function createPolicy(options: {
         // not covered by the POSIX write patterns. The parser adds the output
         // redirections the patterns miss (`>|f`, `>&f`).
         const fileWrite = analysis.cmds.some((cmd) => cmd.writes);
+        const added = shellAdditions(analysis);
+        // A command the parsed rules flag (`npm "i" x`) counts like its
+        // raw-text form.
         const writes =
-          isMutatingBash(command) || (folded !== null && isMutatingBash(folded)) || fileWrite;
+          isMutatingBash(command) ||
+          (folded !== null && isMutatingBash(folded)) ||
+          fileWrite ||
+          added.command;
         if (outside && (name === "powershell" || writes)) {
           floor.add("outside_write");
         }
-        const added = shellAdditions(analysis);
         for (const code of added.risks) risks.add(code);
         for (const code of added.floor) floor.add(code);
       }

@@ -111,7 +111,7 @@ brandy 读取 pi 的信任记录，但不会写入。brandy 的决定保存在�
 
 Smart 检查以下情况：
 
-- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。安装软件包包括 npm 的简写（如 `npm i`、`npm isntall`）、`pnpm i`、`bun i` 和 `bun a`，以及命令中任意位置的全局安装（`-g`、`--global`、`--location=global`、`npm -g i x`、`yarn global add`）。`npm ci` 不询问：它安装锁文件中列出的内容，并像 `npm run` 一样运行项目自己的脚本。它还会运行锁文件中各依赖的安装脚本；npm 12 默认阻止这些脚本，除非你允许，更早的 npm 版本会运行它们。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`）、删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`），以及 `git stash drop` 和 `git stash clear`。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
+- 破坏性的 shell 命令，例如递归删除、强制 Git 操作、修改系统、安装软件包。安装软件包包括 npm 的简写（如 `npm i`、`npm isntall`）、`pnpm i`、`bun i` 和 `bun a`，以及命令中任意位置的全局安装（`-g`、`--global`、`--location=global`、`npm -g i x`、`yarn global add`）。移除软件包与安装一样询问（`npm uninstall x`、`npm rm x`、`pnpm rm x`）。改动整台电脑或你个人配置的命令按整机安装询问：`npm link`、`pnpm link`、`bun link`、`yarn link`，全局移除（`npm uninstall -g x`），`npm config set`（pnpm 和 yarn 同样），`corepack enable`、`corepack install -g`、`pnpm env use --global`、`pnpm setup`、`bun upgrade`，设置 `npm_config_global`、`npm_config_location` 或 `npm_config_prefix` 的命令，以及 `pip`、`pipx`、`uv tool`、`brew`、`cargo`、`gem`、`go install`、`deno install -g`、`volta`、`nvm` 的安装。加引号或转义不改变结果：`npm "i" -g x`、`"npm" i -g x`、`n\pm i -g x`、`"rm" -rf build`，以及 PowerShell 中的 `& "npm" i -g x`、`Start-Process npm 'i -g x'`，都和不加引号的写法一样询问，放在 `command`、`env`、`npx`、`bunx` 后面也一样。Smart 读不出程序名时（`$PM i -g x`），只要后面的单词像包命令或 `-r -f` 就询问。`npm ci` 不询问：它安装锁文件中列出的内容，并像 `npm run` 一样运行项目自己的脚本。它还会运行锁文件中各依赖的安装脚本；npm 12 默认阻止这些脚本，除非你允许，更早的 npm 版本会运行它们。强制 Git 操作包括 `git reset --hard`、`git clean -f`、`git checkout -f`（以及 `--merge`、`--ours`、`--theirs`）、`git checkout <文件>`、`git restore <文件>`、`git switch -f`（以及 `-m`、`--discard-changes`）、删除远程分支（`git push --delete`、`git push origin :分支`、`--prune`），以及 `git stash drop` 和 `git stash clear`。`git reset --har` 这类缩写选项同样算。Smart 无法区分分支名和文件名，所以不带分支选项的 `git checkout <名称>` 都会询问，例如 `git checkout main`；用 `git switch main` 切换分支不会询问。
   改写或删除本地历史不询问：`git rebase`、`git commit --amend`、`git branch -D`/`-f` 和 `git tag -d` 都可以通过 `git reflog` 或 Git 打印的 id 撤销；`git stash pop` 无法干净应用时会保留 stash。被丢弃或清空的 stash 无法再列出，所以这两个操作会询问。
 - 通过选项运行其他程序的命令：带 `--pre`、`--pre-glob` 或 `--hostname-bin` 的 `rg`。
 - shell 命令中工作区外的路径，包括绝对路径、`../` 相对路径和 `$HOME` 路径。在 Windows 上，`$env:USERPROFILE`、`${env:USERPROFILE}` 和 `%USERPROFILE%` 开头的路径按主目录路径处理。
@@ -132,7 +132,9 @@ Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（�
 
 这些单词不触发提权、递归删除、系统与磁盘、递归改权限、软件包和 Git 检查：`git commit -m "rm -rf build"` 不询问，而 `echo x; rm -rf build` 会询问。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。在 Windows 上，bash 工具（Git Bash）和 PowerShell 中的命令名不区分大小写，带不带 `.exe`、`.cmd`、`.bat` 都算，所以 `git.exe push --force` 和 `RM.EXE -rf x` 与 `git push --force`、`rm -rf x` 一样会询问。
 
-Smart 是启发式规则。它不覆盖所有命令。脚本解释器可以绕过命令检查，例如：
+在 bash 工具中，`--` 之后的全局选项是传给脚本的，所以 `npm test -- -g update` 不询问；`npm run update -g` 会询问。
+
+Smart 是启发式规则。它不覆盖所有命令。它不跟踪别名、shell 函数、花括号展开（`{npm,i,-g,x}`）、放在变量里的选项（`npm i $flags x`），也不知道脚本或 `package.json` 脚本会运行什么；已经让安装变成全局的 npm 配置（含 `global=true` 的 `.npmrc`）它也读不到。安装器清单并不完整，例如 `winget`、`scoop`、`choco` 不询问。脚本解释器可以绕过命令检查，例如：
 
 ```sh
 python3 -c "open('file.txt', 'w').write('x')"
@@ -170,7 +172,7 @@ brandy 不会自动拒绝。没有你的选择，请求会保持等待。读屏�
 - 调用是 `bash` 或 PowerShell 命令。编辑、读取、搜索和扩展工具从不保存。
 - 整条命令用 npm、pnpm、yarn 或 bun 在项目中添加、安装或移除软件包，例如 `npm install`、`pnpm add -D typescript` 或 `yarn remove left-pad`。命令中只有注册表中的包名（可带版本），以及让更改留在项目内的选项，例如 `-D` 或 `--save-dev`。`npm i` 这类简写不会被保存，请写 `npm install`。
 
-其他命令每次都会询问，在任何模式下都不会被保存。包括任何触及项目之外的命令，即使只是在那里读取（`ls /etc`、`cat ~/.netrc`）；全局安装（`npm install -g`、`yarn global add`）；为整台电脑安装（`pip install`、`brew install`、`cargo install`）；来自路径（包括以 `.` 开头的版本，如 `x@..`）、URL 或 Git 仓库的包；以 `.tgz`、`.tar` 或 `.tar.gz` 结尾的包名或版本（npm 会从文件安装它们）；带 `*` 的版本（shell 会按文件名展开它，不写版本即可）；发布；以及与其他命令连在一起的包命令（`npm install && …`）。brandy 始终询问的调用也不会被保存：提权、下载的脚本、系统和磁盘命令、fork 炸弹、强制推送、凭据和密钥、递归删除、破坏性 Git 命令、递归修改权限，以及通过选项运行其他程序。每次使用已保存的命令时，brandy 都会重新检查这一点。
+其他命令每次都会询问，在任何模式下都不会被保存。包括任何触及项目之外的命令，即使只是在那里读取（`ls /etc`、`cat ~/.netrc`）；全局安装（`npm install -g`、`yarn global add`）；为整台电脑安装或改动整台电脑（`pip install`、`brew install`、`cargo install`、`npm link`、`npm config set`、`corepack enable`）；`remove` 以外的移除写法（`npm uninstall x`）；命令的加引号写法（已保存的 `npm install x` 不覆盖 `npm "install" x`）；来自路径（包括以 `.` 开头的版本，如 `x@..`）、URL 或 Git 仓库的包；以 `.tgz`、`.tar` 或 `.tar.gz` 结尾的包名或版本（npm 会从文件安装它们）；带 `*` 的版本（shell 会按文件名展开它，不写版本即可）；发布；以及与其他命令连在一起的包命令（`npm install && …`）。brandy 始终询问的调用也不会被保存：提权、下载的脚本、系统和磁盘命令、fork 炸弹、强制推送、凭据和密钥、递归删除、破坏性 Git 命令、递归修改权限，以及通过选项运行其他程序。每次使用已保存的命令时，brandy 都会重新检查这一点。
 
 已保存的命令只匹配同一项目文件夹中完全相同的文本：`npm install` 不覆盖 `npm install left-pad`、末尾带空格的 `npm install `，也不覆盖其他项目或子文件夹中的 `npm install`。已保存的命令运行时会做它当时要做的一切，例如 `npm install` 会运行 `package.json` 中的软件包脚本。
 
