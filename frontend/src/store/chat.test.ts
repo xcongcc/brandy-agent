@@ -981,22 +981,12 @@ describe("chat store", () => {
     const chat = useChat.getState();
     chat.applyEvent({
       sessionId: id,
-      kind: "extension-ui",
-      raw: {
-        id: "s1",
-        method: "setStatus",
-        statusKey: "brandy-agent:compaction",
-        statusText: "80",
-      },
-    });
-    chat.applyEvent({
-      sessionId: id,
       kind: "event",
       raw: { type: "compaction_start", reason: "manual" },
     });
     expect(useChat.getState().activeSession()).toMatchObject({
       compacting: true,
-      compactionReason: "threshold",
+      compactionReason: "manual",
     });
     chat.setDraft(id, "next question");
     const sending = chat.send(id, "next question");
