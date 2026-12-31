@@ -93,6 +93,11 @@ function mountViewport() {
       height += change;
       notifyResize?.();
     },
+    /** Changes the list height without a resize delivery. */
+    setListHeight: (next: number) => {
+      height = next;
+      content.style.height = `${next}px`;
+    },
     select: (node: HTMLElement | null) => {
       selection.removeAllRanges();
       if (node) selection.selectAllChildren(node);
@@ -182,6 +187,35 @@ describe("transcript viewport", () => {
     grow();
     settle();
     expect(viewport.scrollTop).toBe(800);
+  });
+
+  it("keeps following when the list shrinks and grows again before the clamp's scroll event", () => {
+    const { viewport, binding, grow, setListHeight, followingChanged, settle } = mountViewport();
+    // A settling reply: the list shrinks and layout clamps the offset to the
+    // lower bottom. The page reads it after the commit, and the list grows
+    // again before the scroll event arrives.
+    setListHeight(820);
+    viewport.scrollTop = 520;
+    binding.contentChanged();
+    setListHeight(1150);
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(followingChanged).not.toHaveBeenCalled();
+    grow(0);
+    settle();
+    expect(viewport.scrollTop).toBe(850);
+  });
+
+  it("stops following when the reader scrolls up, read after a commit or by the scroll event", () => {
+    const { viewport, binding, grow, setListHeight, followingChanged, settle } = mountViewport();
+    viewport.scrollTop = 300;
+    binding.contentChanged();
+    expect(followingChanged).toHaveBeenLastCalledWith(false);
+    setListHeight(1150);
+    viewport.dispatchEvent(new Event("scroll"));
+    grow();
+    settle();
+    expect(viewport.scrollTop).toBe(300);
+    expect(followingChanged.mock.calls).toEqual([[false]]);
   });
 
   it("resumes after pointer cancellation and ignores a range outside the transcript", () => {

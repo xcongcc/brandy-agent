@@ -183,6 +183,15 @@ export function bindTranscriptViewport(
     remeasure() {
       reconcile(false);
     },
+    /**
+     * Reads the offset after the page changed the content, before the next
+     * frame. A list that shrinks clamps the offset to its new bottom, and it
+     * can grow again before the scroll event of the clamp arrives; read then,
+     * the clamp would look like the reader scrolling up (P-111).
+     */
+    contentChanged() {
+      sampleScroll();
+    },
     scrollToLatest() {
       setFollowing(true);
       stopGlide();
