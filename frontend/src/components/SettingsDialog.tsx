@@ -7,6 +7,7 @@ import { platformName } from "../lib/format";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
 import type { Bootstrap, Diagnostics, Palette, Theme } from "../lib/types";
+import type { CompactAtResult } from "../mygo";
 import { useSaveAction } from "../lib/use-save-action";
 import { PiConfigPanel, type PiConfigSection } from "./PiConfigDialog";
 import { ApprovalsSection } from "./settings/ApprovalsSection";
@@ -157,6 +158,16 @@ export function SettingsDialog({
       onReload();
     });
 
+  // What the last threshold change wrote to pi's settings; shown until the
+  // dialog closes.
+  const [compactResult, setCompactResult] = useState<CompactAtResult>();
+  const saveCompactAt = (percent: number) =>
+    run(async () => {
+      setCompactResult(undefined);
+      setCompactResult(await api.piConfigSetCompactAt(percent));
+      onReload();
+    });
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -198,7 +209,13 @@ export function SettingsDialog({
                     <NotificationsSection boot={boot} busy={busy} savePref={savePref} />
                   ) : null}
                   {section === "sessions" ? (
-                    <SessionsSection boot={boot} busy={busy} savePref={savePref} />
+                    <SessionsSection
+                      boot={boot}
+                      busy={busy}
+                      savePref={savePref}
+                      saveCompactAt={saveCompactAt}
+                      compactResult={compactResult}
+                    />
                   ) : null}
                   {section === "voice" ? (
                     <VoiceSettings saved={boot.settings.speech} onSaved={onReload} />

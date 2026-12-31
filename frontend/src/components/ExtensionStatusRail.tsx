@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 
 import { cn } from "../lib/cn";
 import { t } from "../lib/i18n";
-import { COMPACTION_STATUS } from "../lib/compaction-notices";
 import { SLIM_STATUS } from "../lib/context-slim";
 import { PLAN_CANDIDATE_STATUS, PLAN_STATUS } from "../lib/plan-approval";
 import { REVIEW_STATUS } from "../lib/review";
@@ -16,7 +15,6 @@ const OWN_STATUSES = new Set([
   "brandy-agent:guard",
   PLAN_STATUS,
   PLAN_CANDIDATE_STATUS,
-  COMPACTION_STATUS,
   SLIM_STATUS,
   REVIEW_STATUS,
 ]);

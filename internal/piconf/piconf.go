@@ -380,9 +380,12 @@ func (s *Service) SaveProvider(in ProviderInput) error {
 	if err != nil {
 		return err
 	}
-	return withModelsLock(dir, func(path string) error {
+	if err := withModelsLock(dir, func(path string) error {
 		return saveProvider(path, in, models)
-	})
+	}); err != nil {
+		return err
+	}
+	return s.reapplyCompactAt()
 }
 
 // withModelsLock runs a read-modify-write of models.json under its lock.
@@ -736,7 +739,7 @@ func (s *Service) RemoveProvider(id string) error {
 	if err != nil {
 		return err
 	}
-	return withModelsLock(dir, func(path string) error {
+	err = withModelsLock(dir, func(path string) error {
 		root, data, err := readModels(path)
 		if err != nil {
 			return err
@@ -752,6 +755,10 @@ func (s *Service) RemoveProvider(id string) error {
 		delete(providers, id)
 		return writeModels(path, data, root)
 	})
+	if err != nil {
+		return err
+	}
+	return s.reapplyCompactAt()
 }
 
 // AddPath adds a skill or extension path to pi's user settings.

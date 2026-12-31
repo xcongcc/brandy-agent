@@ -17,8 +17,19 @@ import (
 	"brandy-agent/internal/settings"
 )
 
+// modelListEnv makes the test binary play pi: it prints the variable's value,
+// the output of `pi --list-models`, and exits. A shell script would not run
+// on Windows.
+const modelListEnv = "BRANDY_AGENT_TEST_MODEL_LIST"
+
 func TestMain(m *testing.M) {
 	probetest.RunChild()
+	if list := os.Getenv(modelListEnv); list != "" {
+		if _, err := os.Stdout.WriteString(list); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	ostest.UseCanonicalTempDir()
 	os.Exit(m.Run())
 }

@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
     runtimeDiagnostics: vi.fn<() => Promise<unknown>>(),
     approvalGrants: vi.fn(async () => ({ grants: [] })),
     setPreferences: vi.fn<(patch: unknown) => Promise<void>>(async () => {}),
+    piConfigSetCompactAt: vi.fn<(percent: number) => Promise<{ applied: number; kept: string[] }>>(
+      async () => ({ applied: 2, kept: ["lab/own"] }),
+    ),
     setPiPath: vi.fn<(path: string) => Promise<PiStatus>>(),
   },
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
@@ -322,8 +325,13 @@ describe("compaction threshold setting", () => {
     return [...document.body.querySelectorAll<HTMLElement>("[role=option]")];
   };
 
-  it("offers pi's own limit and 50 to 90 percent, and sends only compactAt", async () => {
-    render(discovered);
+  it("offers pi's own limit and 50 to 90 percent, and writes the choice to pi", async () => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    mocks.api.piConfigSetCompactAt.mockImplementationOnce(async (percent) => {
+      boot.settings.compactAt = percent;
+      return { applied: 2, kept: ["lab/own"] };
+    });
+    render(boot);
     await click(button("Sessions"));
     expect(trigger().textContent).toContain("Only when nearly full");
     const shown = await options();
@@ -341,7 +349,11 @@ describe("compaction threshold setting", () => {
     await act(async () => {
       await new Promise((resolve) => setImmediate(resolve));
     });
-    expect(mocks.api.setPreferences.mock.calls).toEqual([[{ compactAt: 80 }]]);
+    expect(mocks.api.piConfigSetCompactAt.mock.calls).toEqual([[80]]);
+    expect(mocks.api.setPreferences).not.toHaveBeenCalled();
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe(
+      "Applied to 2 models. Your own setting is kept for lab/own.",
+    );
   });
 
   it("keeps a saved value that is not in the list", async () => {
