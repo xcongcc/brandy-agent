@@ -93,9 +93,8 @@ export type ChatSession = {
   compacting: boolean;
   /**
    * Why pi is compacting: pi's compaction_start reason ("manual",
-   * "threshold", or "overflow"; another value is shown as is). A compaction
-   * the bridge started at brandy's threshold is "threshold" although pi
-   * says "manual" (ADR-038).
+   * "threshold", or "overflow"; another value is shown as is). pi itself
+   * compacts at brandy's threshold and reports "threshold" (ADR-046).
    */
   compactionReason?: string;
   /**

@@ -63,9 +63,14 @@ export function ProvidersSection({
     if (!editor) return;
     await run(async () => {
       await api.piConfigSaveProvider(editor.input);
-      onEditor(null);
-      await reloadAndConfirm();
-      onProvidersChanged?.();
+      // models.json is written: the change is announced even when reading
+      // the configuration again fails.
+      try {
+        onEditor(null);
+        await reloadAndConfirm();
+      } finally {
+        onProvidersChanged?.();
+      }
       toast.success(t("Provider saved"));
     }, saveError);
   };
@@ -75,12 +80,13 @@ export function ProvidersSection({
     if (!id) return;
     await run(async () => {
       await api.piConfigRemoveProvider(id);
+      // As for a save: announced even when the reload fails.
       try {
         await reloadAndConfirm();
       } finally {
         removal.clear();
+        onProvidersChanged?.();
       }
-      onProvidersChanged?.();
       toast.success(t("Provider removed"));
     });
   };

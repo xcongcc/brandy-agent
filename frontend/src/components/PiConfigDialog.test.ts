@@ -46,7 +46,8 @@ afterEach(() => {
 });
 
 describe("PiConfigPanel provider refresh notifications", () => {
-  it("notifies when saving or removing a provider succeeds", async () => {
+  /** Mounts the panel with one provider and returns the change callback. */
+  async function mountWithProvider() {
     const provider: Provider = {
       id: "lab",
       api: "openai-completions",
@@ -84,16 +85,14 @@ describe("PiConfigPanel provider refresh notifications", () => {
       );
     });
 
-    const button = (text: string) =>
-      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        b.textContent?.includes(text),
-      )!;
+    return onProvidersChanged;
+  }
 
-    await act(async () => button("Edit").click());
-    await act(async () => button("Save provider").click());
-    expect(apiMocks.piConfigSaveProvider).toHaveBeenCalledTimes(1);
-    expect(onProvidersChanged).toHaveBeenCalledTimes(1);
-
+  const button = (text: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes(text),
+    )!;
+  const confirmRemoval = async () => {
     await act(async () =>
       document.querySelector<HTMLButtonElement>('button[aria-label="Remove lab"]')!.click(),
     );
@@ -101,7 +100,45 @@ describe("PiConfigPanel provider refresh notifications", () => {
       (b) => b.textContent?.trim() === "Remove",
     );
     await act(async () => confirmRemove.at(-1)!.click());
+  };
+
+  it("notifies when saving or removing a provider succeeds", async () => {
+    const onProvidersChanged = await mountWithProvider();
+    apiMocks.piConfigSaveProvider.mockClear();
+    await act(async () => button("Edit").click());
+    await act(async () => button("Save provider").click());
+    expect(apiMocks.piConfigSaveProvider).toHaveBeenCalledTimes(1);
+    expect(onProvidersChanged).toHaveBeenCalledTimes(1);
+
+    await confirmRemoval();
     expect(apiMocks.piConfigRemoveProvider).toHaveBeenCalledWith("lab");
+    expect(onProvidersChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("notifies after a written provider whose reload failed, not after a failed write", async () => {
+    const onProvidersChanged = await mountWithProvider();
+
+    // models.json is written; reading the configuration again fails.
+    await act(async () => button("Edit").click());
+    apiMocks.piConfigInspect.mockRejectedValueOnce(new Error("read failed"));
+    await act(async () => button("Save provider").click());
+    expect(onProvidersChanged).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenLastCalledWith("read failed");
+
+    // A save that did not write announces nothing.
+    await act(async () => button("Edit").click());
+    apiMocks.piConfigSaveProvider.mockRejectedValueOnce(new Error("write failed"));
+    await act(async () => button("Save provider").click());
+    expect(onProvidersChanged).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenLastCalledWith("write failed");
+    await act(async () => button("Cancel").click());
+
+    // The same for a removal: failed write, then failed reload.
+    apiMocks.piConfigRemoveProvider.mockRejectedValueOnce(new Error("remove failed"));
+    await confirmRemoval();
+    expect(onProvidersChanged).toHaveBeenCalledTimes(1);
+    apiMocks.piConfigInspect.mockRejectedValueOnce(new Error("read failed"));
+    await confirmRemoval();
     expect(onProvidersChanged).toHaveBeenCalledTimes(2);
   });
 });

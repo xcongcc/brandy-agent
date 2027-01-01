@@ -218,6 +218,7 @@ pi 的文本和工具调用参数按 token 发送。直接转发会造成大量 
 | `use-app-panels.ts`、`PanelShells.tsx` | 侧边栏和更改面板的布局（`lib/panel-layout.ts`，按 `lib/panel-widths.ts` 中保存的宽度）、遮罩、错误边界、调整宽度的手柄（`components/PanelResizer.tsx`），以及关闭时焦点去向。 |
 | `use-session-actions.ts` | 会话编排：选择项目，新建、打开对话并发送消息，以及对当前对话的各项操作（每项都报告结果）；运行结束通知；把会话文件移到废纸篓。 |
 | `use-app-dialogs.ts`、`AppDialogs.tsx` | 哪个对话框打开、它持有什么（压缩或精简对话框所属的对话、待删除目标、计划审阅草稿），以及这些对话框本身。 |
+| `models-changed.ts` | 改变了 pi 模型列表的操作（保存或删除提供商、登录完成）之后要做的事：已打开的会话重新读取模型，并重新写入已保存的[压缩阈值](features.zh.md#压缩阈值)。 |
 | `commands.ts`、`use-command-wiring.ts` | 命令表（ADR-041）及其与原生菜单事件、窗口按键（含 Esc）和命令面板行的连接；查找和回复跳转信号。 |
 | `ChatArea.tsx` | 顶栏下方的一栏：横幅、会话记录或起始页、扩展状态、排队消息、交互坞和输入框。 |
 
