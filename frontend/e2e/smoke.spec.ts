@@ -172,6 +172,9 @@ test("shows an overflow recovery, its failure, and compacting from the banner", 
   // The mock follows pi: the failed reply leaves the context, pi compacts and
   // retries once, and the retry overflows again.
   await page.keyboard.press("Control+K");
+  await expect(
+    page.getByRole("combobox", { name: "Search commands, sessions, and settings…" }),
+  ).toBeFocused();
   await page.keyboard.type("Preview context overflow");
   await page.keyboard.press("Enter");
   await expect(main.getByText("Compacting context", { exact: true })).toBeVisible();
@@ -1290,8 +1293,13 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await expect(announcer).toHaveText("No later replies");
 
   // From the message list, focus moves to the reply, by key and from the palette.
+  // Keys typed before the palette's input has focus go to the surface below it,
+  // where a space presses the focused button (Close, in Settings).
   const runRow = async (label: string) => {
     await page.keyboard.press("Control+K");
+    await expect(
+      page.getByRole("combobox", { name: "Search commands, sessions, and settings…" }),
+    ).toBeFocused();
     await page.keyboard.type(label);
     await page.keyboard.press("Enter");
   };
