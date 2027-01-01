@@ -3,6 +3,7 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -793,6 +794,59 @@ func TestCompactAtRoundTrip(t *testing.T) {
 	}
 	if got := again.Snapshot().CompactAt; got != 80 {
 		t.Fatalf("CompactAt after reload = %d, want 80", got)
+	}
+}
+
+func TestCompactOverridesRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"anthropic/claude-big": 300_000, "lab/model:free": 60_000}
+	if err := store.Update(func(c *Settings) error {
+		c.CompactAt = 70
+		c.CompactOverrides = maps.Clone(want)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A snapshot is a copy: changing it does not change the store.
+	store.Snapshot().CompactOverrides["lab/model:free"] = 1
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]map[string]int{
+		"the store": store.Snapshot().CompactOverrides,
+		"a reload":  again.Snapshot().CompactOverrides,
+	} {
+		if !maps.Equal(got, want) {
+			t.Fatalf("CompactOverrides in %s = %v, want %v", name, got, want)
+		}
+	}
+
+	// Without overrides the key leaves the file.
+	if err := again.Update(func(c *Settings) error {
+		c.CompactAt = 0
+		c.CompactOverrides = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "compactOverrides") {
+		t.Fatalf("settings.json still has compactOverrides: %s", data)
+	}
+	cleared, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cleared.Snapshot().CompactOverrides; got != nil {
+		t.Fatalf("CompactOverrides after clearing = %v", got)
 	}
 }
 

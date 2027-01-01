@@ -714,7 +714,10 @@ export const api = {
     if (!insideShell) return;
     await PiConfig.setDefaults(provider, model, thinking);
   },
-  /** Stores the compaction threshold and writes it to pi's settings for each listed model (ADR-046). */
+  /**
+   * Stores the compaction threshold and writes it to pi's settings for each
+   * listed model (ADR-046); -1 writes the stored one again.
+   */
   async piConfigSetCompactAt(percent: number): Promise<CompactAtResult> {
     if (!insideShell && MOCK) return (await loadMock()).mockSetCompactAt(percent);
     if (!insideShell) return { applied: 0, kept: [] };

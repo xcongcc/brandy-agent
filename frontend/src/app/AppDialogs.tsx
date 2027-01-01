@@ -26,6 +26,7 @@ import { useChat } from "../store/chat";
 import type { SessionShell } from "../store/session-shell";
 import type { AppDialogState } from "./use-app-dialogs";
 import type { ProjectTrust } from "./use-project-trust";
+import { modelsChanged } from "./models-changed";
 import { deleteSessionFiles, type SessionActions } from "./use-session-actions";
 
 const LoginDialog = lazy(() =>
@@ -181,7 +182,7 @@ export function AppDialogs({
           workspace={workspace}
           confirmedHash={piConfigHash}
           onConfirmed={setPiConfigHash}
-          onProvidersChanged={() => void useChat.getState().refreshAllModels()}
+          onProvidersChanged={() => void modelsChanged(load)}
         />
       </DialogBoundary>
       <DialogBoundary
@@ -196,7 +197,7 @@ export function AppDialogs({
           workspace={workspace}
           confirmedHash={piConfigHash}
           onConfirmed={setPiConfigHash}
-          onProvidersChanged={() => void useChat.getState().refreshAllModels()}
+          onProvidersChanged={() => void modelsChanged(load)}
           onOpenMCP={() => {
             setPiConfigOpen(false);
             setMCPOpen(true);
@@ -238,10 +239,7 @@ export function AppDialogs({
             codeFontSize={boot.settings.codeFontSize}
             onDone={() => {
               void load();
-              void useChat
-                .getState()
-                .refreshAllModels()
-                .catch(() => {});
+              void modelsChanged(load);
             }}
           />
         </Suspense>

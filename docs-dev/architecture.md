@@ -219,6 +219,7 @@ The transcript uses TanStack Virtual. It renders only the visible area and overs
 | `use-app-panels.ts`, `PanelShells.tsx` | The sidebar and changes panel layout (`lib/panel-layout.ts`, at the saved widths from `lib/panel-widths.ts`), their scrims, error boundaries, resize handles (`components/PanelResizer.tsx`), and where focus goes when they close. |
 | `use-session-actions.ts` | Session orchestration: choosing a project, starting, opening, and sending to chats, and the actions on the active chat, each reporting its outcome; run-finished notifications; moving session files to the Trash. |
 | `use-app-dialogs.ts`, `AppDialogs.tsx` | Which dialog is open and what it holds (the chat a compact or slim dialog belongs to, delete targets, plan review drafts), and the dialogs themselves. |
+| `models-changed.ts` | What follows an action that changed pi's model list (a provider saved or removed, a finished sign-in): the open sessions read their models again and the stored [compaction threshold](features.md#compaction-threshold) is written again. |
 | `commands.ts`, `use-command-wiring.ts` | The command table (ADR-041) and its wiring to the native menu event, the window keydown (with Esc), and the palette rows; the find and reply jump signals. |
 | `ChatArea.tsx` | The column under the top bar: banners, the transcript or start page, extension status, queued messages, the dock slot, and the composer. |
 
