@@ -705,8 +705,9 @@ of `models.json` or `mcp.json` at the same moment could lose one change.
 directory, sets the mode exactly, flushes it, renames it over the target, and
 flushes the directory (skipped on Windows, where a directory cannot be opened
 for flushing). `CreateFile` publishes with a hard link and never replaces.
-`WithLock` is pi's `<path>.lock` directory protocol (2 s wait, a lock older
-than 30 s is stale). Read-modify-write edits of pi's `settings.json`,
+`WithLock` is pi's `<path>.lock` directory protocol (2 s wait for another
+process, a lock older than 30 s is stale); brandy's own writers of one path
+queue before they take it (P-112). Read-modify-write edits of pi's `settings.json`,
 `models.json`, and `mcp.json` hold that lock. `atomicfile` never follows a
 symlink; each caller chooses: pi's personal files resolve the link and replace
 its target (dotfile setups), a project `.pi/mcp.json` resolves and confines

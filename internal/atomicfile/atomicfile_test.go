@@ -225,6 +225,46 @@ func TestWithLockExcludes(t *testing.T) {
 	}
 }
 
+func TestWithLockQueuesWritersOfThisProcess(t *testing.T) {
+	saved := lockWait
+	lockWait = 20 * time.Millisecond
+	t.Cleanup(func() { lockWait = saved })
+	path := filepath.Join(t.TempDir(), "models.json")
+	errs := make(chan error, 4)
+	for range 4 {
+		go func() {
+			// Each turn alone is longer than the wait for another process.
+			errs <- WithLock(path, func() error {
+				time.Sleep(3 * lockWait)
+				return nil
+			})
+		}()
+	}
+	for range 4 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestWithLockRetriesTheRelease(t *testing.T) {
+	calls := 0
+	rmdir = func(name string) error {
+		if calls++; calls <= 2 {
+			return &fs.PathError{Op: "remove", Path: name, Err: errors.New("in use")}
+		}
+		return os.Remove(name)
+	}
+	t.Cleanup(func() { rmdir = os.Remove })
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := WithLock(path, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".lock"); !os.IsNotExist(err) || calls != 3 {
+		t.Fatalf("lock left behind after %d removals: %v", calls, err)
+	}
+}
+
 func TestWithLockReplacesStaleLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	lock := path + ".lock"

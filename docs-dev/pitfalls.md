@@ -1304,3 +1304,17 @@ opened there) now moves the view's content down, since the virtualizer only
 corrects rows wholly above the view. A test of the anchoring needs
 rows whose height differs from `estimateSize`; with equal sizes the estimate
 is the measurement and any correction passes. Run it with reduced motion too.
+
+### P-112 — The lock wait ran out on brandy's own writers
+**Evidence.** CI run 53084671817: `TestConcurrentProviderSavesKeepAll` failed
+on Windows after 2.21 s with `models.json: file is in use by another process;
+try again`. Ten saves in one process polled for the same lock directory, so
+the 2 s meant for another process's write also covered the turns of brandy's
+own saves. Four writers that each hold the lock longer than the wait
+reproduce the error every time. A failed removal of the lock directory was
+also ignored, which would leave the lock in place until it is stale (30 s);
+the CI log does not show whether that happened in this run.
+**Rule.** Writers in one process queue on a mutex per lock path before they
+take the lock directory; the wait and `ErrLocked` are only for other
+processes. The release tries again for a moment when the removal is refused.
+The function under `WithLock` must not lock the same path again.
