@@ -1362,7 +1362,8 @@ export const PiConfig = {
    * context window (0 for pi's own limit), and writes it to pi's settings.json
    * as compaction.modelOverrides["provider/model"].reserveTokens for every
    * model pi lists now (ADR-046). pi then compacts at that share itself, also
-   * between the turns of a run.
+   * between the turns of a run. CompactAtStored as percent writes the stored
+   * threshold again and changes no setting. Calls run one at a time.
    */
   setCompactAt: bind<[number], CompactAtResult>("PiConfig.SetCompactAt", (percent: number) => [percent]),
   /**

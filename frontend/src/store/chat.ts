@@ -39,7 +39,7 @@ const HISTORY_CHANGED = "session history changed";
 // command deadline reads "pi compact timed out after <timeout>: ...".
 const COMPACT_REJECTED = "pi compact: ";
 const COMPACT_TIMED_OUT = "pi compact timed out";
-// pi's refusal of a prompt during a compaction outside a run (pi 1.6 to 1.8):
+// pi's refusal of a prompt during a compaction outside a run (pi 1.6 to 1.10):
 // "Cannot submit a prompt while compaction is in progress. ...".
 const COMPACTION_REFUSED = "compaction is in progress";
 
@@ -689,8 +689,8 @@ export const useChat = create<Store>((set, get) => ({
       },
     }));
 
-    // pi refuses a prompt during a compaction outside a run (the user's, or
-    // the bridge's at brandy's threshold, ADR-038) and during a tree
+    // pi refuses a prompt during a compaction the user started, which runs
+    // outside a run (ADR-046 keeps ADR-038's hold), and during a tree
     // navigation; the message is held until it ends, as pi itself delivers a
     // message queued during its own compaction. A prompt pi refused because
     // such an operation started meanwhile is held the same way.
