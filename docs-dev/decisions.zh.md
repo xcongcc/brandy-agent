@@ -317,7 +317,7 @@ pi 本身在 RPC 会话启动时不在工作文件夹中启动 git。在 pi 1.6.
 
 **背景。** brandy 有四份「写临时文件再改名」的实现（应用设置、pi 配置、`mcp.json`、bridge 扩展），以及第五份用硬链接发布的实现（旧设置复制）。它们已经各自演变：改名后都不对目录落盘，bridge 不对文件落盘，权限各不相同，只有 pi 的 `settings.json` 加锁。同时保存两次 `models.json` 或 `mcp.json` 可能丢失其中一次修改。
 
-**决策。** `internal/atomicfile` 是唯一替换文件的地方。`WriteFile` 在目标所在目录写隐藏的临时文件（`.<名称>.tmp-*`），准确设置权限并落盘，改名替换目标，再对目录落盘（Windows 无法为落盘打开目录，跳过）。`CreateFile` 用硬链接发布，从不替换。`WithLock` 是 pi 的 `<path>.lock` 锁目录协议（等待 2 秒，超过 30 秒的锁视为过期）。对 pi 的 `settings.json`、`models.json` 和 `mcp.json` 的读改写持有该锁。`atomicfile` 从不跟随符号链接，由调用方选择：pi 的个人文件解析链接并替换其目标（dotfile 用法），项目 `.pi/mcp.json` 在加锁和写入前解析目标并限定在工作区内，brandy 自己的文件替换路径本身。
+**决策。** `internal/atomicfile` 是唯一替换文件的地方。`WriteFile` 在目标所在目录写隐藏的临时文件（`.<名称>.tmp-*`），准确设置权限并落盘，改名替换目标，再对目录落盘（Windows 无法为落盘打开目录，跳过）。`CreateFile` 用硬链接发布，从不替换。`WithLock` 是 pi 的 `<path>.lock` 锁目录协议（等待其他进程 2 秒，超过 30 秒的锁视为过期）；brandy 自己对同一路径的写入先在进程内排队，再取锁（P-112）。对 pi 的 `settings.json`、`models.json` 和 `mcp.json` 的读改写持有该锁。`atomicfile` 从不跟随符号链接，由调用方选择：pi 的个人文件解析链接并替换其目标（dotfile 用法），项目 `.pi/mcp.json` 在加锁和写入前解析目标并限定在工作区内，brandy 自己的文件替换路径本身。
 
 应用设置（`~/.brandy-agent/settings.json`）只通过 `settings.Store.Update` 保存，它在每次写入前持有 `settings.json.lock` 重新读取文件，因此其他 brandy 进程或手动保存的修改都会保留。无法解析的文件，先用持锁时读到的字节复制出新的 `settings.json.corrupt-<UTC 时间>` 文件；损坏的 `settings.json` 保留到替换文件写入为止。启动时随后写入默认值；保存时先把修改应用到内存中最后一份正常的设置，修改被拒绝时不创建备份，也不动该文件。替换失败或中途退出时，损坏的文件仍在原路径，下次启动不会再从旧文件初始化设置。备份一旦存在即报告恢复。无法读取的文件从不被替换；存储报告错误并拒绝写入，直到之后的保存能读取它。两种情况前端都显示常驻提示，诊断中列出备份。
 

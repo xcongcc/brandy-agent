@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -113,20 +114,36 @@ func PermOf(path string, fallback fs.FileMode) fs.FileMode {
 // ErrLocked is returned when the lock stays held past the wait.
 var ErrLocked = errors.New("file is in use by another process")
 
-// lockWait is how long WithLock waits for a held lock. A lock older than
-// staleLock was left by a crashed writer and is taken over.
+// lockWait is how long WithLock waits for a lock another process holds. A lock
+// older than staleLock was left by a crashed writer and is taken over.
 var lockWait = 2 * time.Second
 
 const staleLock = 30 * time.Second
 
-// mkdir creates the lock directory; a test replaces it to inject errors.
-var mkdir = os.Mkdir
+// mkdir and rmdir create and remove the lock directory; a test replaces them
+// to inject errors.
+var (
+	mkdir = os.Mkdir
+	rmdir = os.Remove
+)
+
+// queues holds one *sync.Mutex per lock path: this process's own writers take
+// turns on it before they take the lock directory.
+var queues sync.Map
 
 // WithLock runs fn while holding the "<path>.lock" directory. pi takes the
 // same lock for its settings, so a concurrent pi write waits for brandy
-// instead of losing a change. The caller creates path's directory.
+// instead of losing a change. The caller creates path's directory. Writers in
+// this process queue for as long as it takes; only a lock directory that stays,
+// almost always another process's, runs out the wait and returns ErrLocked. fn
+// must not lock the same path again, and the main thread must not wait here for
+// a holder whose fn calls back into the main thread.
 func WithLock(path string, fn func() error) error {
 	lock := path + ".lock"
+	queue, _ := queues.LoadOrStore(filepath.Clean(lock), new(sync.Mutex))
+	mu := queue.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
 	base := filepath.Base(path)
 	deadline := time.Now().Add(lockWait)
 	for {
@@ -153,6 +170,18 @@ func WithLock(path string, fn func() error) error {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	defer os.Remove(lock)
+	defer release(lock)
 	return fn()
+}
+
+// release removes the lock directory. Windows refuses while another program,
+// such as a virus scanner, has it open, and a lock left behind would block
+// every write until it is stale, so the removal is tried again for a moment.
+func release(lock string) {
+	for range 25 {
+		if err := rmdir(lock); err == nil || errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
