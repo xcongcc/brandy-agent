@@ -22,9 +22,27 @@ import (
 // on Windows.
 const modelListEnv = "BRANDY_AGENT_TEST_MODEL_LIST"
 
+// modelListGateEnv names a directory. The fake pi creates "started" in it
+// and prints the list once "release" is there, so a test can act while
+// `pi --list-models` runs.
+const modelListGateEnv = "BRANDY_AGENT_TEST_MODEL_LIST_GATE"
+
 func TestMain(m *testing.M) {
 	probetest.RunChild()
 	if list := os.Getenv(modelListEnv); list != "" {
+		if gate := os.Getenv(modelListGateEnv); gate != "" {
+			if err := os.WriteFile(filepath.Join(gate, "started"), nil, 0o644); err != nil {
+				os.Exit(1)
+			}
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(gate, "release")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					os.Exit(1)
+				}
+			}
+		}
 		if _, err := os.Stdout.WriteString(list); err != nil {
 			os.Exit(1)
 		}

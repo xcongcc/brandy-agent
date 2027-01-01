@@ -2043,7 +2043,7 @@ record becomes a "Context slimmed" transcript row.
 record is on the branch) and after it (pi's own edits), the slimmed content
 is what compaction and branch summaries read, and the rows pi edited carry
 "Edited in context" once pi holds the edits. `TestSlimContextRealPi` checks
-on pi 1.6.0 and 1.8.0 that the next request carries the placeholders, no
+on pi 1.6.0 and 1.10.0 that the next request carries the placeholders, no
 reasoning of an old final reply, and the reasoning of an old tool call,
 keeps the newest turn and tool pairing, that pi then holds a
 content edit for each slimmed entry, that both restarts keep the slim, and
@@ -2065,7 +2065,7 @@ of that run (pairing still holds, since no message or call is removed). A
 `bashExecution` entry. Token counts use pi's estimate (four characters per
 token, an image as 1,200). The bridge uses no pi API it did not already
 require; a `context_edit` draft with replacement content is accepted by pi
-1.6 and 1.8, which the real pi test checks.
+1.6 and 1.10, which the real pi test checks.
 
 **Alternatives.** A request-time filter only, as in PiS (lost on restart
 unless brandy keeps state, and compaction, branch summaries, other
@@ -2319,7 +2319,7 @@ Another extension in the same pi could send a select that looks like an
 approval and offers Always allow; the user still has to choose it, and the
 bridge checks `savable()` again before any saved grant applies.
 The bridge adds no pi API; the dialog gets one more option, which
-`TestAlwaysAllowRealPi` checks on pi 1.6.0 and 1.8.0 with the save, the
+`TestAlwaysAllowRealPi` checks on pi 1.6.0 and 1.10.0 with the save, the
 match in this and a new session, the revocation in a running session, and
 the untrusted case.
 
@@ -2490,20 +2490,52 @@ requests use the model's output limit, and branch summaries have their own
 95) and writes it to pi's `settings.json` as
 `compaction.modelOverrides["provider/model"].reserveTokens` for every model
 `pi --list-models` lists, under pi's settings lock. For a window `w` the
-threshold is `max(w × percent / 100, 2 × keepRecentTokens)`, with
-`keepRecentTokens` resolved as pi does; the floor keeps what pi retains after
-a compaction from reaching the threshold again at once. An override is
-written only when it makes compaction earlier than pi's own limit (the
-reserve is larger than the ordinary `reserveTokens` or 16,384), and not for a
-model whose window is unknown. The window comes from the list's context
-column, rounded to a tenth of a K or M; the threshold moves by at most
-`(1 − percent) × 5%` of the window (2.3 points at 50% on a 1,048,576 window).
+threshold is `w × percent / 100`. A model gets an override only when its
+window is known, the threshold is at least `2 × keepRecentTokens` (resolved
+as pi does), and the override makes compaction earlier than pi's own limit
+(the reserve is larger than the ordinary `reserveTokens` or 16,384). Below
+twice `keepRecentTokens`, what pi keeps after a compaction would reach the
+threshold again within a turn or two, so such a model stays on pi's limit
+and is not counted as applied; raising its threshold to that bound instead
+(the first version of this decision) made a 64K window chosen at 50% compact
+at 62.5% while Settings counted it. With pi's defaults (20,000 kept, 16,384
+reserved) the reserve written is:
+
+| Window | pi's limit | 50%     | 60%     | 70%     | 80%     | 90%     | 95%    |
+| ------ | ---------- | ------- | ------- | ------- | ------- | ------- | ------ |
+| 32K    | 48.8%      | none    | none    | none    | none    | none    | none   |
+| 64K    | 74.4%      | none    | none    | 19,200  | none    | none    | none   |
+| 128K   | 87.2%      | 64,000  | 51,200  | 38,400  | 25,600  | none    | none   |
+| 200K   | 91.8%      | 100,000 | 80,000  | 60,000  | 40,000  | 20,000  | none   |
+| 1M     | 98.4%      | 500,000 | 400,000 | 300,000 | 200,000 | 100,000 | 50,000 |
+
+"none" on a 32K window and at 50% and 60% of a 64K window is the bound of
+40,000 tokens; elsewhere the share is not earlier than pi's limit. The window
+comes from the list's context column, rounded to a tenth of a K or M; the
+threshold moves by at most `(1 − percent) × 5%` of the window (2.3 points at
+50% on a 1,048,576 window). Output of `pi --list-models` with neither the
+table's header nor pi's "No models available." notice is an error and
+changes nothing, because an empty list removes brandy's overrides.
 brandy records every value it writes in `settings.CompactOverrides` and
 changes or removes an override only while it still holds that value; a
 `reserveTokens` the user wrote is kept and reported (`CompactAtResult.Kept`).
-Turning the setting off removes brandy's values and any object left empty.
-Saving or removing a provider in brandy writes the stored threshold again
-for the models pi lists then. The bridge no longer compacts, and
+Turning the setting off removes brandy's values and any object left empty,
+and does not create a `settings.json` that was not there. After an action in
+the app that changes pi's model list (a provider saved or removed, a
+finished sign-in) the page calls `SetCompactAt` with `CompactAtStored` (-1)
+in place of a percent (`modelsChanged`), and Go writes the threshold it has
+stored, or nothing while it is off. `SetCompactAt` holds a mutex from
+listing the models to saving brandy's settings and reads the stored percent
+inside it: listing takes seconds, and a write that carried the page's
+percent could otherwise finish after the user chose another value and put
+the old one back. `SaveProvider` and `RemoveProvider` do not write the
+threshold themselves, so a provider that was saved while the threshold could
+not be written is reported as that, after the page has refreshed; the page
+starts the write whenever `models.json` was written, also when reading the
+configuration again failed. Settings shows the number of overrides in
+`settings.CompactOverrides` whenever the threshold is on, Apply again writes
+the stored percent once more, and both controls wait while a write runs.
+The bridge no longer compacts, and
 `BRANDY_AGENT_COMPACT_AT` and the `brandy-agent:compaction` status are gone;
 the page shows pi's own reason, "threshold".
 
@@ -2513,13 +2545,33 @@ run, never aborts it, and queues a prompt sent meanwhile.
 tool turn's reply at 60% of the window is followed by `compaction_start` and
 `compaction_end` with reason "threshold", then the run's final reply and
 `agent_settled` with `aborted: false`. brandy writes pi's `settings.json` only
-after these user actions, so a model that appears later (a pi upgrade, a
-sign-in) uses pi's own limit until the setting is changed or a provider is
-saved; Settings says so. pi reads its settings when a session starts, so a
+after these user actions, so a model that appears another way (a pi upgrade,
+credentials added outside brandy) uses pi's own limit until one of them
+happens or the user chooses Apply again; Settings says so. A model with a
+small window is not affected by the setting (the table above). pi reads its
+settings when a session starts, so a
 change applies to sessions started afterwards. The model picker's
 Auto-compact switch (`compaction.enabled`) turns compaction off as before.
 A user-started compaction still uses the manual path, so the page still
 holds a message sent during it (ADR-038's hold, `compactionBlocksPrompt`).
+
+**Known limits.** The two files are not written as one transaction: pi's
+`settings.json` first, then brandy's `settings.CompactOverrides`. If the
+second write fails, `SetCompactAt` reports it and pi's file holds values
+brandy has no record of. Choosing the same share again adopts them, because
+they equal what brandy would write; choosing another share or turning the
+setting off treats them as the user's, keeps them, and names them in
+Settings, and they have to be removed from pi's `settings.json` by hand.
+Settings names at most three kept models and counts the rest. A threshold
+stored by a build that did not write pi's settings shows "Applied to 0
+models." until Apply again. brandy has no sign-out; overrides for models pi
+no longer lists stay until the next write removes them. Two actions in the
+app that can change pi's model list do not start a write: adding or removing
+an extension path or a package (an extension can add or remove models with
+`registerProvider`), and choosing another pi executable; Apply again covers
+them. With a damaged `models.json`, pi still exits with code 0 and lists
+only its built-in models, so a write then removes brandy's overrides for the
+custom providers' models; after repairing the file, choose Apply again.
 
 **Alternatives.** Keep the bridge and add a `compaction` boundary draft at
 `turn_end` (no abort, but the bridge would still have to choose the cut and
@@ -2527,5 +2579,8 @@ generate the summary; pi exports `findCutPoint` and `compact` but not the
 projection-aware `prepareCompaction`, so pi internals would be copied
 again). Read exact windows from a session's `get_available_models` (needs a
 running session; the list's rounding is small enough). Rewrite the overrides
-at every app start (writes pi's settings without a user action). Leave the
+at every app start (writes pi's settings without a user action). Write the
+threshold again inside `SaveProvider` and `RemoveProvider` (a failure after
+`models.json` was written made the whole save look failed; a result type for
+it would widen the IPC surface, and a sign-in has no such call). Leave the
 percentage out and rely on pi's limit (the request in #303 stays open).

@@ -196,7 +196,7 @@ Git 信任和加固测试把 `HOME` 设为临时目录、`GIT_CONFIG_GLOBAL` 设
 
 每个目录有自己的 `bun.lock`，不属于根 lockfile。脚本用 `bun install --frozen-lockfile --ignore-scripts` 安装，给 pi 临时的 `HOME` 和 `PI_CODING_AGENT_DIR`（不碰用户的 pi、设置和登录），设置 `BRANDY_AGENT_INTEGRATION=1`，把 `BRANDY_AGENT_PI` 指向安装出的 `cli.js`，运行 `go test -count=1 -v -run 'RealPi|RealCompanion' ./internal/agent`。`go test -list` 选出的每个测试都必须出现 `--- PASS`；出现 `--- SKIP`、列表为空或有测试未通过，脚本都失败。测试需要 Node 22.19 或更高版本，不需要密钥：模型调用发往本地假服务。在 CI 中一次运行约 28 秒。
 
-测试保留 pi 固定的依赖版本，不使用 overrides，确保测试运行的 pi 与用户安装的一致。夹具依赖用于 Linux CI，不随 brandy 分发。已登记确认的安全公告列在 [`scripts/audit-allow.txt`](../scripts/audit-allow.txt)。`GHSA-w3gc-668g-rf8f` 适用于 Windows，只为 `scripts/pi-contract/min/bun.lock` 登记（pi 1.6.0 固定了 cross-spawn 7.0.6）。`GHSA-3924-r96c-gp9w` 只为 `scripts/pi-contract/latest/bun.lock` 登记，因为 pi 1.8.0 把 minimatch 精确固定为 11.0.9。`GHSA-rfgr-cjwv-66j6` 为两个夹具锁文件分别登记，因为 pi 1.6.0 和 1.8.0 都把 semver 精确固定为 7.8.5。这些限定锁文件的条目不适用于根锁文件中的发现。匹配规则见[安全扫描](development.zh.md#安全扫描)。[#145](https://github.com/xcongcc/brandy-agent/issues/145) 跟踪移除夹具条目。
+测试保留 pi 固定的依赖版本，不使用 overrides，确保测试运行的 pi 与用户安装的一致。夹具依赖用于 Linux CI，不随 brandy 分发。已登记确认的安全公告列在 [`scripts/audit-allow.txt`](../scripts/audit-allow.txt)。`GHSA-w3gc-668g-rf8f` 适用于 Windows，只为 `scripts/pi-contract/min/bun.lock` 登记（pi 1.6.0 固定了 cross-spawn 7.0.6）。`GHSA-3924-r96c-gp9w` 只为 `scripts/pi-contract/latest/bun.lock` 登记，因为 pi 1.10.0 把 minimatch 精确固定为 11.0.9。`GHSA-rfgr-cjwv-66j6` 为两个夹具锁文件分别登记，因为 pi 1.6.0 和 1.10.0 都把 semver 精确固定为 7.8.5。这些限定锁文件的条目不适用于根锁文件中的发现。匹配规则见[安全扫描](development.zh.md#安全扫描)。[#145](https://github.com/xcongcc/brandy-agent/issues/145) 跟踪移除夹具条目。
 
 静态守卫让对照表与代码保持一致。它们是普通 Go 测试，在门禁中运行：
 
@@ -253,7 +253,7 @@ BRANDY_AGENT_WORKSPACE=/path/to/project go test ./internal/sessions -run TestLis
 - 单实例（打包应用，各操作系统）：brandy 已打开并最小化时，从启动器、开始菜单或可执行文件再次启动它（macOS 上对应用包执行 `open -n`）：不会出现第二个窗口或进程，已打开的窗口被恢复并获得焦点。快速连续启动两次：只有一个窗口。macOS 上把窗口最小化后点击 Dock 图标：窗口被恢复，不会再开一个。`bun run dev` 仍可与打包应用同时启动。
 - 重新加载：在一个项目中打开两个会话，并在其中一个里开始较长的运行，然后「视图 → 重新载入」（Cmd/Ctrl+R）。关闭宽限期过后，进程列表中没有重新加载前的 pi，只有重新打开的会话在运行；重新加载后立即退出不会询问正在运行的会话。编辑前端代码触发的热模块替换不停止任何会话。
 - 用真实提供商测试自动生成标题：中英文对话在两种界面语言下，侧边栏、顶栏和命令面板都显示与对话语言一致的简短标题；第一次回复进行中改名，改名优先；分叉保留来源标题；密钥错误时保持第一条消息且不弹提示；在「设置 → 会话」中关闭后，新对话保持第一条消息。
-- 用真实提供商测试压缩阈值：把「设置 → 会话 → 上下文压缩时机」设为 50%，在上下文窗口较小的模型上（或把自定义模型在 `models.json` 中的 `contextWindow` 调小）新开对话。设置下方显示应用到了几个模型。让它执行包含多次工具调用的任务，直到上下文按钮超过 50%：运行中途，输入框上方一行显示「上下文达到压缩阈值，pi 正在压缩」，之后运行继续、不会被中止，期间发送的消息由 pi 排队。在模型选择器中关闭「自动压缩」后不再压缩。
+- 用真实提供商测试压缩阈值：把「设置 → 会话 → 上下文压缩时机」设为 50%，在上下文窗口较小的模型上（或把自定义模型在 `models.json` 中的 `contextWindow` 调小，但不要低于 80,000 个 token：选 50% 时更小的窗口沿用 pi 自己的上限，不计入数量）新开对话。设置下方显示应用到了几个模型，关闭再打开设置后仍然显示；登录另一个提供商、保存或删除提供商之后数量会变化，「重新应用」把同一比例再写一次。让它执行包含多次工具调用的任务，直到上下文按钮超过 50%：运行中途，输入框上方一行显示「上下文达到压缩阈值，pi 正在压缩」，之后运行继续、不会被中止，期间发送的消息由 pi 排队。在模型选择器中关闭「自动压缩」后不再压缩。
 - 用真实服务商精简上下文：在一个有多轮、读过大文件或附过图片的对话中，从上下文面板打开「精简上下文…」；保留的轮数越多，数量越少，运行期间「精简」不可用。用默认值精简，检查「上下文已精简」一行，发送一条消息，确认模型不再引用旧文件内容、较早的回复带「上下文中已修改」，并且关闭再打开对话后精简仍然有效。
 - 伙伴：在侧边栏创建伙伴，分别从侧边栏和会话顶栏编辑，检查展开和紧凑视图。点击伙伴只新建对话，不发送消息。设置头像，检查打开和关闭的会话行均显示头像。从项目历史恢复对话，再确认删除伙伴后对话仍在列表中，但不再显示头像，伙伴文件移到废纸篓。在 `~/.brandy-agent/agent/agents` 和某个项目的 `.pi/agents` 中手写伙伴文件，让窗口重新获得焦点，确认文件出现（项目文件要在信任项目后才出现），损坏的文件连同原因列出。在 brandy 中编辑一个带注释和 CRLF 换行的文件，确认只有名称、简介和正文所在的行变化。用临时主目录放一个含伙伴的版本 7 `settings.json` 启动 brandy，确认每个伙伴一个文件，旧对话的头像和提示词照常可用；先把 `agent/agents` 设为只读可看到「重试」状态。浏览器预览中，`?companions=migration-failed` 和 `?companions=index-damaged` 用模拟数据显示这两种状态。
 - 输入区：消息等待确认时再次尝试发送。确认只提交一次消息，草稿和附件保留至 pi 确认。
@@ -355,7 +355,7 @@ MCP 冒烟测试通过 **管理 MCP 服务器** 添加、禁用、重新启用�
 
 上下文超限冒烟测试在对话中运行「Preview context overflow」。模拟数据按 pi 的事件顺序：失败的回答、它的 `context_edit`、超限压缩，以及再次失败的重试。测试检查压缩状态行及其原因、横幅中恢复失败的文案且没有「关闭」、页面重新读取文件后折叠的「失败的回答，已移出上下文」行，以及用键盘在横幅中按下「压缩上下文」后焦点移到输入框、播报压缩开始、横幅消失、上下文用量显示为未知。测试不涉及桌面 IPC 或 pi。
 
-压缩阈值冒烟测试在「设置 → 会话 → 上下文压缩时机」中选择 80%，检查选择框以及模拟的 `piConfigSetCompactAt` 返回的状态「已应用到 3 个模型。」，然后关闭并检查状态消失。它不覆盖桌面 IPC、pi 的 `settings.json` 或 pi；这些由 `TestSetCompactAtWritesPiSettings` 和 `TestThresholdCompactionRealPi` 覆盖。
+压缩阈值冒烟测试在「设置 → 会话 → 上下文压缩时机」中选择 80%，检查选择框以及状态「已应用到 3 个模型。」（数量来自模拟的 `piConfigSetCompactAt` 存进预览设置的覆盖值），然后关闭并检查状态消失。它不覆盖桌面 IPC、pi 的 `settings.json` 或 pi；这些由 `internal/piconf/compactat_test.go` 中的 `TestSetCompactAt…` 测试和 `TestThresholdCompactionRealPi` 覆盖。`TestSetCompactAt…` 测试由测试二进制自己冒充 `pi --list-models`（`BRANDY_AGENT_TEST_MODEL_LIST`，在 `TestMain` 中处理），所以在 Windows 上也运行。`frontend/src/app/models-changed.test.ts` 渲染 `AppDialogs`（所有对话框都换成桩），检查提供商保存或删除之后以及登录完成之后会重新写入已保存的阈值；桌面登录终端本身见下面的手工检查。
 
 删除消息冒烟测试在预览中从页脚删除一条用户消息，检查确认框文案、折叠后的「5 messages deleted」行、展开的被删行没有「从这里分叉」和「删除」、焦点在输入框，以及「撤销」后消息重新出现。测试不涉及桌面 IPC 或 pi。
 
