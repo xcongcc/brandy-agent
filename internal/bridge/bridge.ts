@@ -2466,7 +2466,7 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         s.i = src.indexOf(")", s.i) + 1;
         separate(false);
       } else {
-        const open = ps ? groupHead(head, words) : null;
+        const open: Word[] | null = ps ? groupHead(head, words) : null;
         head = null;
         const start = s.i;
         separate(false);
