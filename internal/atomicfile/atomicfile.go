@@ -134,8 +134,10 @@ var queues sync.Map
 // WithLock runs fn while holding the "<path>.lock" directory. pi takes the
 // same lock for its settings, so a concurrent pi write waits for brandy
 // instead of losing a change. The caller creates path's directory. Writers in
-// this process queue for as long as it takes; only another process's lock can
-// run out the wait and return ErrLocked. fn must not lock the same path again.
+// this process queue for as long as it takes; only a lock directory that stays,
+// almost always another process's, runs out the wait and returns ErrLocked. fn
+// must not lock the same path again, and the main thread must not wait here for
+// a holder whose fn calls back into the main thread.
 func WithLock(path string, fn func() error) error {
 	lock := path + ".lock"
 	queue, _ := queues.LoadOrStore(filepath.Clean(lock), new(sync.Mutex))

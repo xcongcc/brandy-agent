@@ -1315,6 +1315,9 @@ reproduce the error every time. A failed removal of the lock directory was
 also ignored, which would leave the lock in place until it is stale (30 s);
 the CI log does not show whether that happened in this run.
 **Rule.** Writers in one process queue on a mutex per lock path before they
-take the lock directory; the wait and `ErrLocked` are only for other
-processes. The release tries again for a moment when the removal is refused.
-The function under `WithLock` must not lock the same path again.
+take the lock directory; the wait and `ErrLocked` are for other processes
+(and for a lock directory that could not be removed). The release tries again
+for a moment when the removal is refused. While another process holds the
+lock, queued writers each wait their own 2 s in turn. The function under
+`WithLock` must not lock the same path again, and the main thread must not
+wait for a holder that calls back into the main thread.

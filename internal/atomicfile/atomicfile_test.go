@@ -227,7 +227,8 @@ func TestWithLockExcludes(t *testing.T) {
 
 func TestWithLockQueuesWritersOfThisProcess(t *testing.T) {
 	saved := lockWait
-	lockWait = 20 * time.Millisecond
+	// Long enough for Windows to let go of the lock directory just removed.
+	lockWait = 200 * time.Millisecond
 	t.Cleanup(func() { lockWait = saved })
 	path := filepath.Join(t.TempDir(), "models.json")
 	errs := make(chan error, 4)
@@ -235,7 +236,7 @@ func TestWithLockQueuesWritersOfThisProcess(t *testing.T) {
 		go func() {
 			// Each turn alone is longer than the wait for another process.
 			errs <- WithLock(path, func() error {
-				time.Sleep(3 * lockWait)
+				time.Sleep(lockWait * 3 / 2)
 				return nil
 			})
 		}()
