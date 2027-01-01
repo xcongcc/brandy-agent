@@ -27,7 +27,7 @@ flowchart LR
 | `internal/agent` | pi 进程、RPC 命令、事件、增量合并 |
 | `internal/app` | 项目、设置、会话服务、菜单事件 |
 | `internal/auth` | `pi auth login` 的终端：macOS 和 Linux 用 pty，Windows 用 ConPTY；Windows 10 1809 之前不可用（`auth.Supported`） |
-| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批、伙伴提示词、自动生成的会话标题、删除消息、精简上下文和压缩阈值 |
+| `internal/bridge` | 内置 pi 扩展，提供会话树、计划模式、审批、伙伴提示词、自动生成的会话标题、删除消息和精简上下文 |
 | `internal/sessions` | 会话 JSONL 读取、摘要、搜索 |
 | `internal/files` | 文件列表、搜索、只读预览；只在受信仓库中使用 git |
 | `internal/gitx` | Git 状态、diff、还原、按代码块暂存、提交、工作树；唯一启动 git 的位置 |
@@ -73,7 +73,7 @@ mygo 提供系统 WebView、窗口、菜单、通知和 IPC。Go 服务用 `mygo
 
 - 新会话：`--session-id <id>`，可选 `--name`、`--approve`、`-e <bridge>`。
 - 恢复会话：`--session <path>`。
-- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、伙伴相关变量（`BRANDY_AGENT_COMPANION_ID`、`BRANDY_AGENT_COMPANION_SESSION_ID`、`BRANDY_AGENT_COMPANIONS_INDEX`、`BRANDY_AGENT_PROJECT_AGENTS` 和 `BRANDY_AGENT_PROJECT_AGENT_HASHES`，见[伙伴](#伙伴)）、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理）、`BRANDY_AGENT_COMPACT_AT`（启动时「上下文压缩时机」设置的值，占上下文窗口的 50 到 95%；`0` 或其他取值表示交给 pi 自己的上限，见[压缩阈值](features.zh.md#压缩阈值)）、`BRANDY_AGENT_GRANTS_FILE` 和 `BRANDY_AGENT_GRANTS_WORKSPACE`（brandy 的 `approvals.json` 和项目的信任键，项目未被明确信任时两者都为空；见[审批和计划模式](#审批和计划模式)），以及下文所述的档案路径。
+- 环境变量：`BRANDY_AGENT=1`、`BRANDY_AGENT_SESSION_ID`、`BRANDY_AGENT_GUARD`（`on` 或 `off`：内置审批开关）、`BRANDY_AGENT_PERMISSION_MODE`（`smart`、`auto` 或 `allow`：会话保存自己的模式之前使用的模式，即启动时设置中的默认值，新会话可由 `StartRequest.PermissionMode` 指定）、`BRANDY_AGENT_WORKSPACE`、伙伴相关变量（`BRANDY_AGENT_COMPANION_ID`、`BRANDY_AGENT_COMPANION_SESSION_ID`、`BRANDY_AGENT_COMPANIONS_INDEX`、`BRANDY_AGENT_PROJECT_AGENTS` 和 `BRANDY_AGENT_PROJECT_AGENT_HASHES`，见[伙伴](#伙伴)）、`BRANDY_AGENT_AUTO_TITLE`（`on` 或 `off`：启动时「自动生成会话标题」设置的值，其他取值按关闭处理）、`BRANDY_AGENT_GRANTS_FILE` 和 `BRANDY_AGENT_GRANTS_WORKSPACE`（brandy 的 `approvals.json` 和项目的信任键，项目未被明确信任时两者都为空；见[审批和计划模式](#审批和计划模式)），以及下文所述的档案路径。
 
 `Agent manager` 用 map 保存会话 id 到进程。会话关闭时，Go 侧关闭 stdin，等待 3 秒，再杀进程。
 
@@ -218,6 +218,7 @@ pi 的文本和工具调用参数按 token 发送。直接转发会造成大量 
 | `use-app-panels.ts`、`PanelShells.tsx` | 侧边栏和更改面板的布局（`lib/panel-layout.ts`，按 `lib/panel-widths.ts` 中保存的宽度）、遮罩、错误边界、调整宽度的手柄（`components/PanelResizer.tsx`），以及关闭时焦点去向。 |
 | `use-session-actions.ts` | 会话编排：选择项目，新建、打开对话并发送消息，以及对当前对话的各项操作（每项都报告结果）；运行结束通知；把会话文件移到废纸篓。 |
 | `use-app-dialogs.ts`、`AppDialogs.tsx` | 哪个对话框打开、它持有什么（压缩或精简对话框所属的对话、待删除目标、计划审阅草稿），以及这些对话框本身。 |
+| `models-changed.ts` | 改变了 pi 模型列表的操作（保存或删除提供商、登录完成）之后要做的事：已打开的会话重新读取模型，并重新写入已保存的[压缩阈值](features.zh.md#压缩阈值)。 |
 | `commands.ts`、`use-command-wiring.ts` | 命令表（ADR-041）及其与原生菜单事件、窗口按键（含 Esc）和命令面板行的连接；查找和回复跳转信号。 |
 | `ChatArea.tsx` | 顶栏下方的一栏：横幅、会话记录或起始页、扩展状态、排队消息、交互坞和输入框。 |
 

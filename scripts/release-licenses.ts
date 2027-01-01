@@ -61,7 +61,7 @@ export function frontendNotice(dependency: Dependency): string {
 const css = [
   ["tailwindcss", "4.3.5", "LICENSE"],
   ["shadcn", "4.24.1", "LICENSE.md"],
-  ["tw-animate-css", "1.4.0", "LICENSE"],
+  ["tw-animate-css", "1.5.0", "LICENSE"],
 ] as const;
 
 const reviewedGoModules = new Set([
@@ -145,6 +145,20 @@ if (import.meta.main) {
       "4.6.0",
       "Embedded Oniguruma WebAssembly",
       "vscode-oniguruma.txt",
+    ],
+    // @streamdown/math 1.1.0 inlines these three packages and no longer depends on them, so the
+    // bundle's license list omits them. Another version needs a new look at what it inlines.
+    [
+      "@streamdown/math",
+      "1.1.0",
+      "rehype-katex and remark-math, inlined in @streamdown/math (MIT)",
+      "remark-math-MIT.txt",
+    ],
+    [
+      "@streamdown/math",
+      "1.1.0",
+      "micromark-extension-math, inlined in @streamdown/math (MIT)",
+      "micromark-extension-math-MIT.txt",
     ],
   ]) {
     if (!modules.some((dep) => dep.name === name && dep.version === version)) {

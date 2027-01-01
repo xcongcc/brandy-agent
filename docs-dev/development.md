@@ -136,7 +136,7 @@ bun install --minimum-release-age=604800 --ignore-scripts
 
 To add a tested version by hand, change the pin and regenerate the lockfile the same way. Bun skips the lifecycle scripts of pi's dependencies; pi does not need them.
 
-`overrides.katex` in `package.json` is `$katex`, so it follows the direct `katex` dependency and the lockfile keeps one KaTeX version.
+`overrides.katex` in `package.json` is `$katex`, so it follows the direct `katex` dependency and the lockfile keeps one KaTeX version. `overrides.parse5` is `^8.1.1` because `unhead` 2, which Rspress uses for the documentation site, asks for parse5 7, and no parse5 7 release fixes GHSA-wp8c-jm64-5g84. Remove it when Rspress depends on an `unhead` that no longer needs parse5 7.
 
 ### Security scan
 

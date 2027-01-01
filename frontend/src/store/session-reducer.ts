@@ -1,7 +1,7 @@
 import type { ContextBreakdown, Cursor, Entry, Model } from "../mygo";
 import { DELETE_ENTRY } from "../lib/deleted-messages";
 import { APPROVAL_ENTRY } from "../lib/approval";
-import { COMPACTION_ABORTED, COMPACTION_STATUS } from "../lib/compaction-notices";
+import { COMPACTION_ABORTED } from "../lib/compaction-notices";
 import { SLIM_ENTRY } from "../lib/context-slim";
 import { REVIEW_RESULT_ENTRY } from "../lib/review";
 import type { PermissionPolicy } from "../lib/types";
@@ -93,9 +93,8 @@ export type ChatSession = {
   compacting: boolean;
   /**
    * Why pi is compacting: pi's compaction_start reason ("manual",
-   * "threshold", or "overflow"; another value is shown as is). A compaction
-   * the bridge started at brandy's threshold is "threshold" although pi
-   * says "manual" (ADR-038).
+   * "threshold", or "overflow"; another value is shown as is). pi itself
+   * compacts at brandy's threshold and reports "threshold" (ADR-046).
    */
   compactionReason?: string;
   /**
@@ -458,10 +457,7 @@ export function reduceEvent(cur: ChatSession, event: PiEvent): ChatSession {
       return {
         ...cur,
         compacting: true,
-        compactionReason:
-          event.reason === "manual" && cur.statuses[COMPACTION_STATUS]
-            ? "threshold"
-            : event.reason || undefined,
+        compactionReason: event.reason || undefined,
         compactionBlocksPrompt: event.reason === "manual" || undefined,
         // pi recognised the failed reply as a context overflow and recovers
         // from it; the compaction row says so while it runs.

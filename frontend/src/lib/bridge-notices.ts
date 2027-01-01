@@ -2,7 +2,7 @@ import { t, type MessageKey } from "./i18n";
 
 /**
  * Notices the bundled bridge sends in English (`companionNotice`, the plan
- * command, `thresholdFailedNotice`, `DELETE_NOTICES`, `SLIM_NOTICES`,
+ * command, `DELETE_NOTICES`, `SLIM_NOTICES`,
  * `GRANTS_DAMAGED`, and `REVIEW_NOTICES` in internal/bridge/bridge.ts),
  * matched exactly
  * and shown in the interface language. Any other notice text is shown as is.
@@ -12,10 +12,6 @@ const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/
 const NOTICES: [RegExp, MessageKey][] = [
   [/^The plan changed\. Review the latest plan\.$/, "The plan changed. Review the latest plan."],
   [/^Reopen this chat to apply companion (.+)$/s, "Reopen this chat to apply companion {name}"],
-  [
-    /^Compaction at the threshold could not start: (.+)$/s,
-    "Compaction at the threshold could not start: {name}",
-  ],
   [
     /^Companion (.+) changed; it applies again after the project's trust review$/s,
     "Companion {name} changed; it applies again after the project's trust review",

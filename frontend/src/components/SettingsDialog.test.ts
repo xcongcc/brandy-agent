@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { COMPACT_AT_STORED, useCompactAtWrites } from "../lib/compact-at";
 import { setLocale, t } from "../lib/i18n";
 import { setPlatform } from "../lib/platform";
 import { pressWithMouse } from "../lib/test-press";
@@ -13,6 +14,9 @@ const mocks = vi.hoisted(() => ({
     runtimeDiagnostics: vi.fn<() => Promise<unknown>>(),
     approvalGrants: vi.fn(async () => ({ grants: [] })),
     setPreferences: vi.fn<(patch: unknown) => Promise<void>>(async () => {}),
+    piConfigSetCompactAt: vi.fn<(percent: number) => Promise<{ applied: number; kept: string[] }>>(
+      async () => ({ applied: 2, kept: ["lab/own"] }),
+    ),
     setPiPath: vi.fn<(path: string) => Promise<PiStatus>>(),
   },
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
@@ -153,6 +157,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   mocks.api.setPreferences.mockReset();
   mocks.api.setPiPath.mockReset();
+  mocks.api.piConfigSetCompactAt.mockClear();
+  useCompactAtWrites.setState({ writing: 0, kept: [] });
   mocks.toast.error.mockReset();
   mocks.toast.success.mockReset();
   mocks.api.runtimeDiagnostics.mockReset();
@@ -322,10 +328,17 @@ describe("compaction threshold setting", () => {
     return [...document.body.querySelectorAll<HTMLElement>("[role=option]")];
   };
 
-  it("offers pi's own limit and 50 to 90 percent, and sends only compactAt", async () => {
-    render(discovered);
+  it("offers pi's own limit and 50 to 90 percent, and writes the choice to pi", async () => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    mocks.api.piConfigSetCompactAt.mockImplementationOnce(async (percent) => {
+      boot.settings.compactAt = percent;
+      boot.settings.compactOverrides = { "lab/a": 40_000, "lab/b": 40_000 };
+      return { applied: 2, kept: ["lab/own"] };
+    });
+    render(boot);
     await click(button("Sessions"));
     expect(trigger().textContent).toContain("Only when nearly full");
+    expect(document.body.querySelector("[role=status]")).toBeNull();
     const shown = await options();
     expect(shown.map((el) => el.textContent?.trim())).toEqual([
       "Only when nearly full",
@@ -341,7 +354,64 @@ describe("compaction threshold setting", () => {
     await act(async () => {
       await new Promise((resolve) => setImmediate(resolve));
     });
-    expect(mocks.api.setPreferences.mock.calls).toEqual([[{ compactAt: 80 }]]);
+    expect(mocks.api.piConfigSetCompactAt.mock.calls).toEqual([[80]]);
+    expect(mocks.api.setPreferences).not.toHaveBeenCalled();
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe(
+      "Applied to 2 models. Your own setting is kept for lab/own.",
+    );
+  });
+
+  it("shows the saved count when Settings opens again", async () => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.compactAt = 70;
+    boot.settings.compactOverrides = { "lab/a": 60_000, "lab/b": 60_000, "lab/c": 300_000 };
+    render(boot);
+    await click(button("Sessions"));
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe("Applied to 3 models.");
+    expect(mocks.api.piConfigSetCompactAt).not.toHaveBeenCalled();
+  });
+
+  it("says a stored threshold reached no model, and applies it again", async () => {
+    // A threshold stored without overrides: pi's settings hold nothing for it.
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.compactAt = 70;
+    mocks.api.piConfigSetCompactAt.mockImplementationOnce(async () => {
+      boot.settings.compactOverrides = { "lab/a": 60_000 };
+      return { applied: 1, kept: ["a/1", "a/2", "a/3", "a/4", "a/5"] };
+    });
+    render(boot);
+    await click(button("Sessions"));
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe("Applied to 0 models.");
+    await click(button("Apply again"));
+    await act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    // Go reads the stored percent itself.
+    expect(mocks.api.piConfigSetCompactAt.mock.calls).toEqual([[COMPACT_AT_STORED]]);
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(mocks.toast.success.mock.calls).toEqual([["Compaction threshold applied"]]);
+    // The list of kept models is cut after three names.
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe(
+      "Applied to 1 model. Your own setting is kept for a/1, a/2, a/3 and 2 more.",
+    );
+  });
+
+  it("waits for a write that a changed model list started", async () => {
+    const boot = bootWith({ found: true, compatible: true, path: "/usr/local/bin/pi" });
+    boot.settings.compactAt = 70;
+    render(boot);
+    await click(button("Sessions"));
+    expect(button("Apply again").disabled).toBe(false);
+    act(() => useCompactAtWrites.setState({ writing: 1 }));
+    expect(button("Apply again").disabled).toBe(true);
+    const select = trigger();
+    expect(select.hasAttribute("disabled") || select.hasAttribute("data-disabled")).toBe(true);
+    // Its result replaces the models the last change named.
+    act(() => useCompactAtWrites.setState({ writing: 0, kept: ["lab/own"] }));
+    expect(button("Apply again").disabled).toBe(false);
+    expect(document.body.querySelector("[role=status]")?.textContent).toBe(
+      "Applied to 0 models. Your own setting is kept for lab/own.",
+    );
   });
 
   it("keeps a saved value that is not in the list", async () => {

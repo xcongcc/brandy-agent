@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API, SymbolFlags, type Project } from "typescript/unstable/sync";
-import type { Node, SourceFile } from "typescript/unstable/ast";
+import { API, SymbolFlags, type Project } from "typescript/sync";
+import type { Node, SourceFile } from "typescript/ast";
 import {
   isCallExpression,
   isIdentifier,
@@ -12,7 +12,7 @@ import {
   isJsxSpreadAttribute,
   isPropertyAccessExpression,
   isStringLiteral,
-} from "typescript/unstable/ast/is";
+} from "typescript/ast/is";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { frontendSources } from "../../lib/source-files";
@@ -34,7 +34,7 @@ let files: Array<{ path: string; sf: SourceFile }> = [];
 beforeAll(() => {
   api = new API({ cwd: dirname(src) });
   project = api
-    .updateSnapshot({ openProjects: [join(dirname(src), "tsconfig.json")] })
+    .createSnapshot({ openProjects: [join(dirname(src), "tsconfig.json")] })
     .getProjects()[0]!;
   files = Object.keys(frontendSources())
     .filter((path) => path.endsWith(".tsx"))

@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { crashCheck } from "../lib/crash-switch";
 import { platformName } from "../lib/format";
 import { t } from "../lib/i18n";
+import { COMPACT_AT_STORED, writeCompactAt } from "../lib/compact-at";
 import { toast } from "../lib/toast";
 import type { Bootstrap, Diagnostics, Palette, Theme } from "../lib/types";
 import { useSaveAction } from "../lib/use-save-action";
@@ -157,6 +158,18 @@ export function SettingsDialog({
       onReload();
     });
 
+  const saveCompactAt = (percent: number) =>
+    run(async () => {
+      await writeCompactAt(percent);
+      onReload();
+    });
+  const applyCompactAgain = () =>
+    run(async () => {
+      await writeCompactAt(COMPACT_AT_STORED);
+      onReload();
+      toast.success(t("Compaction threshold applied"));
+    });
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -198,7 +211,13 @@ export function SettingsDialog({
                     <NotificationsSection boot={boot} busy={busy} savePref={savePref} />
                   ) : null}
                   {section === "sessions" ? (
-                    <SessionsSection boot={boot} busy={busy} savePref={savePref} />
+                    <SessionsSection
+                      boot={boot}
+                      busy={busy}
+                      savePref={savePref}
+                      saveCompactAt={saveCompactAt}
+                      applyCompactAgain={applyCompactAgain}
+                    />
                   ) : null}
                   {section === "voice" ? (
                     <VoiceSettings saved={boot.settings.speech} onSaved={onReload} />

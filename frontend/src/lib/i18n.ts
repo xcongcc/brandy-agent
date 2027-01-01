@@ -318,8 +318,17 @@ export const zh = {
   "Generate session titles": "自动生成会话标题",
   "Compact the context at": "上下文压缩时机",
   "Only when nearly full": "仅在快满时",
-  "After a reply, when the context uses this share of the model's context window, pi summarizes older messages. Each compaction is a model request. pi still compacts on its own when the context is nearly full, and turning off Auto-compact in the model picker turns off both.":
-    "回复结束后，如果上下文占用达到模型上下文窗口的这一比例，pi 会总结较早的消息。每次压缩都会发起一次模型请求。上下文快满时 pi 仍会自行压缩；在模型选择器中关闭「自动压缩」会同时关闭两者。",
+  "pi summarizes older messages when the context uses this share of the model's context window, also in the middle of a long run. brandy writes it to pi's settings for each model pi lists, and again after you sign in or save or remove a provider here; for a model that appears another way, choose Apply again. A model whose window is too small for this share keeps pi's own limit. Each compaction is a model request, and turning off Auto-compact in the model picker turns it off.":
+    "上下文占用达到模型上下文窗口的这一比例时，pi 会总结较早的消息，长时间运行的中途也会。brandy 会把它写进 pi 设置，应用到 pi 列出的每个模型；在这里登录、保存或删除提供商之后会再写一次，以其他方式新增的模型请点「重新应用」。窗口太小、用不了这一比例的模型仍按 pi 自己的上限压缩。每次压缩都会发起一次模型请求；在模型选择器中关闭「自动压缩」会将其关闭。",
+  "Applied to {count} models.": "已应用到 {count} 个模型。",
+  "Applied to 1 model.": "已应用到 1 个模型。",
+  "Apply again": "重新应用",
+  "Compaction threshold applied": "压缩阈值已重新应用",
+  "Your own setting is kept for {name}.": "{name} 保留了你自己的设置。",
+  "Your own setting is kept for {name} and {count} more.":
+    "{name} 和另外 {count} 个模型保留了你自己的设置。",
+  "The compaction threshold was not updated for the current models: {error}":
+    "压缩阈值未能按当前的模型更新：{error}",
   "After the first reply, the session's model writes a short title. This sends the first message and reply to your provider again, and that usage is not shown in the session's usage.":
     "第一次回复后，由会话所用的模型写一个简短标题。第一条消息和回复会再发给你的模型提供方一次，这部分用量不计入会话的用量显示。",
   "Notifications are working.": "通知工作正常。",
@@ -581,7 +590,6 @@ export const zh = {
   "The message is waiting to send. Press Esc to change it, then attach.":
     "消息正在等待发送。按 Esc 取回修改后再添加附件。",
   "Cancel sending": "取消发送",
-  "Compaction at the threshold could not start: {name}": "无法开始按阈值压缩：{name}",
   "Cancel sending; keep the message": "取消发送，保留消息",
   "Connect a provider to start": "连接提供商以开始",
   "Starting brandy…": "正在启动 brandy…",

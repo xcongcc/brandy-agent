@@ -78,6 +78,24 @@ export function mockLanguage(): Locale {
     : mockSystemLanguage();
 }
 
+/** The browser preview stores the threshold; it applies to its three mock models. */
+export function mockSetCompactAt(requested: number): { applied: number; kept: string[] } {
+  // -1 writes the stored threshold again (COMPACT_AT_STORED).
+  const percent = requested === -1 ? settings.compactAt : requested;
+  settings.compactAt = percent;
+  if (percent === 0) {
+    delete settings.compactOverrides;
+    return { applied: 0, kept: [] };
+  }
+  const reserve = 2000 * (100 - percent);
+  settings.compactOverrides = {
+    "mock/model-a": reserve,
+    "mock/model-b": reserve,
+    "mock/model-c": reserve,
+  };
+  return { applied: 3, kept: [] };
+}
+
 /** Applies a Preferences patch so the browser preview reflects its own UI. */
 export function setMockPreferences(p: Preferences): void {
   if (p.language === "system" || p.language === "en" || p.language === "zh") {
@@ -86,7 +104,6 @@ export function setMockPreferences(p: Preferences): void {
   if (typeof p.showWidgets === "boolean") settings.showWidgets = p.showWidgets;
   if (typeof p.notifications === "boolean") settings.notifications = p.notifications;
   if (typeof p.autoTitle === "boolean") settings.autoTitle = p.autoTitle;
-  if (typeof p.compactAt === "number") settings.compactAt = p.compactAt;
   if (p.palette) settings.palette = p.palette;
   if (typeof p.codeFontSize === "number") settings.codeFontSize = p.codeFontSize;
   if (typeof p.uiFontSize === "number") settings.uiFontSize = p.uiFontSize;

@@ -346,14 +346,11 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 	// Without a settings store no title is generated; the bridge treats
 	// anything but "on" as off.
 	autoTitle := "off"
-	// 0 leaves compaction to pi's own limit (ADR-038).
-	compactAt := 0
 	if m.settings != nil {
 		snap := m.settings.Snapshot()
 		if snap.AutoTitle {
 			autoTitle = "on"
 		}
-		compactAt = snap.CompactAt
 	}
 	// Like --approve, fixed for the process: a trust change applies to
 	// sessions started afterwards.
@@ -374,7 +371,6 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 		"BRANDY_AGENT_COMPANION_ID="+req.CompanionID,
 		"BRANDY_AGENT_COMPANION_SESSION_ID="+companionSessionID,
 		"BRANDY_AGENT_AUTO_TITLE="+autoTitle,
-		"BRANDY_AGENT_COMPACT_AT="+strconv.Itoa(compactAt),
 		// Always set, so a value in the user's environment never applies
 		// grants to an untrusted project.
 		"BRANDY_AGENT_GRANTS_FILE="+grantsFile,

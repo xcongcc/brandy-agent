@@ -172,6 +172,9 @@ test("shows an overflow recovery, its failure, and compacting from the banner", 
   // The mock follows pi: the failed reply leaves the context, pi compacts and
   // retries once, and the retry overflows again.
   await page.keyboard.press("Control+K");
+  await expect(
+    page.getByRole("combobox", { name: "Search commands, sessions, and settings…" }),
+  ).toBeFocused();
   await page.keyboard.type("Preview context overflow");
   await page.keyboard.press("Enter");
   await expect(main.getByText("Compacting context", { exact: true })).toBeVisible();
@@ -1290,8 +1293,13 @@ test("moves between replies by keyboard and from the palette", async ({ page }) 
   await expect(announcer).toHaveText("No later replies");
 
   // From the message list, focus moves to the reply, by key and from the palette.
+  // Keys typed before the palette's input has focus go to the surface below it,
+  // where a space presses the focused button (Close, in Settings).
   const runRow = async (label: string) => {
     await page.keyboard.press("Control+K");
+    await expect(
+      page.getByRole("combobox", { name: "Search commands, sessions, and settings…" }),
+    ).toBeFocused();
     await page.keyboard.type(label);
     await page.keyboard.press("Enter");
   };
@@ -1583,4 +1591,28 @@ test("lists and removes always allowed commands in Settings → Approvals", asyn
   await expect(grants.getByText("No commands are always allowed.")).toBeVisible();
   // The emptied list keeps focus instead of dropping it to body.
   await expect(grants).toBeFocused();
+});
+
+test("writes the compaction threshold to pi and says how many models it applies to", async ({
+  page,
+}) => {
+  await page.goto(start);
+  await expect(composer(page)).toBeVisible();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Sessions", exact: true }).click();
+  const select = dialog.getByRole("combobox", { name: "Compact the context at" });
+  await expect(select).toHaveText("Only when nearly full");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
+  await select.click();
+  await page.getByRole("option", { name: "80%", exact: true }).click();
+  await expect(select).toHaveText("80%");
+  await expect(dialog.getByRole("status")).toHaveText("Applied to 3 models.");
+  if (process.env.BRANDY_AGENT_SMOKE_SHOT) {
+    await dialog.screenshot({ path: process.env.BRANDY_AGENT_SMOKE_SHOT });
+  }
+  await select.click();
+  await page.getByRole("option", { name: "Only when nearly full", exact: true }).click();
+  await expect(select).toHaveText("Only when nearly full");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
 });
