@@ -73,7 +73,10 @@ import {
   GAPS,
   HARMLESS,
   MACHINE_COMMANDS,
+  GROUP_COMMANDS,
   PACKAGE_AFTER_DASHES,
+  POWERSHELL_PACKAGE_SILENT,
+  UNDECODED_COMMANDS,
   PACKAGE_SILENT,
   POWERSHELL_COMMANDS,
   QUOTED_COMMANDS,
@@ -2129,6 +2132,34 @@ describe("approval policy", () => {
     }
   });
 
+  it("loses no ask after a group, an undecoded quote, or a line break (#334)", () => {
+    const windows = createPolicy({ ...WINDOWS_OPTIONS });
+    for (const [command, codes] of GROUP_COMMANDS) {
+      expect(windows.classify("powershell", { command }).risks, command).toEqual(codes);
+    }
+    for (const [command, codes] of UNDECODED_COMMANDS) {
+      expect([...posix.classify("bash", { command }).risks].sort(), command).toEqual(codes);
+    }
+    expect(windows.classify("powershell", { command: "& (a) gsudo ls" }).floor).toEqual([
+      "privilege",
+    ]);
+    expect(posix.planBlocks("bash", "$'/usr\\x2fbin/tee' f")).toBe(true);
+  });
+
+  it("keeps tests, case heads, and foreach heads silent and out of plan blocks (#334)", () => {
+    const windows = createPolicy({ ...WINDOWS_OPTIONS });
+    for (const command of POWERSHELL_PACKAGE_SILENT) {
+      expect(windows.classify("powershell", { command }), command).toEqual({
+        risks: [],
+        floor: [],
+      });
+      expect(windows.planBlocks("powershell", command), command).toBe(false);
+    }
+    for (const command of ['case "$1" in a) ls;; esac', "[ -f a ] && cat a"]) {
+      expect(posix.planBlocks("bash", command), command).toBe(false);
+    }
+  });
+
   it("reads PowerShell package commands from parsed words on Windows (#334)", async () => {
     const windows = createPolicy({ ...WINDOWS_OPTIONS });
     for (const [command, risks] of POWERSHELL_COMMANDS) {
@@ -2163,6 +2194,10 @@ describe("approval policy", () => {
       `$x -${"r".repeat(20_000)}!`,
       `npm i -${"g".repeat(20_000)}!`,
       `Start-Process ${"(a) ".repeat(2_000)}'i -g x'`,
+      `env -Q ${"start a ".repeat(1_000)}`,
+      "env -Q start ".repeat(60),
+      "env -Q pwsh -c ".repeat(24),
+      `env -Q ${"pwsh -c a ".repeat(1_000)}`,
     ]) {
       for (const tool of ["bash", "powershell"]) {
         const start = performance.now();

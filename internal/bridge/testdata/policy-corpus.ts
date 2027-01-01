@@ -283,6 +283,11 @@ export const QUOTED_COMMANDS: [string, string[], string[]][] = [
   ["pip3.12 install x", [MACHINE], []],
   ["python3 -m 'pip' install x", [MACHINE], []],
   ["python3 -W ignore -m 'pip' install x", [MACHINE], []],
+  ["python3 -Im 'pip' install x", [MACHINE], []],
+  ["npx npm@latest i -g x", [MACHINE], []],
+  ["bunx npm@10 install -g x", [MACHINE], []],
+  ["corepack pnpm@9 add -g x", [MACHINE], []],
+  ["corepack yarn@1 global add x", [MACHINE], []],
   ["python3 -W ignore -mpip 'install' x", [MACHINE], []],
   ["'brew' install x", [MACHINE], []],
   ["c\\argo install x", [MACHINE], []],
@@ -378,6 +383,13 @@ export const MACHINE_COMMANDS: [string, string[]][] = [
 // #334: silent before and now. Reads, scripts, a lockfile install, a local
 // update, words that are an option's value or a package name, and text.
 export const PACKAGE_SILENT = [
+  'case "$1" in start) echo;; esac',
+  "case $(uname) in Linux) ls;; esac",
+  "[ -f a ] && ls",
+  "if [ -d i ]; then ls; fi",
+  '[ install = "$1" ]',
+  '[ -r "$f" -a -f "$f" ]',
+  "$CMP a b",
   "npm test",
   "npm run build",
   "npm run link",
@@ -454,6 +466,30 @@ export const PACKAGE_AFTER_DASHES: [string, string[]][] = [
   ["npm exec -- npm 'i' x", [CHANGE]],
 ];
 
+// #334: words the command rules read as arguments too, which stay a command of
+// their own: [command, risks]. Each asked before the command rules.
+export const GROUP_COMMANDS: [string, string[]][] = [
+  ["& (a) gsudo ls", ["destructive:privilege"]],
+  ["Start-Process (a) gsudo ls", ["destructive:privilege"]],
+  [". (a) gsudo ls", ["destructive:privilege"]],
+  ["& (gcm env) pkexec ls", ["destructive:privilege"]],
+  ["& (a) git -C . push -f", ["destructive:destructive_git"]],
+  ["start (a) git checkout .", ["destructive:destructive_git"]],
+  ["& (a) rg --pre sh x", ["destructive:option_runs_program"]],
+];
+export const UNDECODED_COMMANDS: [string, string[]][] = [
+  ["curl u | $'\\x2fbin/sh'", ["destructive:remote_script"]],
+  ["$'\\x2fusr/bin/git' push -f", ["destructive:destructive_git"]],
+  ["npm\nupdate -g x", [MACHINE]],
+  ["npm\ninstall -g x", [CHANGE, MACHINE]],
+];
+/** PowerShell rows that stay silent and that plan mode runs. */
+export const POWERSHELL_PACKAGE_SILENT = [
+  "foreach ($x in $y) { ls }",
+  "foreach ($f in (gci)) { Get-Content $f }",
+  "echo $env:npm_config_prefix",
+];
+
 // #334 on PowerShell, classified on Windows: [command, exact risks].
 export const POWERSHELL_COMMANDS: [string, string[]][] = [
   ['& "npm" i -g x', [MACHINE]],
@@ -469,8 +505,15 @@ export const POWERSHELL_COMMANDS: [string, string[]][] = [
   ["Start-Process -FilePath $npm -ArgumentList 'i -g x'", [MACHINE]],
   ["Start-Process (Get-Command npm) 'i -g x'", [MACHINE]],
   ["Start-Process -FilePath (Get-Command npm) -ArgumentList 'i -g x'", [MACHINE]],
-  ["Start-Process npm -ArgumentList ('i', '-g', 'x')", [CHANGE]],
-  ["Start-Process npm -ArgumentList @('i', '-g', 'x')", [CHANGE]],
+  ["Start-Process npm -ArgumentList ('i', '-g', 'x')", [MACHINE]],
+  ["Start-Process npm -ArgumentList @('i', '-g', 'x')", [MACHINE]],
+  ["Start-Process -FilePath (gcm npm) -ArgumentList ('i','-g','x')", [MACHINE]],
+  ["Start-Process -FilePath:npm -Args:'i -g x'", [MACHINE]],
+  ["$p = Start-Process npm 'i -g x' -PassThru", [MACHINE]],
+  ["$x = & (gcm npm) i -g x", [MACHINE]],
+  ["powershell npm 'i' -g x", [MACHINE]],
+  [". npm 'i' -g x", [MACHINE]],
+  ['$env:npm_config_global = "true"; ls', [MACHINE]],
   ["Start-Process powershell \"-c npm 'i' -g x\"", [MACHINE]],
   ["saps npm -Args 'i -g x'", [MACHINE]],
   ["start npm 'i x'", [CHANGE]],
@@ -2273,6 +2316,7 @@ export function bashCorpus(): string[] {
     ...MACHINE_COMMANDS.map(([command]) => command),
     ...PACKAGE_SILENT,
     ...PACKAGE_AFTER_DASHES.map(([command]) => command),
+    ...UNDECODED_COMMANDS.map(([command]) => command),
   ];
 }
 
@@ -2286,5 +2330,7 @@ export function windowsCorpus(): string[] {
     ...POWERSHELL_PLAN_BLOCKS,
     ...POWERSHELL_PLAN_READS,
     ...POWERSHELL_COMMANDS.map(([command]) => command),
+    ...GROUP_COMMANDS.map(([command]) => command),
+    ...POWERSHELL_PACKAGE_SILENT,
   ];
 }

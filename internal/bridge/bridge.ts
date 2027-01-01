@@ -737,22 +737,28 @@ const GLOBAL_VERB = new RegExp(
  * a line break, `npm`, `pnpm`, or `bun` followed by an installing subcommand
  * and a global option, in either order. Each stretch is read from its first
  * program name, which sees every later word, so the scan is linear in the
- * input. The span runs from the program name to the end of the option.
+ * input. A name at the end of a line reads the next line, as the pattern it
+ * replaces did. The span runs from the program name to the end of the option.
  */
 function globalInstallSpans(text: string): [number, number][] {
   const spans: [number, number][] = [];
+  // The space or line break after the name stays in `rest` for the lookbehinds.
+  const read = (name: number, at: number, end: number) => {
+    const rest = text.slice(at, end);
+    const option = GLOBAL_VERB.test(rest) ? GLOBAL_OPTION.exec(rest) : null;
+    if (option) spans.push([name, at + option.index + option[0].length]);
+  };
   let from = 0;
+  /** The name that ended the line before, or -1. */
+  let above = -1;
   for (let i = 0; i <= text.length; i++) {
     if (i < text.length && !";&|\n".includes(text[i])) continue;
     const part = text.slice(from, i);
+    if (above >= 0) read(above, from - 1, i);
     const head = /\b(?:npm|pnpm|bun)\s/.exec(part);
-    if (head) {
-      // The space after the name stays in `rest` for the lookbehinds.
-      const at = head.index + head[0].length - 1;
-      const rest = part.slice(at);
-      const option = GLOBAL_VERB.test(rest) ? GLOBAL_OPTION.exec(rest) : null;
-      if (option) spans.push([from + head.index, from + at + option.index + option[0].length]);
-    }
+    if (head) read(from + head.index, from + head.index + head[0].length - 1, i);
+    const last = text[i] === "\n" ? /\b(?:npm|pnpm|bun)$/.exec(part) : null;
+    above = last ? from + last.index : -1;
     from = i + 1;
   }
   return spans;
@@ -1072,6 +1078,8 @@ type Word = {
   quoted: boolean;
   /** Contains a `$` expansion or a substitution. */
   expand: boolean;
+  /** Holds a `$'…'` with a backslash, which is not decoded: the value is unknown. */
+  undecoded?: boolean;
   /** Commands of the word's substitutions: `cmds[subFrom..subTo)`. */
   subFrom: number;
   subTo: number;
@@ -1136,6 +1144,15 @@ type Analysis = {
    * and assignments, and PowerShell text words; Default and Auto never see it.
    */
   plan: boolean;
+  /**
+   * PowerShell commands whose words go on after a group (`& (gcm npm) i -g x`,
+   * `Start-Process (gcm npm) 'i -g x'`), with each group as one word. `cmds`
+   * holds the words after the group as a command of their own; only
+   * `commandRisks` reads these.
+   */
+  grouped: Cmd[];
+  /** Joined texts already re-read (`rereadOnce`), with the depth of that read. */
+  joined: Map<string, number>;
 };
 
 /** Nesting cap for `(…)` and substitutions. */
@@ -2248,7 +2265,14 @@ type ParseState = {
  * ones. `plan` gives the plan-mode parse (`Analysis.plan`).
  */
 function analyzeShell(command: string, dialect: Dialect, windows = false, plan = false): Analysis {
-  const a: Analysis = { cmds: [], windows, complete: true, plan };
+  const a: Analysis = {
+    cmds: [],
+    windows,
+    complete: true,
+    plan,
+    grouped: [],
+    joined: new Map(),
+  };
   let src = command;
   if (dialect === "posix" && /\\\r?\n/.test(src)) {
     // Offsets no longer map to the raw text, so nothing is suppressed.
@@ -2318,7 +2342,30 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
   // The plan-mode parse reads PowerShell `{…}` and `(…)` as argument words
   // and starts the command after an assignment (`$null = New-Item d`).
   const psPlan = ps && s.a.plan;
+  /** The words before and with the last group of a `grouped` command. */
+  let head: Word[] | null = null;
   const finish = (pipe: boolean) => {
+    if (head) {
+      const args = [...head, ...words.filter((word) => !word.redirect)];
+      head = null;
+      const names = namesOf(dialect, s.a.windows);
+      const cmd: Cmd = {
+        dialect,
+        names,
+        words: args,
+        args,
+        walk: walk(args, dialect, names, []),
+        stage: 0,
+        last: true,
+        redirected: false,
+        writes: false,
+        fileWrites: false,
+        top: false,
+        term: false,
+      };
+      s.a.grouped.push(cmd);
+      rereadOnce(s, cmd);
+    }
     if (words.length) {
       const args = words.filter((word) => !word.redirect);
       const splits: string[] = [];
@@ -2419,28 +2466,15 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
         s.i = src.indexOf(")", s.i) + 1;
         separate(false);
       } else {
-        // `& (…) i -g x` and `. (…) …` run what the group returns: the words
-        // after it are the arguments of a command whose name is unknown.
-        const call =
-          ps &&
-          words.length === 1 &&
-          !words[0].quoted &&
-          (words[0].text === "&" || words[0].text === ".");
-        // `Start-Process (…) 'i -g x'` too: its words go on after the group,
-        // which is one word the parser cannot read (the first group only).
-        const starts =
-          ps &&
-          words.some((word) => PS_STARTERS.has(word.text.toLowerCase())) &&
-          !words.some((word) => word.text === "$group");
-        const before = starts ? [...words] : [];
-        // `@(…)` is the same group as an array.
-        if (before[before.length - 1]?.text === "@") before.pop();
+        const open = ps ? groupHead(head, words) : null;
+        head = null;
         const start = s.i;
         separate(false);
         s.i++;
         nested(s, ")", () => parseList(s, ")", false));
-        if (call || starts) {
-          words.push(...before, { ...literalWord("$group", start), expand: true, end: s.i });
+        if (open) {
+          open.push(groupWord(src, start, s.i));
+          head = open;
         }
       }
     } else if (ps && c === "<" && next === "#") {
@@ -2510,6 +2544,38 @@ function parseList(s: ParseState, closer: string | null, top: boolean) {
     }
     words.push(word);
   }
+}
+
+/**
+ * PowerShell, at a `(`: the words of the command so far when it goes on after
+ * the group, else null. `& (…)` and `. (…)` run what the group returns, and
+ * `Start-Process` takes groups as its program and arguments.
+ */
+function groupHead(head: Word[] | null, words: Word[]): Word[] | null {
+  const open = head ?? [];
+  for (const word of words) if (!word.redirect) open.push(word);
+  const last = open[open.length - 1];
+  if (!last) return null;
+  const call = !last.quoted && (last.text === "&" || last.text === ".");
+  const starts = (word: Word) => PS_STARTERS.has(word.text.toLowerCase());
+  if (!head && !(call && assignedFrom(open) === open.length - 1) && !open.some(starts)) return null;
+  // `@(…)` is the same group as an array.
+  if (last.text === "@") open.pop();
+  return open;
+}
+
+/** Quoted strings with commas between them: `'i', '-g', "x"`. */
+const STRING_LIST = /^\s*(?:'[^']*'|"[^"$`]*")(?:\s*,\s*(?:'[^']*'|"[^"$`]*"))*\s*$/;
+
+/** The group `src[start..end)` as one word: its strings, or an unknown value. */
+function groupWord(src: string, start: number, end: number): Word {
+  const body = src.slice(start + 1, end - 1);
+  if (!STRING_LIST.test(body)) return { ...literalWord("$group", start), expand: true, end };
+  return {
+    ...literalWord(body.replace(/['"]/g, "").replaceAll(",", " "), start),
+    quoted: true,
+    end,
+  };
 }
 
 /**
@@ -2614,6 +2680,7 @@ function readWord(s: ParseState): Word | null {
   let subFrom = -1;
   let subTo = -1;
   let ansi = false;
+  let undecoded = false;
   const add = (chars: string) => {
     text += chars;
     if (naming) name += chars;
@@ -2712,10 +2779,9 @@ function readWord(s: ParseState): Word | null {
         body += src[j++];
       }
       // `$'…'` decodes escapes; with a backslash the quote may end elsewhere.
-      // The decoded value is unknown, so the word counts as an expansion.
       if (ansi && body.includes("\\")) {
         s.a.complete = false;
-        cut();
+        undecoded = true;
       }
       ansi = false;
       if (closed) {
@@ -2798,6 +2864,7 @@ function readWord(s: ParseState): Word | null {
     plain,
     quoted,
     expand,
+    undecoded,
     subFrom,
     subTo,
     redirect: false,
@@ -2841,7 +2908,7 @@ function startProcessCommand(args: Word[], at: number) {
   const rest: Word[] = [];
   for (let k = at + 1; k < args.length; k++) {
     const word = args[k];
-    if (word.quoted || !/^-[A-Za-z]/.test(word.text)) {
+    if (!/^-[A-Za-z]/.test(word.plain)) {
       rest.push(word);
       continue;
     }
@@ -2883,8 +2950,8 @@ function cmdStartCommand(args: Word[], at: number) {
 /**
  * Re-reads text that runs as commands: quoted words that are not text
  * arguments (`bash -c "…"`, `ssh host "…"`, `watch "…"`), the word after a
- * shell's `-c` or PowerShell's `-Command`, `eval` arguments, `cmd /c …`, `env -S` strings, and the
- * program and arguments of PowerShell's `Start-Process` and `cmd`'s `start`.
+ * shell's `-c`, `eval` arguments, `cmd /c …`, `env -S` strings, and what
+ * `rereadOnce` reads.
  */
 function reread(s: ParseState, cmd: Cmd, splits: string[]) {
   const { a, depth } = s;
@@ -2903,11 +2970,7 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
   for (const split of splits) code(split);
   for (const at of w.cands) {
     const name = base(args[at], cmd.names);
-    if (cmd.dialect === "powershell" && PS_STARTERS.has(name) && bareCommand(args[at].name)) {
-      code(startProcessCommand(args, at));
-    } else if (cmd.dialect === "cmd" && name === "start") {
-      code(cmdStartCommand(args, at), "cmd");
-    } else if (SHELL_NAMES.test(name) || name === "su") {
+    if (SHELL_NAMES.test(name) || name === "su") {
       for (let j = at + 1; j + 1 < args.length; j++) {
         if (/^-[A-Za-z]*c$/.test(args[j].text) && !args[j + 1].quoted) code(args[j + 1].text);
       }
@@ -2928,17 +2991,59 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
         }
         if (!/^\/([sqdau]|[efv]:.*)$/i.test(text)) break;
       }
-    } else if (name === "powershell" || name === "pwsh") {
-      // The words after `-Command` are one script, joined with spaces.
-      const option = args.findIndex(
-        (word, k) => k > at && /^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i.test(word.text),
-      );
-      const rest = option < 0 ? [] : args.slice(option + 1);
-      if (rest.length > 1 || (rest.length === 1 && !rest[0].quoted)) {
-        code(rest.map((word) => word.text).join(" "), "powershell");
-      }
     }
   }
+  rereadOnce(s, cmd);
+}
+
+/**
+ * Re-reads the command that `Start-Process`, `cmd`'s `start`, or
+ * `powershell -Command` runs. Each joins the words after it, so only the
+ * first of a kind is read (its text holds the later ones), and a text is not
+ * read again at the same depth or deeper: nested starters stay linear.
+ */
+function rereadOnce(s: ParseState, cmd: Cmd) {
+  const { a, depth } = s;
+  const { args } = cmd;
+  const code = (text: string, dialect: Dialect) => {
+    const key = `${dialect}:${text}`;
+    if ((a.joined.get(key) ?? Infinity) <= depth) return;
+    a.joined.set(key, depth);
+    parseText(a, text, dialect, depth + 1);
+  };
+  const cands = [...cmd.walk.cands];
+  if (cmd.dialect === "powershell") cands.push(calledFrom(args));
+  const first = (test: (name: string, word: Word) => boolean) =>
+    cands.find((at) => args[at] && test(base(args[at], cmd.names), args[at]));
+  if (cmd.dialect === "powershell") {
+    const at = first((name, word) => PS_STARTERS.has(name) && bareCommand(word.name));
+    if (at !== undefined) code(startProcessCommand(args, at), "powershell");
+  } else if (cmd.dialect === "cmd") {
+    const at = first((name) => name === "start");
+    if (at !== undefined) code(cmdStartCommand(args, at), "cmd");
+  }
+  const at = first((name) => name === "powershell" || name === "pwsh");
+  if (at === undefined) return;
+  // The words after `-Command` are one script, joined with spaces; Windows
+  // PowerShell also takes a script without the option.
+  let from = args.findIndex(
+    (word, k) => k > at && /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i.test(word.text),
+  );
+  if (from < 0) {
+    if (base(args[at], cmd.names) !== "powershell" || args[at + 1]?.text.startsWith("-")) return;
+    from = at;
+  }
+  const rest = args.slice(from + 1);
+  if (rest.length > 1 || (rest.length === 1 && !rest[0].quoted)) {
+    code(rest.map((word) => word.text).join(" "), "powershell");
+  }
+}
+
+/** PowerShell: the command word after assignments and a call operator (`$x = & npm`, `. npm`). */
+function calledFrom(args: Word[]) {
+  const at = assignedFrom(args);
+  const word = args[at];
+  return word && !word.quoted && (word.text === "&" || word.text === ".") ? at + 1 : at;
 }
 
 // Command rules on parsed words.
@@ -3106,6 +3211,13 @@ const PACKAGE_TOOLS: Record<string, PackageTool> = {
 /** The tools a command word with an unknown name is read as. */
 const ANY_PACKAGE_TOOL = ["npm", "pnpm", "yarn", "bun"];
 
+/** Aliases that are ordinary arguments of other programs; not read after an unknown name. */
+const UNSURE_ALIASES = wordSet("in a r");
+
+/** A package tool's name without the version a runner takes: `npm@10`, `pnpm@9.1.0`. */
+const toolName = (name: string) =>
+  name.replace(/^(npm|npx|pnpm|pnpx|yarn|yarnpkg|bun|bunx|corepack)@.*$/, "$1");
+
 /** Programs that run their first operand as a command. */
 const PACKAGE_RUNNERS = wordSet("npx pnpx bunx");
 
@@ -3138,8 +3250,14 @@ const SYSTEM_NAMES = wordSet("mkfs shutdown reboot halt poweroff");
  * `npm_config_global=true npm i x`, `export NPM_CONFIG_PREFIX=…`,
  * `$env:npm_config_global = "true"`.
  */
-const NPM_GLOBAL_ENV =
-  /^(?:npm_config_(?:global|location|prefix)=|\$env:npm_config_(?:global|location|prefix)(?:=|$))/i;
+const NPM_GLOBAL_ENV = /^(?:\$env:)?npm_config_(?:global|location|prefix)=/i;
+const setsNpmGlobal = (args: Word[]) =>
+  args.some(
+    (word, k) =>
+      NPM_GLOBAL_ENV.test(word.text) ||
+      (/^\$env:npm_config_(?:global|location|prefix)$/i.test(word.text) &&
+        args[k + 1]?.text.startsWith("=")),
+  );
 
 /**
  * Adds the rule ids of one package tool's command at word `at`, and to
@@ -3159,23 +3277,28 @@ function packageRisks(
   const hit = (machine: boolean) => out.add(machine ? "package_install" : "package_change");
   for (const i of operands(args, at + 1)) {
     const sub = args[i];
-    if (sub.expand) {
+    if (sub.expand || sub.undecoded) {
       // `npm $verb x`: the subcommand is unknown. A word that may be an
       // option's value (`npm --prefix "$dir" run build`) is not one.
       if (!any && !valueOption(args[i - 1])) hit(global);
       continue;
     }
     const text = sub.text;
+    // `$CMP a b`, `$AR r lib.a`: too short to tell that the program is a package manager.
+    if (any && UNSURE_ALIASES.has(text)) continue;
     if (spec.machine?.has(text)) hit(true);
     else if (spec.change.has(text)) hit(global);
     else if (spec.global?.has(text)) {
       if (global) hit(true);
     } else if (spec.nested && Object.hasOwn(spec.nested, text)) {
       const test = spec.nested[text];
-      if (operands(args, i + 1).some((n) => args[n].expand || test(args[n].text))) hit(true);
+      if (
+        operands(args, i + 1).some((n) => args[n].expand || args[n].undecoded || test(args[n].text))
+      )
+        hit(true);
     } else if (spec.exec?.has(text)) {
       runs.push(...operands(args, i + 1));
-    } else if (spec.runs?.has(text)) runs.push(i);
+    } else if (spec.runs?.has(toolName(text))) runs.push(i);
   }
 }
 
@@ -3184,8 +3307,8 @@ function packageRisks(
  * word `at`: `rm` with a recursive or force option, recursive `chmod` and
  * `chown`, `dd if=`, the system commands, and the package commands that
  * change the project (`package_change`) or the machine (`package_install`).
- * A program name the parser cannot read (an expansion, a substitution, a
- * glob) may be any of them, so its arguments are read as npm's, pnpm's,
+ * A program name the parser cannot read (an expansion, a substitution, an
+ * undecoded `$'…'`, a glob) may be any of them, so its arguments are read as npm's, pnpm's,
  * yarn's, and bun's, and as `rm`'s when they are `-r` and `-f`. Words that
  * run as a command in turn (`npx npm i -g x`) are read the same way. `seen`
  * holds the words already read, so a command is read once per word however
@@ -3200,13 +3323,27 @@ function commandRisks(cmd: Cmd, at: number, out: Set<string>, seen: Set<number>)
   }
 }
 
+/** The `$x` of `case $x in …` and of PowerShell's `foreach ($x in …)`, which is no program. */
+function comparedValue({ args, dialect }: Cmd, at: number) {
+  const next = args[at + 1];
+  if (!next || next.quoted || next.text !== "in") return false;
+  const before = args[at - 1];
+  if (dialect === "powershell") return !before;
+  return before !== undefined && !before.quoted && before.text === "case";
+}
+
 /** `commandRisks` for one word; adds the words it runs to `runs`. */
 function wordRisks(cmd: Cmd, at: number, out: Set<string>, runs: number[]) {
   const { args } = cmd;
   const word = args[at];
   const glob =
-    cmd.dialect === "posix" && !word.quoted && word.plain === word.text && /[*?[]/.test(word.text);
-  if (word.expand || glob) {
+    cmd.dialect === "posix" &&
+    !word.quoted &&
+    word.plain === word.text &&
+    !/^\[\[?$/.test(word.text) &&
+    /[*?[]/.test(word.text);
+  if (word.expand || word.undecoded || glob) {
+    if (comparedValue(cmd, at)) return;
     if (
       optionFrom(args, at + 1, "rm-r", RM_RECURSIVE) &&
       optionFrom(args, at + 1, "rm-f", RM_FORCE)
@@ -3216,7 +3353,7 @@ function wordRisks(cmd: Cmd, at: number, out: Set<string>, runs: number[]) {
     for (const tool of ANY_PACKAGE_TOOL) packageRisks(cmd, at, tool, out, runs, true);
     return;
   }
-  let name = base(word, cmd.names);
+  let name = toolName(base(word, cmd.names));
   if (cmd.names === "windows") name = name.replace(/\.ps1$/, "");
   if (name === "yarnpkg") name = "yarn";
   if (/^pip[0-9.]+$/.test(name)) name = "pip";
@@ -3234,8 +3371,10 @@ function wordRisks(cmd: Cmd, at: number, out: Set<string>, runs: number[]) {
     // `python -m pip install x`, `python -mpip install x`.
     for (const i of operands(args, at + 1)) {
       const before = args[i - 1].text;
-      if (args[i].text === "pip" && before === "-m") installerRisks(cmd, i, "pip", out);
-      else if (i - 1 > at && before === "-mpip") installerRisks(cmd, i - 1, "pip", out);
+      if (args[i].text === "pip" && /^-[A-Za-z]*m$/.test(before))
+        installerRisks(cmd, i, "pip", out);
+      else if (i - 1 > at && /^-[A-Za-z]*mpip$/.test(before))
+        installerRisks(cmd, i - 1, "pip", out);
     }
     return;
   }
@@ -4542,17 +4681,6 @@ function shellAdditions(a: Analysis): Additions {
     }
     if (own.some((name) => DOWNLOADER_NAMES.test(name))) downloaded = true;
     if (cmd.fileWrites || gluedWrites(cmd, a.windows)) mutating = true;
-    const seen = new Set<number>();
-    for (const at of cmd.walk.cands) commandRisks(cmd, at, found, seen);
-    if (cmd.dialect === "powershell" && !a.plan) {
-      // `$x = npm i -g x`, `$x = & "npm" i -g x`: Default reads the command
-      // after the assignment for these rules; the plan-mode parse starts
-      // `walk` there itself.
-      let at = assignedFrom(cmd.args);
-      if (at > 0 && !cmd.args[at]?.quoted && cmd.args[at]?.text === "&") at++;
-      if (at > 0) commandRisks(cmd, at, found, seen);
-    }
-    if (cmd.args.some((word) => NPM_GLOBAL_ENV.test(word.text))) found.add("package_install");
     cmd.walk.cands.forEach((at, index) => {
       if (FILE_COMMANDS.has(own[index]) && (index > 0 || at + 1 < cmd.args.length)) {
         mutating = true;
@@ -4578,6 +4706,13 @@ function shellAdditions(a: Analysis): Additions {
       if (verdict.force) floor.add("force_push");
       if (verdict.mutating) mutating = true;
     });
+  }
+  for (const cmd of [...a.cmds, ...a.grouped]) {
+    const seen = new Set<number>();
+    for (const at of cmd.walk.cands) commandRisks(cmd, at, found, seen);
+    // `$x = npm i -g x`, `$x = & "npm" i -g x`, `. npm i -g x`.
+    if (cmd.dialect === "powershell") commandRisks(cmd, calledFrom(cmd.args), found, seen);
+    if (setsNpmGlobal(cmd.args)) found.add("package_install");
   }
   for (const id of found) {
     risks.add(`destructive:${id}`);

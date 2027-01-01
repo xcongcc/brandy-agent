@@ -1050,13 +1050,19 @@ counts as well, because asking once more is the cheaper error. The word after
 global-install rule still asks for `npm test -- -g update`, where `-g` goes to
 the script: dropping that harmless ask would need a third kind of evidence. `npx`, `pnpx`,
 `bunx`, `npm exec`/`x`, `pnpm exec`/`dlx`, `yarn exec`/`dlx`, `bun x`, and
-`corepack <tool>` pass the same check on to the command they run, and
+`corepack <tool>` pass the same check on to the command they run, also with a
+version (`npx npm@latest i -g x`, `corepack pnpm@9 add -g x`), and
 PowerShell's `Start-Process` (`start`, `saps`) and `cmd`'s `start` are
-re-read as the command they start. A program name the parser cannot read (a
+re-read as the command they start. In PowerShell the words after a group
+(`& (gcm npm) i -g x`) are read both as a command of their own, as before, and
+as arguments of the unknown command (`Analysis.grouped`), so no check on them
+is lost. A program name the parser cannot read (a
 variable, a substitution, an ANSI-C escape, a glob, PowerShell's `& (…)`) may
 be any program: its arguments are read as npm's, pnpm's, yarn's, and bun's,
 and as `rm`'s when they are `-r` and `-f`; a subcommand it cannot read
-(`npm $verb x`) is a package change. The same pass asks for commands that
+(`npm $verb x`) is a package change. The value of `case $x in` and of
+PowerShell's `foreach ($x in …)` and the `[` command are not such names, and
+after one the words `in`, `a`, and `r` are not read as install aliases. The same pass asks for commands that
 change the machine and were silent: `link`, global and local `uninstall`
 aliases (a local `npm uninstall x` asks like `npm remove x`),
 `npm|pnpm|yarn config set` (after `npm config set global true` a saved
