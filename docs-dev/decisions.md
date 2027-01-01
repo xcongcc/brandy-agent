@@ -928,7 +928,7 @@ completely; it has no `;`, `&`, `|`, newline, carriage return, redirection,
 here-doc or here-string, `$`, backtick, backslash, `(`, `)`, `{`, `}`, glob
 (`*?[]`), `~`, or `#` outside quotes, and no `$`, backtick, backslash, or line
 break inside them; and its first word is not a `NAME=value` assignment. Then
-three kinds of evidence apply: **message** (`privilege`, `recursive_removal`,
+two kinds of evidence apply: **message** (`privilege`, `recursive_removal`,
 `system`, `raw_disk_write`, `recursive_permission`, `package_change`,
 `package_install`) — the command word is literally `git` with the subcommand
 `commit` or `tag` and the keyword lies in the `-m`/`--message` value, or the
@@ -939,11 +939,7 @@ literally `git` with no global options, the subcommand is `push`, `checkout`,
 or `restore`, and every option is in that subcommand's table and not
 destructive; a `checkout` also needs `--track`, `-t`, `-b`, `-B`, `--orphan`,
 or `--detach`, because without one its arguments may be paths it overwrites
-(`git checkout --quiet .`); **package** (the raw global-install rule only) —
-the command word is literally `npm`, `pnpm`, or `bun`, the command rules on
-parsed words read no machine-wide change in it, and no global option stands
-before `--`, so `npm test -- -g update` runs while `npm run update -g` asks.
-A text command that runs text through its own
+(`git checkout --quiet .`). A text command that runs text through its own
 options gets no message evidence: `printf` with any argument starting with
 `-v` (bash evaluates an array subscript such as `-v 'a[$(sudo ls)]'`), and
 `rg` with `--pre`, `--pre-glob`, or `--hostname-bin` (rg runs the program they
@@ -1049,7 +1045,10 @@ unquoted values of the words after it. They add the same rule ids as the raw
 rules and never remove one. The subcommand is the first word that is not an
 option; while that word may be the value of the option before it
 (`npm --prefix dir install`, `yarn --cwd dir global add x`), the next one
-counts as well, because asking once more is the cheaper error. `npx`, `pnpx`,
+counts as well, because asking once more is the cheaper error. The word after
+`--` counts when nothing before it did for certain (`npm -- i x`). The raw
+global-install rule still asks for `npm test -- -g update`, where `-g` goes to
+the script: dropping that harmless ask would need a third kind of evidence. `npx`, `pnpx`,
 `bunx`, `npm exec`/`x`, `pnpm exec`/`dlx`, `yarn exec`/`dlx`, `bun x`, and
 `corepack <tool>` pass the same check on to the command they run, and
 PowerShell's `Start-Process` (`start`, `saps`) and `cmd`'s `start` are

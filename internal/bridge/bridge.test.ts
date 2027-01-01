@@ -73,8 +73,7 @@ import {
   GAPS,
   HARMLESS,
   MACHINE_COMMANDS,
-  PACKAGE_EVIDENCE,
-  PACKAGE_EVIDENCE_KEEP,
+  PACKAGE_AFTER_DASHES,
   PACKAGE_SILENT,
   POWERSHELL_COMMANDS,
   QUOTED_COMMANDS,
@@ -2120,23 +2119,13 @@ describe("approval policy", () => {
     }
   });
 
-  it("drops a global option after -- only with package evidence (#334)", () => {
-    for (const [command, codes] of PACKAGE_EVIDENCE) {
-      const got = posix.explain("bash", { command });
-      expect(got.risks, command).toEqual([]);
-      expect(got.floor, command).toEqual([]);
-      expect(got.suppressed, command).toEqual(
-        codes.map((code) => ({ code, kind: "package" as SuppressKind })),
-      );
-      // PowerShell never drops a hit.
-      const ps = posix.explain("powershell", { command });
-      expect(ps.risks, command).toEqual(codes);
-      expect(ps.suppressed, command).toEqual([]);
-    }
-    for (const command of PACKAGE_EVIDENCE_KEEP) {
-      const got = posix.explain("bash", { command });
-      expect(got.risks, command).toContain("destructive:package_install");
-      expect(got.suppressed, command).toEqual([]);
+  it("keeps the asks for package commands with -- (#334)", () => {
+    for (const [command, codes] of PACKAGE_AFTER_DASHES) {
+      for (const tool of ["bash", "powershell"]) {
+        const got = posix.explain(tool, { command });
+        expect([...got.risks].sort(), `${tool} ${command}`).toEqual(codes);
+        expect(got.suppressed, `${tool} ${command}`).toEqual([]);
+      }
     }
   });
 
@@ -2168,6 +2157,12 @@ describe("approval policy", () => {
       "npm i ".repeat(11 * 1024),
       `npm i ${"-a ".repeat(20 * 1024)}-g`,
       `npm ${"--prefix a ".repeat(6 * 1024)}i -g x`,
+      `${"$x --a exec --b ".repeat(100)}$x`,
+      `${"npx --a ".repeat(400)}npm i -g x`,
+      `'rm' -${"r".repeat(20_000)}!`,
+      `$x -${"r".repeat(20_000)}!`,
+      `npm i -${"g".repeat(20_000)}!`,
+      `Start-Process ${"(a) ".repeat(2_000)}'i -g x'`,
     ]) {
       for (const tool of ["bash", "powershell"]) {
         const start = performance.now();
@@ -2764,11 +2759,16 @@ describe("no regression from main", () => {
     for (const command of corpus) check(main, policy, "bash", command);
   });
 
-  it("loses no main ask on Windows, and never suppresses PowerShell", () => {
+  it("loses no main ask in bash on Windows except by allowed evidence", () => {
+    const main = mainPolicy(windowsOptions);
+    const policy = createPolicy(windowsOptions);
+    for (const command of windowsCorpus()) check(main, policy, "bash", command);
+  });
+
+  it("loses no main ask in PowerShell, and never suppresses one", () => {
     const main = mainPolicy(windowsOptions);
     const policy = createPolicy(windowsOptions);
     for (const command of windowsCorpus()) {
-      check(main, policy, "bash", command);
       expect(check(main, policy, "powershell", command).suppressed, command).toEqual([]);
     }
   });

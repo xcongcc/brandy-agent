@@ -282,6 +282,8 @@ export const QUOTED_COMMANDS: [string, string[], string[]][] = [
   ["p\\ip3 install x", [MACHINE], []],
   ["pip3.12 install x", [MACHINE], []],
   ["python3 -m 'pip' install x", [MACHINE], []],
+  ["python3 -W ignore -m 'pip' install x", [MACHINE], []],
+  ["python3 -W ignore -mpip 'install' x", [MACHINE], []],
   ["'brew' install x", [MACHINE], []],
   ["c\\argo install x", [MACHINE], []],
   ["cargo +nightly 'install' x", [MACHINE], []],
@@ -437,22 +439,19 @@ export const PACKAGE_SILENT = [
   "git commit -m 'npm \"i\" -g x'",
 ];
 
-// #334: `-g` after `--` goes to the script. Bash drops the raw global-install
-// hit with `package` evidence; with a global option before `--` it stays.
-export const PACKAGE_EVIDENCE: [string, string[]][] = [
+// #334: words after `--`. The raw global-install rule asks for a global
+// option there too (`npm test -- -g update`), which is harmless; the parsed
+// rules read the word after `--` as the subcommand when none came before it.
+export const PACKAGE_AFTER_DASHES: [string, string[]][] = [
   ["npm test -- -g update", [MACHINE]],
   ["npm run add -- -g", [MACHINE]],
-  ["pnpm test -- --global update", [MACHINE]],
-  ["bun run install -- -g", [MACHINE]],
-];
-export const PACKAGE_EVIDENCE_KEEP = [
-  "npm run update -g",
-  "npm test -g -- update",
-  "npm test -- -g update; ls",
-  "npm test -- -g update | cat",
-  "npm test -- $x -g update",
-  "command npm test -- -g update",
-  "npm_config_global=true npm test -- -g update",
+  ["npm update -- -g", [MACHINE]],
+  ["npm -- i -g x", [CHANGE, MACHINE]],
+  ["npm -- 'i' x", [CHANGE]],
+  ["pnpm -- add -g x", [CHANGE, MACHINE]],
+  ["bun -- add -g x", [CHANGE, MACHINE]],
+  ["npm --silent -- install -g x", [CHANGE, MACHINE]],
+  ["npm exec -- npm 'i' x", [CHANGE]],
 ];
 
 // #334 on PowerShell, classified on Windows: [command, exact risks].
@@ -463,6 +462,16 @@ export const POWERSHELL_COMMANDS: [string, string[]][] = [
   ["Start-Process npm -ArgumentList 'i','-g','x'", [MACHINE]],
   ["Start-Process -FilePath npm -ArgumentList 'i -g x' -Wait", [MACHINE]],
   ["Start-Process -WorkingDirectory sub npm 'i -g x'", [MACHINE]],
+  ["Start-Process -NoNew npm 'i -g x'", [MACHINE]],
+  ["Start-Process -Wa npm 'i -g x'", [MACHINE]],
+  ["Start-Process -Pass npm 'i -g x'", [MACHINE]],
+  ["Start-Process $npm 'i -g x'", [MACHINE]],
+  ["Start-Process -FilePath $npm -ArgumentList 'i -g x'", [MACHINE]],
+  ["Start-Process (Get-Command npm) 'i -g x'", [MACHINE]],
+  ["Start-Process -FilePath (Get-Command npm) -ArgumentList 'i -g x'", [MACHINE]],
+  ["Start-Process npm -ArgumentList ('i', '-g', 'x')", [CHANGE]],
+  ["Start-Process npm -ArgumentList @('i', '-g', 'x')", [CHANGE]],
+  ["Start-Process powershell \"-c npm 'i' -g x\"", [MACHINE]],
   ["saps npm -Args 'i -g x'", [MACHINE]],
   ["start npm 'i x'", [CHANGE]],
   ["& 'npm.cmd' 'i' -g x", [MACHINE]],
@@ -2263,8 +2272,7 @@ export function bashCorpus(): string[] {
     ...QUOTED_COMMANDS.map(([command]) => command),
     ...MACHINE_COMMANDS.map(([command]) => command),
     ...PACKAGE_SILENT,
-    ...PACKAGE_EVIDENCE.map(([command]) => command),
-    ...PACKAGE_EVIDENCE_KEEP,
+    ...PACKAGE_AFTER_DASHES.map(([command]) => command),
   ];
 }
 
