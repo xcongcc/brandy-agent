@@ -508,6 +508,7 @@ export const POWERSHELL_COMMANDS: [string, string[]][] = [
   ["Start-Process npm -ArgumentList ('i', '-g', 'x')", [MACHINE]],
   ["Start-Process npm -ArgumentList @('i', '-g', 'x')", [MACHINE]],
   ["Start-Process -FilePath (gcm npm) -ArgumentList ('i','-g','x')", [MACHINE]],
+  ["Start-Process npm -ArgumentList @(\n'i',\n'-g',\n'x'\n) -Wait", [MACHINE]],
   ["Start-Process -FilePath:npm -Args:'i -g x'", [MACHINE]],
   ["$p = Start-Process npm 'i -g x' -PassThru", [MACHINE]],
   ["$x = & (gcm npm) i -g x", [MACHINE]],

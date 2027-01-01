@@ -132,7 +132,7 @@ Smart 按单词读取 shell 命令。整条命令只是一个普通命令时（�
 
 这些单词不触发提权、递归删除、系统与磁盘、递归改权限、软件包和 Git 检查：`git commit -m "rm -rf build"` 不询问，而 `echo x; rm -rf build` 会询问。其他情况一律按原有检查处理，所以 `git push origin main && ls -f`、`echo sudo | sh`、`ls # needs sudo` 仍然询问。其他带引号的参数按命令读取，所以 `bash -c 'sudo ls'`、`ssh host "sudo reboot"` 会询问。PowerShell 命令始终按原有检查处理。在 Windows 上，bash 工具（Git Bash）和 PowerShell 中的命令名不区分大小写，带不带 `.exe`、`.cmd`、`.bat` 都算，所以 `git.exe push --force` 和 `RM.EXE -rf x` 与 `git push --force`、`rm -rf x` 一样会询问。
 
-Smart 是启发式规则。它不覆盖所有命令。它不跟踪别名、shell 函数、花括号展开（`{npm,i,-g,x}`）、放在变量里的选项（`npm i $flags x`），也不知道脚本或 `package.json` 脚本会运行什么；已经让安装变成全局的 npm 配置（含 `global=true` 的 `.npmrc`）它也读不到。安装器清单并不完整，例如 `winget`、`scoop`、`choco` 不询问。脚本解释器可以绕过命令检查，例如：
+Smart 是启发式规则。它不覆盖所有命令。它不跟踪别名、shell 函数、花括号展开（`{npm,i,-g,x}`）、放在变量里的选项（`npm i $flags x`），也不知道脚本或 `package.json` 脚本会运行什么，不读取 `ssh`、`uv run`、`docker exec` 等程序后面加引号的命令；已经让安装变成全局的 npm 配置（含 `global=true` 的 `.npmrc`）它也读不到。安装器清单并不完整，例如 `winget`、`scoop`、`choco` 不询问。脚本解释器可以绕过命令检查，例如：
 
 ```sh
 python3 -c "open('file.txt', 'w').write('x')"

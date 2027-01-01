@@ -2572,7 +2572,7 @@ function groupWord(src: string, start: number, end: number): Word {
   const body = src.slice(start + 1, end - 1);
   if (!STRING_LIST.test(body)) return { ...literalWord("$group", start), expand: true, end };
   return {
-    ...literalWord(body.replace(/['"]/g, "").replaceAll(",", " "), start),
+    ...literalWord(body.replace(/['"]/g, "").replace(/[\s,]+/g, " "), start),
     quoted: true,
     end,
   };
@@ -3000,7 +3000,8 @@ function reread(s: ParseState, cmd: Cmd, splits: string[]) {
  * Re-reads the command that `Start-Process`, `cmd`'s `start`, or
  * `powershell -Command` runs. Each joins the words after it, so only the
  * first of a kind is read (its text holds the later ones), and a text is not
- * read again at the same depth or deeper: nested starters stay linear.
+ * read again at the same depth or deeper: nested starters cost at most one
+ * read per level, up to `MAX_REREAD`.
  */
 function rereadOnce(s: ParseState, cmd: Cmd) {
   const { a, depth } = s;
