@@ -265,6 +265,10 @@ describe.each([
         expect(onSubmit).not.toHaveBeenCalled();
       });
     } finally {
+      // jsdom schedules animation frames and its focus fixup with setTimeout and waits for that
+      // timer before it sets another. One left on the fake clock would never fire, and no later
+      // test in this file would get an animation frame.
+      vi.runAllTimers();
       vi.useRealTimers();
     }
   });
